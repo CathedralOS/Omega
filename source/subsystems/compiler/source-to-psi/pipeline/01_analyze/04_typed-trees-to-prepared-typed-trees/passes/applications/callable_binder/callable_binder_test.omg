@@ -287,3 +287,35 @@ public machine test_binder_shape_preflight_order()
     assert_true(|cb|::classify_binder_shape_preflight(binder, ok_callback, @standard_params[..], 1u64, 1u64) == |cb|::VERDICT_OK);
     assert_true(|cb|::classify_binder_shape_preflight(binder, ok_callback, @standard_params[..], 1u64, 2u64) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
 }
+
+// #24021: `const` callable binder static arity and polymorphic callable redirection twins.
+public machine test_const_callable_arity_and_polymorphic_redirect()
+    satisfies Stage04CallableBinderTests::run
+    crashes? Trap {
+    let valid_arity: |cb|::ConstCallableArityInput = |cb|::ConstCallableArityInput {
+        expected_static_param_count: 2u64,
+        supplied_static_arg_count: 2u64,
+        callback_static_param_count: 2u64,
+        expected_runtime_param_count: 1u64,
+        callback_runtime_param_count: 1u64
+    };
+    assert_true(|cb|::validate_const_callable_binder_arity(valid_arity) == |cb|::VERDICT_OK);
+
+    mutable bad_static_args: |cb|::ConstCallableArityInput = valid_arity;
+    bad_static_args.supplied_static_arg_count = 1u64;
+    assert_true(|cb|::validate_const_callable_binder_arity(bad_static_args) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+
+    mutable bad_callback_static: |cb|::ConstCallableArityInput = valid_arity;
+    bad_callback_static.callback_static_param_count = 3u64;
+    assert_true(|cb|::validate_const_callable_binder_arity(bad_callback_static) == |cb|::VERDICT_REJECT_STATIC_PARAMETERS);
+
+    mutable bad_runtime_arity: |cb|::ConstCallableArityInput = valid_arity;
+    bad_runtime_arity.callback_runtime_param_count = 2u64;
+    assert_true(|cb|::validate_const_callable_binder_arity(bad_runtime_arity) == |cb|::VERDICT_REJECT_RUNTIME_ARITY);
+
+    let redirect_ok: |cb|::PolymorphicCallableRedirect = |cb|::plan_polymorphic_callable_redirect(true, true, 404u64, true, true);
+    assert_true(redirect_ok.redirected && redirect_ok.target_machine_symbol == 404u64 && redirect_ok.preserves_conformance_owner);
+
+    let redirect_unbound: |cb|::PolymorphicCallableRedirect = |cb|::plan_polymorphic_callable_redirect(true, false, 404u64, false, false);
+    assert_true(!redirect_unbound.redirected && redirect_unbound.target_machine_symbol == 0u64 && !redirect_unbound.preserves_conformance_owner);
+}

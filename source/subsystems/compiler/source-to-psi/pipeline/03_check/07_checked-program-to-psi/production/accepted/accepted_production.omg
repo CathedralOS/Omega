@@ -1498,3 +1498,54 @@ public machine map_sparse_unsafe_services(
         }
     }
 }
+
+// --- #23894 Applied `LoweredBuildOperand` publication on `Description` ---
+
+public const DESC_OPERAND_PLAIN_PATH: u8 = 0u8;
+public const DESC_OPERAND_APPLIED: u8 = 1u8;
+public const DESC_OPERAND_ERR_PUBLISH: u8 = 2u8;
+
+public data DescriptionOperandPlan [copy] {
+    kind: u8;
+    preserved_span_start: u64;
+    preserved_span_end: u64;
+    application_id: u64;
+}
+
+// Mirrors `#23894` `accepted.rs::extract_build_companions`:
+// when `LoweredBuildSelection::Description` carries an applied `LoweredBuildOperand`,
+// publish it while preserving `operand_span` (failing closed if publication fails);
+// otherwise publish a plain path operand with no application.
+public machine plan_published_description_operand(
+    has_lowered_operand: bool,
+    lowered_operand_valid: bool,
+    lowered_application_id: u64,
+    operand_span_start: u64,
+    operand_span_end: u64
+) -> DescriptionOperandPlan {
+    match has_lowered_operand {
+        false ->
+            DescriptionOperandPlan {
+                kind: DESC_OPERAND_PLAIN_PATH,
+                preserved_span_start: operand_span_start,
+                preserved_span_end: operand_span_end,
+                application_id: 0u64
+            },
+        true ->
+            match lowered_operand_valid {
+                false -> DescriptionOperandPlan {
+                        kind: DESC_OPERAND_ERR_PUBLISH,
+                        preserved_span_start: 0u64,
+                        preserved_span_end: 0u64,
+                        application_id: 0u64
+                    },
+                true ->
+                    DescriptionOperandPlan {
+                        kind: DESC_OPERAND_APPLIED,
+                        preserved_span_start: operand_span_start,
+                        preserved_span_end: operand_span_end,
+                        application_id: lowered_application_id
+                    }
+            }
+    }
+}

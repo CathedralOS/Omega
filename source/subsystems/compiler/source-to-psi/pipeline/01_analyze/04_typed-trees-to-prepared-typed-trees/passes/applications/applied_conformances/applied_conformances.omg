@@ -342,3 +342,111 @@ public machine classify_record_receiver_symbol_kind(
             }
     }
 }
+
+// --- #23864, #23886, #24021 Conformance default conflicts, refinement, and same-family transport ---
+
+public const DEFAULT_CONFLICT_OK: u8 = 0u8;
+public const DEFAULT_CONFLICT_AMBIGUOUS_PARENT: u8 = 1u8;
+
+public data InheritedDefaultCandidate [copy] {
+    method_name_id: u64;
+    parent_trait_id: u64;
+    implementation_id: u64;
+}
+
+public data SameFamilyTransportSpec [copy] {
+    source_schema_id: u64;
+    target_schema_id: u64;
+    source_coeff: i64;
+    source_offset: i64;
+    target_coeff: i64;
+    target_offset: i64;
+    has_proved_index_equality: bool;
+}
+
+machine scan_default_conflict_inner_loop(
+    candidates: @[InheritedDefaultCandidate],
+    candidate_count: u64,
+    first_candidate: InheritedDefaultCandidate,
+    other_index: u64
+) -> u8
+    requires candidate_count <= candidates.length
+    requires other_index <= candidate_count
+    terminates by candidate_count - other_index {
+    match other_index == candidate_count {
+        true -> DEFAULT_CONFLICT_OK,
+        false -> {
+            let second_candidate: InheritedDefaultCandidate = candidates[other_index];
+            let conflicts: bool = first_candidate.method_name_id == second_candidate.method_name_id && first_candidate.parent_trait_id != second_candidate.parent_trait_id
+                && first_candidate.implementation_id != second_candidate.implementation_id;
+            match conflicts {
+                true -> DEFAULT_CONFLICT_AMBIGUOUS_PARENT,
+                false -> scan_default_conflict_inner_loop(candidates, candidate_count, first_candidate, other_index + 1u64)
+            }
+        }
+    }
+}
+
+machine scan_default_conflict_outer_loop(
+    candidates: @[InheritedDefaultCandidate],
+    candidate_count: u64,
+    first_index: u64
+) -> u8
+    requires candidate_count <= candidates.length
+    requires first_index <= candidate_count
+    terminates by candidate_count - first_index {
+    match first_index == candidate_count {
+        true -> DEFAULT_CONFLICT_OK,
+        false -> {
+            let inner_status: u8 = scan_default_conflict_inner_loop(candidates, candidate_count, candidates[first_index], first_index + 1u64);
+            match inner_status != DEFAULT_CONFLICT_OK {
+                true -> inner_status,
+                false -> scan_default_conflict_outer_loop(candidates, candidate_count, first_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `#23864`: conflicting inherited default methods from distinct parent
+// traits are refused, while diamond inheritance of the same implementation is valid.
+public machine detect_inherited_default_conflict(
+    candidates: @[InheritedDefaultCandidate],
+    candidate_count: u64
+) -> u8
+    requires candidate_count <= candidates.length {
+    scan_default_conflict_outer_loop(candidates, candidate_count, 0u64)
+}
+
+// Mirrors `#23864` `ExpressionNode::RequirementBinding`: reject rebinding
+// declared conformers and non-plain-machine bindings.
+public machine validate_requirement_binding_target(
+    target_is_declared_conformer: bool,
+    binding_is_plain_machine: bool,
+    trait_matches: bool
+) -> bool {
+    !target_is_declared_conformer && binding_is_plain_machine && trait_matches
+}
+
+// Mirrors `#24021` `contracts/inheritance.rs`: reject conformances that strengthen
+// an omitted trait precondition with an extra proof/relation `requires` clause.
+public machine validate_conformance_requires_refinement(
+    trait_has_requires: bool,
+    conformance_adds_extra_requires: bool,
+    conformance_requires_proved_by_trait: bool
+) -> bool {
+    match !conformance_adds_extra_requires {
+        true -> true,
+        false -> trait_has_requires && conformance_requires_proved_by_trait
+    }
+}
+
+// Mirrors `#23886` same-family record and operation-record index transport:
+// requires matching originating schemas and either identical affine-linear
+// const-index expressions or proved index equality from enclosing `requires`.
+public machine validate_same_family_record_transport(
+    spec: SameFamilyTransportSpec
+) -> bool {
+    let schema_matches: bool = spec.source_schema_id != 0u64 && spec.source_schema_id == spec.target_schema_id;
+    let affine_identical: bool = spec.source_coeff == spec.target_coeff && spec.source_offset == spec.target_offset;
+    schema_matches && (affine_identical || spec.has_proved_index_equality)
+}

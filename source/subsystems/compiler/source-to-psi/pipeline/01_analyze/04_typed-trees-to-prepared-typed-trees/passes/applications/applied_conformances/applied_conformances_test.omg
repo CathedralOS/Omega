@@ -307,3 +307,75 @@ public machine test_count_applied_impl_target_candidates_above_4096()
     let sum: |ac|::AppliedImplScanSummary = |ac|::count_applied_impl_target_candidates(@headers[..]);
     assert_true(sum.skipped_empty_spans == 1400u64 && sum.selected_targets == 1400u64);
 }
+
+// #23864, #23886, #24021: inherited default conflicts, requirement bindings,
+// conformance `requires` strengthening refusal, and same-family record transport twins.
+public machine test_conformance_defaults_refinement_and_same_family_transport()
+    satisfies Stage04AppliedConformancesTests::run
+    crashes? Trap {
+    // #23864: diamond inheritance of the same implementation passes; distinct implementations conflict.
+    let diamond_defaults: [|ac|::InheritedDefaultCandidate; 2] = [
+        |ac|::InheritedDefaultCandidate {
+            method_name_id: 10u64,
+            parent_trait_id: 1u64,
+            implementation_id: 99u64
+        },
+        |ac|::InheritedDefaultCandidate {
+            method_name_id: 10u64,
+            parent_trait_id: 2u64,
+            implementation_id: 99u64
+        }
+    ];
+    assert_true(|ac|::detect_inherited_default_conflict(@diamond_defaults[..], 2u64) == |ac|::DEFAULT_CONFLICT_OK);
+
+    let conflicting_defaults: [|ac|::InheritedDefaultCandidate; 2] = [
+        |ac|::InheritedDefaultCandidate {
+            method_name_id: 10u64,
+            parent_trait_id: 1u64,
+            implementation_id: 99u64
+        },
+        |ac|::InheritedDefaultCandidate {
+            method_name_id: 10u64,
+            parent_trait_id: 2u64,
+            implementation_id: 100u64
+        }
+    ];
+    assert_true(|ac|::detect_inherited_default_conflict(@conflicting_defaults[..], 2u64) == |ac|::DEFAULT_CONFLICT_AMBIGUOUS_PARENT);
+
+    // #23864: RequirementBinding rejects rebinding declared conformers and non-plain-machine bindings.
+    assert_true(|ac|::validate_requirement_binding_target(false, true, true));
+    assert_true(!|ac|::validate_requirement_binding_target(true, true, true));
+    assert_true(!|ac|::validate_requirement_binding_target(false, false, true));
+    assert_true(!|ac|::validate_requirement_binding_target(false, true, false));
+
+    // #24021: conformance must not strengthen an omitted trait precondition.
+    assert_true(|ac|::validate_conformance_requires_refinement(false, false, false));
+    assert_true(|ac|::validate_conformance_requires_refinement(true, true, true));
+    assert_true(!|ac|::validate_conformance_requires_refinement(false, true, true));
+    assert_true(!|ac|::validate_conformance_requires_refinement(true, true, false));
+
+    // #23886: same-family record transport requires matching schema + identical affine form or proved equality.
+    let identical_affine: |ac|::SameFamilyTransportSpec = |ac|::SameFamilyTransportSpec {
+        source_schema_id: 50u64,
+        target_schema_id: 50u64,
+        source_coeff: 2i64,
+        source_offset: 1i64,
+        target_coeff: 2i64,
+        target_offset: 1i64,
+        has_proved_index_equality: false
+    };
+    assert_true(|ac|::validate_same_family_record_transport(identical_affine));
+
+    mutable proved_distinct_affine: |ac|::SameFamilyTransportSpec = identical_affine;
+    proved_distinct_affine.target_offset = 3i64;
+    proved_distinct_affine.has_proved_index_equality = true;
+    assert_true(|ac|::validate_same_family_record_transport(proved_distinct_affine));
+
+    mutable unproved_distinct_affine: |ac|::SameFamilyTransportSpec = proved_distinct_affine;
+    unproved_distinct_affine.has_proved_index_equality = false;
+    assert_true(!|ac|::validate_same_family_record_transport(unproved_distinct_affine));
+
+    mutable mismatched_schema: |ac|::SameFamilyTransportSpec = identical_affine;
+    mismatched_schema.target_schema_id = 51u64;
+    assert_true(!|ac|::validate_same_family_record_transport(mismatched_schema));
+}
