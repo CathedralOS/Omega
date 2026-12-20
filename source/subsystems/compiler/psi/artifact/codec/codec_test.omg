@@ -2941,31 +2941,12 @@ public machine test_installed_policy_uses_the_retained_body_and_its_own_signatur
     satisfies PublishTests::run
     crashes? Trap {
     unit_program(bufs);
-    |entry_fixture|::add_schema(@mutable bufs.input);
-    // The default schema has no requirements. Bind the two ABI names
-    // to the root receiver in the same order as the physical and storage arrivals.
-    let surface: [u8; 93] = "\x02\0\0\0\x04\0\0\0\x03\0\0\0App\x05\0\0\0Entry\x0B\0\0\0Entry::call\x0C\0\0\0Entry::store\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\0\0\0\0";
-    let methods: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, @surface[..]);
-    bufs.input.interfaces.schemas[0].surface = methods;
-    require_ok(|canon|::append_program_entry(@mutable bufs.input, "linux_x86_64", 0, sample_digest(7)));
-    |entry_fixture|::add_calling(@mutable bufs.input);
-    // Keep the ABI from the fixture and supply a second distinct ABI.
-    // Drop the fixture's synthetic association with the application entry.
+    require_ok(|entry_fixture|::add_executable_entry(@mutable bufs.input, "linux_x86_64"));
+    // Replace the fixture's synthetic association with a separate policy.
     bufs.input.interfaces.calling.request_count = 0;
     bufs.input.interfaces.calling.instance_count = 0;
-    let requirement: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Entry::store");
     let physical: u64 = bufs.input.interfaces.calling.signatures[0];
-    let storage: u64 = |abi_identity|::calling_signature_id_for_application(
-        "Entry::store",
-        "App",
-        @bufs.input.interfaces.calling.operands[0..1],
-        @bufs.input.name_pool[..]
-    );
-    bufs.input.interfaces.calling.abis[1] = bufs.input.interfaces.calling.abis[0];
-    bufs.input.interfaces.calling.abis[1].id = storage;
-    bufs.input.interfaces.calling.abis[1].requirement = requirement;
-    bufs.input.interfaces.calling.abi_count = 2;
-    bufs.input.interfaces.calling.signature_count = 2;
+    let storage: u64 = bufs.input.interfaces.calling.signatures[1];
     bufs.input.interfaces.schemas[0].entry_signatures.first.id = physical;
     bufs.input.interfaces.schemas[0].entry_signatures.second.id = storage;
     let nominal: |ssw|::ByteSpan = |entry_fixture|::text(@mutable bufs.input, "Policy::plan");

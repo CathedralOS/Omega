@@ -70,10 +70,10 @@ public machine call_payload(
         false -> site.callee
     };
     op.callee = site.callee;
-    op.external_import = site.external_import;
+    op.external = site.external;
     op.argument_count = target.count;
     transition {
-        (site.callee == 0 && site.external_import == 0) || target.id == 0 || target.id != expected -> false,
+        (site.callee == 0 && site.external in |scalar|::ExternalCall::None) || target.id == 0 || target.id != expected -> false,
         !boundary && !compact && !|row_fields|::empty_lists(bytes, pos, 2) -> false,
         (boundary || op.kind != |scalar|::SCALAR_CALL) && (!record_arguments(bytes, pos, op, records, locals, entry) || !|row_fields|::count_is(bytes, pos, 0)) ->
             false,

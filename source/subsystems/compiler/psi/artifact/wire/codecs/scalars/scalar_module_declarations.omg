@@ -546,7 +546,7 @@ public data ProviderBody [copy] {
     boundary: u64;
     callee: u64;
     callable: u32;
-    external_import: u64;
+    external: |body|::ExternalCall;
     is_process_exit: bool;
 }
 
@@ -821,7 +821,7 @@ machine visit(
         transition {
             left == 0 -> true,
             site >= graph.sites.length -> false,
-            graph.sites[site].external_import != 0 -> append_calls(selection, graph, site + 1, left - 1),
+            !(graph.sites[site].external in |body|::ExternalCall::None) -> append_calls(selection, graph, site + 1, left - 1),
             !enqueue(selection, graph.sites[site].callee, graph.count) -> false,
             _ -> append_calls(selection, graph, site + 1, left - 1)
         }
@@ -1254,11 +1254,11 @@ machine checked_installation(
                     };
                     transition {
                         !exit_ok -> false,
-                        body.is_process_exit && (rows[i].completion != |access|::BOUNDARY_COMPLETION_PROCESS_EXIT || body.callee != 0 || body.external_import != 0) ->
+                        body.is_process_exit && (rows[i].completion != |access|::BOUNDARY_COMPLETION_PROCESS_EXIT || body.callee != 0 || !(body.external in |body|::ExternalCall::None)) ->
                             false,
                         body.is_process_exit -> checked_installation(graph, rows, bodies, i + 1),
-                        body.external_import != 0 && body.callee != 0 -> false,
-                        body.external_import != 0 -> checked_installation(graph, rows, bodies, i + 1),
+                        !(body.external in |body|::ExternalCall::None) && body.callee != 0 -> false,
+                        !(body.external in |body|::ExternalCall::None) -> checked_installation(graph, rows, bodies, i + 1),
                         body.callee == 0 || body.callee > graph.count || body.callee > graph.rows.length -> false,
                         body.callable == 0 || graph.rows[body.callee - 1].callable != body.callable -> false,
                         _ -> checked_installation(graph, rows, bodies, i + 1)
@@ -1289,7 +1289,7 @@ machine link_calls(
                 false -> false,
                 true -> {
                     graph.sites[i].callee = bodies[slot].callee;
-                    graph.sites[i].external_import = bodies[slot].external_import;
+                    graph.sites[i].external = bodies[slot].external;
                     graph.sites[i].boundary_crash_mask = bodies[slot].crash_mask;
                     graph.sites[i].may_block = rows[slot].declaration_blocks;
                     graph.boundary_call_count = graph.boundary_call_count +| 1;

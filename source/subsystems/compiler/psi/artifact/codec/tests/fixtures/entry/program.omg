@@ -71,6 +71,38 @@ public machine add_calling(
     bind_policy(input, 0, |policies|::Range { first: 0, count: 1 });
 }
 
+// Populate both arrivals for a native entry. Tests of a separately
+// installed policy can replace this synthetic binding with the retained body.
+public machine add_executable_entry(
+    input: @mutable |canon|::CanonicalPublishInput,
+    target: @[u8]
+) -> bool {
+    add_schema(input);
+    // The default schema has no requirements. Bind the two ABI names
+    // to the root receiver in the same order as the physical and storage arrivals.
+    let surface: [u8; 93] = "\x02\0\0\0\x04\0\0\0\x03\0\0\0App\x05\0\0\0Entry\x0B\0\0\0Entry::call\x0C\0\0\0Entry::store\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\0\0\0\0";
+    let methods: |ssw|::ByteSpan = text(input, @surface[..]);
+    input.interfaces.schemas[0].surface = methods;
+    let added: bool = |canon|::append_program_entry(input, target, 0, sample_digest(7));
+    add_calling(input);
+    // Keep the ABI from the fixture and supply a second distinct ABI.
+    let requirement: |ssw|::ByteSpan = text(input, "Entry::store");
+    let storage: u64 = |abi_identity|::calling_signature_id_for_application(
+        "Entry::store",
+        "App",
+        @input.interfaces.calling.operands[0..1],
+        @input.name_pool[..]
+    );
+    input.interfaces.calling.abis[1] = input.interfaces.calling.abis[0];
+    input.interfaces.calling.abis[1].id = storage;
+    input.interfaces.calling.abis[1].requirement = requirement;
+    input.interfaces.calling.abi_count = 2;
+    input.interfaces.calling.signature_count = 2;
+    input.interfaces.calling.signatures[1] = storage;
+    input.interfaces.calling.instances[0].signatures.count = 2;
+    added && storage != 0 && storage != input.interfaces.calling.signatures[0]
+}
+
 // Only the executable policy is supplied by this two-target fixture.
 public machine add_installed_calling(
     input: @mutable |canon|::CanonicalPublishInput

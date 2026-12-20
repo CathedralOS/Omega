@@ -1,3 +1,12 @@
+// Closed-world Alpha runtime service IDs dispatched by `SEL_OP_CALL_EXTERNAL`.
+public const ALPHA_SERVICE_CONSOLE_READ: u64 = 1u64;
+public const ALPHA_SERVICE_CONSOLE_WRITE_BYTE: u64 = 2u64;
+public const ALPHA_SERVICE_CONSOLE_WRITE_SLICE: u64 = 3u64;
+public const ALPHA_SERVICE_PROCESS_EXIT: u64 = 4u64;
+public const ALPHA_SERVICE_ABORT: u64 = 5u64;
+public const ALPHA_SERVICE_HEAP_ALLOC: u64 = 6u64;
+public const ALPHA_SERVICE_CONSOLE_READ_SLICE: u64 = 7u64;
+
 // Alpha's direct-call convention. Only R16..31 are allocator homes.
 // R0 carries the result. R1 addresses the frame and R2 holds the word stride.
 // R3..15 and R32..255 are volatile scratch, including argument staging.
@@ -18,8 +27,7 @@ public machine caller_saved(
     slot: u64
 ) -> u8
     requires slot < CALLER_SAVED_COUNT
-    reaches none
-{
+    reaches none {
     match {
         slot == 0 -> RESULT,
         slot < 22 -> (slot + 2) as u8,
@@ -30,7 +38,6 @@ public machine caller_saved(
 public machine is_caller_saved(
     register: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     register != FRAME && register != STRIDE && (register < CALLEE_SAVED_FIRST || register >= CALLEE_SAVED_END)
 }

@@ -1,3 +1,5 @@
+use inspection/scalar_inspection.omg as inspect;
+use inspection/selected_providers.omg as install;
 use {wire}/cursor.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -314,6 +316,53 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
     let byte: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "u8");
     bufs.input.boundary_parameter_types[0] = byte;
     check(|canon|::push_boundary_scalar_spec_param(@mutable bufs.input, |canon|::PublishedScalarSpec { kind: |canon|::SCALAR_KIND_UNSIGNED, width: 8 }));
+    check(|program|::add_executable_entry(@mutable bufs.input, "alpha_bootstrap"));
+    bufs.input.machine_service_ids[0] = 1;
+    bufs.input.machine_service_ids[1] = 2;
+    bufs.input.machine_service_id_count = 2;
+    bufs.input.root_service_reach_concrete[0] = 1;
+    bufs.input.root_service_reach_concrete[1] = 2;
+    bufs.input.root_service_reach_concrete_count = 2;
+    bufs.input.machines[0].service_reach_count = 2;
+    bufs.input.machines[0].may_block = true;
+    bufs.input.machines[0].promises.termination = false;
+    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |structural|::OP_BOUNDARY_CALL,
+        result_kind: |tags|::CALL_RESULT_SCALAR,
+        id_a: 1,
+        ..
+    };
+    bufs.input.struct_ops[1] = |canon|::PublishedStructOp {
+        op_tag: |structural|::OP_BOUNDARY_CALL,
+        result_kind: |tags|::CALL_RESULT_UNIT,
+        id_a: 2,
+        ..
+    };
+    bufs.input.struct_op_count = 2;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::signed_type(32) },
+        ..
+    };
+    bufs.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2,
+        kind: |scalar|::INTEGER_CONSTANT,
+        result: |scalar|::ScalarValue { id: 2, scalar_type: |scalar|::unsigned_type(8) },
+        constant: 42,
+        ..
+    };
+    bufs.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3,
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 1,
+        argument_count: 1,
+        ..
+    };
+    bufs.input.args[0] = 2;
+    bufs.input.arg_count = 1;
+    bufs.input.op_count = 3;
+    bufs.input.blocks.rows[0].op_count = 3;
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     check(published.ok && published.written <= bufs.artifact.length);
     let artifact: @[u8] = @bufs.artifact[..published.written];
@@ -326,6 +375,34 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
     let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(@artifact[start..start + length], @mutable ids[..], @mutable tables);
     check(module.status == 0 && module.counts.boundary_machine_count == 2);
     check(tables.boundary_machines[0].execution.tag == 19 && tables.boundary_machines[1].execution.tag == 20);
+    mutable bodies: [|scope|::ProviderBody; 2];
+    let semantic: @[u8] = @artifact[start..start + length];
+    check(!|install|::install(semantic, "linux_x86_64", @ids[..], @module.counts, @tables, @mutable bodies[..]));
+    check(|install|::install(semantic, "alpha_bootstrap", @ids[..], @module.counts, @tables, @mutable bodies[..]));
+    check(bodies[0].external in |scalar|::ExternalCall::AlphaReadByte && bodies[1].external in |scalar|::ExternalCall::AlphaWriteByte);
+    let imports: [u64; 1] = [2];
+    check(!|install|::install_with_externals(semantic, "alpha_bootstrap", @ids[..], @module.counts, @tables, @imports[..], @mutable bodies[..]));
+    tables.boundary_machines[0].execution.tag = |execution|::ALPHA_CONSOLE_WRITE_BYTE;
+    check(!|install|::install(semantic, "alpha_bootstrap", @ids[..], @module.counts, @tables, @mutable bodies[..]));
+    mutable scratch: |inspect|::InspectionWorkspace;
+    mutable params: [|scalar|::ScalarValue; 1];
+    mutable operations: [|scalar|::ScalarOperation; 3];
+    mutable arguments: [u64; 1];
+    let empty: [u64; 0] = [];
+    check(|inspect|::inspect_program_with_externals(
+        artifact,
+        |cm|::default_load_limits(),
+        "alpha_bootstrap",
+        @empty[..],
+        @mutable params[..],
+        @mutable operations[..],
+        @mutable arguments[..],
+        true,
+        @mutable ids[..],
+        @mutable scratch
+    ) in |inspect|::InspectionStatus::Program);
+    check(operations[0].external in |scalar|::ExternalCall::AlphaReadByte);
+    check(operations[2].external in |scalar|::ExternalCall::AlphaWriteByte && arguments[0] == 2);
     bufs.input.boundary_machines[0].source.execution.tag = |execution|::ALPHA_CONSOLE_WRITE_BYTE;
     check(!publish(bufs));
     bufs.input.boundary_machines[0].source.execution.tag = |execution|::ALPHA_CONSOLE_READ_BYTE;

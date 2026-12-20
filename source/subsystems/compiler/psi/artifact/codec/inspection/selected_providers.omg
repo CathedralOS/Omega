@@ -1,3 +1,6 @@
+use {psi_declaration_encoding}/declarations/places.omg as types;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/error.omg as errors;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {wire}/cursor.omg;
 use {psi_artifact_wire}/codecs/layout/native_record_places.omg as locals;
@@ -131,7 +134,48 @@ machine checked_bodies(
     }
 }
 
+// An Alpha operation comes from a checked declaration. Even a matching
+// native import cannot supply a target operation. Check the actual scalar
+// lanes in the decoded artifact before binding the operation.
+machine stream_contract(
+    bytes: @[u8],
+    row: |calling|::BoundaryMachineRow
+) -> bool {
+    let read: bool = row.execution.tag == |execution|::ALPHA_CONSOLE_READ_BYTE;
+    transition {
+        !row.has_declaration || row.has_attachment || row.has_owning_service || row.has_numeric_intrinsic -> false,
+        row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_MACHINE -> false,
+        row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.unconditional_termination || row.declaration_suspends -> false,
+        row.execution.id != 0 || row.execution.operation != 0 || row.has_crash_routes || row.structural_parameter_count != 0 -> false,
+        row.fixed_reach_count != 1 || row.synchronous_count != 0 || !fixed_ceiling(bytes, row) -> false,
+        read -> {
+            mutable pos: |encoding|::WireReader = |encoding|::WireReader { offset: row.result_start };
+            let tag: |encoding|::ReadU8Result = |encoding|::read_u8(@mutable pos, bytes);
+            row.declaration_blocks && row.parameter_count == 0 && row.scalar_parameter_count == 0 && row.result_tag == |tags|::CALL_RESULT_SCALAR
+                && tag.status == |errors|::CODEC_OK && tag.value == row.result_tag && integer(bytes, @mutable pos, |types|::INT_WIRE_SIGNED, 32)
+        },
+        _ -> {
+            mutable pos: |encoding|::WireReader = |encoding|::WireReader { offset: row.scalar_parameters_start };
+            let count: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable pos, bytes, 1);
+            !row.declaration_blocks && row.parameter_count == 1 && row.scalar_parameter_count == 1 && row.result_tag == |tags|::CALL_RESULT_UNIT
+                && count.status == |errors|::CODEC_OK && count.value == 1 && integer(bytes, @mutable pos, |types|::INT_WIRE_UNSIGNED, 8)
+        }
+    }
+
+    machine integer(
+        bytes: @[u8],
+        pos: @mutable |encoding|::WireReader,
+        sign: u8,
+        width: u16
+    ) -> bool {
+        let decoded: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(pos, bytes);
+        decoded.status == |errors|::CODEC_OK && decoded.value.tag == |types|::SCALAR_INTEGER && decoded.value.sub_tag == sign && decoded.value.width_bits == width
+    }
+}
+
 machine bind_external_boundaries(
+    bytes: @[u8],
+    alpha: bool,
     boundaries: @[|calling|::BoundaryMachineRow],
     external_boundaries: @[u64],
     bodies: @mutable [|scope|::ProviderBody],
@@ -142,26 +186,38 @@ machine bind_external_boundaries(
     transition i < bodies.length {
         false -> {},
         true -> {
-            // A sealed stream is neither an imported symbol nor a host exit.
-            match bodies[i].callee == 0 && !|execution|::is_alpha_stream(boundaries[i].execution) {
+            // The sealed stream branch owns its full target and import check.
+            match bodies[i].callee == 0 {
                 true -> {
                     let row: |calling|::BoundaryMachineRow = boundaries[i];
                     let ext_index: u64 = find_external(external_boundaries, row.boundary_id, 0);
                     match {
+                        |execution|::is_alpha_stream(row.execution) -> {
+                            match alpha && ext_index == external_boundaries.length && stream_contract(bytes, row) {
+                                true -> {
+                                    bodies[i].boundary = row.boundary_id;
+                                    bodies[i].external = match row.execution.tag {
+                                        |execution|::ALPHA_CONSOLE_READ_BYTE -> |scalar|::ExternalCall::AlphaReadByte,
+                                        _ -> |scalar|::ExternalCall::AlphaWriteByte
+                                    };
+                                },
+                                false -> {}
+                            }
+                        },
                         row.completion == |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT -> {
                             bodies[i].boundary = row.boundary_id;
                             bodies[i].is_process_exit = true;
                         },
                         ext_index < external_boundaries.length -> {
                             bodies[i].boundary = row.boundary_id;
-                            bodies[i].external_import = ext_index + 1;
+                            bodies[i].external = |scalar|::ExternalCall::Import { index: ext_index };
                         },
                         _ -> {}
                     };
                 },
                 false -> {}
             };
-            bind_external_boundaries(boundaries, external_boundaries, bodies, i + 1)
+            bind_external_boundaries(bytes, alpha, boundaries, external_boundaries, bodies, i + 1)
         }
     }
 
@@ -199,7 +255,8 @@ machine choices_for_target(
             transition counts.boundary_machine_count == bodies.length && counts.boundary_machine_count <= tables.boundary_machines.length && counts.provider_candidate_count <= tables.provider_candidates.length {
                 false -> false,
                 true -> {
-                    bind_external_boundaries(@tables.boundary_machines[..counts.boundary_machine_count], external_boundaries, bodies, 0);
+                    let alpha: bool = |views|::view_bytes_equal(target, |views|::FieldSpan { offset: 0, length: target.length }, "alpha_bootstrap");
+                    bind_external_boundaries(bytes, alpha, @tables.boundary_machines[..counts.boundary_machine_count], external_boundaries, bodies, 0);
                     covered(@bodies[..], @surface.synchronous[..], @tables.provider_candidates[..counts.provider_candidate_count], 0)
                 }
             }
@@ -251,7 +308,7 @@ machine covered(
     terminates by bodies.length - i {
     transition {
         i == bodies.length -> true,
-        i >= selected.length || (bodies[i].callee == 0 && !bodies[i].is_process_exit && bodies[i].external_import == 0) -> false,
+        i >= selected.length || (bodies[i].callee == 0 && !bodies[i].is_process_exit && bodies[i].external in |scalar|::ExternalCall::None) -> false,
         selected[i].required && (bodies[i].callee == 0 || !selected[i].covered || !candidates(rows, bodies[i], selected[i], 0)) -> false,
         _ -> covered(bodies, selected, rows, i + 1)
     }
@@ -527,6 +584,21 @@ machine local_body(
         || boundary.declaration_blocks)
 }
 
+// The fixed reach and the service ceiling are canonical lists of IDs.
+// Both a sealed operation and a fused provider must agree with the declaration.
+machine fixed_ceiling(
+    bytes: @[u8],
+    boundary: |calling|::BoundaryMachineRow
+) -> bool {
+    let count: u64 = boundary.fixed_reach_count;
+    count == boundary.ceiling_count && (count == 0 || (!boundary.service_reach_is_installation_bound && count <= bytes.length / 8 && |wire|::spans_equal_loop(
+        bytes,
+        boundary.fixed_reach_start,
+        boundary.ceiling_start,
+        4 +| (count *| 8)
+    )))
+}
+
 // A fused provider can use an exact fixed reach. The candidate names the
 // body's published ceiling. The boundary separately publishes its own
 // ceiling and the fixed part of its contract. These lists are canonical.
@@ -541,18 +613,17 @@ machine same_reach(
         boundary.synchronous_count != body.published_synchronous_entry_count || boundary.synchronous_count > bytes.length / 8 -> false,
         boundary.synchronous_count != 0 && !|wire|::spans_equal_loop(bytes, boundary.synchronous_start, body.published_synchronous_entries_start, 4 +| (boundary.synchronous_count *| 8)) ->
             false,
-        count != boundary.ceiling_count || count != row.realized_service_ceiling_count || count != body.published_service_ceiling_count -> false,
+        count != row.realized_service_ceiling_count || count != body.published_service_ceiling_count || !fixed_ceiling(bytes, boundary) -> false,
         count == 0 -> true,
-        boundary.service_reach_is_installation_bound || count > bytes.length / 8 -> false,
         _ -> {
             let size: u64 = 4 +| (count *| 8);
             let fixed: u64 = boundary.fixed_reach_start;
-            |wire|::spans_equal_loop(bytes, fixed, boundary.ceiling_start, size) && |wire|::spans_equal_loop(
+            |wire|::spans_equal_loop(bytes, fixed, row.realized_service_ceiling_start, size) && |wire|::spans_equal_loop(
                 bytes,
                 fixed,
-                row.realized_service_ceiling_start,
+                body.published_service_ceiling_start,
                 size
-            ) && |wire|::spans_equal_loop(bytes, fixed, body.published_service_ceiling_start, size)
+            )
         }
     }
 }
