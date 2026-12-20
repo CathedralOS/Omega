@@ -320,6 +320,7 @@ machine type_fields(
                                             table
                                         );
                                         |types|::type_data_definition(@roots.tables, table, definition, id, typed);
+                                        |types|::register_empty_data(@roots.tables, @roots.clauses, definition.requires_facts, id, typed);
                                     }
                                 };
                             },

@@ -2053,6 +2053,70 @@ machine byte_field_domain(
     }
 }
 
+// Records data declarations carrying an explicit `requires false` fact (such as
+// `core::types::Never`) so Stage 03 treats them as uninhabited like `TYPE_NEVER`.
+public machine register_empty_data(
+    tables: @|trees|::SyntaxTreeTables,
+    clauses: @|machines|::ClausePage,
+    requires_facts: |rel|::PageHandleSpan,
+    data_sym: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition {
+        !|tside|::is_ok(typed) || data_sym == |rside|::SYMBOL_NONE || requires_facts.count == 0u32 -> {},
+        requires_facts.start.arena_index == 0u32 -> {},
+        !has_false_fact(tables, clauses, requires_facts, 0u32) -> {},
+        _ -> {
+            let data_ty: u32 = get_sym_type(typed, data_sym);
+            match data_ty != |tside|::TYPE_NONE && !|tside|::record_empty_data(typed, data_ty) {
+                true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, data_sym, data_ty),
+                false -> {}
+            };
+        }
+    }
+
+    machine has_false_fact(
+        tables: @|trees|::SyntaxTreeTables,
+        clauses: @|machines|::ClausePage,
+        facts: |rel|::PageHandleSpan,
+        offset: u32
+    ) -> bool
+        requires offset <= facts.count && facts.start.arena_index > 0u32
+        terminates by facts.count - offset {
+        transition offset < facts.count {
+            false -> false,
+            true -> {
+                let slot: u64 = ((facts.start.arena_index - 1u32) as u64) + (offset as u64);
+                let is_false: bool = match slot < (clauses.fact_count as u64) && slot < clauses.facts.length {
+                    true ->
+                        match clauses.facts[slot] {
+                            |machines|::ProofFact::Expression { value } -> {
+                                let expr_slot: u64 = match value.arena_index > 0u32 {
+                                    true -> (value.arena_index - 1u32) as u64,
+                                    false -> tables.expressions.nodes.length
+                                };
+                                match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length {
+                                    true ->
+                                        match tables.expressions.nodes[expr_slot] {
+                                            |exprs|::ExpressionNode::Boolean { value as flag } -> !flag,
+                                            _ -> false
+                                        },
+                                    false -> false
+                                }
+                            },
+                            _ -> false
+                        },
+                    false -> false
+                };
+                match is_false {
+                    true -> true,
+                    false -> has_false_fact(tables, clauses, facts, offset + 1u32)
+                }
+            }
+        }
+    }
+}
+
 // Lowers all fields and variants of a `DataDefinition` into `typed.sym_types`.
 public machine type_data_definition(
     tables: @|trees|::SyntaxTreeTables,

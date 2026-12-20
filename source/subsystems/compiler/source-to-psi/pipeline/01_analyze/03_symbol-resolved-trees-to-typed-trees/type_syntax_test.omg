@@ -2,6 +2,7 @@ use {compiler_foundation}/language-core/intrinsics/atomic.omg as atomic_ops;
 use declarations/record_casts.omg as rec_casts;
 use expressions/finish_expression.omg as finish;
 use expressions/call_resolution.omg as calls;
+use expressions/pattern_checks.omg as patterns;
 use types/type_declarations.omg;
 use types/record_fields.omg as records;
 use types/input_indices.omg;
@@ -4837,4 +4838,70 @@ public machine test_array_literal_propagates_policy_element_expected_type()
         @mutable typed
     );
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CARRIER);
+}
+
+public trait EmptyDataNeverTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_empty_data_requires_false_is_never_type_twins()
+    satisfies EmptyDataNeverTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let never_name: u32 = |rside|::intern_name(@mutable resolved.names, "Never");
+    let never_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, never_name, true, 0, 0, 5);
+    let live_name: u32 = |rside|::intern_name(@mutable resolved.names, "Live");
+    let live_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, live_name, true, 0, 0, 4);
+    let plain_name: u32 = |rside|::intern_name(@mutable resolved.names, "Plain");
+    let plain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, plain_name, true, 0, 0, 5);
+    require_ok(never_sym != 0 && live_sym != 0 && plain_sym != 0);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let never_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, never_sym, 0, 0);
+    let live_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, live_sym, 0, 0);
+    let plain_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, plain_sym, 0, 0);
+    |type_declarations|::set_sym_type(@mutable typed, never_sym, never_ty);
+    |type_declarations|::set_sym_type(@mutable typed, live_sym, live_ty);
+    |type_declarations|::set_sym_type(@mutable typed, plain_sym, plain_ty);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1;
+    // Expr 0: false, Expr 1: true, Expr 2: unit placeholder arm, Expr 3: never placeholder arm
+    tables.expressions.count = 4;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.arm_count = 2;
+    tables.expressions.arms[0] = |exprs|::TableMatchArm { value: make_handle(3), .. };
+    tables.expressions.arms[1] = |exprs|::TableMatchArm { value: make_handle(2), .. };
+    typed.expr_types[2] = |tside|::TYPE_UNIT;
+    typed.expr_types[3] = never_ty;
+
+    mutable clauses: |machines|::ClausePage;
+    clauses.fact_count = 2;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(0) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(1) };
+
+    // Positive twin: `data Never requires false {}` registers as uninhabited and unifies with Unit.
+    |type_declarations|::register_empty_data(@tables, @clauses, make_span(0, 1), never_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && |tside|::is_never_type(@typed, never_ty));
+    let match_expr: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(0, 2), .. };
+    let joined: u32 = |patterns|::unify_match_arms(@tables, @resolved, match_expr, |tside|::TYPE_UNIT, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && joined == |tside|::TYPE_UNIT);
+
+    // Negative twin 1: `data Live requires true {}` stays inhabited.
+    |type_declarations|::register_empty_data(@tables, @clauses, make_span(1, 1), live_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && !|tside|::is_never_type(@typed, live_ty));
+
+    // Negative twin 2: `data Plain {}` with no requires facts stays inhabited and mismatches Unit.
+    |type_declarations|::register_empty_data(@tables, @clauses, make_span(0, 0), plain_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed) && !|tside|::is_never_type(@typed, plain_ty));
+    typed.expr_types[3] = plain_ty;
+    let bad_joined: u32 = |patterns|::unify_match_arms(@tables, @resolved, match_expr, |tside|::TYPE_UNIT, @mutable typed);
+    require_ok(bad_joined == |tside|::TYPE_NONE && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }

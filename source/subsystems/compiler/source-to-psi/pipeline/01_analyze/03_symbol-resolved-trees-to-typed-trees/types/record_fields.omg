@@ -294,7 +294,12 @@ machine check_struct_literal_fields(
                     true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, fname_span.start, fname_span.end, 0u32, 0u32),
                     false -> {
                         let actual_ty: u32 = |destinations|::destination_type(tables, resolved, field_init.value, info.type_id, typed);
-                        match |compatibility|::types_compatible_with_generic(resolved, @typed.pool, info.type_id, actual_ty) {
+                        match |tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(typed, info.type_id) || |compatibility|::types_compatible_with_generic(
+                                resolved,
+                                @typed.pool,
+                                info.type_id,
+                                actual_ty
+                            ) {
                             true -> {},
                             false ->
                                 |destinations|::reject_destination(
@@ -403,12 +408,10 @@ machine check_struct_literal_fields(
                 };
                 let actual_ty: u32 = |destinations|::destination_type(tables, resolved, field_init.value, expected_ty, typed);
                 let resolved_expected_ty: u32 = |members|::resolve_callable_type(resolved, typed, expected_ty);
-                match (declared == expected_ty || expected_ty == actual_ty) && |compatibility|::types_compatible_with_generic(
-                        resolved,
-                        @typed.pool,
-                        resolved_expected_ty,
-                        actual_ty
-                    ) {
+                match (declared == expected_ty || expected_ty == actual_ty) && (|tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(
+                        typed,
+                        resolved_expected_ty
+                    ) || |compatibility|::types_compatible_with_generic(resolved, @typed.pool, resolved_expected_ty, actual_ty)) {
                     true -> {},
                     false ->
                         |destinations|::reject_destination(

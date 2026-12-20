@@ -353,7 +353,10 @@ machine type_signatures(
                                 |records|::DataItem::Definition { definition } -> {
                                     let data_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DATA, typed);
                                     match |resolve_batch|::demand_members(resolved, member_owner, data_sym, definition) {
-                                        true -> |type_declarations|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed),
+                                        true -> {
+                                            |type_declarations|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed);
+                                            |type_declarations|::register_empty_data(@roots.tables, @roots.clauses, definition.requires_facts, data_sym, typed);
+                                        },
                                         false -> {}
                                     };
                                 },

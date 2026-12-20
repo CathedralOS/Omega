@@ -490,7 +490,12 @@ machine drain_expr_worklist(
                             let ann_ty: u32 = work.expected_type;
                             let final_ty: u32 = match ann_ty != |tside|::TYPE_NONE {
                                 true -> {
-                                    match |compatibility|::types_compatible_with_generic(resolved, @typed.pool, ann_ty, init_ty) {
+                                    match |tside|::is_never_type(typed, init_ty) || |tside|::is_never_type(typed, ann_ty) || |compatibility|::types_compatible_with_generic(
+                                            resolved,
+                                            @typed.pool,
+                                            ann_ty,
+                                            init_ty
+                                        ) {
                                         true -> ann_ty,
                                         false -> {
                                             |destinations|::reject_destination(
@@ -537,8 +542,15 @@ machine drain_expr_worklist(
                                                     |input_indices|::invalidate(resolved, value.target, typed);
                                                     let rhs_ty: u32 = |destinations|::destination_type(tables, resolved, value.value, target_ty, typed);
                                                     let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, @typed.pool, target_ty);
-                                                    match |tside|::types_compatible(@typed.pool, target_ty, rhs_ty) || (layout_carrier != |tside|::TYPE_NONE
-                                                            && |tside|::types_compatible(@typed.pool, layout_carrier, rhs_ty)) {
+                                                    match |tside|::is_never_type(typed, rhs_ty) || |tside|::is_never_type(typed, target_ty) || |tside|::types_compatible(
+                                                            @typed.pool,
+                                                            target_ty,
+                                                            rhs_ty
+                                                        ) || (layout_carrier != |tside|::TYPE_NONE && |tside|::types_compatible(
+                                                            @typed.pool,
+                                                            layout_carrier,
+                                                            rhs_ty
+                                                        )) {
                                                         true -> {
                                                             let at: u64 = value.target.arena_index as u64;
                                                             match at > 0 && at <= resolved.expr_syms.length && at <= tables.expressions.nodes.length
@@ -592,7 +604,12 @@ machine drain_expr_worklist(
                                 false -> |tside|::TypeEvidence::None
                             };
                             let actual_ty: u32 = |destinations|::destination_type(tables, resolved, work.handle, work.expected_type, typed);
-                            match |compatibility|::types_compatible_with_generic(resolved, @typed.pool, work.expected_type, actual_ty) {
+                            match |tside|::is_never_type(typed, actual_ty) || |tside|::is_never_type(typed, work.expected_type) || |compatibility|::types_compatible_with_generic(
+                                    resolved,
+                                    @typed.pool,
+                                    work.expected_type,
+                                    actual_ty
+                                ) {
                                 true -> {},
                                 false -> |destinations|::reject_destination(@tables.expressions, work.handle, position, work.expected_type, actual_ty, typed)
                             };
