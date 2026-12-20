@@ -495,6 +495,73 @@ fn uninvoked_names_keep_their_arguments_and_source_spans() {
 }
 
 #[test]
+fn rejected_static_path_does_not_record_a_file_use() {
+    let source = "| wire |::Frame::Header::";
+    let tokens = crate::frontend_fixture::Lexer::new(source)
+        .tokenize()
+        .unwrap();
+    let source_id = source_text::SourceId(7);
+    let mut syntax = SyntaxTrees::new(source_id);
+    let file = crate::FileContext::default();
+    let mut input = Input::new(source_id, &tokens, &mut syntax);
+    input.file = Some(&file);
+    let mut published = 0;
+    let result = crate::token_input::cursor::parse_path_handle_span(input, |member| {
+        published += 1;
+        syntax.expressions.append_identifier_path_member(member)
+    });
+    assert!(result.is_err());
+    assert_eq!(published, 0);
+    assert!(
+        parse_static_name_selection(&mut syntax, input)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        file.qualifiers
+            .take_occurrences(&syntax, &Default::default())
+            .is_empty()
+    );
+}
+
+#[test]
+fn field_names_commit_only_complete_qualifiers_and_leave_member_calls_intact() {
+    for source in [
+        "| wire |::Frame",
+        "| wire |::Frame::",
+        "| wire |::Frame::<Entry>",
+    ] {
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let source_id = source_text::SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let file = crate::FileContext::default();
+        let mut input = Input::new(source_id, &tokens, &mut syntax);
+        input.file = Some(&file);
+        assert!(input.take_field_name(FieldSite::Member).is_err());
+        assert!(input.take_field_name(FieldSite::Literal).is_err());
+        assert!(
+            file.qualifiers
+                .take_occurrences(&syntax, &Default::default())
+                .is_empty()
+        );
+    }
+
+    let tokens = crate::frontend_fixture::Lexer::new("encode::<Entry>")
+        .tokenize()
+        .unwrap();
+    let source_id = source_text::SourceId(7);
+    let mut syntax = SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut syntax);
+    let (qualifier, member, rest) = input.take_field_name(FieldSite::Member).unwrap();
+    assert!(qualifier.is_none());
+    assert_eq!(member.as_str(&syntax), "encode");
+    assert!(rest.at_expression_arguments());
+    assert!(input.take_field_name(FieldSite::Literal).is_err());
+}
+
+#[test]
 fn application_lookahead_leaves_qualified_names_to_the_parser() {
     for (source, selected) in [
         ("| catalog | :: Storage :: load", false),
@@ -791,7 +858,7 @@ fn static_paths_use_the_storage_of_their_final_operand() {
 
 #[test]
 fn static_paths_keep_qualified_heads_and_individual_members() {
-    let source = "machine process_batch() { Owner::<| catalog | :: Storage :: load>::field :: value } use catalog.omg;";
+    let source = "machine process_batch() { Owner::<| catalog | :: Storage :: queue :: reader :: load>::field :: value } use catalog.omg;";
     let parsed = crate::tests::parse_source(source);
     let expressions = &parsed.expressions;
     let (handle, owner) = expressions
@@ -810,16 +877,18 @@ fn static_paths_keep_qualified_heads_and_individual_members() {
     let span = expressions.source_span(handle).span;
     assert_eq!(
         &source[span.start..span.end],
-        "Owner::<| catalog | :: Storage :: load>::field :: value"
+        "Owner::<| catalog | :: Storage :: queue :: reader :: load>::field :: value"
     );
     let argument = &owner.arguments[0].path;
-    assert_eq!(argument.len(), 2);
+    assert_eq!(argument.len(), 4);
     assert_eq!(argument[0].as_str(&parsed), "|catalog|::Storage");
     assert_eq!(
         argument[0].source_span().span.start,
         source.find('|').unwrap()
     );
-    assert_eq!(argument[1].as_str(&parsed), "load");
+    assert_eq!(argument[1].as_str(&parsed), "queue");
+    assert_eq!(argument[2].as_str(&parsed), "reader");
+    assert_eq!(argument[3].as_str(&parsed), "load");
     let leaf = expressions.static_member(owner.member).unwrap();
     assert_eq!(leaf.path.len(), 2);
     assert_eq!(leaf.path[0].as_str(&parsed), "field");

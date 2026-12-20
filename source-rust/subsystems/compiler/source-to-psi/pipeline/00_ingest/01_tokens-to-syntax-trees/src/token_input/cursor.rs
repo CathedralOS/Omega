@@ -21,6 +21,11 @@ pub(crate) type ParseResult<'tokens, 'source, T> = Result<(T, Input<'tokens, 'so
 pub(crate) const MAX_NESTING_DEPTH: u16 = 1024;
 pub(crate) const MAX_CALL_DEPTH: u16 = 64;
 
+pub(crate) enum FieldSite {
+    Literal,
+    Member,
+}
+
 /// Value view of a single token at `index` in a [`TokenStream`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TokenView {
@@ -805,6 +810,41 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         Ok((head, rest))
     }
 
+    /// A field qualifier has one head. Only a member access can leave
+    /// `::<...>` for a following call. Commit a file use after the field
+    /// name succeeds, since malformed qualifiers can be speculative.
+    pub(crate) fn take_field_name(
+        self,
+        site: FieldSite,
+    ) -> Result<(Option<Identifier>, Identifier, Self), ParseError> {
+        let invalid_head = || diagnostics::expected(self, self.token_at(self.start), "identifier");
+        let (alias, declaration) = self
+            .take_optional_file_qualifier()
+            .map_err(|_| invalid_head())?;
+        let (head, after_head) = match alias {
+            Some(_) => declaration.take_identifier().map_err(|_| invalid_head())?,
+            None => declaration.take_identifier()?,
+        };
+        let qualified = match site {
+            FieldSite::Literal => after_head.at_punctuation(PunctuationKind::ColonColon),
+            FieldSite::Member => after_head.at_path_member(),
+        };
+        if !qualified {
+            if alias.is_some() {
+                return Err(invalid_head());
+            }
+            return Ok((None, head, after_head));
+        }
+        let (member, rest) = after_head.take_path_separator()?.take_identifier()?;
+        let qualifier = match alias {
+            Some(alias) => {
+                self.file_qualified_name_until(after_head, alias, head.source_span().span.len())
+            }
+            None => head,
+        };
+        Ok((Some(qualifier), member, rest))
+    }
+
     /// Look ahead to the declaration without recording the file use or
     /// building a spelling for a qualified name containing trivia.
     pub(crate) fn after_optional_file_qualifier(self) -> Result<Self, ParseError> {
@@ -815,20 +855,27 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
-    /// Stop before an application or other suffix without storing the path
-    /// or recording a file qualifier on behalf of the eventual parser.
-    pub(crate) fn after_static_path(self) -> Option<Self> {
-        let mut cursor = self.after_optional_file_qualifier().ok()?;
-        loop {
-            if !cursor.at_name_like() {
-                return None;
-            }
-            cursor = cursor.advanced_range(cursor.start + 1, cursor.end);
-            if !cursor.at_path_member() {
-                return Some(cursor);
-            }
-            cursor = cursor.take_path_separator().ok()?;
+    /// Count the members and return the first token after the path. The
+    /// qualifier belongs to the head and is only recorded once the path is valid.
+    pub(crate) fn after_static_path(self) -> Option<(usize, Self)> {
+        let head = self.after_optional_file_qualifier().ok()?;
+        if !head.at_name_like() {
+            return None;
         }
+        head.restarted_after_first().measure_path_tail().ok()
+    }
+
+    /// Start immediately after the first name. Check all separators before
+    /// any append callback can publish part of a malformed path.
+    fn measure_path_tail(mut self) -> ParseResult<'tokens, 'source, usize> {
+        let mut member_count = 1;
+        while self.at_path_member() {
+            let member = self.restarted_after_first();
+            let (_, rest) = member.take_identifier()?;
+            member_count += 1;
+            self = rest;
+        }
+        Ok((member_count, self))
     }
 
     /// Skip a closed `::<...>` without constructing its arguments.
@@ -843,7 +890,8 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     /// Locate the end of the first `::<...>`. Direct calls belong to the postfix parser.
     pub(crate) fn after_uninvoked_application(self) -> Option<Self> {
-        let after = self.after_static_path()?.after_expression_arguments()?;
+        let (_, rest) = self.after_static_path()?;
+        let after = rest.after_expression_arguments()?;
         (!after.at_punctuation(PunctuationKind::LeftParen)).then_some(after)
     }
 
@@ -1158,17 +1206,23 @@ pub(crate) fn parse_path_handle_span<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     mut append_member: impl FnMut(Identifier) -> Handle<Identifier>,
 ) -> ParseResult<'tokens, 'source, HandleSpan<Identifier>> {
-    let (first, mut rest) = input.take_path_head()?;
-    let mut path = arena::HandleSpan::empty();
-    path.push_contiguous(append_member(first));
-
-    while rest.at_path_member() {
-        rest = rest.take_path_separator()?;
-        let (member, next) = rest.take_identifier()?;
+    let (alias, declaration) = input.take_optional_file_qualifier()?;
+    let (first, after_head) = declaration.take_identifier()?;
+    let (member_count, rest) = after_head.measure_path_tail()?;
+    let head = match alias {
+        Some(alias) => {
+            input.file_qualified_name_until(after_head, alias, first.source_span().span.len())
+        }
+        None => first,
+    };
+    let mut path = HandleSpan::empty();
+    path.push_contiguous(append_member(head));
+    let mut cursor = after_head;
+    for _ in 1..member_count {
+        let (member, next) = cursor.restarted_after_first().take_identifier()?;
         path.push_contiguous(append_member(member));
-        rest = next;
+        cursor = next;
     }
-
     Ok((path, rest))
 }
 
