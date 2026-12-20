@@ -1164,6 +1164,32 @@ fn lowers_resolved_conformance_method_holds_and_preserves_false_twin() {
 }
 
 #[test]
+fn unresolved_contract_projection_points_to_the_member() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let receiver = make_name_expr(&mut syntax, "record", 1);
+    let projection = syntax.expressions.insert(ExpressionNode::Member(
+        syntax_trees::expression::TableMemberExpression {
+            receiver,
+            access_source_span: span(7, 15),
+            qualifier: None,
+            member: ident("missing", 8),
+            position: None,
+            case_variant: None,
+        },
+    ));
+    let (dense, resolved, typed, prepared) = build_tables(&syntax);
+    let context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let scope = super::ClauseScope::for_domain_entry(
+        MachineId::new(1).unwrap(),
+        &[],
+        super::ScalarType::Boolean,
+        Vec::new(),
+    );
+    let error = super::lower_scalar_term(&context, &scope, projection, None).unwrap_err();
+    assert_eq!(error.source_span, Some(span(8, 15)));
+}
+
+#[test]
 fn lowers_inline_call_struct_member_projection_soundly() {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let bool_ty = syntax.type_references.insert_named(ident("bool", 1));

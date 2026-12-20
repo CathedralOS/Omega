@@ -616,44 +616,79 @@ pub(super) fn lower_dereferenced_scalar_term(
     ))
 }
 
-pub(super) fn try_lower_dynamic_indexed_scalar(
+// A dynamic subscript ends the static place prefix. Retain every selector
+// from there to the scalar leaf so formation can check each array bound
+// against the correct enclosing record.
+pub(super) fn try_lower_indexed_read(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
-    collection_expr: ExpressionHandle,
-    index_expr: ExpressionHandle,
+    expression: ExpressionHandle,
 ) -> Checked<Option<(ScalarTerm, ScalarType)>> {
-    let Some((root_place, path, owner_record)) =
-        resolve_structural_place(context, scope, collection_expr)
-    else {
-        return Ok(None);
-    };
-    let Some(record) = context.records.get(owner_record) else {
-        return Ok(None);
-    };
-    let elem_scalar = match record.shape {
-        StorageShape::FixedArray { element, .. } | StorageShape::ElementView { element, .. } => {
-            match context.records.get(element).map(|row| &row.shape) {
-                Some(StorageShape::PrimitiveScalar { scalar_type, .. }) => Some(*scalar_type),
-                _ => None,
+    let mut receiver = expression;
+    let mut projections = Vec::new();
+    let (root, prefix, owner) = loop {
+        let projection = context.syntax.expressions.expression(receiver);
+        receiver = match projection {
+            ExpressionNode::Member(member) => member.receiver,
+            ExpressionNode::Indexed(indexed) => indexed.collection,
+            _ => return Ok(None),
+        };
+        projections.push(projection);
+        if let Some((version, root, path, owner)) =
+            resolve_structural_place_with_version(context, scope, receiver)
+        {
+            // StructuralRead has no entry-version field. Never substitute a
+            // current read for a pre-state observation.
+            if version != ContentPlaceVersion::Current {
+                return Ok(None);
             }
+            break (root, path, owner);
         }
-        StorageShape::ByteSequence(_) => Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
-        )),
-        _ => None,
     };
-    let Some(scalar_type) = elem_scalar else {
+    let mut path: Vec<_> = prefix.into_iter().map(ScalarReadProjection::from).collect();
+    let mut selected = ValueType::record(owner);
+    for projection in projections.into_iter().rev() {
+        let ValueType::Record(record, ..) = selected else {
+            return Ok(None);
+        };
+        selected = match projection {
+            ExpressionNode::Indexed(indexed) => {
+                let Some(element) = context
+                    .records
+                    .get(record)
+                    .and_then(|row| collection_element_type(context, &row.shape))
+                else {
+                    return Ok(None);
+                };
+                let u64_type =
+                    ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
+                let (index, _) = lower_scalar_term(context, scope, indexed.index, Some(u64_type))?;
+                path.push(ScalarReadProjection::Index(Box::new(index)));
+                element
+            }
+            ExpressionNode::Member(member) => {
+                let Some(field) = project_member(
+                    context,
+                    scope,
+                    member.receiver,
+                    &member.member,
+                    record,
+                    &mut path,
+                ) else {
+                    return Ok(None);
+                };
+                field
+            }
+            _ => return Ok(None),
+        };
+    }
+    let Some(scalar_type) = selected.scalar() else {
         return Ok(None);
     };
-    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
-    let (index_term, _) = lower_scalar_term(context, scope, index_expr, Some(u64_scalar))?;
-    let mut read_path: Vec<ScalarReadProjection> =
-        path.into_iter().map(ScalarReadProjection::from).collect();
-    read_path.push(ScalarReadProjection::Index(Box::new(index_term)));
     Ok(Some((
         ScalarTerm::StructuralRead {
-            root: root_place,
-            path: read_path,
+            root,
+            path,
             scalar_type,
         },
         scalar_type,
