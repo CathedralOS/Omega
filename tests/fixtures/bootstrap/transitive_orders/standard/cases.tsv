@@ -1996,3 +1996,14 @@ pr321_param_sum_caller_overflow_bad	refuse	2	0	aligned + 64u64
 pr322_cond_rec_self_and_eq_hull_ok	exit	42
 pr322_cond_rec_self_bad	refuse	2	0	ensures result.count != 1u64 || result.index < items.length
 pr322_eq_hull_too_tight_bad	refuse	2	0	ensures result <= 8192u64 {
+named128-limits	exit	42
+named128-step	exit	42
+named128-half	exit	42
+named128-under	refuse	2	0	keep(-1000000000000000000000001i128)
+named128-over	refuse	2	0	keep(1000000000000000000000001i128)
+named128-min	refuse	2	0	requires value >= -MIN
+named128-shadow	refuse	2	0	requires value <= LIMIT
+named128-sibling	refuse	2	0	+ step.amount
+named128-unchecked	refuse	2	0	keep(next)
+named128-too-high	refuse	2	0	+ b
+named128-too-low	refuse	2	0	+ b

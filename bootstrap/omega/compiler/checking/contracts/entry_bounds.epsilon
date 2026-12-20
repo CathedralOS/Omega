@@ -583,37 +583,75 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine signed128_literal(rhs: i32, root: i32, upper: i32) {
         transition self.parser.expressions[rhs].kind {
-            OmegaExpressionKind::Integer -> signed128_eval(rhs, root, upper, self.parser.expressions[rhs])
             OmegaExpressionKind::Unary -> signed128_negative(rhs, root, upper, self.parser.unary_expressions[self.parser.expressions[rhs].payload0])
-            _ -> unsupported()
+            _ -> signed128_eval(rhs, root, upper, self.parser.expressions[rhs], 0)
         }
     }
     machine signed128_negative(rhs: i32, root: i32, upper: i32, unary: OmegaUnaryExpressionSyntax) {
         transition unary.operator {
-            OmegaUnaryOperatorKind::Negate -> signed128_eval(rhs, root, upper, self.parser.expressions[unary.operand])
+            OmegaUnaryOperatorKind::Negate -> signed128_eval(rhs, root, upper, self.parser.expressions[unary.operand], 1)
             _ -> unsupported()
         }
     }
-    machine signed128_eval(rhs: i32, root: i32, upper: i32, digits: OmegaExpressionSyntax) {
+    machine signed128_eval(rhs: i32, root: i32, upper: i32, digits: OmegaExpressionSyntax, negate: i32) {
         transition digits.kind {
+            OmegaExpressionKind::Path -> signed128_name(root, upper, digits, negate)
             OmegaExpressionKind::Integer -> signed128_carrier(rhs, root, upper, self.literal_carrier(source, digits))
             _ -> unsupported()
         }
     }
     machine signed128_carrier(rhs: i32, root: i32, upper: i32, carrier: i32) {
         transition ((carrier == 0) || (carrier == 129)) && (self.eval_const_expr(source, rhs, 129) == 1) {
-            true -> signed128_save(root, upper)
+            true -> signed128_save(root, upper, self.const_eval_low, self.const_eval_high, self.const_eval_w2, self.const_eval_w3)
             _ -> unsupported()
         }
     }
-    machine signed128_save(root: i32, upper: i32) {
-        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::Signed128Bound(upper,
-            self.const_eval_w2, self.const_eval_w3);
+    // Only a bare, unshadowed name binds a declaration here. A parameter
+    // with the same spelling is a value, never the module constant.
+    machine signed128_name(root: i32, upper: i32, path: OmegaExpressionSyntax, negate: i32) {
+        transition path.path_kind {
+            OmegaPathExpressionKind::Name -> signed128_path(root, upper, path, negate)
+            _ -> unsupported()
+        }
+    }
+    machine signed128_path(root: i32, upper: i32, path: OmegaExpressionSyntax, negate: i32) {
+        transition (path.payload1 == 1) && (path.payload2 == 0) && (path.payload3 == 1) {
+            true -> signed128_lookup(root, upper, self.parser.members[path.payload0], negate)
+            _ -> unsupported()
+        }
+    }
+    machine signed128_lookup(root: i32, upper: i32, name: OmegaRelativeSpan, negate: i32) {
+        transition self.value_cell(source, state_index, 0, name.start, name.end) < 0 {
+            true -> signed128_const(root, upper, self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const), negate)
+            _ -> unsupported()
+        }
+    }
+    machine signed128_const(root: i32, upper: i32, index: i32, negate: i32) {
+        transition (index >= 0) && (self.eval_const_decl(source, index, self.parser.unit_index) == 1) && (self.const_types[index] == 129) {
+            true -> signed128_endpoint(root, upper, negate, self.const_lows[index], self.const_highs[index], self.const_w2[index], self.const_w3[index])
+            _ -> unsupported()
+        }
+    }
+    machine signed128_endpoint(root: i32, upper: i32, negate: i32, w0: i32, w1: i32, w2: i32, w3: i32) {
+        transition negate {
+            0 -> signed128_save(root, upper, w0, w1, w2, w3)
+            _ -> signed128_negate(root, upper, w0, w1, w2, w3)
+        }
+    }
+    machine signed128_negate(root: i32, upper: i32, w0: i32, w1: i32, w2: i32, w3: i32) {
+        transition omega_i128_can_negate(w0, w1, w2, w3) {
+            1 -> signed128_save(root, upper, omega_128_neg_w0(w0), omega_128_neg_w1(w0, w1),
+                omega_128_neg_w2(w0, w1, w2), omega_128_neg_w3(w0, w1, w2, w3))
+            _ -> unsupported()
+        }
+    }
+    machine signed128_save(root: i32, upper: i32, w0: i32, w1: i32, w2: i32, w3: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::Signed128Bound(upper, w2, w3);
         self.entry_bounds[self.bound_total].root = root;
         self.entry_bounds[self.bound_total].offset = 0;
         self.entry_bounds[self.bound_total].field = -1;
-        self.entry_bounds[self.bound_total].maximum = self.const_eval_low;
-        self.entry_bounds[self.bound_total].ceiling_high = self.const_eval_high;
+        self.entry_bounds[self.bound_total].maximum = w0;
+        self.entry_bounds[self.bound_total].ceiling_high = w1;
         self.bound_total = self.bound_total + 1;
         return 1;
     }

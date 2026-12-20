@@ -1,0 +1,13 @@
+const LIMIT: i128 = 1000000000000000000000000i128;
+
+machine keep(value: i128) -> i128
+    requires value >= -LIMIT && value <= LIMIT {
+    value
+}
+
+public machine main() -> u8 {
+    match keep(-1000000000000000000000000i128) == -LIMIT &&
+        keep(1000000000000000000000000i128) == LIMIT && keep(0i128) == 0i128 {
+        true -> 42u8, false -> 1u8
+    }
+}

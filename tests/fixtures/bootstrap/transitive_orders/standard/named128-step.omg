@@ -1,0 +1,36 @@
+const LIMIT: i128 = 1000000000000000000000000i128;
+
+data Step [copy] {
+    amount: i128;
+    other: i128;
+}
+
+machine keep(value: i128) -> i128
+    requires value >= -LIMIT && value <= LIMIT {
+    value
+}
+
+machine apply(base: i128, step: Step, add: bool) -> i128
+    requires base >= -LIMIT && base <= LIMIT {
+    transition step.amount >= -LIMIT && step.amount <= LIMIT {
+        false -> 0i128,
+        true -> {
+            let next: i128 = match add {
+                true -> base + step.amount,
+                false -> base - step.amount
+            };
+            transition next >= -LIMIT && next <= LIMIT {
+                true -> keep(next),
+                false -> 0i128
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let step: Step = Step { amount: 21i128, other: 1i128 };
+    match apply(21i128, step, true) == 42i128 && apply(-21i128, step, false) == -42i128 &&
+        apply(LIMIT, step, true) == 0i128 && apply(-LIMIT, step, false) == 0i128 {
+        true -> 42u8, false -> 1u8
+    }
+}
