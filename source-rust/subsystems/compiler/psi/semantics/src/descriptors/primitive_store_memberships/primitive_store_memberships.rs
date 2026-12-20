@@ -76,7 +76,8 @@ impl IntrinsicMemberships {
             }
             let fields: &[terminal_psi::StructuralFieldDeclaration] = match &declaration.shape {
                 StructuralTypeShape::Record { fields, .. }
-                | StructuralTypeShape::Mixed { fields, .. } => fields,
+                | StructuralTypeShape::Mixed { fields, .. }
+                | StructuralTypeShape::TargetSum { fields, .. } => fields,
                 _ => &[],
             };
             for field in fields
@@ -546,3 +547,116 @@ fn resolve_expiring_input_predicate<'types, 'domain>(
 }
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod target_sum_tests {
+    use super::*;
+    use semantic_vocabulary::{
+        BoundedIntegerType, ContentPlaceVersion, DomainSemanticId, IntegerSign, IntegerType,
+        IntegerValue, PlaceId, Proposition, ScalarTerm, ScalarType, StructuralFieldId,
+    };
+    use terminal_psi::{
+        BindingRelevance, LayoutApplicationId, StructuralDomainPredicate,
+        StructuralFieldDeclaration, StructuralMultiplicity, StructuralSumStorage,
+        TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn intrinsic_memberships_collects_target_sum_direct_field_restrictions() {
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let u8_scalar = ScalarType::Integer(u8_type);
+        let prim_id = StructuralTypeId::new(1).unwrap();
+        let target_sum_id = StructuralTypeId::new(2).unwrap();
+        let domain_id = StructuralDomainId::new(1).unwrap();
+        let field_identity = TerminalIdentityIndex(10);
+        let positive = StructuralFieldType::BoundedInteger(Box::new(
+            BoundedIntegerType::new(
+                u8_type,
+                IntegerValue::Unsigned(1),
+                IntegerValue::Unsigned(10),
+            )
+            .unwrap(),
+        ));
+        let types = [
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: prim_id,
+                identity: TerminalIdentityIndex(1),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(u8_scalar),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: target_sum_id,
+                identity: TerminalIdentityIndex(2),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::TargetSum {
+                    storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: Some(prim_id),
+                        id: StructuralFieldId::new(1).unwrap(),
+                        identity: field_identity,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: positive,
+                        storage: None,
+                    }],
+                    cases: Vec::new(),
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            },
+        ];
+        let subject = PlaceId::new(1).unwrap();
+        let domains = [StructuralDomainDeclaration {
+            id: domain_id,
+            semantic_domain: DomainSemanticId::new(1).unwrap(),
+            identity: TerminalIdentityIndex(3),
+            subject_identity: Default::default(),
+            carrier: prim_id,
+            complete_predicate_theory: true,
+            predicate: Some(StructuralDomainPredicate {
+                subject,
+                proposition: Proposition::LessOrEqual(
+                    ScalarTerm::Integer {
+                        scalar_type: u8_type,
+                        value: IntegerValue::Unsigned(1),
+                    },
+                    ScalarTerm::IntegerField {
+                        version: ContentPlaceVersion::Current,
+                        root: subject,
+                        path: Vec::new(),
+                        scalar_type: u8_type,
+                    },
+                ),
+            }),
+            byte_predicate: None,
+            content_projection: None,
+            establishment_routes: None,
+            required_memberships: Some(Vec::new()),
+            access_policy: None,
+        }];
+        let prepared = IntrinsicMemberships::prepare(types.iter(), domains.iter());
+        assert!(prepared.entails(
+            types.iter(),
+            target_sum_id,
+            &[StructuralPathSegment::Field(field_identity)],
+            domain_id,
+        ));
+        assert!(!prepared.entails(types.iter(), target_sum_id, &[], domain_id));
+    }
+}
