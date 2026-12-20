@@ -444,3 +444,49 @@ fn sharing_a_result_requires_the_same_typed_expression_and_two_proof_identities(
         assert_eq!(verify(forged).silent_substitution_count(), 1);
     }
 }
+
+#[test]
+fn sibling_forwarded_values_share_canonical_root_without_reversing_edges() {
+    let machine = MachineId::new(1).unwrap();
+    let value = |index| ValueId::new(index).unwrap();
+    let root = value(3);
+    let header_read = value(5);
+    let body_read = value(12);
+    let other_root = value(9);
+    let token = |right| ExactOperationTokenRecord {
+        machine,
+        operator: ExactArithmeticKind::Add,
+        obligation: ObligationId::new(1).unwrap(),
+        accepted_fact: AcceptedObligationFactIdentity::from_bytes([11; 32]),
+        left_value: Some(value(2)),
+        right_value: Some(right),
+    };
+    let compare = |forwarded, expected, selected| {
+        let inputs = OperandDefinitions {
+            forwarded,
+            ..Default::default()
+        };
+        audit_tokens_with_provenance(&[token(expected)], &[token(selected)], &[], &inputs, true)
+    };
+    let siblings = vec![(machine, header_read, root), (machine, body_read, root)];
+    for (expected, selected) in [(body_read, header_read), (header_read, body_read)] {
+        let accepted = compare(siblings.clone(), expected, selected);
+        assert!(accepted.is_clean(true));
+        assert_eq!(accepted.translated_count(), 1);
+    }
+    for (expected, selected) in [(root, header_read), (root, body_read)] {
+        assert_eq!(
+            compare(siblings.clone(), expected, selected).silent_substitution_count(),
+            1
+        );
+    }
+    let ambiguous = vec![
+        (machine, header_read, root),
+        (machine, header_read, other_root),
+        (machine, body_read, root),
+    ];
+    assert_eq!(
+        compare(ambiguous, body_read, header_read).silent_substitution_count(),
+        1
+    );
+}

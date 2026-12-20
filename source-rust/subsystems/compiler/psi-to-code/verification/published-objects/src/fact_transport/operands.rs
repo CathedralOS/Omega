@@ -234,6 +234,42 @@ pub(super) fn initial_field_snapshot(
         .then_some((output.value, value))
 }
 
+/// Follows unique verified `(machine, derived, canonical)` forwarding edges.
+/// Stops if a value has conflicting targets or hits the hop limit so callers
+/// never equate unrelated values across ambiguous records.
+pub(super) fn canonical_forwarded_value(
+    definitions: &OperandDefinitions,
+    machine: MachineId,
+    mut value: ValueId,
+) -> ValueId {
+    for _ in 0..16 {
+        let key = (machine, value);
+        let position = definitions
+            .forwarded
+            .partition_point(|&(row_machine, from, _)| (row_machine, from) < key);
+        let Some(&(row_machine, from, next)) = definitions.forwarded.get(position) else {
+            break;
+        };
+        if row_machine != machine || from != value || next == value {
+            break;
+        }
+        if definitions
+            .forwarded
+            .get(position + 1..)
+            .into_iter()
+            .flatten()
+            .take_while(|&&(other_machine, other_from, _)| {
+                other_machine == machine && other_from == value
+            })
+            .any(|&(_, _, other_next)| other_next != next)
+        {
+            break;
+        }
+        value = next;
+    }
+    value
+}
+
 pub(super) fn equivalent_definitions(
     definitions: &OperandDefinitions,
     expected: &ExactOperationTokenRecord,
@@ -260,6 +296,11 @@ pub(super) fn equivalent_definitions(
                 .binary_search(&(expected.machine, left, right))
                 .is_ok()
         {
+            return true;
+        }
+        let left_root = canonical_forwarded_value(definitions, expected.machine, left);
+        let right_root = canonical_forwarded_value(definitions, expected.machine, right);
+        if left_root != left && right_root != right && left_root == right_root {
             return true;
         }
         let (Some(a), Some(b)) = (lookup(left), lookup(right)) else {
