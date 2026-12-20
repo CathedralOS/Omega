@@ -451,12 +451,10 @@ impl<'syntax> BoundaryServices<'syntax> {
             .resolved
             .boundary_member(requirement.signature)
             .ok_or("missing boundary member symbol")?;
-        let is_generic = !definition.type_parameters.is_empty()
-            || !syntax
-                .items
-                .state_signature(requirement.signature)
-                .type_parameters
-                .is_empty();
+        let signature_decl = syntax.items.state_signature(requirement.signature);
+        let is_generic =
+            !definition.type_parameters.is_empty() || !signature_decl.type_parameters.is_empty();
+        let has_default_body = signature_decl.default_body.is_some();
         Ok(ResolvedRequirement {
             arguments: Vec::new(),
             applied_operands: Vec::new(),
@@ -464,6 +462,7 @@ impl<'syntax> BoundaryServices<'syntax> {
             requirement,
             member,
             is_generic,
+            has_default_body,
             span,
             service,
         })
@@ -484,6 +483,7 @@ pub struct ResolvedRequirement {
     pub requirement: BoundaryRequirement,
     pub member: symbol_resolved_trees::side_table::SymbolId,
     pub is_generic: bool,
+    pub has_default_body: bool,
     pub span: SourceSpan,
     pub service: Arc<BoundaryServiceFact>,
 }
@@ -534,13 +534,23 @@ pub(in super::super) fn collect_native_bindings_from_side_tables(
         let Ok(resolved) = services.operand(operand) else {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "native binding operand `{}` does not resolve to one visible Product boundary requirement",
+                    "Product requirement `{}` does not name one visible declaration",
                     operand.path
                 ))
                 .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
                 .with_source_span(operand.source_span),
             ]);
         };
+        if resolved.has_default_body {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "native binding for `{}` cannot target a machine default or native-callback requirement",
+                    operand.path
+                ))
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                .with_source_span(request.source_span),
+            ]);
+        }
         if selections
             .iter()
             .any(|existing: &SideTableNativeBindingSelection| {
@@ -552,7 +562,7 @@ pub(in super::super) fn collect_native_bindings_from_side_tables(
         {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "native binding for `{}` on target `{}` was selected more than once",
+                    "conflicting native bindings for the same requirement, target and supplier precedence (`{}` on `{}`)",
                     operand.path,
                     event.target.canonical_name()
                 ))

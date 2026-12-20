@@ -45,11 +45,11 @@ pub(crate) fn resolve_provider_operand_in_syntax(
     names: crate::compile_product::ProductNames<'_>,
     operand: &crate::declaration_selection::ProductDeclarationOperand,
     is_subject: bool,
-) -> Option<SideTableProviderSelectionIdentity> {
-    let (source, name) = names
-        .resolve(operand.source_span.source_id, &operand.path)
-        .ok()?;
-    let mut found = resolve_provider(
+) -> Result<Option<SideTableProviderSelectionIdentity>, Vec<Diagnostic>> {
+    let Ok((source, name)) = names.resolve(operand.source_span.source_id, &operand.path) else {
+        return Ok(None);
+    };
+    let Some(mut found) = resolve_provider(
         syntax,
         dense_index,
         resolved,
@@ -58,7 +58,9 @@ pub(crate) fn resolve_provider_operand_in_syntax(
         name,
         is_subject,
         source,
-    )?;
+    ) else {
+        return Ok(None);
+    };
     found.path.clone_from(&operand.path);
     if let Some(graph) = &operand.application
         && let Some((handle, _)) = item_in_scope(
@@ -82,12 +84,11 @@ pub(crate) fn resolve_provider_operand_in_syntax(
                 &operand.path,
                 operand.source_span.source_id,
                 graph,
-            )
-            .ok()?;
+            )?;
         found.application = Some(application);
         found.application_graph = Some(Box::new(captured_graph));
     }
-    Some(found)
+    Ok(Some(found))
 }
 
 /// Scope-parameterized side-table operand lookup over frozen `SyntaxTrees` +

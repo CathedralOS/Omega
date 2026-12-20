@@ -135,6 +135,7 @@ impl BuildProviderInstallation {
     ) -> Result<Self, Vec<Diagnostic>> {
         BuildProviderScope::default().admit_for_summary(
             produced,
+            &semantic_vocabulary::dependency_reach::DependencyCallOrigins::default(),
             diagnostic_output_bytes,
             filesystem_scope,
             network,
@@ -211,6 +212,7 @@ impl BuildProviderScope {
     pub(crate) fn admit_for_summary(
         &self,
         program: &source_compiler::publication::ProducedTerminalProgram,
+        dependency_calls: &semantic_vocabulary::dependency_reach::DependencyCallOrigins,
         diagnostic_output_bytes: Option<u64>,
         filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
         network: &BuildNetworkInvocation,
@@ -218,6 +220,7 @@ impl BuildProviderScope {
     ) -> Result<BuildProviderInstallation, Vec<Diagnostic>> {
         self.admit_with_unsafe_services(
             program,
+            dependency_calls,
             None,
             diagnostic_output_bytes,
             filesystem_scope,
@@ -226,9 +229,11 @@ impl BuildProviderScope {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn admit_with_unsafe_services(
         &self,
         program: &source_compiler::publication::ProducedTerminalProgram,
+        side_table_dependency_calls: &semantic_vocabulary::dependency_reach::DependencyCallOrigins,
         unsafe_services: Option<&semantic_vocabulary::dependency_reach::UnsafeServices>,
         diagnostic_output_bytes: Option<u64>,
         filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
@@ -292,6 +297,109 @@ impl BuildProviderScope {
                 .ok_or_else(|| failure("Build lost its source-issued declarations"))?
                 .admit_captured_execution(artifact, pending.entry, &pending.calls)
                 .map_err(failure)?;
+        } else if !self.reach_policy.edges.is_empty() {
+            let mut build_policy = self.reach_policy.clone();
+            let module_services: Vec<(
+                semantic_vocabulary::ServiceId,
+                &str,
+                &[semantic_vocabulary::ServiceId],
+            )> = module
+                .interfaces
+                .services
+                .iter()
+                .filter_map(|svc| {
+                    let identity = module.identities.text(svc.identity)?;
+                    Some((svc.id, identity, svc.parents.as_slice()))
+                })
+                .collect();
+            fn service_short_name(identity: &str) -> Option<&str> {
+                if !identity.starts_with("trait-application(") {
+                    return Some(identity.rsplit("::").next().unwrap_or(identity));
+                }
+                if let Some(rest) = identity
+                    .strip_prefix(r"trait-application(declaration(nominal\(toolchain-owner\,path\(")
+                    && let Some(inner) = rest.strip_suffix(r"\)\)),arguments(),lifetimes())")
+                {
+                    return Some(inner.rsplit("::").next().unwrap_or(inner));
+                }
+                if let Some(pos) = identity.rfind(r"path\(") {
+                    let after = &identity[pos + 6..];
+                    if let Some(end) = after.find(r"\)") {
+                        let inner = &after[..end];
+                        return Some(inner.rsplit("::").next().unwrap_or(inner));
+                    }
+                }
+                None
+            }
+            let build_host_protocols = [
+                "BuildRequestOperations",
+                "BuildBindingOperations",
+                "BuildProductOperations",
+            ];
+            for edge in &mut build_policy.edges {
+                let resolved_edge = edge
+                    .max_reach
+                    .resolve_available(|path| {
+                        let needle = path.rsplit("::").next().unwrap_or(path);
+                        let mut matched: Vec<String> = Vec::new();
+                        let mut queue: Vec<semantic_vocabulary::ServiceId> = Vec::new();
+                        for &(svc_id, identity, _) in &module_services {
+                            if identity == path || service_short_name(identity) == Some(needle) {
+                                queue.push(svc_id);
+                            }
+                        }
+                        if queue.is_empty() {
+                            return Ok(None);
+                        }
+                        let mut seen = Vec::new();
+                        while let Some(svc_id) = queue.pop() {
+                            if seen.contains(&svc_id) {
+                                continue;
+                            }
+                            seen.push(svc_id);
+                            if let Some(&(_, identity, parents)) =
+                                module_services.iter().find(|&&(id, ..)| id == svc_id)
+                            {
+                                matched.push(identity.to_owned());
+                                queue.extend_from_slice(parents);
+                            }
+                        }
+                        Ok(Some(matched))
+                    })
+                    .map_err(failure)?;
+                let mut services: Vec<String> =
+                    resolved_edge.services().map(str::to_owned).collect();
+                for protocol in build_host_protocols {
+                    services.push(protocol.to_owned());
+                    for &(_, identity, _) in &module_services {
+                        if service_short_name(identity) == Some(protocol) {
+                            services.push(identity.to_owned());
+                        }
+                    }
+                }
+                let deferred: Vec<String> = resolved_edge
+                    .deferred_service_paths()
+                    .map(str::to_owned)
+                    .collect();
+                edge.max_reach =
+                    semantic_vocabulary::dependency_reach::DependencyReach::from_checked_services(
+                        services,
+                    )
+                    .with_deferred(deferred);
+            }
+            let empty_unsafe = semantic_vocabulary::dependency_reach::UnsafeServices::default();
+            let _ = psi_provider_selections::dependency_reach::check(
+                module,
+                entry,
+                &implementations,
+                None,
+                psi_provider_selections::dependency_reach::SourceReach {
+                    policy: &build_policy,
+                    unsafe_services: &empty_unsafe,
+                    imported_calls: side_table_dependency_calls,
+                },
+                psi_provider_selections::dependency_reach::Findings::Admission,
+            )?;
         }
         let requests = program
             .build_requests()

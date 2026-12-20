@@ -70,7 +70,8 @@ pub fn collect_product_provider_selections_from_side_tables(
                 names,
                 subject_operand,
                 true,
-            ) else {
+            )?
+            else {
                 return Err(refusal(
                     request,
                     DriverRefusalKind::BuildRequestOperandInvalid,
@@ -87,7 +88,8 @@ pub fn collect_product_provider_selections_from_side_tables(
                 names,
                 provider_operand,
                 false,
-            ) else {
+            )?
+            else {
                 return Err(refusal(
                     request,
                     DriverRefusalKind::BuildRequestOperandInvalid,

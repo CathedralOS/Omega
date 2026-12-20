@@ -518,6 +518,17 @@ fn capture_operand_type(
                 0,
             )?;
             graph.names.get_mut(name_handle).declaration = Some(decl_span);
+            if let Some(expanded) = expand_type_alias_identity(
+                syntax,
+                resolved,
+                files,
+                scope,
+                decl_span,
+                &[],
+                depth + 1,
+            ) {
+                return Ok(expanded);
+            }
             Ok(identity)
         }
         ProductOperandType::Generic {
@@ -554,9 +565,9 @@ fn capture_operand_type(
                 lifetime_names.len(),
             )?;
             graph.names.get_mut(name_handle).declaration = Some(decl_span);
-            let mut formatted_parts = lifetime_names;
-            for arg_handle in arg_handles {
-                formatted_parts.push(capture_operand_type(
+            let mut formatted_type_args = Vec::with_capacity(arg_handles.len());
+            for &arg_handle in &arg_handles {
+                formatted_type_args.push(capture_operand_type(
                     syntax,
                     resolved,
                     files,
@@ -568,6 +579,81 @@ fn capture_operand_type(
                     depth + 1,
                 )?);
             }
+            if let Some(params) = syntax
+                .root_item_handles()
+                .iter()
+                .find_map(|&handle| match syntax.root_item(handle) {
+                    Item::TypeAlias(alias) if alias.name.source_span() == decl_span => {
+                        Some(syntax.items.type_parameters(alias.type_parameters))
+                    }
+                    Item::Data(data) if data.name.source_span() == decl_span => {
+                        Some(syntax.items.type_parameters(data.type_parameters))
+                    }
+                    _ => None,
+                })
+            {
+                for (ordinal, &arg_handle) in arg_handles.iter().enumerate() {
+                    if let Some(param) = params.get(ordinal)
+                        && param.bounds.multiplicity != language_core::Multiplicity::Affine
+                        && let Some(arg_node) = graph.types.try_get(arg_handle)
+                        && let Some(arg_name_handle) = match arg_node {
+                            ProductOperandType::Named(h)
+                            | ProductOperandType::Generic { name: h, .. } => Some(*h),
+                            ProductOperandType::Invalid
+                            | ProductOperandType::Unit
+                            | ProductOperandType::Reference { .. }
+                            | ProductOperandType::Array { .. }
+                            | ProductOperandType::Slice(_)
+                            | ProductOperandType::Constrained { .. }
+                            | ProductOperandType::Dynamic { .. }
+                            | ProductOperandType::CanonicalConst(_)
+                            | ProductOperandType::ConstExpression(_) => None,
+                        }
+                        && let Some(arg_decl_span) = graph
+                            .names
+                            .try_get(arg_name_handle)
+                            .and_then(|e| e.declaration)
+                        && let Some(arg_data) =
+                            syntax.root_item_handles().iter().find_map(|&handle| {
+                                let Item::Data(data) = syntax.root_item(handle) else {
+                                    return None;
+                                };
+                                (data.name.source_span() == arg_decl_span).then_some(data)
+                            })
+                        && arg_data.properties.multiplicity != param.bounds.multiplicity
+                    {
+                        use language_core::Multiplicity;
+                        let actual = match arg_data.properties.multiplicity {
+                            Multiplicity::Linear => "`[linear]`",
+                            Multiplicity::Affine => "neither `[copy]` nor `[linear]`",
+                            Multiplicity::Unrestricted => "`[copy]`",
+                        };
+                        let required = match param.bounds.multiplicity {
+                            Multiplicity::Linear => "linear",
+                            Multiplicity::Unrestricted => "copy",
+                            Multiplicity::Affine => unreachable!("unconstrained binder"),
+                        };
+                        let arg_name = arg_data.name.as_str(syntax);
+                        let param_name = param.name.as_str(syntax);
+                        return Err(invalid(format!(
+                            "type argument `{arg_name}` for `{param_name}` has {actual} but the binder requires `[{required}]`"
+                        )));
+                    }
+                }
+            }
+            if let Some(expanded) = expand_type_alias_identity(
+                syntax,
+                resolved,
+                files,
+                scope,
+                decl_span,
+                &formatted_type_args,
+                depth + 1,
+            ) {
+                return Ok(expanded);
+            }
+            let mut formatted_parts = lifetime_names;
+            formatted_parts.extend(formatted_type_args);
             Ok(format!("{base_identity}<{}>", formatted_parts.join(", ")))
         }
         ProductOperandType::Array { element, length } => {
@@ -904,6 +990,214 @@ pub(crate) fn format_conformance_satisfied_application(
         Some((trait_symbol, trait_base))
     } else {
         Some((trait_symbol, format!("{trait_base}<{}>", parts.join(", "))))
+    }
+}
+
+fn expand_type_alias_identity(
+    syntax: &SyntaxTrees,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    files: &SourceMap,
+    scope: DependencyScope,
+    decl_span: SourceSpan,
+    formatted_args: &[String],
+    depth: usize,
+) -> Option<String> {
+    if depth > 32 {
+        return None;
+    }
+    let alias = syntax.root_item_handles().iter().find_map(|&item| {
+        if let Item::TypeAlias(alias) = syntax.root_item(item)
+            && alias.name.source_span() == decl_span
+        {
+            Some(alias)
+        } else {
+            None
+        }
+    })?;
+    let params = syntax.items.type_parameters(alias.type_parameters);
+    if params.len() != formatted_args.len() {
+        return None;
+    }
+    let param_subst: Vec<(&str, String)> = params
+        .iter()
+        .zip(formatted_args.iter())
+        .map(|(param, arg)| (param.name.as_str(syntax), arg.clone()))
+        .collect();
+    format_alias_expansion_identity(
+        syntax,
+        resolved,
+        files,
+        scope,
+        decl_span.source_id,
+        alias.expansion,
+        &param_subst,
+        depth + 1,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn format_alias_expansion_identity(
+    syntax: &SyntaxTrees,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    files: &SourceMap,
+    scope: DependencyScope,
+    author_source: SourceId,
+    handle: syntax_trees::types::TypeReferenceHandle,
+    param_subst: &[(&str, String)],
+    depth: usize,
+) -> Option<String> {
+    use syntax_trees::types::TypeReferenceNode;
+    if depth > 32 || !handle.is_valid() {
+        return None;
+    }
+    match syntax.type_references.type_reference(handle) {
+        TypeReferenceNode::Unit => Some("()".to_owned()),
+        TypeReferenceNode::Named(ident) => {
+            let name = ident.as_str(syntax);
+            if let Some((_, subst)) = param_subst.iter().find(|(param, _)| *param == name) {
+                return Some(subst.clone());
+            }
+            if BuiltinTypeAtom::is_builtin_type_spelling(name) {
+                return Some(name.to_owned());
+            }
+            let (decl_span, id) = resolve_product_type_declaration(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                name,
+                0,
+                0,
+            )
+            .ok()?;
+            if let Some(expanded) = expand_type_alias_identity(
+                syntax,
+                resolved,
+                files,
+                scope,
+                decl_span,
+                &[],
+                depth + 1,
+            ) {
+                return Some(expanded);
+            }
+            Some(id)
+        }
+        TypeReferenceNode::Generic {
+            base_name,
+            lifetime_arguments,
+            arguments,
+        } => {
+            let arg_handles = syntax.type_references.type_reference_handles(*arguments);
+            let (decl_span, base_id) = resolve_product_type_declaration(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                base_name.as_str(syntax),
+                arg_handles.len(),
+                lifetime_arguments.len(),
+            )
+            .ok()?;
+            let mut formatted_args = Vec::with_capacity(arg_handles.len());
+            for &arg in arg_handles {
+                formatted_args.push(format_alias_expansion_identity(
+                    syntax,
+                    resolved,
+                    files,
+                    scope,
+                    author_source,
+                    arg,
+                    param_subst,
+                    depth + 1,
+                )?);
+            }
+            if let Some(expanded) = expand_type_alias_identity(
+                syntax,
+                resolved,
+                files,
+                scope,
+                decl_span,
+                &formatted_args,
+                depth + 1,
+            ) {
+                return Some(expanded);
+            }
+            let mut parts: Vec<String> = lifetime_arguments
+                .iter()
+                .map(|lt| format!("'{}", lt.as_str(syntax)))
+                .collect();
+            parts.extend(formatted_args);
+            Some(format!("{base_id}<{}>", parts.join(", ")))
+        }
+        TypeReferenceNode::Reference {
+            access,
+            lifetime,
+            referee,
+        } => {
+            let referee_id = format_alias_expansion_identity(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                *referee,
+                param_subst,
+                depth + 1,
+            )?;
+            let lifetime_prefix = lifetime
+                .as_ref()
+                .map(|lt| format!("'{} ", lt.as_str(syntax)))
+                .unwrap_or_default();
+            let access_prefix = match access {
+                language_core::ReferenceAccess::Shared => "@",
+                language_core::ReferenceAccess::Mutable => "@mutable ",
+                language_core::ReferenceAccess::WriteOnly => "@write ",
+            };
+            Some(format!("{access_prefix}{lifetime_prefix}{referee_id}"))
+        }
+        TypeReferenceNode::Slice {
+            element_type: element,
+        } => Some(format!(
+            "[{}]",
+            format_alias_expansion_identity(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                *element,
+                param_subst,
+                depth + 1,
+            )?
+        )),
+        TypeReferenceNode::FixedArray {
+            element_type: element,
+            length,
+        } => {
+            let elem = format_alias_expansion_identity(
+                syntax,
+                resolved,
+                files,
+                scope,
+                author_source,
+                *element,
+                param_subst,
+                depth + 1,
+            )?;
+            let syntax_trees::types::FixedArrayLength::Literal(count) = length else {
+                return None;
+            };
+            Some(format!("[{elem}; {count}]"))
+        }
+        TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::StaticSelection(_)
+        | TypeReferenceNode::ConstructorCarrier(_)
+        | TypeReferenceNode::Callable { .. }
+        | TypeReferenceNode::ConstExpression(_)
+        | TypeReferenceNode::SomeOpening(_) => None,
     }
 }
 

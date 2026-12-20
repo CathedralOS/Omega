@@ -1461,6 +1461,15 @@ impl<'input> SideTableTyper<'input> {
                 }
                 return Some(sig);
             }
+            if let Some(app) = &argument.application
+                && !app.arguments.is_empty()
+            {
+                for sub_arg in &app.arguments {
+                    self.type_argument_depth += 1;
+                    let _ = self.lower_static_machine_argument(sub_arg, span);
+                    self.type_argument_depth -= 1;
+                }
+            }
         }
         None
     }

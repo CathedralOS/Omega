@@ -362,6 +362,7 @@ fn admit_side_table_build_judgment(
     provider_scope.admit_prepared_unsafe_atoms(execution.prepared_unsafe_atoms);
     let providers = provider_scope.admit_for_summary(
         &judgment.invocation.produced,
+        &judgment.invocation.accepted.dependency_calls(),
         execution.diagnostic_output_bytes,
         &filesystem_scope,
         &execution.network,
