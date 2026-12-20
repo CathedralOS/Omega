@@ -9211,6 +9211,81 @@ public machine test_literal_window_qualification_twins()
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[3] == 0u32);
 }
 
+public trait NotEqualGuardTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_scalar_guard_not_equal_twins()
+    satisfies NotEqualGuardTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Callee 0: nonzero(d: i32) -> i32 requires d != 0 { d }
+    let p_d: u32 = |lpir|::append_local(@mutable program, 10u32, |tside|::TYPE_I32, true, false);
+    let b_cal: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_cal);
+    let ld_d: u32 = |lpir|::append_inst(@mutable program, b_cal, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I32, p_d, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_cal, |lpir|::TERM_RETURN, ld_d, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b_cal,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    let guard_ok: bool = |lpir|::append_guard(
+        @mutable program,
+        |lpir|::EntryGuard {
+            machine_id: 1u32,
+            carrier: |tside|::TYPE_I32,
+            predicate: |lpir|::ScalarGuard::NotEqual {
+                subject: |lpir|::GuardSubject { local: p_d, field: 0u32 },
+                value: 0i128
+            }
+        },
+        1u32
+    );
+
+    // Caller 1: f() -> nonzero(10)
+    let b_caller: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b_caller);
+    let arg_val: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 10u64);
+    let arg_ok: bool = |lpir|::append_arg(@mutable program, arg_val);
+    let call_val: u32 = |lpir|::append_inst(@mutable program, b_caller, |lpir|::OP_CALL, |tside|::TYPE_I32, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b_caller, |lpir|::TERM_RETURN, call_val, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b_caller,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+    require_ok(guard_ok && arg_ok && p_d == 1u32 && arg_val == 2u32 && call_val == 3u32);
+
+    // Positive twin: constant 10 is disjoint from 0 -> admitted.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: constant 0 fails closed with CHECK_REFUSAL_PRECONDITION.
+    program.insts[1].imm_u64 = 0u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
 public trait PolicyFieldProjectionTests {
     machine run()
         crashes? Trap;

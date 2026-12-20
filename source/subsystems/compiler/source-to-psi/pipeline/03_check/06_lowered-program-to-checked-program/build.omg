@@ -53,4 +53,5 @@ machine build(
     _ = builder.tests.group::<|check_tests|::DisjointParamFieldTests::run>();
     _ = builder.tests.group::<|check_tests|::LiteralWindowQualificationTests::run>();
     _ = builder.tests.group::<|check_tests|::PolicyFieldProjectionTests::run>();
+    _ = builder.tests.group::<|check_tests|::NotEqualGuardTests::run>();
 }

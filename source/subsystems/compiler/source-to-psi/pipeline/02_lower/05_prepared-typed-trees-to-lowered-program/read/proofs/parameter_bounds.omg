@@ -2882,7 +2882,12 @@ machine compare(
                                         },
                                         false -> {}
                                     };
-                                    narrowed
+                                    match {
+                                        narrowed -> true,
+                                        !postcondition && receiver == 0 && !is_deref && scalar_ne ->
+                                            retain_not_equal_guard(tables, resolved, typed, prepared, program, target, subject, endpoint),
+                                        _ -> false
+                                    }
                                 },
                                 false -> {
                                     let nonneg_const: bool = prepared.expr_const[constant].kind == |pside|::CONST_UINT || (prepared.expr_const[constant].kind == |pside|::CONST_INT
@@ -3979,6 +3984,30 @@ machine subject(
                 _ -> |ir|::GuardSubject { .. }
             }
         }
+    }
+}
+
+machine retain_not_equal_guard(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    target: Target,
+    expr_slot: u64,
+    endpoint: i128
+) -> bool {
+    let guard_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, expr_slot);
+    let local_id: u64 = guard_subj.local as u64;
+    match guard_subj.local != 0 && guard_subj.field == 0 && local_id <= program.locals.length {
+        true -> {
+            let carrier: u32 = program.locals[local_id - 1].type_id;
+            match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, carrier) <= 64 {
+                true -> retain_guard(program, target, carrier, |ir|::ScalarGuard::NotEqual { subject: guard_subj, value: endpoint }),
+                false -> false
+            }
+        },
+        false -> false
     }
 }
 
