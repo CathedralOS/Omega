@@ -1,0 +1,31 @@
+// The initial source request owns its profile until entry selection.
+// The same scratch buffer reads the following path, option or literal.
+use validation.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {wire}/codec_bytes.omg as storage;
+
+public data Requested {
+    // Match the command's argument buffer. Zero length means omitted.
+    bytes: [u8; 4096];
+    length: u64;
+}
+
+public machine retain(
+    profile: @mutable Requested,
+    value: @[u8]
+) -> bool {
+    transition {
+        profile.length != 0 || !|validation|::take_value_admissible(value) -> false,
+        !|bytes|::valid_utf8(value) || !|bytes|::no_nul(value) -> false,
+        _ -> {
+            let written: |storage|::WriteResult = |storage|::write_bytes(@mutable profile.bytes[..], 0, value);
+            transition written.ok {
+                false -> false,
+                true -> {
+                    profile.length = written.next_pos;
+                    true
+                }
+            }
+        }
+    }
+}

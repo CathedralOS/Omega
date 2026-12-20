@@ -1,3 +1,4 @@
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/dependency_ceilings.omg as ceilings;
 use {application_test_groups}/entries.omg as test_entries;
@@ -74,6 +75,7 @@ use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch
 use read_file.omg as input;
 use project_build/source_diagnostics.omg as diagnostics;
 use {build_entry}/build_entry.omg as entry;
+use project_build/profiles.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
@@ -325,6 +327,37 @@ public machine parse_source(
     }
 }
 
+// Only the command's initial file receives --profile. Subsequent stages
+// and dependencies select their own entries from the captured source.
+public machine parse_initial_source(
+    command: SourceCommand,
+    display_path: @[u8],
+    source_bytes: @[u8],
+    inventory: @|capture|::Inventory,
+    parsed: @mutable |syntax|::ParsedText,
+    roots: @mutable |planner|::EntryDeclarations
+) -> bool
+    reaches |process|::StandardError
+    crashes? Trap
+{
+    transition {
+        inventory.profile.length > inventory.profile.bytes.length -> false,
+        !parse_source(command, display_path, source_bytes, parsed, roots) -> false,
+        _ ->
+            |profiles|::select_initial(
+                match command {
+                    SourceCommand::Run -> |profiles|::Command::Run,
+                    SourceCommand::Build { .. } -> |profiles|::Command::Build
+                },
+                display_path,
+                source_bytes,
+                @parsed.roots,
+                |capture|::profile_name(inventory),
+                roots
+            )
+    }
+}
+
 public machine load(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
@@ -361,10 +394,11 @@ public machine load(
             let ok: bool = match length <= storage.length {
                 true -> {
                     let source: @[u8] = @storage[..length];
-                    let parsed: bool = parse_source(
+                    let parsed: bool = parse_initial_source(
                         SourceCommand::Build { verbose: verbose },
                         manifest_path,
                         source,
+                        inventory,
                         @mutable project.workspace.parsed,
                         @mutable project.roots
                     );
@@ -1027,10 +1061,29 @@ public data BuildInputResult [copy] {
     case ChildFailure;
 }
 
+// Later planning re-reads source facts after activation. Keep the exact
+// typed declaration that executed, including a named initial profile.
+machine entered_declarations(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entered: |execution|::TypedMachineCandidate
+) -> |planner|::EntryDeclarations {
+    mutable entries: |planner|::EntryDeclarations = read_entries(source, parsed);
+    match entered.source_is_selected && entered.has_source_span && entered.source_id == 0 && entered.span_start < entered.span_end && entered.span_end <= source.length {
+        true -> {
+            entries.authored_entry = |build_source|::build_source_authored(entered.source_id, entered.span_start, entered.span_end);
+        },
+        false -> {
+            entries.malformed = true;
+        }
+    };
+    entries
+}
+
 public machine evaluate_build(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
-    arguments: @|capture|::BuildArguments,
+    inventory: @|capture|::Inventory,
     inputs: @mutable |build_sources|::Workspace,
     root_slabs: @mutable |page_slabs|::PageSlabs,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -1063,7 +1116,7 @@ public machine evaluate_build(
                 plan,
                 logical_path,
                 Supply::None,
-                arguments,
+                @inventory.arguments,
                 inputs,
                 root_slabs,
                 frontend_workspace,
@@ -1073,9 +1126,10 @@ public machine evaluate_build(
             );
             blocks? follow(
                 first,
+                |capture|::profile_name(inventory),
                 plan.selected_target_profile,
                 @mutable chain,
-                arguments,
+                @inventory.arguments,
                 inputs,
                 root_slabs,
                 frontend_workspace,
@@ -1099,6 +1153,7 @@ public machine evaluate_build(
 // authority or argument of the preparing stage is implicitly inherited.
 machine follow(
     outcome: BuildInputResult,
+    requested: @[u8],
     target: u8,
     chain: @mutable |successor|::ClosedChain,
     arguments: @|capture|::BuildArguments,
@@ -1178,7 +1233,7 @@ machine follow(
                             match pending != 0 {
                                 true -> {
                                     child.successor_entry = |entered|::Evidence::Refused;
-                                    child.preparing = |build_sources|::stage_entry(inputs);
+                                    child.preparing = |build_sources|::stage_entry(requested, inputs);
                                 },
                                 false -> {}
                             };
@@ -1224,12 +1279,13 @@ machine follow(
                                     };
                                     match pending != 0 && result in BuildInputResult::Activation {
                                         true -> {
-                                            child.successor_entry = |build_sources|::stage_entry(inputs);
+                                            child.successor_entry = |build_sources|::stage_entry("", inputs);
                                         },
                                         false -> {}
                                     };
                                     blocks? follow(
                                         result,
+                                        "",
                                         target,
                                         chain,
                                         arguments,
@@ -2174,7 +2230,7 @@ machine plan_children<'stage>(
         size == 0 || size > used || used > inputs.pool.length || stage.len == 0 || stage.start > used || stage.len > used - stage.start ->
             ChildStep::Refused { reason: "invalid retained Build entry" },
         _ -> {
-            let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], parsed);
+            let roots: |planner|::EntryDeclarations = entered_declarations(@inputs.pool[..size], parsed, inputs.entered_machine);
             mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             request.is_successor = inputs.successor_name.len != 0;
             request.base_directory_depth = enclosing_depth(root);
@@ -3504,6 +3560,7 @@ machine report_entry_shape(
 // registration table. Rejoin its separate Application plan to the
 // original batch, both entered declarations and the pinned library.
 machine supplied_application(
+    requested: @[u8],
     root: @[u8],
     root_path: @[u8],
     successor_path: @[u8],
@@ -3541,7 +3598,7 @@ machine supplied_application(
         size > plan.normalized_pool.length || name.offset > size || name.length > size - name.offset -> false,
         prior > child.plan.normalized_pool.length || entry.offset > prior || entry.length > prior - entry.offset -> false,
         !|targets|::bytes_eq(@child.plan.normalized_pool[entry.offset..entry.offset + entry.length], successor_path) -> false,
-        !|build_sources|::entered_stages(root_path, successor_path, child.preparing, child.successor_entry, inputs) -> false,
+        !|build_sources|::entered_stages(requested, root_path, successor_path, child.preparing, child.successor_entry, inputs) -> false,
         _ -> {
             let returned_name: @[u8] = @execution.product_text[..length];
             transition library.library {
@@ -3641,7 +3698,7 @@ public machine prepare_application(
             mutable stage: |planner|::BuildPlanRequest = request;
             stage.is_successor = !|targets|::bytes_eq(logical_path, root_path);
             stage.base_directory_depth = enclosing_depth(root);
-            let entries: |planner|::EntryDeclarations = read_entries(@inputs.pool[..length], parsed);
+            let entries: |planner|::EntryDeclarations = entered_declarations(@inputs.pool[..length], parsed, inputs.entered_machine);
             let manifest: |local|::PlanResult = match outcome {
                 BuildInputResult::Activation { result,.. } ->
                     |local|::plan(
@@ -3693,7 +3750,7 @@ public machine prepare_application(
                     fail_child(command, root_display, "Build inputs still require package and provider admission (pending root Build query)"),
                 planned in |local|::PlanResult::NeedsPackages && child.query.inputs.packages.requires_admission ->
                     fail_child(command, root_display, |packages|::admission_reason_message(child.query.inputs.packages.admission_reason)),
-                child.library_count != 0 && (planned in |local|::PlanResult::Planned || planned in |local|::PlanResult::NeedsProviders) && (!stage.is_successor || !supplied_application(root, root_path, logical_path, target, registered, outcome, execution, inputs, children, child, @product.planning.validated)) ->
+                child.library_count != 0 && (planned in |local|::PlanResult::Planned || planned in |local|::PlanResult::NeedsProviders) && (!stage.is_successor || !supplied_application(|capture|::profile_name(inventory), root, root_path, logical_path, target, registered, outcome, execution, inputs, children, child, @product.planning.validated)) ->
                     fail_child(command, root_display, "successor Build library does not match checked Application inputs"),
                 _ -> {
                     // Select the identity separately. Both views always borrow
@@ -4230,7 +4287,7 @@ machine select_closed_product(
         _ -> {
             mutable selected: |planner|::BuildPlanRequest = request;
             selected.is_successor = request.is_successor || inputs.successor_name.len != 0;
-            let entries: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], parsed);
+            let entries: |planner|::EntryDeclarations = entered_declarations(@inputs.pool[..size], parsed, inputs.entered_machine);
             |subject|::select(subject, entries, result, text, @inputs.pool[span.start..span.start + span.len], selected, target)
         }
     }
@@ -4712,7 +4769,7 @@ public machine plan_target(
             let started: BuildInputResult = blocks? evaluate_build(
                 @plan,
                 logical_path,
-                @inventory.arguments,
+                inventory,
                 @mutable project.build_inputs,
                 @mutable slabs.root,
                 @mutable project.workspace,

@@ -1,3 +1,4 @@
+use profiles.omg;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 // A child reuses its source page for each registration. Keep offsets into
 // the pinned snapshot, never into that page or the temporary member list.
@@ -41,13 +42,16 @@ public machine retain(
         |member|::EntryPath::Main { file as root } -> root,
         _ -> |member|::Entry { .. }
     };
-    check_entry(snapshot, file, expected, selected, machine_row, kind, page, pool)
+    check_entry(snapshot, file, expected, "", selected, machine_row, kind, page, pool)
 }
 
 // The command owns these bytes. The selected file must agree with its
 // prepared source-zero page and the exact path accepted by the planner.
+// Only the initial local entry receives a requested profile. Retained
+// package entries and successor stages always require the default name.
 public machine local(
     path: @[u8],
+    requested: @[u8],
     selected: |execution|::BuildMachineSelectResult,
     machine_row: |execution|::TypedMachineCandidate,
     kind: u8,
@@ -67,7 +71,7 @@ public machine local(
                 limit: body.start + body.len,
                 ..
             };
-            check_entry(pool, captured, path, selected, machine_row, kind, page, pool)
+            check_entry(pool, captured, path, requested, selected, machine_row, kind, page, pool)
         }
     }
 }
@@ -75,6 +79,7 @@ public machine local(
 public machine matches(
     entry: Evidence,
     path: @[u8],
+    requested: @[u8],
     pool: @[u8],
     body: @[u8]
 ) -> bool {
@@ -87,7 +92,11 @@ public machine matches(
             transition {
                 offset > pool.length || path.length > pool.length - offset -> false,
                 (row.name_length as u64) != path.length || start >= end || end > body.length -> false,
-                _ -> equal(@pool[offset..offset + path.length], path) && equal(@body[start..end], "build") && equal(@row.content_digest[..], @content[..])
+                _ ->
+                    equal(@pool[offset..offset + path.length], path) && |profiles|::matches_entry(@body[start..end], requested) && equal(
+                        @row.content_digest[..],
+                        @content[..]
+                    )
             }
         },
         _ -> false
@@ -98,6 +107,7 @@ machine check_entry(
     snapshot: @[u8],
     file: |member|::Entry,
     expected: @[u8],
+    requested: @[u8],
     selected: |execution|::BuildMachineSelectResult,
     machine_row: |execution|::TypedMachineCandidate,
     kind: u8,
@@ -142,7 +152,7 @@ machine check_entry(
                         name_length: (file.end - file.start) as u32,
                         content_digest: |digest|::content_identity(body),
                         is_canonical_path: equal(name, expected),
-                        span_text_is_build: equal(@body[start..end], "build")
+                        span_text_is_build: |profiles|::matches_entry(@body[start..end], requested)
                     };
                     let captured: [|entries|::CapturedBuildFileRow; 1] = [acquired];
                     mutable rows: [|entries|::PackageBuildEntryRow; 1];

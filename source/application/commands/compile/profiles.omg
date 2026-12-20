@@ -2,6 +2,7 @@
 // file, parsed_file.omg calls list with the original bytes and syntax roots.
 // Validate the complete set before emitting even the default name.
 use {build_entry}/profiles.omg as discovery;
+use project_build/profiles.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
@@ -11,7 +12,6 @@ use {wire}/codec_bytes.omg as wire;
 use {system}/console/console.omg as out;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
-use {system}/console/stderr.omg as err;
 
 // Directories use build.omg when it is a file, otherwise main.omg.
 public machine select_file(
@@ -102,69 +102,19 @@ public machine list(
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput
 {
-    mutable names: [|spans|::SyntaxSpan; |parser|::ROOT_ITEM_CAPACITY];
-    mutable catalog: |discovery|::Catalog = |discovery|::Catalog { .. };
-    transition {
-        !collect(source, roots, 0, @mutable names[..], @mutable catalog) -> {
-            |err|::ErrorConsole::write_line("omega: invalid Build profile declaration");
-            false
-        },
-        _ -> {
-            transition |discovery|::finish(@catalog) {
-                |discovery|::Listing::DuplicateBuild -> {
-                    |err|::ErrorConsole::write("error: multiple free build machines in ");
-                    |err|::ErrorConsole::write_line(path);
-                    false
-                },
-                |discovery|::Listing::InvalidProfile { name } -> {
-                    |err|::ErrorConsole::write("error: invalid or duplicate Build profile `");
-                    match name.start <= name.end && name.end <= source.length {
-                        true -> |err|::ErrorConsole::write(@source[name.start..name.end]),
-                        false -> {}
-                    };
-                    |err|::ErrorConsole::write("` in ");
-                    |err|::ErrorConsole::write_line(path);
-                    false
-                },
-                |discovery|::Listing::Ready { count } -> {
-                    |out|::Console::write_line("default");
-                    emit(source, @names[..], 0, count)
-                }
-            }
-        }
-    }
-}
-
-machine collect(
-    source: @[u8],
-    roots: @|parser|::ParsedRootItems,
-    index: u64,
-    names: @mutable [|spans|::SyntaxSpan],
-    catalog: @mutable |discovery|::Catalog
-) -> bool
-    requires index <= roots.count
-    terminates by roots.count - index
-{
-    transition {
-        index == roots.count -> true,
-        index >= roots.items.length -> false,
-        _ -> {
-            let item: |parser|::Root = roots.items[index];
-            let ok: bool = match item {
-                |parser|::Root::Machine { declaration } -> |discovery|::record(source, @roots.members[..], declaration, names, catalog),
-                _ -> true
-            };
-            transition ok {
-                false -> false,
-                true -> collect(source, roots, index + 1, names, catalog)
-            }
+    mutable names: [|discovery|::Name; |parser|::ROOT_ITEM_CAPACITY];
+    transition |profiles|::inspect(|profiles|::Command::List, path, source, roots, @mutable names[..]) {
+        |profiles|::Catalog::Refused -> false,
+        |profiles|::Catalog::Ready { count } -> {
+            |out|::Console::write_line("default");
+            emit(source, @names[..], 0, count)
         }
     }
 }
 
 machine emit(
     source: @[u8],
-    names: @[|spans|::SyntaxSpan],
+    names: @[|discovery|::Name],
     index: u64,
     count: u64
 ) -> bool
@@ -176,7 +126,7 @@ machine emit(
         index == count -> true,
         index >= names.length -> false,
         _ -> {
-            let name: |spans|::SyntaxSpan = names[index];
+            let name: |spans|::SyntaxSpan = names[index].suffix;
             transition name.start <= name.end && name.end <= source.length {
                 false -> false,
                 true -> {

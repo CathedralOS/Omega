@@ -715,7 +715,7 @@ machine build_and_rewrite_inner(
             let build_res: |project|::BuildInputResult = blocks? |project|::evaluate_build(
                 plan,
                 logical_path,
-                @inventory.arguments,
+                inventory,
                 @mutable ws.build_inputs,
                 @mutable slabs.root,
                 @mutable ws.frontend_workspace,

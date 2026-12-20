@@ -1,6 +1,7 @@
 use arguments/cursor.omg;
 use arguments/build_inputs.omg as capture;
 use {cli_options}/build_section.omg as section;
+use {cli_options}/build_profile.omg;
 use arguments/invocation.omg as request;
 use {system}/arguments/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -207,7 +208,7 @@ machine parse_run_loop(
                                             transition val_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true ->
-                                                    match |policies|::take_value_admissible(@scratch[0u64..val_len]) {
+                                                    match |build_profile|::retain(@mutable inputs.profile, @scratch[..val_len]) {
                                                         false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
                                                         true -> {
                                                             state.options.profile_arg_index = val_index;

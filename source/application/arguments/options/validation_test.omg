@@ -1,4 +1,5 @@
 use validation.omg as cap;
+use build_profile.omg;
 use build_section.omg as section;
 use compile.omg as comp;
 use options.omg as entry;
@@ -20,6 +21,25 @@ machine assert_true(
             crash Trap;
         }
     }
+}
+
+public machine test_profile_retains_one_exact_operand_across_buffer_reuse()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    mutable profile: |build_profile|::Requested;
+    let invalid: [u8; 1] = [255u8];
+    let nul: [u8; 1] = [0u8];
+    assert_true(!|build_profile|::retain(@mutable profile, ""));
+    assert_true(!|build_profile|::retain(@mutable profile, "-profile"));
+    assert_true(!|build_profile|::retain(@mutable profile, @invalid[..]));
+    assert_true(!|build_profile|::retain(@mutable profile, @nul[..]));
+    assert_true(profile.length == 0);
+    mutable input: [u8; 4] = " CI ";
+    assert_true(|build_profile|::retain(@mutable profile, @input[..]));
+    input[1] = 0u8;
+    assert_true(!|build_profile|::retain(@mutable profile, "default"));
+    assert_true(profile.length == 4 && |views|::view_bytes_equal(@profile.bytes[..], |views|::FieldSpan { offset: 0, length: 4 }, " CI "));
 }
 
 public machine test_build_and_run_sections_preserve_literal_tokens()

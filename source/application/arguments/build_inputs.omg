@@ -6,6 +6,7 @@ use {omega_source}/source.omg as src;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
 use {cli_options}/build_section.omg as section;
+use {cli_options}/build_profile.omg;
 use {wire}/record_views.omg as views;
 
 // Retain the root Build's literal arguments independently of the sorted
@@ -18,11 +19,22 @@ public data BuildArguments {
 
 public data Inventory {
     arguments: BuildArguments;
+    profile: |build_profile|::Requested;
     paths: [u8; 65536];
     entries: [|selection|::CaptureEntry; 512];
     used: u64;
     count: u64;
     issue: Issue;
+}
+
+public machine profile_name<'invocation>(
+    inventory: @'invocation Inventory
+) -> @'invocation[u8] {
+    let length: u64 = inventory.profile.length;
+    match length <= inventory.profile.bytes.length {
+        true -> @inventory.profile.bytes[..length],
+        false -> @inventory.profile.bytes[..0]
+    }
 }
 
 public data Issue [copy] {
