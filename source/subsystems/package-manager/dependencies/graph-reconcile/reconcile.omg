@@ -357,16 +357,15 @@ machine resolve_edge_target_node_index(
 }
 
 // Pre-resolves each edge's target node index in O(1) when recorded during
-// reconciliation (with key-scan fallback) and accumulates node indegrees in O(V + E).
-// Returns false if any edge target cannot be resolved within `nodes[0..pkg_count]`.
-machine resolve_targets_and_indegrees_loop(
+// reconciliation (with key-scan fallback). Returns false if any edge target
+// cannot be resolved within `nodes[0..pkg_count]`.
+machine resolve_targets_loop(
     nodes: @[AcceptedNode],
     pkg_count: u64,
     edges: @[ResolvedEdge],
     edge_index: u64,
     edge_count: u64,
-    edge_target_indices: @mutable [u64; MAX_RECONCILED_EDGES],
-    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES]
+    edge_target_indices: @mutable [u64; MAX_RECONCILED_EDGES]
 ) -> bool
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires edge_count <= edges.length && edge_count <= MAX_RECONCILED_EDGES && edge_index <= edge_count
@@ -375,13 +374,66 @@ machine resolve_targets_and_indegrees_loop(
         true -> true,
         false -> {
             let target_node_index: u64 = resolve_edge_target_node_index(nodes, pkg_count, edges[edge_index]);
-            match target_node_index < pkg_count && target_node_index < MAX_RECONCILED_PACKAGES && indegrees[target_node_index] < MAX_RECONCILED_EDGES {
+            match target_node_index < pkg_count && target_node_index < MAX_RECONCILED_PACKAGES {
                 false -> false,
                 true -> {
                     edge_target_indices[edge_index] = target_node_index;
-                    indegrees[target_node_index] = indegrees[target_node_index] + 1u64;
-                    resolve_targets_and_indegrees_loop(nodes, pkg_count, edges, edge_index + 1u64, edge_count, edge_target_indices, indegrees)
+                    resolve_targets_loop(nodes, pkg_count, edges, edge_index + 1u64, edge_count, edge_target_indices)
                 }
+            }
+        }
+    }
+}
+
+machine accumulate_node_edge_indegrees_loop(
+    edge_target_indices: @[u64; MAX_RECONCILED_EDGES],
+    edge_start: u64,
+    edge_offset: u64,
+    edge_length: u64,
+    pkg_count: u64,
+    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES]
+) -> bool
+    requires pkg_count <= MAX_RECONCILED_PACKAGES
+    requires edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start && edge_offset <= edge_length
+    terminates by edge_length - edge_offset {
+    transition edge_offset >= edge_length {
+        true -> true,
+        false -> {
+            let target_node_index: u64 = edge_target_indices[edge_start + edge_offset];
+            match target_node_index < pkg_count && target_node_index < MAX_RECONCILED_PACKAGES && indegrees[target_node_index] < NONE_IDX {
+                false -> false,
+                true -> {
+                    indegrees[target_node_index] = indegrees[target_node_index] + 1u64;
+                    accumulate_node_edge_indegrees_loop(edge_target_indices, edge_start, edge_offset + 1u64, edge_length, pkg_count, indegrees)
+                }
+            }
+        }
+    }
+}
+
+machine accumulate_all_node_indegrees_loop(
+    nodes: @[AcceptedNode],
+    node_index: u64,
+    pkg_count: u64,
+    edge_count: u64,
+    edge_target_indices: @[u64; MAX_RECONCILED_EDGES],
+    indegrees: @mutable [u64; MAX_RECONCILED_PACKAGES]
+) -> bool
+    requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES && node_index <= pkg_count
+    requires edge_count <= MAX_RECONCILED_EDGES
+    terminates by pkg_count - node_index {
+    transition node_index >= pkg_count {
+        true -> true,
+        false -> {
+            let edge_start: u64 = nodes[node_index].edges_start;
+            let edge_length: u64 = nodes[node_index].edges_len;
+            match edge_start <= edge_count && edge_length <= edge_count - edge_start && edge_start <= MAX_RECONCILED_EDGES && edge_length <= MAX_RECONCILED_EDGES - edge_start {
+                false -> false,
+                true ->
+                    match accumulate_node_edge_indegrees_loop(edge_target_indices, edge_start, 0u64, edge_length, pkg_count, indegrees) {
+                        false -> false,
+                        true -> accumulate_all_node_indegrees_loop(nodes, node_index + 1u64, pkg_count, edge_count, edge_target_indices, indegrees)
+                    }
             }
         }
     }
@@ -566,7 +618,14 @@ public machine closure_has_cycle(
             mutable indegrees: [u64; MAX_RECONCILED_PACKAGES];
             mutable edge_target_indices: [u64; MAX_RECONCILED_EDGES];
             mutable zero_indegree_queue: [u64; MAX_RECONCILED_PACKAGES];
-            match !resolve_targets_and_indegrees_loop(nodes, pkg_count, edges, 0u64, edge_count, @mutable edge_target_indices, @mutable indegrees) {
+            match !resolve_targets_loop(nodes, pkg_count, edges, 0u64, edge_count, @mutable edge_target_indices) || !accumulate_all_node_indegrees_loop(
+                    nodes,
+                    0u64,
+                    pkg_count,
+                    edge_count,
+                    @edge_target_indices,
+                    @mutable indegrees
+                ) {
                 true -> true,
                 false -> {
                     let initial_tail: u64 = seed_zero_indegree_queue_loop(@indegrees, 0u64, pkg_count, @mutable zero_indegree_queue, 0u64);
@@ -1223,6 +1282,7 @@ machine clear_preds_loop(
 }
 
 data BfsPathState [copy] {
+    ok: bool;
     q_tail: u64;
     stopped: bool;
 }
@@ -1246,44 +1306,63 @@ machine expand_node_edges_loop(
     requires e_start <= edges.length && e_len <= edges.length - e_start && e_idx <= e_len
     requires st.q_tail <= MAX_RECONCILED_PACKAGES
     terminates by e_len - e_idx {
-    transition e_idx >= e_len || st.stopped {
+    transition e_idx >= e_len || !st.ok || st.stopped {
         true -> st,
         false -> {
             let t_pos: u64 = resolve_edge_target_node_index(nodes, pkg_count, edges[e_start + e_idx]);
-            match t_pos >= pkg_count || t_pos >= MAX_RECONCILED_PACKAGES || t_pos == root_pos || preds[t_pos].present {
-                true -> expand_node_edges_loop(nodes, pkg_count, edges, req_pos, root_pos, has_stop, stop_pos, e_start, e_idx + 1u64, e_len, preds, pending, st),
-                false -> {
-                    preds[t_pos] = PredecessorEntry {
-                        present: true,
-                        requester_pos: req_pos,
-                        edge_idx: e_start + e_idx
-                    };
-                    match has_stop && t_pos == stop_pos {
-                        true -> BfsPathState { q_tail: st.q_tail, stopped: true },
-                        false ->
-                            match st.q_tail < MAX_RECONCILED_PACKAGES {
-                                true -> {
-                                    pending[st.q_tail] = t_pos;
-                                    expand_node_edges_loop(
-                                        nodes,
-                                        pkg_count,
-                                        edges,
-                                        req_pos,
-                                        root_pos,
-                                        has_stop,
-                                        stop_pos,
-                                        e_start,
-                                        e_idx + 1u64,
-                                        e_len,
-                                        preds,
-                                        pending,
-                                        BfsPathState { q_tail: st.q_tail + 1u64, stopped: false }
-                                    )
-                                },
-                                false -> st
+            match t_pos >= pkg_count || t_pos >= MAX_RECONCILED_PACKAGES {
+                true -> BfsPathState { ok: false, q_tail: st.q_tail, stopped: true },
+                false ->
+                    match t_pos == root_pos || preds[t_pos].present {
+                        true ->
+                            expand_node_edges_loop(
+                                nodes,
+                                pkg_count,
+                                edges,
+                                req_pos,
+                                root_pos,
+                                has_stop,
+                                stop_pos,
+                                e_start,
+                                e_idx + 1u64,
+                                e_len,
+                                preds,
+                                pending,
+                                st
+                            ),
+                        false -> {
+                            preds[t_pos] = PredecessorEntry {
+                                present: true,
+                                requester_pos: req_pos,
+                                edge_idx: e_start + e_idx
+                            };
+                            match has_stop && t_pos == stop_pos {
+                                true -> BfsPathState { ok: true, q_tail: st.q_tail, stopped: true },
+                                false ->
+                                    match st.q_tail < MAX_RECONCILED_PACKAGES {
+                                        true -> {
+                                            pending[st.q_tail] = t_pos;
+                                            expand_node_edges_loop(
+                                                nodes,
+                                                pkg_count,
+                                                edges,
+                                                req_pos,
+                                                root_pos,
+                                                has_stop,
+                                                stop_pos,
+                                                e_start,
+                                                e_idx + 1u64,
+                                                e_len,
+                                                preds,
+                                                pending,
+                                                BfsPathState { ok: true, q_tail: st.q_tail + 1u64, stopped: false }
+                                            )
+                                        },
+                                        false -> BfsPathState { ok: false, q_tail: st.q_tail, stopped: true }
+                                    }
                             }
+                        }
                     }
-                }
             }
         }
     }
@@ -1300,26 +1379,48 @@ machine build_preds_bfs_loop(
     pending: @mutable [u64; MAX_RECONCILED_PACKAGES],
     q_head: u64,
     st: BfsPathState
-)
+) -> bool
     requires pkg_count <= nodes.length && pkg_count <= MAX_RECONCILED_PACKAGES
     requires q_head <= MAX_RECONCILED_PACKAGES && st.q_tail <= MAX_RECONCILED_PACKAGES
     terminates by MAX_RECONCILED_PACKAGES - q_head {
-    transition q_head >= st.q_tail || q_head >= MAX_RECONCILED_PACKAGES || st.stopped {
-        true -> {},
+    transition !st.ok {
+        true -> false,
         false -> {
-            let req_pos: u64 = pending[q_head];
-            match req_pos >= pkg_count || req_pos >= MAX_RECONCILED_PACKAGES {
-                true -> {},
+            transition q_head >= st.q_tail || q_head >= MAX_RECONCILED_PACKAGES || st.stopped {
+                true -> true,
                 false -> {
-                    let es: u64 = nodes[req_pos].edges_start;
-                    let el: u64 = nodes[req_pos].edges_len;
-                    let next_st: BfsPathState = match es <= edges.length && el <= edges.length - es {
-                        true -> expand_node_edges_loop(nodes, pkg_count, edges, req_pos, root_pos, has_stop, stop_pos, es, 0u64, el, preds, pending, st),
-                        false -> st
-                    };
-                    match next_st.q_tail <= MAX_RECONCILED_PACKAGES {
-                        true -> build_preds_bfs_loop(nodes, pkg_count, edges, root_pos, has_stop, stop_pos, preds, pending, q_head + 1u64, next_st),
-                        false -> {}
+                    let req_pos: u64 = pending[q_head];
+                    match req_pos >= pkg_count || req_pos >= MAX_RECONCILED_PACKAGES {
+                        true -> false,
+                        false -> {
+                            let es: u64 = nodes[req_pos].edges_start;
+                            let el: u64 = nodes[req_pos].edges_len;
+                            match es <= edges.length && el <= edges.length - es {
+                                false -> false,
+                                true -> {
+                                    let next_st: BfsPathState = expand_node_edges_loop(
+                                        nodes,
+                                        pkg_count,
+                                        edges,
+                                        req_pos,
+                                        root_pos,
+                                        has_stop,
+                                        stop_pos,
+                                        es,
+                                        0u64,
+                                        el,
+                                        preds,
+                                        pending,
+                                        st
+                                    );
+                                    match next_st.q_tail <= MAX_RECONCILED_PACKAGES {
+                                        true ->
+                                            build_preds_bfs_loop(nodes, pkg_count, edges, root_pos, has_stop, stop_pos, preds, pending, q_head + 1u64, next_st),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1346,25 +1447,28 @@ public machine build_dependency_request_paths(
                 true -> find_node_by_key_loop(nodes, 0u64, pkg_count, stop_key),
                 false -> NONE_IDX
             };
-            match has_stop && stop_pos == root_pos {
-                true -> true,
-                false -> {
-                    mutable pending: [u64; MAX_RECONCILED_PACKAGES];
-                    pending[0u64] = root_pos;
-                    build_preds_bfs_loop(
-                        nodes,
-                        pkg_count,
-                        edges,
-                        root_pos,
-                        has_stop && stop_pos < pkg_count,
-                        stop_pos,
-                        preds,
-                        @mutable pending,
-                        0u64,
-                        BfsPathState { q_tail: 1u64, stopped: false }
-                    );
-                    true
-                }
+            match has_stop && stop_pos >= pkg_count {
+                true -> false,
+                false ->
+                    match has_stop && stop_pos == root_pos {
+                        true -> true,
+                        false -> {
+                            mutable pending: [u64; MAX_RECONCILED_PACKAGES];
+                            pending[0u64] = root_pos;
+                            build_preds_bfs_loop(
+                                nodes,
+                                pkg_count,
+                                edges,
+                                root_pos,
+                                has_stop,
+                                stop_pos,
+                                preds,
+                                @mutable pending,
+                                0u64,
+                                BfsPathState { ok: true, q_tail: 1u64, stopped: false }
+                            )
+                        }
+                    }
             }
         }
     }
@@ -1496,16 +1600,15 @@ machine resolve_edge_target_unbounded(
     }
 }
 
-machine resolve_targets_and_indegrees_u32_loop(
+machine resolve_targets_u32_loop(
     nodes: @[AcceptedNode],
     pkg_count: u64,
     edges: @[ResolvedEdge],
     edge_index: u64,
     edge_count: u64,
-    edge_target_indices: @mutable [u32],
-    indegrees: @mutable [u32]
+    edge_target_indices: @mutable [u32]
 ) -> bool
-    requires pkg_count <= nodes.length && pkg_count <= indegrees.length && pkg_count <= 4294967295u64
+    requires pkg_count <= nodes.length && pkg_count <= 4294967295u64
     requires edge_count <= edges.length && edge_count <= edge_target_indices.length && edge_count <= 4294967295u64
     requires edge_index <= edge_count
     terminates by edge_count - edge_index {
@@ -1516,14 +1619,69 @@ machine resolve_targets_and_indegrees_u32_loop(
             transition target_idx < pkg_count {
                 false -> false,
                 true -> {
+                    edge_target_indices[edge_index] = target_idx as u32;
+                    resolve_targets_u32_loop(nodes, pkg_count, edges, edge_index + 1u64, edge_count, edge_target_indices)
+                }
+            }
+        }
+    }
+}
+
+machine accumulate_node_edge_indegrees_u32_loop(
+    edge_target_indices: @[u32],
+    edge_start: u64,
+    edge_offset: u64,
+    edge_length: u64,
+    pkg_count: u64,
+    indegrees: @mutable [u32]
+) -> bool
+    requires pkg_count <= indegrees.length && pkg_count <= 4294967295u64
+    requires edge_start <= edge_target_indices.length && edge_length <= edge_target_indices.length - edge_start
+    requires edge_offset <= edge_length
+    terminates by edge_length - edge_offset {
+    transition edge_offset >= edge_length {
+        true -> true,
+        false -> {
+            let target_idx: u64 = edge_target_indices[edge_start + edge_offset] as u64;
+            transition target_idx < pkg_count {
+                false -> false,
+                true -> {
                     let cur_deg: u32 = indegrees[target_idx];
                     transition cur_deg < 4294967295u32 {
                         false -> false,
                         true -> {
-                            edge_target_indices[edge_index] = target_idx as u32;
                             indegrees[target_idx] = cur_deg + 1u32;
-                            resolve_targets_and_indegrees_u32_loop(nodes, pkg_count, edges, edge_index + 1u64, edge_count, edge_target_indices, indegrees)
+                            accumulate_node_edge_indegrees_u32_loop(edge_target_indices, edge_start, edge_offset + 1u64, edge_length, pkg_count, indegrees)
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine accumulate_all_node_indegrees_u32_loop(
+    nodes: @[AcceptedNode],
+    node_index: u64,
+    pkg_count: u64,
+    edge_count: u64,
+    edge_target_indices: @[u32],
+    indegrees: @mutable [u32]
+) -> bool
+    requires pkg_count <= nodes.length && pkg_count <= indegrees.length && pkg_count <= 4294967295u64
+    requires edge_count <= edge_target_indices.length && node_index <= pkg_count
+    terminates by pkg_count - node_index {
+    transition node_index >= pkg_count {
+        true -> true,
+        false -> {
+            let edge_start: u64 = nodes[node_index].edges_start;
+            let edge_length: u64 = nodes[node_index].edges_len;
+            transition edge_start <= edge_count && edge_length <= edge_count - edge_start && edge_start <= edge_target_indices.length && edge_length <= edge_target_indices.length - edge_start {
+                false -> false,
+                true -> {
+                    transition accumulate_node_edge_indegrees_u32_loop(edge_target_indices, edge_start, 0u64, edge_length, pkg_count, indegrees) {
+                        false -> false,
+                        true -> accumulate_all_node_indegrees_u32_loop(nodes, node_index + 1u64, pkg_count, edge_count, edge_target_indices, indegrees)
                     }
                 }
             }
@@ -1706,7 +1864,14 @@ public machine closure_has_cycle_csr(
                 false -> true,
                 true -> {
                     zero_u32_slice_loop(indegrees, pkg_count, 0u64);
-                    transition resolve_targets_and_indegrees_u32_loop(nodes, pkg_count, edges, 0u64, edge_count, edge_target_indices, indegrees) {
+                    transition resolve_targets_u32_loop(nodes, pkg_count, edges, 0u64, edge_count, edge_target_indices) && accumulate_all_node_indegrees_u32_loop(
+                            nodes,
+                            0u64,
+                            pkg_count,
+                            edge_count,
+                            @edge_target_indices[..],
+                            indegrees
+                        ) {
                         false -> true,
                         true -> {
                             let initial_tail: u64 = seed_zero_indegree_u32_loop(indegrees, 0u64, pkg_count, zero_indegree_queue, 0u64);

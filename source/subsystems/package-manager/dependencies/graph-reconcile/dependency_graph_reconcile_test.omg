@@ -1289,3 +1289,92 @@ public machine test_reconcile_unbounded_slices(
         }
     }
 }
+
+public machine test_shared_edge_slice_cycle_detection_and_path_fail_closed(
+    bufs: @mutable ReconcileTestBufs
+)
+    satisfies DependencyGraphReconcileTests::run
+    crashes? Trap {
+    // 1. Shared edge slice hiding a cycle: node 0 -> 2 and node 1 -> 2 share edges[0],
+    //    while node 2 -> 1 via edges[1]. Both `closure_has_cycle` and `closure_has_cycle_csr`
+    //    must count indegrees per node (indegrees[2] == 2) and detect the 1 <-> 2 cycle!
+    bufs.nodes[0u64] = |rec|::AcceptedNode {
+        key_id: 1u32,
+        custody_hash: 1u64,
+        depth: 0u64,
+        edges_start: 0u64,
+        edges_len: 1u64,
+        has_conflict: false
+    };
+    bufs.nodes[1u64] = |rec|::AcceptedNode {
+        key_id: 2u32,
+        custody_hash: 2u64,
+        depth: 1u64,
+        edges_start: 0u64,
+        edges_len: 1u64,
+        has_conflict: false
+    };
+    bufs.nodes[2u64] = |rec|::AcceptedNode {
+        key_id: 3u32,
+        custody_hash: 3u64,
+        depth: 1u64,
+        edges_start: 1u64,
+        edges_len: 1u64,
+        has_conflict: false
+    };
+    bufs.out_edges[0u64] = |rec|::ResolvedEdge {
+        requester_key: 1u32,
+        purpose: |rec|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 3u32,
+        target_key: 3u32,
+        target_node_index: 2u64
+    };
+    bufs.out_edges[1u64] = |rec|::ResolvedEdge {
+        requester_key: 3u32,
+        purpose: |rec|::PURPOSE_PRODUCT,
+        dependency_index: 0u64,
+        alias_id: 2u32,
+        target_key: 2u32,
+        target_node_index: 1u64
+    };
+    mutable indegrees: [u32; 4];
+    mutable targets: [u32; 4];
+    mutable queue: [u32; 4];
+    require_true(|rec|::closure_has_cycle(@bufs.nodes[..], 3u64, @bufs.out_edges[0u64..2u64], 2u64));
+    require_true(|rec|::closure_has_cycle_csr(
+        @bufs.nodes[..],
+        3u64,
+        @bufs.out_edges[0u64..2u64],
+        2u64,
+        @mutable indegrees[..],
+        @mutable targets[..],
+        @mutable queue[..]
+    ));
+
+    // 2. Shared edge slice on an acyclic DAG (0 -> 2, 1 -> 2 sharing edges[0], and 2 is a leaf)
+    //    must still report acyclic (`false`) even with an unreferenced valid edge in edges[1].
+    bufs.nodes[2u64].edges_len = 0u64;
+    require_true(!|rec|::closure_has_cycle(@bufs.nodes[..], 3u64, @bufs.out_edges[0u64..2u64], 2u64));
+    require_true(!|rec|::closure_has_cycle_csr(
+        @bufs.nodes[..],
+        3u64,
+        @bufs.out_edges[0u64..2u64],
+        2u64,
+        @mutable indegrees[..],
+        @mutable targets[..],
+        @mutable queue[..]
+    ));
+
+    // 3. `build_dependency_request_paths` fails closed on missing stop key, OOB edge slice, and unresolved target.
+    require_true(|rec|::build_dependency_request_paths(@bufs.nodes[..], 3u64, @bufs.out_edges[0u64..2u64], 1u32, true, 3u32, @mutable bufs.preds));
+    require_true(!|rec|::build_dependency_request_paths(@bufs.nodes[..], 3u64, @bufs.out_edges[0u64..2u64], 1u32, true, 999u32, @mutable bufs.preds));
+
+    bufs.nodes[0u64].edges_len = 9u64;
+    require_true(!|rec|::build_dependency_request_paths(@bufs.nodes[..], 3u64, @bufs.out_edges[0u64..2u64], 1u32, false, 0u32, @mutable bufs.preds));
+
+    bufs.nodes[0u64].edges_len = 1u64;
+    bufs.out_edges[0u64].target_key = 999u32;
+    bufs.out_edges[0u64].target_node_index = |rec|::NONE_IDX;
+    require_true(!|rec|::build_dependency_request_paths(@bufs.nodes[..], 3u64, @bufs.out_edges[0u64..2u64], 1u32, false, 0u32, @mutable bufs.preds));
+}
