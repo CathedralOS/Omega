@@ -30,6 +30,9 @@ public const DECODE_OK: u8 = 0u8;
 public const DECODE_ERR_TRUNCATED: u8 = 1u8;
 public const DECODE_ERR_BAD_MAGIC: u8 = 2u8;
 public const DECODE_ERR_OUTPUT_CAPACITY: u8 = 3u8;
+public const DECODE_ERR_BAD_FLAGS: u8 = 4u8;
+
+const KNOWN_LAUNCH_FLAGS_MASK: u32 = |lsw|::FLAG_CREATE_PRIVATE_FILES | |lsw|::FLAG_HAS_CURRENT_DIR | |lsw|::FLAG_HAS_PRIVATE_ROOT;
 
 public const POLL_ACTION_CONTINUE: u8 = 0u8;
 public const POLL_ACTION_TERMINATE_AND_REAP: u8 = 1u8;
@@ -146,43 +149,56 @@ public machine decode_launch_header_and_rlimits(
                     },
                 false -> {
                     let flags: u32 = read_u32_le(payload, 4u64);
-                    let limit_count: u64 = read_u32_le(payload, 8u64) as u64;
-                    let create_private_files: bool = (flags & |lsw|::FLAG_CREATE_PRIVATE_FILES) != 0u32;
-                    let has_current_dir: bool = (flags & |lsw|::FLAG_HAS_CURRENT_DIR) != 0u32;
-                    let has_private_root: bool = (flags & |lsw|::FLAG_HAS_PRIVATE_ROOT) != 0u32;
-                    match limit_count > output_rlimits.length {
+                    match (flags & ~KNOWN_LAUNCH_FLAGS_MASK) != 0u32 {
                         true ->
                             DecodedLaunchHeader {
-                                status: DECODE_ERR_OUTPUT_CAPACITY,
-                                create_private_files: create_private_files,
-                                has_current_dir: has_current_dir,
-                                has_private_root: has_private_root,
-                                limit_count: limit_count,
-                                bytes_consumed: 12u64
+                                status: DECODE_ERR_BAD_FLAGS,
+                                create_private_files: false,
+                                has_current_dir: false,
+                                has_private_root: false,
+                                limit_count: 0u64,
+                                bytes_consumed: 0u64
                             },
-                        false ->
-                            match limit_count >(payload.length - 12u64) / 20u64 {
+                        false -> {
+                            let limit_count: u64 = read_u32_le(payload, 8u64) as u64;
+                            let create_private_files: bool = (flags & |lsw|::FLAG_CREATE_PRIVATE_FILES) != 0u32;
+                            let has_current_dir: bool = (flags & |lsw|::FLAG_HAS_CURRENT_DIR) != 0u32;
+                            let has_private_root: bool = (flags & |lsw|::FLAG_HAS_PRIVATE_ROOT) != 0u32;
+                            match limit_count > output_rlimits.length {
                                 true ->
                                     DecodedLaunchHeader {
-                                        status: DECODE_ERR_TRUNCATED,
+                                        status: DECODE_ERR_OUTPUT_CAPACITY,
                                         create_private_files: create_private_files,
                                         has_current_dir: has_current_dir,
                                         has_private_root: has_private_root,
-                                        limit_count: 0u64,
+                                        limit_count: limit_count,
                                         bytes_consumed: 12u64
                                     },
                                 false ->
-                                    decode_rlimits_loop(
-                                        payload,
-                                        12u64,
-                                        output_rlimits,
-                                        limit_count,
-                                        0u64,
-                                        create_private_files,
-                                        has_current_dir,
-                                        has_private_root
-                                    )
+                                    match limit_count >(payload.length - 12u64) / 20u64 {
+                                        true ->
+                                            DecodedLaunchHeader {
+                                                status: DECODE_ERR_TRUNCATED,
+                                                create_private_files: create_private_files,
+                                                has_current_dir: has_current_dir,
+                                                has_private_root: has_private_root,
+                                                limit_count: 0u64,
+                                                bytes_consumed: 12u64
+                                            },
+                                        false ->
+                                            decode_rlimits_loop(
+                                                payload,
+                                                12u64,
+                                                output_rlimits,
+                                                limit_count,
+                                                0u64,
+                                                create_private_files,
+                                                has_current_dir,
+                                                has_private_root
+                                            )
+                                    }
                             }
+                        }
                     }
                 }
             }

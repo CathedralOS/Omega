@@ -388,23 +388,31 @@ public machine admit_bounded_launch(
         requires grant_index < |sys_launch|::LAUNCH_MAX_GRANTS
         reaches none {
         let grant_ceiling_ms: u64 = grant_table.grants[grant_index].timeout_ms;
-        match requested_timeout_ms == 0u64 {
+        match grant_ceiling_ms == 0u64 {
             true -> HostLaunchAdmission {
-                    status: HOST_SPAWN_OK,
+                    status: HOST_SPAWN_ERR_TIMEOUT_EXCEEDED,
                     grant_index: grant_index,
-                    effective_timeout_ms: grant_ceiling_ms
+                    effective_timeout_ms: 0u64
                 },
             false ->
-                match requested_timeout_ms > grant_ceiling_ms {
+                match requested_timeout_ms == 0u64 {
                     true -> HostLaunchAdmission {
-                            status: HOST_SPAWN_ERR_TIMEOUT_EXCEEDED,
-                            grant_index: grant_index,
-                            effective_timeout_ms: 0u64
-                        },
-                    false -> HostLaunchAdmission {
                             status: HOST_SPAWN_OK,
                             grant_index: grant_index,
-                            effective_timeout_ms: requested_timeout_ms
+                            effective_timeout_ms: grant_ceiling_ms
+                        },
+                    false ->
+                        match requested_timeout_ms > grant_ceiling_ms {
+                            true -> HostLaunchAdmission {
+                                    status: HOST_SPAWN_ERR_TIMEOUT_EXCEEDED,
+                                    grant_index: grant_index,
+                                    effective_timeout_ms: 0u64
+                                },
+                            false -> HostLaunchAdmission {
+                                    status: HOST_SPAWN_OK,
+                                    grant_index: grant_index,
+                                    effective_timeout_ms: requested_timeout_ms
+                                }
                         }
                 }
         }

@@ -36,6 +36,7 @@ public const LIMIT_MASK_AGGREGATE_CPU: u8 = 8u8;
 public const JOB_LIMIT_OK: u8 = 0u8;
 public const JOB_LIMIT_ERR_CPU_OVERFLOW: u8 = 1u8;
 public const JOB_LIMIT_ERR_ACTIVE_PROCESS_OVERFLOW: u8 = 2u8;
+public const JOB_LIMIT_ERR_INVALID_LIMITS: u8 = 3u8;
 
 public const JOB_NOTIFY_OK: u8 = 0u8;
 public const JOB_NOTIFY_ERR_KEY_MISMATCH: u8 = 1u8;
@@ -200,36 +201,47 @@ public machine parse_private_descriptor_name(
 public machine build_windows_job_limits(
     limits: |bp|::BoundedProcessLimits
 ) -> WindowsJobLimitsResult {
-    match limits.active_processes > U32_MAX_AS_U64 {
+    match |bp|::validate_process_limits(limits) != |bp|::PREP_OK {
         true ->
             WindowsJobLimitsResult {
-                status: JOB_LIMIT_ERR_ACTIVE_PROCESS_OVERFLOW,
+                status: JOB_LIMIT_ERR_INVALID_LIMITS,
                 active_processes: 0u32,
                 process_memory_bytes: 0u64,
                 aggregate_memory_bytes: 0u64,
                 aggregate_cpu_ticks: 0i64
             },
         false ->
-            match limits.cpu_seconds > MAX_WINDOWS_CPU_SECONDS {
+            match limits.active_processes > U32_MAX_AS_U64 {
                 true ->
                     WindowsJobLimitsResult {
-                        status: JOB_LIMIT_ERR_CPU_OVERFLOW,
+                        status: JOB_LIMIT_ERR_ACTIVE_PROCESS_OVERFLOW,
                         active_processes: 0u32,
                         process_memory_bytes: 0u64,
                         aggregate_memory_bytes: 0u64,
                         aggregate_cpu_ticks: 0i64
                     },
-                false -> {
-                    // `limits.cpu_seconds <= 922_337_203_685`, so `* 10_000_000 <= i64::MAX`.
-                    let cpu_ticks_u64: u64 = limits.cpu_seconds * WINDOWS_TIME_TICKS_PER_SECOND;
-                    WindowsJobLimitsResult {
-                        status: JOB_LIMIT_OK,
-                        active_processes: limits.active_processes as u32,
-                        process_memory_bytes: limits.process_memory_bytes,
-                        aggregate_memory_bytes: limits.aggregate_memory_bytes,
-                        aggregate_cpu_ticks: cpu_ticks_u64 as i64
+                false ->
+                    match limits.cpu_seconds > MAX_WINDOWS_CPU_SECONDS {
+                        true ->
+                            WindowsJobLimitsResult {
+                                status: JOB_LIMIT_ERR_CPU_OVERFLOW,
+                                active_processes: 0u32,
+                                process_memory_bytes: 0u64,
+                                aggregate_memory_bytes: 0u64,
+                                aggregate_cpu_ticks: 0i64
+                            },
+                        false -> {
+                            // `limits.cpu_seconds <= 922_337_203_685`, so `* 10_000_000 <= i64::MAX`.
+                            let cpu_ticks_u64: u64 = limits.cpu_seconds * WINDOWS_TIME_TICKS_PER_SECOND;
+                            WindowsJobLimitsResult {
+                                status: JOB_LIMIT_OK,
+                                active_processes: limits.active_processes as u32,
+                                process_memory_bytes: limits.process_memory_bytes,
+                                aggregate_memory_bytes: limits.aggregate_memory_bytes,
+                                aggregate_cpu_ticks: cpu_ticks_u64 as i64
+                            }
+                        }
                     }
-                }
             }
     }
 }
@@ -307,7 +319,7 @@ public machine windows_debug_observer_step(
         true ->
             match first_chance {
                 true ->
-                    match !state.seen_initial_breakpoint && exception_code == STATUS_BREAKPOINT {
+                    match event_pid == state.child_pid && !state.seen_initial_breakpoint && exception_code == STATUS_BREAKPOINT {
                         true -> {
                             state.seen_initial_breakpoint = true;
                             DebugEventStepResult {
@@ -316,7 +328,7 @@ public machine windows_debug_observer_step(
                             }
                         },
                         false ->
-                            match !state.seen_initial_wx86_breakpoint && exception_code == STATUS_WX86_BREAKPOINT {
+                            match event_pid == state.child_pid && !state.seen_initial_wx86_breakpoint && exception_code == STATUS_WX86_BREAKPOINT {
                                 true -> {
                                     state.seen_initial_wx86_breakpoint = true;
                                     DebugEventStepResult {

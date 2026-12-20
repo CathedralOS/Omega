@@ -887,44 +887,53 @@ public machine capture_stream_chunk_step(
 ) -> CaptureChunkOutcome
     reaches none {
     match truncate {
-        true -> {
-            let charged: BoundedCaptureChargeResult = budget_charge(budget, chunk_bytes);
-            match charged.ok {
-                false -> CaptureChunkOutcome {
-                        status: CAPTURE_ERR_AGGREGATE_OVERFLOW,
+        true ->
+            match current_len > stream_limit {
+                true -> CaptureChunkOutcome {
+                        status: CAPTURE_ERR_OVERFLOW,
                         new_len: current_len,
                         kept_bytes: 0u64,
                         truncated: false
                     },
-                true ->
-                    match stream_limit > current_len {
+                false -> {
+                    let charged: BoundedCaptureChargeResult = budget_charge(budget, chunk_bytes);
+                    match charged.ok {
                         false -> CaptureChunkOutcome {
-                                status: CAPTURE_OK,
+                                status: CAPTURE_ERR_AGGREGATE_OVERFLOW,
                                 new_len: current_len,
                                 kept_bytes: 0u64,
-                                truncated: chunk_bytes > 0u64
+                                truncated: false
                             },
-                        true -> {
-                            let remaining: u64 = stream_limit - current_len;
-                            match chunk_bytes <= remaining {
-                                true ->
-                                    CaptureChunkOutcome {
-                                        status: CAPTURE_OK,
-                                        new_len: current_len + chunk_bytes,
-                                        kept_bytes: chunk_bytes,
-                                        truncated: false
-                                    },
+                        true ->
+                            match stream_limit > current_len {
                                 false -> CaptureChunkOutcome {
                                         status: CAPTURE_OK,
-                                        new_len: stream_limit,
-                                        kept_bytes: remaining,
-                                        truncated: true
+                                        new_len: current_len,
+                                        kept_bytes: 0u64,
+                                        truncated: chunk_bytes > 0u64
+                                    },
+                                true -> {
+                                    let remaining: u64 = stream_limit - current_len;
+                                    match chunk_bytes <= remaining {
+                                        true ->
+                                            CaptureChunkOutcome {
+                                                status: CAPTURE_OK,
+                                                new_len: current_len + chunk_bytes,
+                                                kept_bytes: chunk_bytes,
+                                                truncated: false
+                                            },
+                                        false -> CaptureChunkOutcome {
+                                                status: CAPTURE_OK,
+                                                new_len: stream_limit,
+                                                kept_bytes: remaining,
+                                                truncated: true
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
-            }
-        },
+                }
+            },
         false ->
             match chunk_bytes > 18446744073709551615u64 - current_len {
                 true -> CaptureChunkOutcome {
