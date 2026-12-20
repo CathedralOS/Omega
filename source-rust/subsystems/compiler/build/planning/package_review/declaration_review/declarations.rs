@@ -40,32 +40,27 @@ pub(in crate::planning::package_review) fn domain_path(
     let ast = &declarations.syntax.ast;
     let logical = file.logical_filename().map_err(unavailable)?;
     let local = domain.name.as_str(ast);
-    let overloaded = ast
-        .root_item_handles()
-        .iter()
-        .filter(|&&handle| {
-            let syntax_trees::item::Item::Domain(other) = ast.root_item(handle) else {
-                return false;
-            };
-            other.name.as_str(ast) == local
-                && files
-                    .file_at(other.name.source_span())
-                    .is_some_and(|other_file| other_file.source_id == file.source_id)
-        })
-        .take(2)
-        .count()
-        > 1;
-    if overloaded {
-        let target = crate::planning::package_review::callables::declared_type(
+    let target_ref = if domain.target_type.is_valid() {
+        let mut current = domain.target_type;
+        while let syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } =
+            ast.type_references.type_reference(current)
+        {
+            current = *base_type;
+        }
+        Some(current)
+    } else {
+        None
+    };
+    let target = match target_ref {
+        Some(target_ref) => crate::planning::package_review::callables::declared_type(
             declarations,
             files,
-            domain.target_type,
+            target_ref,
             None,
-        )?;
-        Ok(format!("{logical}::{target}::{local}"))
-    } else {
-        Ok(format!("{logical}::{local}"))
-    }
+        )?,
+        None => "unit".to_owned(),
+    };
+    Ok(format!("declaration(path({logical}::{local}),{target})"))
 }
 
 pub(in crate::planning::package_review) fn nominal_identity_from_parts(

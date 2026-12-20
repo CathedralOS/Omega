@@ -92,7 +92,7 @@ fn imported_layouts_follow_fields_and_first_use() {
     typed.bind_type_reference_type(dense.type_reference_slot(field_type).unwrap(), payload_type);
     let prepared = PreparedSideTable::new();
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-    lower_declarations_and_signatures(&mut context, None, &[], &[], &[], true).unwrap();
+    lower_declarations_and_signatures(&mut context, None, &[], &[], &[], &[], true).unwrap();
     let dependency = context.record_for_symbol(payload_symbol.raw()).unwrap();
     let owner = context.record_for_symbol(primary_symbol.raw()).unwrap();
     assert!(dependency < owner);
@@ -434,7 +434,7 @@ fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
 
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
     let signatures =
-        lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], &[], true)
+        lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], &[], &[], true)
             .expect("multi-param generic specialization must lower cleanly");
 
     let (_, sig) = signatures.iter().next().expect("lowered visit machine");
@@ -535,7 +535,7 @@ fn appends_runtime_value_type_parameter_as_trailing_formal() {
 
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
     let signatures =
-        lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], &[], true)
+        lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], &[], &[], true)
             .expect("value type parameter machine must lower cleanly");
 
     let (_, sig) = signatures.iter().next().expect("lowered read_at signature");
@@ -753,7 +753,7 @@ fn build_prelude_does_not_publish_a_synthetic_service_boundary() {
         &build_typed,
         &build_prepared,
     );
-    let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[], &[], &[], true)
+    let _ = lower_declarations_and_signatures(&mut build_ctx, None, &[], &[], &[], &[], true)
         .expect("build prelude declarations must lower cleanly");
     assert!(build_ctx.boundary_for_name("Build::service").is_none());
     let request = build_ctx
@@ -895,7 +895,7 @@ fn borrowed_slice_parameters_record_slice_referent_and_exclude_owned_arrays() {
 
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
     let signatures =
-        lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], &[], true)
+        lower_declarations_and_signatures(&mut context, Some(spec_id), &[], &[], &[], &[], true)
             .expect("borrowed slice signature must lower cleanly");
 
     let (_, sig) = signatures.iter().next().expect("lowered bound signature");
@@ -990,8 +990,9 @@ fn imported_entry_machine_does_not_prune_primary_source_machines_without_main() 
         .expect("register imported spec");
 
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-    let signatures = lower_declarations_and_signatures(&mut context, None, &[], &[], &[], true)
-        .expect("primary source machine without main must lower cleanly");
+    let signatures =
+        lower_declarations_and_signatures(&mut context, None, &[], &[], &[], &[], true)
+            .expect("primary source machine without main must lower cleanly");
 
     assert_eq!(
         signatures.len(),
@@ -1277,7 +1278,7 @@ fn user_declarations_named_like_builtin_atomics_stay_distinct() {
 
     let prepared = PreparedSideTable::new();
     let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
-    let _ = lower_declarations_and_signatures(&mut context, None, &[], &[], &[], true)
+    let _ = lower_declarations_and_signatures(&mut context, None, &[], &[], &[], &[], true)
         .expect("user declarations and builtin atomic cells must coexist");
 
     let expected_u32 =

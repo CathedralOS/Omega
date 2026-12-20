@@ -662,9 +662,13 @@ impl Inventory<'_> {
                 parameters: Vec::new(),
                 members: Vec::new(),
             },
-            checked_service_reach: PackageReviewCheckedServiceReach::CheckedBody {
-                realized: reaches.clone(),
-                concrete: reaches,
+            checked_service_reach: {
+                let realized =
+                    generic_body_service_reach(self.declarations, self.files, machine, &reaches);
+                PackageReviewCheckedServiceReach::CheckedBody {
+                    realized: realized.clone(),
+                    concrete: realized,
+                }
             },
             unresolved_installation_reaches: Vec::new(),
             declared_synchronous_invocations: Some(Vec::new()),
@@ -725,6 +729,319 @@ fn constrained(
 /// whose body is exactly a Boolean literal. The callers' proofs depend on
 /// it, so review records it as the clause it is. Any other unauthored
 /// ensures, or this shape on a public callable, stays incomplete.
+fn generic_body_service_reach(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    machine: &syntax_trees::item::Machine,
+    declared: &[PackageReviewServiceIdentity],
+) -> Vec<PackageReviewServiceIdentity> {
+    if declared.is_empty() {
+        return Vec::new();
+    }
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    let mut visited_machines = Vec::new();
+    let mut called_trait_symbols: Vec<u32> = Vec::new();
+    collect_called_boundary_traits(
+        declarations,
+        machine,
+        &mut visited_machines,
+        &mut called_trait_symbols,
+    );
+    let mut realized = Vec::new();
+    for &trait_raw in &called_trait_symbols {
+        let Some(handle) = ast.root_item_handles().iter().copied().find(|&handle| {
+            syntax
+                .resolved
+                .item_symbol(&syntax.dense_index, handle)
+                .map(|sym| sym.raw())
+                == Some(trait_raw)
+        }) else {
+            continue;
+        };
+        let syntax_trees::item::Item::Trait(trait_def) = ast.root_item(handle) else {
+            continue;
+        };
+        if !trait_def.is_boundary {
+            continue;
+        }
+        let Some(file) = files
+            .file_at(trait_def.name.source_span())
+            .filter(|file| files.source_is_selected(file.source_id))
+        else {
+            continue;
+        };
+        let Ok(path) = (if file.origin.is_toolchain() {
+            Ok(trait_def.name.as_str(ast).to_owned())
+        } else {
+            file.logical_filename()
+                .map(|filename| format!("{filename}::{}", trait_def.name.as_str(ast)))
+        }) else {
+            continue;
+        };
+        let Ok(toolchain) = files.toolchain_source_identities() else {
+            continue;
+        };
+        let Ok(declaration) =
+            super::declarations::nominal_identity_from_parts(file, &path, toolchain)
+        else {
+            continue;
+        };
+        let service = PackageReviewServiceIdentity {
+            declaration,
+            application: None,
+        };
+        if declared.contains(&service) && !realized.contains(&service) {
+            realized.push(service);
+        }
+    }
+    realized.sort();
+    realized.dedup();
+    realized
+}
+
+fn collect_called_boundary_traits(
+    declarations: &PackageDeclarations,
+    machine: &syntax_trees::item::Machine,
+    visited: &mut Vec<usize>,
+    out_traits: &mut Vec<u32>,
+) {
+    let ptr = machine as *const syntax_trees::item::Machine as usize;
+    if visited.contains(&ptr) {
+        return;
+    }
+    visited.push(ptr);
+    let ast = &declarations.syntax.ast;
+    for &state_handle in ast.items.state_handles(machine.states) {
+        let state = ast.items.state(state_handle);
+        for &stmt_handle in ast.items.statements(state.statements) {
+            collect_traits_in_statement(declarations, stmt_handle, visited, out_traits);
+        }
+    }
+}
+
+fn collect_traits_in_statement(
+    declarations: &PackageDeclarations,
+    handle: syntax_trees::statement::StatementHandle,
+    visited: &mut Vec<usize>,
+    out_traits: &mut Vec<u32>,
+) {
+    use syntax_trees::statement::StatementNode;
+    if !handle.is_valid() {
+        return;
+    }
+    let ast = &declarations.syntax.ast;
+    match ast.statements.statement(handle) {
+        StatementNode::Assignment(assign) => {
+            collect_traits_in_expression(declarations, assign.target, visited, out_traits);
+            collect_traits_in_expression(declarations, assign.value, visited, out_traits);
+        }
+        StatementNode::Call(call) => {
+            collect_traits_in_expression(declarations, call.expression, visited, out_traits);
+        }
+        StatementNode::ProofOutputBindingStatement(stmt) => {
+            collect_traits_in_expression(declarations, stmt.call, visited, out_traits);
+        }
+        StatementNode::Expression(expr) => {
+            collect_traits_in_expression(declarations, *expr, visited, out_traits);
+        }
+        StatementNode::LocalData(local) => {
+            collect_traits_in_expression(declarations, local.initial_value, visited, out_traits);
+        }
+        StatementNode::Dispatch(dispatch_handle) => {
+            let dispatch = ast.statements.dispatch(*dispatch_handle);
+            for &subject in ast.expressions.expression_handles(dispatch.subjects) {
+                collect_traits_in_expression(declarations, subject, visited, out_traits);
+            }
+            for arm in &dispatch.arms {
+                if let syntax_trees::statement::TransitionGuardNode::When(cond) = arm.guard {
+                    collect_traits_in_expression(declarations, cond, visited, out_traits);
+                }
+                if arm.target.is_valid()
+                    && let Some(expr) = ast.statements.transition_target(arm.target).expression()
+                {
+                    collect_traits_in_expression(declarations, expr, visited, out_traits);
+                }
+            }
+        }
+        StatementNode::Transition(transition) => {
+            if let syntax_trees::statement::TransitionGuardNode::When(cond) = transition.guard {
+                collect_traits_in_expression(declarations, cond, visited, out_traits);
+            }
+            if transition.target.is_valid()
+                && let Some(expr) = ast
+                    .statements
+                    .transition_target(transition.target)
+                    .expression()
+            {
+                collect_traits_in_expression(declarations, expr, visited, out_traits);
+            }
+        }
+        StatementNode::RootBinding(binding) => {
+            collect_traits_in_expression(declarations, binding.receiver, visited, out_traits);
+            collect_traits_in_expression(
+                declarations,
+                binding.implementation_operand,
+                visited,
+                out_traits,
+            );
+        }
+        StatementNode::Assembly(_)
+        | StatementNode::AssemblyFact(_)
+        | StatementNode::AuthoredAssembly(_) => {}
+    }
+}
+
+fn record_boundary_trait_for_symbol(
+    declarations: &PackageDeclarations,
+    symbol_raw: u32,
+    visited: &mut Vec<usize>,
+    out_traits: &mut Vec<u32>,
+) {
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    for &item_handle in ast.root_item_handles() {
+        let Some(item_sym) = syntax
+            .resolved
+            .item_symbol(&syntax.dense_index, item_handle)
+        else {
+            continue;
+        };
+        match ast.root_item(item_handle) {
+            syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
+                let matches_owner = item_sym.raw() == symbol_raw
+                    || ast
+                        .items
+                        .state_signatures(trait_def.machines)
+                        .iter()
+                        .any(|&sig| {
+                            syntax.resolved.boundary_member(sig).map(|sym| sym.raw())
+                                == Some(symbol_raw)
+                        });
+                if matches_owner && !out_traits.contains(&item_sym.raw()) {
+                    out_traits.push(item_sym.raw());
+                }
+            }
+            syntax_trees::item::Item::Machine(callee_machine) if item_sym.raw() == symbol_raw => {
+                collect_called_boundary_traits(declarations, callee_machine, visited, out_traits);
+            }
+            syntax_trees::item::Item::Trait(_)
+            | syntax_trees::item::Item::Machine(_)
+            | syntax_trees::item::Item::Data(_)
+            | syntax_trees::item::Item::TypeAlias(_)
+            | syntax_trees::item::Item::Domain(_)
+            | syntax_trees::item::Item::Conformance(_)
+            | syntax_trees::item::Item::Const(_)
+            | syntax_trees::item::Item::Capability(_)
+            | syntax_trees::item::Item::Measure(_)
+            | syntax_trees::item::Item::Proposition(_)
+            | syntax_trees::item::Item::Use(_)
+            | syntax_trees::item::Item::Package(_) => {}
+        }
+    }
+}
+
+fn collect_traits_in_expression(
+    declarations: &PackageDeclarations,
+    handle: syntax_trees::expression::ExpressionHandle,
+    visited: &mut Vec<usize>,
+    out_traits: &mut Vec<u32>,
+) {
+    use syntax_trees::expression::ExpressionNode;
+    if !handle.is_valid() {
+        return;
+    }
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+    match ast.expressions.expression(handle) {
+        ExpressionNode::Call(call) => {
+            collect_traits_in_expression(declarations, call.receiver, visited, out_traits);
+            collect_traits_in_expression(declarations, call.callee, visited, out_traits);
+            for &arg in ast.expressions.expression_handles(call.arguments) {
+                collect_traits_in_expression(declarations, arg, visited, out_traits);
+            }
+            for expr in [call.callee, call.receiver] {
+                if expr.is_valid()
+                    && let Some(sym) = syntax.resolved.expression_symbol(&syntax.dense_index, expr)
+                {
+                    record_boundary_trait_for_symbol(declarations, sym.raw(), visited, out_traits);
+                }
+            }
+        }
+        ExpressionNode::Binary(binary) => {
+            collect_traits_in_expression(declarations, binary.left, visited, out_traits);
+            collect_traits_in_expression(declarations, binary.right, visited, out_traits);
+        }
+        ExpressionNode::Unary(unary) => {
+            collect_traits_in_expression(declarations, unary.operand, visited, out_traits);
+        }
+        ExpressionNode::Borrow(borrow) => {
+            collect_traits_in_expression(declarations, borrow.target, visited, out_traits);
+        }
+        ExpressionNode::Cast(cast) => {
+            collect_traits_in_expression(declarations, cast.value, visited, out_traits);
+        }
+        ExpressionNode::Member(member) => {
+            collect_traits_in_expression(declarations, member.receiver, visited, out_traits);
+        }
+        ExpressionNode::Indexed(indexed) => {
+            collect_traits_in_expression(declarations, indexed.collection, visited, out_traits);
+            collect_traits_in_expression(declarations, indexed.index, visited, out_traits);
+        }
+        ExpressionNode::Range(range) => {
+            collect_traits_in_expression(declarations, range.start, visited, out_traits);
+            collect_traits_in_expression(declarations, range.end, visited, out_traits);
+        }
+        ExpressionNode::Membership(membership) => {
+            collect_traits_in_expression(declarations, membership.value, visited, out_traits);
+        }
+        ExpressionNode::Atomic(atomic) => {
+            collect_traits_in_expression(declarations, atomic.value, visited, out_traits);
+            collect_traits_in_expression(declarations, atomic.result, visited, out_traits);
+        }
+        ExpressionNode::ArrayLiteral(elements) => {
+            for &el in ast.expressions.expression_handles(*elements) {
+                collect_traits_in_expression(declarations, el, visited, out_traits);
+            }
+        }
+        ExpressionNode::StructLiteral(literal) => {
+            for field in ast.expressions.struct_fields(literal.fields) {
+                collect_traits_in_expression(declarations, field.value, visited, out_traits);
+            }
+        }
+        ExpressionNode::Block(block) => {
+            for &s in ast.statements.block_statements(block.statements) {
+                collect_traits_in_statement(declarations, s, visited, out_traits);
+            }
+            collect_traits_in_expression(declarations, block.tail, visited, out_traits);
+        }
+        ExpressionNode::Match(match_expr) => {
+            for &subject in ast.expressions.match_captures(*match_expr) {
+                collect_traits_in_expression(
+                    declarations,
+                    ast.expressions.match_subject(subject).subject,
+                    visited,
+                    out_traits,
+                );
+            }
+            for arm in ast.expressions.match_arms(match_expr.arms) {
+                collect_traits_in_expression(declarations, arm.guard, visited, out_traits);
+                collect_traits_in_expression(declarations, arm.value, visited, out_traits);
+            }
+        }
+        ExpressionNode::SavedSubject(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Name { .. }
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => {}
+    }
+}
+
 fn synthesized_private_result(
     role: PackagePolicyCallableRole,
     declarations: &PackageDeclarations,
@@ -2387,7 +2704,7 @@ pub(super) fn declared_type(
                     .ok_or_else(|| unavailable("the selected domain source"))?;
                 if !domain.is_public && !file.origin.is_toolchain() {
                     return Err(unavailable(format!(
-                        "private declaration `{}` in the public type of `{owner}`",
+                        "private domain `{}` in the public type of `{owner}`",
                         domain.name.as_str(&syntax.ast)
                     )));
                 }
@@ -2408,20 +2725,49 @@ pub(super) fn declared_type(
             .filter(|&handle| {
                 syntax.resolved.item_symbol(&syntax.dense_index, handle) == Some(symbol)
             });
-        if let (Some(handle), None) = (matches.next(), matches.next())
-            && let Item::Conformance(conformance) = syntax.ast.root_item(handle)
-        {
-            let name = conformance
-                .alias
-                .as_ref()
-                .unwrap_or(&conformance.trait_name);
-            let _ = signature_nominal(
-                declarations,
-                files,
-                name,
-                conformance.is_public,
-                Some(owner),
-            )?;
+        if let (Some(handle), None) = (matches.next(), matches.next()) {
+            match syntax.ast.root_item(handle) {
+                Item::Conformance(conformance) => {
+                    let name = conformance
+                        .alias
+                        .as_ref()
+                        .unwrap_or(&conformance.trait_name);
+                    let _ = signature_nominal(
+                        declarations,
+                        files,
+                        name,
+                        conformance.is_public,
+                        Some(owner),
+                    )?;
+                }
+                Item::Data(data) => {
+                    let _ = signature_nominal(
+                        declarations,
+                        files,
+                        &data.name,
+                        data.is_public,
+                        Some(owner),
+                    )?;
+                }
+                Item::TypeAlias(alias) => {
+                    let _ = signature_nominal(
+                        declarations,
+                        files,
+                        &alias.name,
+                        alias.is_public,
+                        Some(owner),
+                    )?;
+                }
+                Item::Capability(_)
+                | Item::Const(_)
+                | Item::Domain(_)
+                | Item::Machine(_)
+                | Item::Measure(_)
+                | Item::Package(_)
+                | Item::Proposition(_)
+                | Item::Trait(_)
+                | Item::Use(_) => {}
+            }
         }
     }
     declarations

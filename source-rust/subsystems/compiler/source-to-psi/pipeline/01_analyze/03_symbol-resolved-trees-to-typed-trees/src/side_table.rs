@@ -613,6 +613,7 @@ struct LocalBindingEntry {
     name_text: String,
     type_id: TypeId,
     domain: Option<SymbolId>,
+    domain_unknown: bool,
     is_parameter: bool,
 }
 

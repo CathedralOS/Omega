@@ -2173,7 +2173,9 @@ impl<'a> SideTableContext<'a> {
             }
         }
         if let (Some(ty), Some(policy)) = (base, self.policy_for_type_reference(type_reference)) {
-            Ok(ty.qualified(Qualification::of_policy(policy)).or(Some(ty)))
+            let mut qualification = ty.qualification();
+            qualification.policy = Some(policy);
+            Ok(ty.qualified(qualification).or(Some(ty)))
         } else {
             Ok(base)
         }

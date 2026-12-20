@@ -398,6 +398,11 @@ pub enum TypeLookup {
     },
     PrivateInterface(ItemHandle),
     PrivateData(ItemHandle),
+    ConformancePrivateInterface {
+        conformance: ItemHandle,
+        member_ordinal: u32,
+        declaration: ItemHandle,
+    },
     ConformanceTrait(ItemHandle),
     ConformanceSelection {
         conformance: ItemHandle,
@@ -1673,6 +1678,57 @@ impl ResolvedSyntaxProgram {
             }
             TypeLookup::SomeOpeningSlot => {
                 return Some("a named opening must occupy a declared `some` slot".to_owned());
+            }
+            TypeLookup::ConformancePrivateInterface {
+                conformance,
+                member_ordinal,
+                declaration,
+            } => {
+                let decl_name = match self.ast.root_item(declaration) {
+                    Item::Data(data) => &data.name,
+                    Item::TypeAlias(alias) => &alias.name,
+                    Item::Trait(definition) => &definition.name,
+                    Item::Capability(_)
+                    | Item::Conformance(_)
+                    | Item::Const(_)
+                    | Item::Domain(_)
+                    | Item::Measure(_)
+                    | Item::Package(_)
+                    | Item::Proposition(_)
+                    | Item::Use(_)
+                    | Item::Machine(_) => return None,
+                };
+                let owner_label = if let Item::Conformance(conf) = self.ast.root_item(conformance)
+                    && let Some(member) = self
+                        .ast
+                        .items
+                        .conformance_members(conf.members)
+                        .get(member_ordinal as usize)
+                {
+                    let member_name = match member {
+                        syntax_trees::item::ConformanceMember::Machine(m)
+                        | syntax_trees::item::ConformanceMember::TraitDefault {
+                            machine: m, ..
+                        }
+                        | syntax_trees::item::ConformanceMember::Synthesized(m) => {
+                            Some(m.name.as_str(&self.ast))
+                        }
+                        syntax_trees::item::ConformanceMember::Selection { .. } => None,
+                    };
+                    match (conf.alias.as_ref(), member_name) {
+                        (Some(alias), Some(member)) => {
+                            format!("`{}::{}` ", alias.as_str(&self.ast), member)
+                        }
+                        (None, Some(member)) => format!("`{member}` "),
+                        _ => String::new(),
+                    }
+                } else {
+                    String::new()
+                };
+                return Some(format!(
+                    "public conformance member {owner_label}exposes private declaration `{}` in its interface",
+                    decl_name.as_str(&self.ast)
+                ));
             }
             TypeLookup::ConformanceTrait(handle) => {
                 let Item::Conformance(conformance) = self.ast.root_item(handle) else {

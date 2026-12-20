@@ -264,7 +264,7 @@ fn trait_requirement(
                 owner_parameters,
                 raw_signature_parameters,
                 parameter.type_reference,
-                &owner.path,
+                &identity.path,
                 &mut lifetimes,
                 false,
                 0,
@@ -287,7 +287,7 @@ fn trait_requirement(
                 owner_parameters,
                 raw_signature_parameters,
                 signature.return_type,
-                &owner.path,
+                &identity.path,
                 &mut lifetimes,
                 true,
                 0,
@@ -651,6 +651,67 @@ pub(super) fn trait_member_type(
                     callables::declared_type(declarations, files, reference, Some(owner_path))
                 })
         }
+        TypeReferenceNode::Named(_) => {
+            if let Some(symbol) = declarations
+                .syntax
+                .resolved
+                .type_symbol(&declarations.syntax.dense_index, reference)
+                && let Some(handle) = syntax.root_item_handles().iter().copied().find(|&handle| {
+                    declarations
+                        .syntax
+                        .resolved
+                        .item_symbol(&declarations.syntax.dense_index, handle)
+                        == Some(symbol)
+                })
+                && let syntax_trees::item::Item::Data(data) = syntax.root_item(handle)
+                && data.generic_instance.is_none()
+                && !data.lifetime_parameters.is_empty()
+                && syntax
+                    .items
+                    .type_parameters(data.type_parameters)
+                    .is_empty()
+            {
+                let file = files
+                    .file_at(data.name.source_span())
+                    .filter(|file| files.source_is_selected(file.source_id))
+                    .ok_or_else(|| unavailable("the checked nominal type source"))?;
+                if !data.is_public && !file.origin.is_toolchain() {
+                    return Err(unavailable(format!(
+                        "private declaration `{}` in the public type of `{owner_path}`",
+                        data.name.as_str(syntax)
+                    )));
+                }
+                let nominal =
+                    callables::declared_type(declarations, files, reference, Some(owner_path))?;
+                let mut parts = Vec::with_capacity(1 + data.lifetime_parameters.len());
+                // Extract the inner `name(...)` payload from `named(name(...))` if present,
+                // otherwise pass the nominal identity directly inside `generic(name(...), ...)`.
+                let inner_name = nominal
+                    .strip_prefix("named(name(")
+                    .and_then(|rest| rest.strip_suffix("))"));
+                if let Some(inner_name) = inner_name {
+                    parts.push(format!("name({inner_name})"));
+                } else {
+                    parts.push(atom(Label::Name, &nominal));
+                }
+                for _ in &data.lifetime_parameters {
+                    let ordinal = if !result {
+                        let ordinal = regions.count;
+                        regions.count += 1;
+                        ordinal
+                    } else if regions.count == 1 {
+                        0
+                    } else {
+                        let ordinal = regions.count;
+                        regions.count += 1;
+                        ordinal
+                    };
+                    parts.push(schema_region(ordinal));
+                }
+                return Ok(compound(TypeForm::Generic, parts));
+            }
+            callables::declared_type(declarations, files, reference, Some(owner_path))
+        }
         TypeReferenceNode::Constrained { .. }
         | TypeReferenceNode::FixedArray { .. }
         | TypeReferenceNode::Generic { .. }
@@ -658,7 +719,6 @@ pub(super) fn trait_member_type(
         | TypeReferenceNode::ConstructorCarrier(_)
         | TypeReferenceNode::Callable { .. }
         | TypeReferenceNode::ConstExpression(_)
-        | TypeReferenceNode::Named(_)
         | TypeReferenceNode::SomeOpening(_)
         | TypeReferenceNode::Unit => {
             callables::declared_type(declarations, files, reference, Some(owner_path))

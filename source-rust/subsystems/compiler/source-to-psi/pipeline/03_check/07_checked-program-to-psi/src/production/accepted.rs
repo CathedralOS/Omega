@@ -802,6 +802,22 @@ impl PreparedTerminalPublication {
     /// Seal native formation metadata to the checked call before its Build
     /// activation runs. Source numbers are invocation-local, so use the
     /// package-relative author and the precise occurrence for its digest.
+    pub fn with_calling_locations(
+        mut self,
+        calling_locations: Vec<(terminal_psi::TerminalIdentityIndex, String, u32, u32)>,
+    ) -> Self {
+        self.calling_locations = calling_locations
+            .into_iter()
+            .map(|(declaration, path, line, column)| {
+                (
+                    declaration,
+                    psi_publication_records::CallingRelationshipLocation { path, line, column },
+                )
+            })
+            .collect();
+        self
+    }
+
     pub fn with_build_sources(
         mut self,
         files: &crate::source_inputs::SourceMap,

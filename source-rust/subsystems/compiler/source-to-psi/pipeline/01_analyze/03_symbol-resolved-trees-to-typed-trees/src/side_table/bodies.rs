@@ -240,6 +240,7 @@ impl<'input> SideTableTyper<'input> {
                             name_text: field.name.as_str(self.ast).to_owned(),
                             type_id: field_ty,
                             domain: None,
+                            domain_unknown: false,
                             is_parameter: true,
                         });
                     }
@@ -335,6 +336,7 @@ impl<'input> SideTableTyper<'input> {
                                     name_text: param.name.as_str(self.ast).to_owned(),
                                     type_id: param_ty,
                                     domain: None,
+                                    domain_unknown: false,
                                     is_parameter: true,
                                 });
                             }
@@ -378,6 +380,7 @@ impl<'input> SideTableTyper<'input> {
                             name_text: "self".to_owned(),
                             type_id: target_ty,
                             domain: None,
+                            domain_unknown: false,
                             is_parameter: true,
                         });
                     }
@@ -398,6 +401,7 @@ impl<'input> SideTableTyper<'input> {
                             name_text: param.name.as_str(self.ast).to_owned(),
                             type_id: param_ty,
                             domain: None,
+                            domain_unknown: false,
                             is_parameter: true,
                         });
                     } else if let Some(owner_ident) =
@@ -424,6 +428,7 @@ impl<'input> SideTableTyper<'input> {
                                 name_text: field_name,
                                 type_id: field_type,
                                 domain: None,
+                                domain_unknown: false,
                                 is_parameter: true,
                             });
                         }
@@ -486,6 +491,7 @@ impl<'input> SideTableTyper<'input> {
                     name_text: param.name.as_str(self.ast).to_owned(),
                     type_id: param_ty,
                     domain: None,
+                    domain_unknown: false,
                     is_parameter: true,
                 });
             }
@@ -604,6 +610,7 @@ impl<'input> SideTableTyper<'input> {
                     name_text: param_name.to_owned(),
                     type_id: param_ty,
                     domain: self.binding_domain(param.type_reference),
+                    domain_unknown: false,
                     is_parameter: true,
                 });
             }
@@ -894,6 +901,7 @@ impl<'input> SideTableTyper<'input> {
                         TypeId::UNIT
                     },
                     domain: None,
+                    domain_unknown: false,
                     is_parameter: false,
                 });
             }
@@ -904,6 +912,7 @@ impl<'input> SideTableTyper<'input> {
                     name_text: "result".to_owned(),
                     type_id: return_type,
                     domain: None,
+                    domain_unknown: false,
                     is_parameter: false,
                 });
             }
@@ -929,9 +938,37 @@ impl<'input> SideTableTyper<'input> {
                     if membership.value.is_valid() {
                         let members = self.ast.items.identifier_path_members(membership.domain);
                         if let Some(actual) = self.type_expression(membership.value, None)
-                            && let Some(domain) =
+                            && let Some(resolved_domain) =
                                 self.resolve_membership_domain_symbol(members, None)
                         {
+                            let domain = if let [member] = members
+                                && let Some(original) = self.domain_definition(resolved_domain)
+                            {
+                                let text = member.as_str(self.ast);
+                                let short_name = text.rsplit("::").next().unwrap_or(text);
+                                let carrier = self.typed.type_pool.peel_references(actual);
+                                let source = original.name.source_span().source_id;
+                                let mut candidates =
+                                    self.ast.roots.items.iter().filter_map(|&item| {
+                                        let Item::Domain(candidate_def) = self.ast.items.item(item)
+                                        else {
+                                            return None;
+                                        };
+                                        let symbol =
+                                            self.resolved.item_symbol(self.dense_index, item)?;
+                                        (candidate_def.name.source_span().source_id == source
+                                            && self.resolved.domain_named(symbol.raw(), short_name)
+                                            && self.domain_carrier_types.get(symbol.raw())
+                                                == Some(&carrier))
+                                        .then_some(symbol)
+                                    });
+                                match (candidates.next(), candidates.next()) {
+                                    (Some(selected), None) => selected,
+                                    _ => resolved_domain,
+                                }
+                            } else {
+                                resolved_domain
+                            };
                             self.check_domain_carrier(
                                 domain,
                                 membership.domain_arguments,
@@ -1031,6 +1068,7 @@ impl<'input> SideTableTyper<'input> {
                 name_text: param_name.to_owned(),
                 type_id: parameter_type,
                 domain: self.binding_domain(parameter.type_reference),
+                domain_unknown: false,
                 is_parameter: true,
             });
         }

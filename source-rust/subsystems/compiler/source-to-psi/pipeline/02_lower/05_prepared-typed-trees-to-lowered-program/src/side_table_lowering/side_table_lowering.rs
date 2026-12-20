@@ -38,8 +38,8 @@ mod declarations;
 mod native_services;
 pub use native_services::complete_receiver;
 pub use native_services::{
-    BoundaryRequirement, BoundaryServiceFact, DeclaredBoundaryMethod, LoweredRequirement,
-    NativeServiceInput, SideTableCallingPolicySpec, attach_native_services,
+    BoundaryRequirement, BoundaryServiceFact, ClosedNativeSpecialization, DeclaredBoundaryMethod,
+    LoweredRequirement, NativeServiceInput, SideTableCallingPolicySpec, attach_native_services,
     calling_policy_spec_for_trait, native_calling_policy,
 };
 #[path = "indexed/indexed.rs"]
@@ -2715,8 +2715,12 @@ fn attach_provider_contracts(
         if selection.selected && selection.target_name.is_empty() {
             continue;
         }
-        let owning_service_text = selection.schema_application.and_then(|_| {
-            selection.methods.iter().find_map(|method| {
+        let owning_service_text = selection
+            .methods
+            .iter()
+            .filter(|method| method.requirement_owner == selection.schema_name)
+            .chain(selection.methods.iter())
+            .find_map(|method| {
                 let bid = method.boundary_id?;
                 let owning_service = elaboration
                     .module
@@ -2730,24 +2734,39 @@ fn attach_provider_contracts(
                     .service(owning_service)
                     .and_then(|service| identities.text(service.identity))
                     .map(str::to_owned)
-            })
-        });
+            });
         let schema_application_text = owning_service_text
             .as_deref()
             .or(selection.schema_application)
             .unwrap_or(selection.schema_name);
-        let schema_declaration = identities.intern(selection.schema_name);
         let schema_application = identities.intern(schema_application_text);
-        if (selection.selected || selection.exported)
-            && !elaboration
+        let existing_by_application = elaboration
+            .module
+            .interfaces
+            .service_schemas
+            .iter()
+            .position(|row| {
+                row.application == schema_application
+                    && row.surface.identity_text(row.surface.trait_name) == selection.schema_name
+            });
+        let schema_declaration = existing_by_application
+            .map(|index| elaboration.module.interfaces.service_schemas[index].declaration)
+            .unwrap_or_else(|| identities.intern(selection.schema_name));
+        let needs_schema = match existing_by_application {
+            Some(index) => elaboration.module.interfaces.service_schemas[index]
+                .surface
+                .methods
+                .is_empty(),
+            None => !elaboration
                 .module
                 .interfaces
                 .service_schemas
                 .iter()
                 .any(|row| {
                     row.declaration == schema_declaration && row.application == schema_application
-                })
-        {
+                }),
+        };
+        if (selection.selected || selection.exported) && needs_schema {
             let mut surface = service_surface::ServiceSurface::default();
             let trait_name = surface.identities.intern(selection.schema_name);
             surface.trait_name = trait_name;
@@ -2890,15 +2909,36 @@ fn attach_provider_contracts(
             }
             let mut surface = native_services::complete_receiver(surface)?;
             if let Some(root_app) = surface.receiver_applications.first_mut() {
-                root_app.application = surface.identities.intern(schema_application_text);
+                let receiver_app = owning_service_text
+                    .as_deref()
+                    .unwrap_or(schema_application_text);
+                root_app.application = surface.identities.intern(receiver_app);
             }
-            elaboration.module.interfaces.service_schemas.push(
-                terminal_psi::TerminalServiceSchema {
-                    declaration: schema_declaration,
-                    application: schema_application,
-                    surface: std::sync::Arc::new(surface),
-                },
-            );
+            if let Some(index) = existing_by_application {
+                if elaboration.module.interfaces.service_schemas[index]
+                    .surface
+                    .trait_package_identity
+                    .is_none()
+                {
+                    surface.trait_package_identity = None;
+                    for method in &mut surface.methods {
+                        method.requirement_owner_package_identity = None;
+                    }
+                    for row in &mut surface.receiver_applications {
+                        row.trait_package_identity = None;
+                    }
+                }
+                elaboration.module.interfaces.service_schemas[index].surface =
+                    std::sync::Arc::new(surface);
+            } else {
+                elaboration.module.interfaces.service_schemas.push(
+                    terminal_psi::TerminalServiceSchema {
+                        declaration: schema_declaration,
+                        application: schema_application,
+                        surface: std::sync::Arc::new(surface),
+                    },
+                );
+            }
         }
 
         let provider_declaration = identities.intern(&format!(
@@ -3434,6 +3474,7 @@ pub fn lower_from_side_tables_with_extra_roots(
         &[],
         &[],
         &[],
+        &[],
         terminal_codec::TerminalPublication::Portable,
         None,
         EntryScope::PrimaryFile,
@@ -3638,6 +3679,27 @@ impl SideTableLoweredRoots {
             .collect()
     }
 
+    pub fn registrar_callback_body_spans(
+        &self,
+    ) -> Vec<(
+        semantic_vocabulary::BoundaryMachineId,
+        u32,
+        source_text::SourceSpan,
+    )> {
+        self.native_callbacks
+            .iter()
+            .filter_map(|callback| {
+                callback.body_span.map(|span| {
+                    (
+                        callback.registrar_boundary,
+                        callback.generic_formal_ordinal,
+                        span,
+                    )
+                })
+            })
+            .collect()
+    }
+
     /// Once proof scopes have their source identities, consumers that only
     /// need declaration-to-body bindings can release the source table.
     pub fn into_machines(self) -> Vec<(u32, MachineId)> {
@@ -3717,6 +3779,7 @@ pub fn lower_from_side_tables_with_extra_roots_and_conformances(
             provider_conformance_symbols,
             calling_policy_specs,
             prepared_provider_selections,
+            &[],
             target,
         )?;
     Ok((elaboration, mathematics, extra_roots, requirements))
@@ -3729,6 +3792,7 @@ pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
     provider_conformance_symbols: &[(u32, bool)],
     calling_policy_specs: &[SideTableCallingPolicySpec],
     prepared_provider_selections: &[PreparedProviderSelection],
+    closed_native_specializations: &[ClosedNativeSpecialization],
     target: SideTableTarget<'_>,
 ) -> Checked<(
     Elaboration,
@@ -3755,6 +3819,7 @@ pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
         provider_conformance_symbols,
         calling_policy_specs,
         prepared_provider_selections,
+        closed_native_specializations,
         terminal_codec::TerminalPublication::Portable,
         Some(&mut mathematics),
         scope,
@@ -3872,6 +3937,7 @@ fn lower_invocation_with_providers(
         provider_conformance_symbols,
         &[],
         prepared_provider_selections,
+        &[],
         terminal_codec::TerminalPublication::Portable,
         None,
         scope,
@@ -3912,6 +3978,7 @@ pub fn lower_from_side_tables_with_providers_and_publication(
         provider_conformance_symbols,
         calling_policy_specs,
         prepared_provider_selections,
+        &[],
         publication,
         None,
         scope,
@@ -3953,6 +4020,7 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
         input,
         None,
         SideTableTarget::default(),
+        &[],
         &[],
         &[],
         &[],
@@ -4000,6 +4068,7 @@ fn lower_with_scoped_mathematics(
         input,
         sources,
         SideTableTarget::default(),
+        &[],
         &[],
         &[],
         &[],
@@ -4132,6 +4201,7 @@ fn lower_from_side_tables_internal(
     provider_conformance_symbols: &[(u32, bool)],
     calling_policy_specs: &[SideTableCallingPolicySpec],
     prepared_provider_selections: &[PreparedProviderSelection],
+    closed_native_specializations: &[ClosedNativeSpecialization],
     publication: terminal_codec::TerminalPublication,
     mathematics: Option<&mut MathematicalSignature>,
     scope: EntryScope,
@@ -4208,6 +4278,7 @@ fn lower_from_side_tables_internal(
         extra_root_symbols,
         provider_conformance_symbols,
         calling_policy_specs,
+        closed_native_specializations,
         matches!(scope, EntryScope::PrimaryFile),
     )?;
     contracts::propagate_conformance_trait_bound_contracts(&context, &mut signatures)?;
@@ -6845,7 +6916,9 @@ fn lower_from_side_tables_internal(
         .iter()
         .filter_map(|method| {
             use application_identity::type_identity::{
-                compiler_type_identity, encoding::atom, vocabulary::IndexForm,
+                compiler_type_identity,
+                encoding::{atom, compound},
+                vocabulary::{IndexForm, TypeForm},
             };
             use semantic_vocabulary::CallingOperandKind;
             use typed_trees::side_table::TypeId;
@@ -6867,7 +6940,10 @@ fn lower_from_side_tables_internal(
                 {
                     operands.push((
                         CallingOperandKind::Const,
-                        atom(IndexForm::Integer, &value.to_string()),
+                        compound(
+                            TypeForm::IndexExpression,
+                            [atom(IndexForm::Integer, &value.to_string())],
+                        ),
                     ));
                     continue;
                 }
@@ -6876,7 +6952,10 @@ fn lower_from_side_tables_internal(
                 if let Some(value) = context.typed.type_pool.const_u64_value(ty_id) {
                     operands.push((
                         CallingOperandKind::Const,
-                        atom(IndexForm::Integer, &value.to_string()),
+                        compound(
+                            TypeForm::IndexExpression,
+                            [atom(IndexForm::Integer, &value.to_string())],
+                        ),
                     ));
                     continue;
                 }
@@ -7016,6 +7095,12 @@ fn lower_from_side_tables_internal(
                 ordinal,
                 binder_name,
             );
+            let body_span = context
+                .machine_plans
+                .iter()
+                .find(|plan| plan.machine_id == body_machine && plan.state_index == 0)
+                .and_then(|plan| context.machine_decl(plan.source))
+                .map(|decl| decl.name.source_span());
             native_callbacks.push(context::LoweredNativeCallback {
                 registrar_boundary: method.boundary_id,
                 generic_formal_ordinal: method_param_index as u32,
@@ -7027,6 +7112,7 @@ fn lower_from_side_tables_internal(
                 inbound_owner_name,
                 inbound_method_name,
                 body_machine,
+                body_span,
             });
         }
     }
@@ -9005,6 +9091,7 @@ pub fn lower_side_table_declaration_forms(
         if lower_declarations_and_signatures(
             &mut context,
             input.entry_specialization,
+            &[],
             &[],
             &[],
             &[],

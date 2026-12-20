@@ -1424,14 +1424,21 @@ pub(super) fn collect_contract_layout_queries(
                             .expect("0/1 fits in u64")
                     }
                     Some(ValueType::Record(record_id, _, _)) => {
-                        let application = context.intern_layout_observation(
-                            machine_id,
-                            record_id,
-                            measurement,
-                        )?;
-                        ScalarTerm::Application {
-                            application,
-                            scalar_type: u64_scalar,
+                        if let Some(bytes) =
+                            context.closed_layout_query_bytes(record_id, measurement)
+                        {
+                            ScalarTerm::integer(u64_int, IntegerValue::Unsigned(u128::from(bytes)))
+                                .expect("u64 fits in u64")
+                        } else {
+                            let application = context.intern_layout_observation(
+                                machine_id,
+                                record_id,
+                                measurement,
+                            )?;
+                            ScalarTerm::Application {
+                                application,
+                                scalar_type: u64_scalar,
+                            }
                         }
                     }
                     Some(ValueType::Scalar(scalar_type, _)) => {

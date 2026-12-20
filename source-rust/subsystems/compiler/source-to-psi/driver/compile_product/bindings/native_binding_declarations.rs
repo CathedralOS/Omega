@@ -140,6 +140,37 @@ impl<'syntax> BoundaryServices<'syntax> {
             if operand.application.is_valid() {
                 return Err(invalid);
             }
+            if let Some(integer) = &operand.integer {
+                let value = integer.decimal_value_i128().ok_or(invalid)?;
+                let atom = format!("index-expression(integer({value}))");
+                resolved
+                    .applied_operands
+                    .push(AppliedRequirementOperand::Const(atom.clone()));
+                identities.push(atom);
+                continue;
+            }
+            if operand.structural_type.is_valid()
+                && let Some(
+                    crate::declaration_selection::product_operands::ProductOperandType::CanonicalConst(
+                        const_value,
+                    ),
+                ) = graph.types.try_get(operand.structural_type)
+            {
+                let decoded = const_value.decode_encoding().ok_or(invalid)?;
+                let application_identity::const_value::DecodedCanonicalConstValue::Integer {
+                    value,
+                    ..
+                } = decoded
+                else {
+                    return Err(invalid);
+                };
+                let atom = format!("index-expression(integer({value}))");
+                resolved
+                    .applied_operands
+                    .push(AppliedRequirementOperand::Const(atom.clone()));
+                identities.push(atom);
+                continue;
+            }
             let path = graph
                 .names
                 .span(operand.path)
@@ -153,6 +184,9 @@ impl<'syntax> BoundaryServices<'syntax> {
             let file = self.files.get(declaration.source_id).ok_or(invalid)?;
             let filename = file.logical_filename().map_err(|_| invalid)?;
             resolved.arguments.push(declaration);
+            resolved
+                .applied_operands
+                .push(AppliedRequirementOperand::Callback(declaration));
             let qualified = format!("{filename}::{path}");
             identities.push(match file.package_identity {
                 Some(package) => application_identity::type_identity::package_declaration_identity(
@@ -167,6 +201,146 @@ impl<'syntax> BoundaryServices<'syntax> {
             identities.join(", ")
         ));
         Ok(())
+    }
+
+    pub(in super::super) fn apply_captured_arguments(
+        &self,
+        resolved: &mut ResolvedRequirement,
+        graph: &crate::declaration_selection::product_operands::ProductStaticOperandGraph,
+        supplier_package: Option<PackageKeyIdentity>,
+    ) -> Result<(), &'static str> {
+        let invalid = "invalid captured static native requirement application";
+        let root = graph.operands.try_get(graph.root).ok_or(invalid)?;
+        if !root.application.is_valid() {
+            return Ok(());
+        }
+        let application = graph
+            .applications
+            .try_get(root.application)
+            .ok_or(invalid)?;
+        let arguments = graph
+            .static_arguments
+            .span(application.arguments)
+            .ok_or(invalid)?;
+        let signature = self
+            .syntax
+            .items
+            .state_signature(resolved.requirement.signature);
+        if arguments.is_empty()
+            || arguments.len() != signature.type_parameters.len()
+            || !application.lifetimes.is_empty()
+            || application.member.is_valid()
+        {
+            return Err(invalid);
+        }
+        for &argument in arguments {
+            let operand = graph.operands.try_get(argument).ok_or(invalid)?;
+            if operand.application.is_valid() {
+                return Err(invalid);
+            }
+            if let Some(integer) = &operand.integer {
+                let value = integer.decimal_value_i128().ok_or(invalid)?;
+                resolved
+                    .applied_operands
+                    .push(AppliedRequirementOperand::Const(format!(
+                        "index-expression(integer({value}))"
+                    )));
+                continue;
+            }
+            if operand.structural_type.is_valid()
+                && let Some(
+                    crate::declaration_selection::product_operands::ProductOperandType::CanonicalConst(
+                        const_value,
+                    ),
+                ) = graph.types.try_get(operand.structural_type)
+            {
+                let decoded = const_value.decode_encoding().ok_or(invalid)?;
+                let application_identity::const_value::DecodedCanonicalConstValue::Integer {
+                    value,
+                    ..
+                } = decoded
+                else {
+                    return Err(invalid);
+                };
+                resolved
+                    .applied_operands
+                    .push(AppliedRequirementOperand::Const(format!(
+                        "index-expression(integer({value}))"
+                    )));
+                continue;
+            }
+            let names = graph.names.span(operand.path).ok_or(invalid)?;
+            let declaration = operand
+                .declaration
+                .or_else(|| names.last().and_then(|name| name.declaration));
+            let declaration = match declaration {
+                Some(span) => span,
+                None => {
+                    let joined = names
+                        .iter()
+                        .map(|name| name.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("::");
+                    let stripped = if let Some(rest) = joined.strip_prefix('|')
+                        && let Some((_, after)) = rest.split_once("|::")
+                    {
+                        after
+                    } else {
+                        joined.as_str()
+                    };
+                    self.callback_member_in_package(supplier_package, stripped)?
+                }
+            };
+            resolved.arguments.push(declaration);
+            resolved
+                .applied_operands
+                .push(AppliedRequirementOperand::Callback(declaration));
+        }
+        Ok(())
+    }
+
+    fn callback_member_in_package(
+        &self,
+        package: Option<PackageKeyIdentity>,
+        path: &str,
+    ) -> Result<SourceSpan, &'static str> {
+        use syntax_trees::item::ConformanceMember;
+        let callback =
+            semantic_vocabulary::RequirementName::parse(path).ok_or("invalid callback path")?;
+        let mut found = None;
+        for &handle in self.syntax.root_item_handles() {
+            let Item::Conformance(implementation) = self.syntax.root_item(handle) else {
+                continue;
+            };
+            let Some(alias) = &implementation.alias else {
+                continue;
+            };
+            let source_id = alias.source_span().source_id;
+            let package_matches = package.is_none_or(|expected| {
+                self.files
+                    .get(source_id)
+                    .is_some_and(|file| file.package_identity == Some(expected))
+            });
+            if alias.as_str(self.syntax) != callback.owner
+                || !package_matches
+                || !self.selected_product_source(None, source_id)
+            {
+                continue;
+            }
+            for member in self
+                .syntax
+                .items
+                .conformance_members(implementation.members)
+            {
+                if let ConformanceMember::Machine(machine) = member
+                    && machine.name.as_str(self.syntax) == callback.method
+                    && found.replace(machine.name.source_span()).is_some()
+                {
+                    return Err("ambiguous native callback");
+                }
+            }
+        }
+        found.ok_or("missing native callback")
     }
 
     fn callback_member(
@@ -285,6 +459,7 @@ impl<'syntax> BoundaryServices<'syntax> {
                 .is_empty();
         Ok(ResolvedRequirement {
             arguments: Vec::new(),
+            applied_operands: Vec::new(),
             applied_identity: None,
             requirement,
             member,
@@ -296,8 +471,15 @@ impl<'syntax> BoundaryServices<'syntax> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppliedRequirementOperand {
+    Const(String),
+    Callback(SourceSpan),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedRequirement {
     arguments: Vec<SourceSpan>, // Canonical callback declaration spans; compared on duplicate-binding checks regardless of import alias.
+    pub applied_operands: Vec<AppliedRequirementOperand>, // Ordered static arguments applied to a generic native requirement.
     applied_identity: Option<String>, // Populated only when static callback arguments were applied.
     pub requirement: BoundaryRequirement,
     pub member: symbol_resolved_trees::side_table::SymbolId,
@@ -365,6 +547,7 @@ pub(in super::super) fn collect_native_bindings_from_side_tables(
                 existing.target == event.target
                     && existing.resolved.requirement == resolved.requirement
                     && existing.resolved.arguments == resolved.arguments
+                    && existing.resolved.applied_operands == resolved.applied_operands
             })
         {
             return Err(vec![
@@ -429,18 +612,21 @@ pub(in super::super) fn collect_captured_from_side_tables(
         if instances.next().is_some() || captured.requirement.kind() != symbols::SymbolKind::State {
             return Err(invalid("expected one admitted requirement source"));
         }
-        let resolved = services
+        let mut resolved = services
             .resolve(Some(instance.source_id), |_, _, span| {
                 span.span == captured.requirement.span()
             })
             .map_err(invalid)?;
         let identity = if let Some(application) = &captured.application {
-            crate::compile_product::retained_application::reanchor_retained_application_for_receiving_sources(
+            let reanchored = crate::compile_product::retained_application::reanchor_retained_application_for_receiving_sources(
                 application,
                 services.files,
                 &captured.source.requirement_path,
                 source_provenance::DependencyScope::Product,
             ).map_err(|diagnostic| vec![diagnostic])?;
+            services
+                .apply_captured_arguments(&mut resolved, &reanchored, instance.package_identity)
+                .map_err(invalid)?;
             application.identity.as_str()
         } else {
             resolved.identity()

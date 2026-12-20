@@ -81,6 +81,10 @@ impl<'input> SideTableTyper<'input> {
         if !reference.is_valid() {
             return false;
         }
+        let reference = self.unwrap_transparent_alias_ref(reference);
+        if !reference.is_valid() {
+            return false;
+        }
         match self.ast.type_references.type_reference(reference) {
             TypeReferenceNode::Constrained { constraints, .. } => {
                 if constraints.len() > 1 {
@@ -177,7 +181,8 @@ impl<'input> SideTableTyper<'input> {
             | ExpressionNode::Membership(_) => Some(None),
             ExpressionNode::Name { .. } => {
                 if let Some(binding) = self.named_binding(value) {
-                    if self.binding_has_compound_domain(binding)
+                    if binding.domain_unknown
+                        || self.binding_has_compound_domain(binding)
                         || binding
                             .domain
                             .is_some_and(|sym| self.is_compound_domain_symbol(sym))
@@ -237,8 +242,41 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    pub(super) fn member_field_type_ref(
+        &self,
+        value: ExpressionHandle,
+    ) -> Option<TypeReferenceHandle> {
+        let ExpressionNode::Member(member) = self.ast.expressions.expression(value) else {
+            return None;
+        };
+        let receiver_slot = self.dense_index.expression_slot(member.receiver)?;
+        let receiver_ty = self.typed.expression_type(receiver_slot)?;
+        let carrier = self.typed.type_pool.peel_references(receiver_ty);
+        let owner = match self.typed.type_pool.row(carrier) {
+            Some(row) if matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) => {
+                row.data_first
+            }
+            _ => return None,
+        };
+        let field_name = member.member.as_str(self.ast);
+        self.data_fields
+            .iter()
+            .find(|entry| {
+                entry.owner_symbol == owner
+                    && ((!field_name.is_empty() && entry.field_name == field_name)
+                        || (field_name.is_empty() && member.position == Some(entry.field_index)))
+            })
+            .map(|entry| entry.field_type_ref)
+    }
+
     pub(super) fn supplied_domain(&self, value: ExpressionHandle) -> Option<SymbolId> {
-        self.known_supplied_domain(value).flatten()
+        if let Some(domain) = self.known_supplied_domain(value).flatten() {
+            return Some(domain);
+        }
+        let fref = self.member_field_type_ref(value)?;
+        let unwrapped = self.unwrap_transparent_alias_ref(fref);
+        self.binding_domain(fref)
+            .or_else(|| self.binding_domain(unwrapped))
     }
 
     pub(super) fn is_policy_domain(&self, domain_sym: SymbolId) -> bool {
@@ -686,7 +724,7 @@ impl<'input> SideTableTyper<'input> {
                                 span,
                                 None,
                                 None,
-                                format!("cannot remove absent domain `{name}`"),
+                                format!("cannot remove absent domain `{name}`: value does not carry `{name}`"),
                             );
                             return;
                         }
@@ -1525,6 +1563,11 @@ impl<'input> SideTableTyper<'input> {
                         );
                         self.reference_lifetime(local.type_reference)
                     } else if local.initial_value.is_valid() {
+                        if let Some(fref) = self.member_field_type_ref(local.initial_value)
+                            && fref.is_valid()
+                        {
+                            self.state_binding_type_refs.push((local_name, fref));
+                        }
                         self.expression_reference_lifetime(local.initial_value)
                     } else {
                         None
@@ -1541,12 +1584,17 @@ impl<'input> SideTableTyper<'input> {
                         .retain(|(index, _)| *index < binding_index);
                     let borrows_local = local.initial_value.is_valid()
                         && self.expression_borrows_local(local.initial_value);
+                    let domain_unknown = !local.type_reference.is_valid()
+                        && domain.is_none()
+                        && (!local.initial_value.is_valid()
+                            || self.known_supplied_domain(local.initial_value).is_none());
                     self.local_bindings.push(LocalBindingEntry {
                         type_reference: binding_reference,
                         symbol_id: local_symbol,
                         name_text: local_name.to_owned(),
                         type_id: local_type,
                         domain,
+                        domain_unknown,
                         is_parameter: false,
                     });
                     if borrows_local {
@@ -2217,6 +2265,7 @@ impl<'input> SideTableTyper<'input> {
                 name_text: ident.as_str(self.ast).to_owned(),
                 type_id: bound_ty,
                 domain: None,
+                domain_unknown: true,
                 is_parameter: false,
             });
         }
@@ -2269,6 +2318,7 @@ impl<'input> SideTableTyper<'input> {
                             name_text: bound_ident.as_str(self.ast).to_owned(),
                             type_id: TypeId::UNIT,
                             domain: None,
+                            domain_unknown: true,
                             is_parameter: false,
                         });
                     }
@@ -2651,8 +2701,22 @@ impl<'input> SideTableTyper<'input> {
             });
             let field_reference = field_declaration
                 .map_or(TypeReferenceHandle::invalid(), |(_, reference)| reference);
-            let mut field_type = field_declaration
-                .map(|(ty, _)| substitute_type(&mut self.typed.type_pool, ty, &bindings));
+            let raw_field_type = field_declaration.map(|(ty, _)| ty);
+            let field_domain = self.binding_domain(field_reference).or_else(|| {
+                self.binding_domain(self.unwrap_transparent_alias_ref(field_reference))
+            });
+            let field_domain_unknown = field_domain.is_none()
+                && (raw_field_type.is_none()
+                    || raw_field_type.is_some_and(|ty| {
+                        self.typed
+                            .type_pool
+                            .kind(self.typed.type_pool.peel_references(ty))
+                            == Some(TypeKind::GenericParam)
+                    })
+                    || (field_reference.is_valid()
+                        && self.has_compound_domain_constraint(field_reference)));
+            let mut field_type =
+                raw_field_type.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
             let target_is_mutable_ref = self.typed.type_pool.row(target_type).is_some_and(|row| {
                 row.kind == TypeKind::Reference && row.data_second == REFERENCE_ACCESS_MUTABLE
             });
@@ -2697,8 +2761,8 @@ impl<'input> SideTableTyper<'input> {
                         symbol_id: None,
                         name_text: bound_name.to_owned(),
                         type_id: field_type.unwrap_or(TypeId::UNIT),
-                        domain: self
-                            .binding_domain(self.unwrap_transparent_alias_ref(field_reference)),
+                        domain: field_domain,
+                        domain_unknown: field_domain_unknown,
                         is_parameter: false,
                     });
                 }

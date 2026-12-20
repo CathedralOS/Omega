@@ -228,20 +228,18 @@ public trait Guarded<const Limit: i32> {
     let (accepted, diagnostic) = project::status(&project::omega(positive.path(), &update));
     assert!(accepted, "{diagnostic}");
 
-    // Negative twin: a public generic machine cannot leak a private service in its reaches clause.
+    // Negative twin: a public generic machine cannot expose a private declaration in its signature.
     let negative = project::stage(
         "pkgrev-public-generic-machine-neg",
         &[
             ("build.omg", PACKAGE_BUILD),
             (
                 "main.omg",
-                r#"boundary trait PrivateConsole {
-    machine write() reaches PrivateConsole;
+                r#"data PrivateToken {
+    value: u64;
 }
-public machine leak<Value>(value: Value) -> Value
-    reaches PrivateConsole
-{
-    value
+public machine leak<Value>(value: Value) -> PrivateToken {
+    PrivateToken { value: 1u64 }
 }"#,
             ),
         ],
@@ -249,10 +247,10 @@ public machine leak<Value>(value: Value) -> Value
     let (accepted, diagnostic) = project::status(&project::omega(negative.path(), &update));
     assert!(
         !accepted,
-        "public generic machine reaching private service must fail closed"
+        "public generic machine exposing private type must fail closed"
     );
     assert!(
-        diagnostic.contains("private service") || diagnostic.contains("package review"),
+        diagnostic.contains("private declaration") || diagnostic.contains("package review"),
         "{diagnostic}"
     );
 }

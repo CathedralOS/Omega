@@ -362,8 +362,35 @@ pub(super) fn project(
                     .iter()
                     .find(|helper| helper.symbol == symbol.raw())
                     .ok_or_else(|| unavailable(format!("the complete conformance of {path}")))?;
+                let implements_boundary_trait = syntax
+                    .resolved
+                    .conformance_trait(symbol)
+                    .is_some_and(|trait_sym| {
+                        ast.root_item_handles().iter().copied().any(|item_handle| {
+                            syntax.resolved.item_symbol(&syntax.dense_index, item_handle)
+                                == Some(trait_sym)
+                                && matches!(ast.root_item(item_handle), Item::Trait(def) if def.is_boundary)
+                        })
+                    });
+                let selected_target =
+                    semantic_vocabulary::source_selections::ProductTarget::from_canonical_name(
+                        target.target_name(),
+                    );
+                let selected_for_target = checked
+                    .prepared
+                    .providers
+                    .iter()
+                    .chain(checked.prepared.default_providers.iter())
+                    .any(|selection| {
+                        selection.provider.symbol == symbol
+                            && (selection.target.is_none()
+                                || selected_target
+                                    .is_some_and(|selected| selection.target == Some(selected)))
+                    });
                 let mut retained_members = Vec::new();
-                if witness.type_parameters.is_empty() {
+                if witness.type_parameters.is_empty()
+                    && (!implements_boundary_trait || selected_for_target)
+                {
                     for (member_index, member) in ast
                         .items
                         .conformance_members(witness.members)
@@ -840,6 +867,30 @@ pub(super) fn project(
     }
     reached_boundaries.sort_unstable();
     reached_boundaries.dedup();
+    let private_service_ids: Vec<semantic_vocabulary::ServiceId> = module
+        .interfaces
+        .services
+        .iter()
+        .filter_map(|service| {
+            let owner_raw = declarations
+                .service_owners
+                .get((service.id.get() - 1) as usize)
+                .copied()
+                .flatten()?;
+            let handle = ast.root_item_handles().iter().copied().find(|&handle| {
+                syntax
+                    .resolved
+                    .item_symbol(&syntax.dense_index, handle)
+                    .map(|symbol| symbol.raw())
+                    == Some(owner_raw)
+            })?;
+            let Item::Trait(definition) = ast.root_item(handle) else {
+                return None;
+            };
+            let file = files.file_at(definition.name.source_span())?;
+            (!definition.is_public && !file.origin.is_toolchain()).then_some(service.id)
+        })
+        .collect();
     let has_unprojected_provider_candidates = selected_plans.is_empty()
         && module
             .interfaces
@@ -849,7 +900,12 @@ pub(super) fn project(
                 let owned_locally = candidate
                     .source_candidate_package_identity
                     .is_none_or(|owner| owner == package);
+                let private_boundary = module
+                    .boundary_machine(candidate.boundary)
+                    .and_then(|header| header.owning_service)
+                    .is_some_and(|service_id| private_service_ids.contains(&service_id));
                 owned_locally
+                    && private_boundary
                     && reached_boundaries
                         .binary_search(&candidate.boundary)
                         .is_ok()
@@ -971,30 +1027,6 @@ pub(super) fn project(
         )?;
         Ok::<_, String>((program, reachable, called_internally))
     });
-    let private_service_ids: Vec<semantic_vocabulary::ServiceId> = module
-        .interfaces
-        .services
-        .iter()
-        .filter_map(|service| {
-            let owner_raw = declarations
-                .service_owners
-                .get((service.id.get() - 1) as usize)
-                .copied()
-                .flatten()?;
-            let handle = ast.root_item_handles().iter().copied().find(|&handle| {
-                syntax
-                    .resolved
-                    .item_symbol(&syntax.dense_index, handle)
-                    .map(|symbol| symbol.raw())
-                    == Some(owner_raw)
-            })?;
-            let Item::Trait(definition) = ast.root_item(handle) else {
-                return None;
-            };
-            let file = files.file_at(definition.name.source_span())?;
-            (!definition.is_public && !file.origin.is_toolchain()).then_some(service.id)
-        })
-        .collect();
     // Fail closed on any inventory category that this side-table policy projection
     // does not yet emit into `PackagePolicyBaseline`, so nothing silently drops out.
     let unsupported = [
@@ -1157,6 +1189,14 @@ pub(super) fn project(
     }
     public_data.sort_by(|left, right| left.identity.cmp(&right.identity));
     public_domains.sort_by(|left, right| left.identity.cmp(&right.identity));
+    super::domains::populate_domain_uses(
+        declarations,
+        files,
+        input.sources().exact_toolchain_sources(),
+        package,
+        &mut public_domains,
+        &callables,
+    )?;
     public_traits.sort_by(|left, right| left.identity.cmp(&right.identity));
     opaque.sort();
     consts.sort_by(|left, right| left.identity.cmp(&right.identity));
@@ -1648,6 +1688,15 @@ fn reviewed_native_execution(
 }
 
 fn unwrap_nominal_path(identity: &str) -> &str {
+    let identity = if let Some(rest) = identity.strip_prefix("package:")
+        && let Some((digest, tail)) = rest.split_once("::")
+        && digest.len() == 64
+        && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        tail
+    } else {
+        identity
+    };
     if let Some((_, tail)) = identity.split_once(",path(")
         && let Some(inner) = tail.strip_suffix("))")
     {
@@ -1830,8 +1879,9 @@ fn reviewed_boundary(
     if !all_services_reviewed {
         return false;
     }
-    if let Some(owning_service) = header.owning_service {
-        return !private_service_ids.contains(&owning_service);
+    let _ = private_service_ids;
+    if header.owning_service.is_some() {
+        return true;
     }
     // Effect-free compiler/sealed intrinsics, toolchain-owned primitives
     // (such as `ProcessExitPrimitive`), and checked boundary declarations
@@ -2145,6 +2195,11 @@ fn collect_domain_requirement_atoms(
                 return Err(unavailable("a domain alias constituent"));
             };
             let leaf_name = leaf.as_str(ast);
+            let full_path = parts
+                .iter()
+                .map(|part| part.as_str(ast))
+                .collect::<Vec<_>>()
+                .join("::");
             let mut matched = ast
                 .root_item_handles()
                 .iter()
@@ -2153,7 +2208,8 @@ fn collect_domain_requirement_atoms(
                     let Item::Domain(other) = ast.root_item(other_handle) else {
                         return false;
                     };
-                    other.name.as_str(ast) == leaf_name
+                    let other_name = other.name.as_str(ast);
+                    (other_name == full_path || other_name == leaf_name)
                         && files
                             .file_at(other.name.source_span())
                             .is_some_and(|f| f.source_id == file.source_id)
@@ -2206,6 +2262,29 @@ fn collect_domain_requirement_atoms(
                 atoms,
             )?;
         }
+    } else if let Some((parent_name, _)) = definition.name.as_str(ast).rsplit_once("::")
+        && let Some(parent_handle) = ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find(|&other_handle| {
+                let Item::Domain(other) = ast.root_item(other_handle) else {
+                    return false;
+                };
+                other.name.as_str(ast) == parent_name
+                    && files
+                        .file_at(other.name.source_span())
+                        .is_some_and(|f| f.source_id == file.source_id)
+            })
+    {
+        collect_domain_requirement_atoms(
+            declarations,
+            files,
+            parent_handle,
+            base_canonical,
+            visited,
+            atoms,
+        )?;
     }
     let (issuance, access_plan) =
         super::domains::issuance_and_access(declarations, files, &path, definition)?;

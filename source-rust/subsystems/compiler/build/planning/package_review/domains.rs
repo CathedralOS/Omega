@@ -1199,3 +1199,528 @@ fn parse_access_field_entry(
     let body_expr = result_expression(ast, *stmt)?;
     parse_record(body_expr, Some((param_name, *arg)))
 }
+
+pub(super) fn populate_domain_uses(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    package: semantic_vocabulary::PackageKeyIdentity,
+    domains: &mut [review_evidence::record::PackagePolicyDomainShape],
+    callables: &[review_evidence::record::PackagePolicyCallable],
+) -> Result<(), Vec<Diagnostic>> {
+    use review_evidence::record::{
+        PackagePolicyCallable, PackagePolicyCallableRole, PackageReviewDomainUse,
+        PackageReviewDomainUsePosition, PackageReviewNominalIdentity,
+    };
+    use std::collections::BTreeSet;
+    use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
+    use syntax_trees::item::{DataMember, Item, ItemHandle, ProofFact};
+    use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
+
+    if domains.is_empty() {
+        return Ok(());
+    }
+    let syntax = &declarations.syntax;
+    let ast = &syntax.ast;
+
+    let mut domain_index: Vec<(u32, usize)> = Vec::new();
+    let mut domain_handles: Vec<(u32, ItemHandle)> = Vec::new();
+    let mut alias_expansions: Vec<(u32, TypeReferenceHandle)> = Vec::new();
+    for &handle in ast.root_item_handles() {
+        let Some(symbol) = syntax.resolved.item_symbol(&syntax.dense_index, handle) else {
+            continue;
+        };
+        let raw = symbol.raw();
+        match ast.root_item(handle) {
+            Item::Domain(definition) => {
+                domain_handles.push((raw, handle));
+                if !definition.is_public {
+                    continue;
+                }
+                let Some(file) = files
+                    .file_at(definition.name.source_span())
+                    .filter(|file| files.source_is_selected(file.source_id))
+                else {
+                    continue;
+                };
+                if file.package_identity != Some(package) {
+                    continue;
+                }
+                let Ok(path) = super::declaration_review::declarations::domain_path(
+                    declarations,
+                    files,
+                    file,
+                    definition,
+                ) else {
+                    continue;
+                };
+                let identity = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+                if let Ok(index) = domains.binary_search_by(|row| row.identity.cmp(&identity)) {
+                    domain_index.push((raw, index));
+                }
+            }
+            Item::TypeAlias(alias) => {
+                alias_expansions.push((raw, alias.expansion));
+            }
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Data(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::Machine(_)
+            | Item::Trait(_) => {}
+        }
+    }
+    if domain_index.is_empty() {
+        return Ok(());
+    }
+    domain_index.sort_unstable_by_key(|&(symbol, _)| symbol);
+    domain_handles.sort_unstable_by_key(|&(symbol, _)| symbol);
+    alias_expansions.sort_unstable_by_key(|&(symbol, _)| symbol);
+
+    let lookup_domain = |symbol: u32| -> Option<usize> {
+        domain_index
+            .binary_search_by_key(&symbol, |&(entry, _)| entry)
+            .ok()
+            .map(|position| domain_index[position].1)
+    };
+    let lookup_domain_handle = |symbol: u32| -> Option<ItemHandle> {
+        domain_handles
+            .binary_search_by_key(&symbol, |&(entry, _)| entry)
+            .ok()
+            .map(|position| domain_handles[position].1)
+    };
+    let lookup_alias = |symbol: u32| -> Option<TypeReferenceHandle> {
+        alias_expansions
+            .binary_search_by_key(&symbol, |&(entry, _)| entry)
+            .ok()
+            .map(|position| alias_expansions[position].1)
+    };
+
+    let expand_domain_symbol = |initial: u32, found: &mut Vec<u32>| {
+        let mut pending = vec![initial];
+        let mut seen = Vec::new();
+        while let Some(symbol) = pending.pop() {
+            if seen.contains(&symbol) {
+                continue;
+            }
+            seen.push(symbol);
+            if let Some(handle) = lookup_domain_handle(symbol)
+                && let Item::Domain(definition) = ast.root_item(handle)
+                && let Some(alias_def) = &definition.alias
+                && let Some(owner_file) = files.file_at(definition.name.source_span())
+            {
+                for constituent in &alias_def.constituents {
+                    let parts = ast.items.identifier_path_members(*constituent);
+                    let Some(leaf) = parts.last() else {
+                        continue;
+                    };
+                    let leaf_name = leaf.as_str(ast);
+                    let full_path = parts
+                        .iter()
+                        .map(|part| part.as_str(ast))
+                        .collect::<Vec<_>>()
+                        .join("::");
+                    for &candidate in ast.root_item_handles() {
+                        let Item::Domain(other) = ast.root_item(candidate) else {
+                            continue;
+                        };
+                        let other_name = other.name.as_str(ast);
+                        if (other_name == full_path || other_name == leaf_name)
+                            && files
+                                .file_at(other.name.source_span())
+                                .is_some_and(|f| f.source_id == owner_file.source_id)
+                            && let Some(other_sym) =
+                                syntax.resolved.item_symbol(&syntax.dense_index, candidate)
+                        {
+                            pending.push(other_sym.raw());
+                        }
+                    }
+                }
+            } else {
+                found.push(symbol);
+            }
+        }
+    };
+
+    let collect_type_domains = |root_reference: TypeReferenceHandle, found: &mut Vec<u32>| {
+        let mut stack = vec![root_reference];
+        let mut seen_aliases: Vec<u32> = Vec::new();
+        while let Some(reference) = stack.pop() {
+            if !reference.is_valid() {
+                continue;
+            }
+            match ast.type_references.type_reference(reference) {
+                TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } => {
+                    let count = ast.type_references.constraints(*constraints).len();
+                    for ordinal in 0..count {
+                        if let Some(symbol) = syntax.resolved.constraint_domain(
+                            &syntax.dense_index,
+                            reference,
+                            ordinal,
+                        ) {
+                            expand_domain_symbol(symbol.raw(), found);
+                        }
+                    }
+                    stack.push(*base_type);
+                }
+                TypeReferenceNode::Named(_) => {
+                    if let Some(symbol) =
+                        syntax.resolved.type_symbol(&syntax.dense_index, reference)
+                        && let Some(expansion) = lookup_alias(symbol.raw())
+                        && !seen_aliases.contains(&symbol.raw())
+                    {
+                        seen_aliases.push(symbol.raw());
+                        stack.push(expansion);
+                    }
+                }
+                TypeReferenceNode::Generic { arguments, .. } => {
+                    if let Some(symbol) =
+                        syntax.resolved.type_symbol(&syntax.dense_index, reference)
+                        && let Some(expansion) = lookup_alias(symbol.raw())
+                        && !seen_aliases.contains(&symbol.raw())
+                    {
+                        seen_aliases.push(symbol.raw());
+                        stack.push(expansion);
+                    }
+                    for &arg in ast.type_references.type_reference_handles(*arguments) {
+                        stack.push(arg);
+                    }
+                }
+                TypeReferenceNode::Reference { referee, .. } => {
+                    stack.push(*referee);
+                }
+                TypeReferenceNode::Slice { element_type }
+                | TypeReferenceNode::FixedArray { element_type, .. } => {
+                    stack.push(*element_type);
+                }
+                TypeReferenceNode::Callable { signature } => {
+                    let state_sig = ast.items.state_signature(*signature);
+                    for &param_handle in ast.items.state_parameters(state_sig.parameters) {
+                        stack.push(ast.items.state_parameter(param_handle).type_reference);
+                    }
+                    stack.push(state_sig.return_type);
+                }
+                TypeReferenceNode::Unit
+                | TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::StaticSelection(_)
+                | TypeReferenceNode::ConstructorCarrier(_) => {}
+            }
+        }
+    };
+
+    let collect_expr_domains = |root_expr: ExpressionHandle, found: &mut Vec<u32>| {
+        let mut stack = vec![root_expr];
+        while let Some(handle) = stack.pop() {
+            if !handle.is_valid() {
+                continue;
+            }
+            match ast.expressions.expression(handle) {
+                ExpressionNode::Membership(membership) => {
+                    let members = ast.expressions.identifier_path_members(membership.domain);
+                    if let Some(leaf) = members.last() {
+                        let span = leaf.source_span();
+                        for &(position, symbol) in &syntax.resolved.proof_memberships {
+                            if position == span {
+                                expand_domain_symbol(symbol.raw(), found);
+                            }
+                        }
+                    }
+                    if let Some(symbol) = syntax
+                        .resolved
+                        .expression_symbol(&syntax.dense_index, handle)
+                    {
+                        expand_domain_symbol(symbol.raw(), found);
+                    }
+                    stack.push(membership.value);
+                }
+                ExpressionNode::Binary(binary) => {
+                    stack.push(binary.left);
+                    stack.push(binary.right);
+                }
+                ExpressionNode::Unary(unary) => {
+                    stack.push(unary.operand);
+                }
+                ExpressionNode::Call(call) => {
+                    stack.push(call.callee);
+                    for &arg in ast.expressions.expression_handles(call.arguments) {
+                        stack.push(arg);
+                    }
+                }
+                ExpressionNode::Member(member) => {
+                    stack.push(member.receiver);
+                }
+                ExpressionNode::Indexed(indexed) => {
+                    stack.push(indexed.collection);
+                    stack.push(indexed.index);
+                }
+                ExpressionNode::Borrow(borrow) => {
+                    stack.push(borrow.target);
+                }
+                ExpressionNode::Cast(cast) => {
+                    stack.push(cast.value);
+                    collect_type_domains(cast.target_type, found);
+                }
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => {}
+            }
+        }
+    };
+
+    let collect_fact_domains = |fact: &ProofFact, found: &mut Vec<u32>| match fact {
+        ProofFact::Membership(membership) => {
+            let members = ast.items.identifier_path_members(membership.domain);
+            if let Some(leaf) = members.last() {
+                let span = leaf.source_span();
+                for &(position, symbol) in &syntax.resolved.proof_memberships {
+                    if position == span {
+                        expand_domain_symbol(symbol.raw(), found);
+                    }
+                }
+            }
+            collect_expr_domains(membership.value, found);
+        }
+        ProofFact::Expression(handle) => {
+            collect_expr_domains(*handle, found);
+        }
+    };
+
+    let has_non_none_service_reach = |span: arena::HandleSpan<TypeReferenceHandle>| -> bool {
+        ast.type_references
+            .type_reference_handles(span)
+            .iter()
+            .any(
+                |&reference| match ast.type_references.type_reference(reference) {
+                    TypeReferenceNode::Named(name) => name.as_str(ast) != "none",
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::StaticSelection(_)
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::ConstExpression(_)
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => true,
+                },
+            )
+    };
+
+    let boundary_or_service_callables: BTreeSet<&PackageReviewNominalIdentity> = callables
+        .iter()
+        .filter(|callable| {
+            callable.role() == PackagePolicyCallableRole::Boundary
+                || callable.exposed_services().next().is_some()
+        })
+        .map(PackagePolicyCallable::identity)
+        .collect();
+
+    let mut record = |symbols: &[u32],
+                      owner: &PackageReviewNominalIdentity,
+                      position: PackageReviewDomainUsePosition,
+                      at_boundary_or_service: bool| {
+        for &symbol in symbols {
+            if let Some(index) = lookup_domain(symbol) {
+                domains[index].uses.push(PackageReviewDomainUse {
+                    owner: owner.clone(),
+                    position,
+                    at_boundary_or_service,
+                });
+            }
+        }
+    };
+
+    let mut found = Vec::new();
+    for &handle in ast.root_item_handles() {
+        match ast.root_item(handle) {
+            Item::Machine(machine) => {
+                let Some(file) = files
+                    .file_at(machine.name.source_span())
+                    .filter(|file| files.source_is_selected(file.source_id))
+                else {
+                    continue;
+                };
+                if file.package_identity != Some(package) {
+                    continue;
+                }
+                let path = format!(
+                    "{}::{}",
+                    file.logical_filename().map_err(unavailable)?,
+                    machine.name.as_str(ast)
+                );
+                let owner = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+                let at_boundary_or_service = machine.boundary
+                    || has_non_none_service_reach(machine.service_reaches)
+                    || boundary_or_service_callables.contains(&owner);
+                if let Some(&state_handle) = ast.items.state_handles(machine.states).first() {
+                    let state = ast.items.state(state_handle);
+                    for &param_handle in ast.items.state_parameters(state.parameters) {
+                        let param = ast.items.state_parameter(param_handle);
+                        found.clear();
+                        collect_type_domains(param.type_reference, &mut found);
+                        record(
+                            &found,
+                            &owner,
+                            PackageReviewDomainUsePosition::Parameter,
+                            at_boundary_or_service,
+                        );
+                    }
+                    found.clear();
+                    collect_type_domains(state.return_type, &mut found);
+                    record(
+                        &found,
+                        &owner,
+                        PackageReviewDomainUsePosition::Result,
+                        at_boundary_or_service,
+                    );
+                    for clause in ast
+                        .items
+                        .capability_contracts(machine.contracts)
+                        .iter()
+                        .chain(ast.items.capability_contracts(state.contracts).iter())
+                    {
+                        for fact in ast.items.proof_facts(clause.facts) {
+                            found.clear();
+                            collect_fact_domains(fact, &mut found);
+                            record(
+                                &found,
+                                &owner,
+                                PackageReviewDomainUsePosition::Predicate,
+                                at_boundary_or_service,
+                            );
+                        }
+                    }
+                }
+            }
+            Item::Trait(trait_def) => {
+                let Some(file) = files
+                    .file_at(trait_def.name.source_span())
+                    .filter(|file| files.source_is_selected(file.source_id))
+                else {
+                    continue;
+                };
+                if file.package_identity != Some(package) {
+                    continue;
+                }
+                let filename = file.logical_filename().map_err(unavailable)?;
+                let trait_name = trait_def.name.as_str(ast);
+                for &sig_handle in ast.items.state_signatures(trait_def.machines) {
+                    let signature = ast.items.state_signature(sig_handle);
+                    let path = format!("{filename}::{trait_name}::{}", signature.name.as_str(ast));
+                    let owner = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+                    let at_boundary_or_service = trait_def.is_boundary
+                        || signature.service_reach_is_installation_bound
+                        || has_non_none_service_reach(signature.service_reaches)
+                        || boundary_or_service_callables.contains(&owner);
+                    for &param_handle in ast.items.state_parameters(signature.parameters) {
+                        let param = ast.items.state_parameter(param_handle);
+                        found.clear();
+                        collect_type_domains(param.type_reference, &mut found);
+                        record(
+                            &found,
+                            &owner,
+                            PackageReviewDomainUsePosition::Parameter,
+                            at_boundary_or_service,
+                        );
+                    }
+                    found.clear();
+                    collect_type_domains(signature.return_type, &mut found);
+                    record(
+                        &found,
+                        &owner,
+                        PackageReviewDomainUsePosition::Result,
+                        at_boundary_or_service,
+                    );
+                    for clause in ast.items.capability_contracts(signature.contracts) {
+                        for fact in ast.items.proof_facts(clause.facts) {
+                            found.clear();
+                            collect_fact_domains(fact, &mut found);
+                            record(
+                                &found,
+                                &owner,
+                                PackageReviewDomainUsePosition::Predicate,
+                                at_boundary_or_service,
+                            );
+                        }
+                    }
+                }
+            }
+            Item::Data(data) => {
+                let Some(file) = files
+                    .file_at(data.name.source_span())
+                    .filter(|file| files.source_is_selected(file.source_id))
+                else {
+                    continue;
+                };
+                if file.package_identity != Some(package) {
+                    continue;
+                }
+                let path = format!(
+                    "{}::{}",
+                    file.logical_filename().map_err(unavailable)?,
+                    data.name.as_str(ast)
+                );
+                let owner = nominal_identity_from_parts(file, &path, exact_toolchain_sources)?;
+                for member in ast.items.data_members(data.members) {
+                    match member {
+                        DataMember::Field(field) => {
+                            found.clear();
+                            collect_type_domains(field.type_reference, &mut found);
+                            record(&found, &owner, PackageReviewDomainUsePosition::Field, false);
+                        }
+                        DataMember::Variant(variant) => {
+                            for field in ast.items.data_payload_fields(variant.payload) {
+                                found.clear();
+                                collect_type_domains(field.type_reference, &mut found);
+                                record(
+                                    &found,
+                                    &owner,
+                                    PackageReviewDomainUsePosition::Field,
+                                    false,
+                                );
+                            }
+                        }
+                        DataMember::Retired(_) => {}
+                    }
+                }
+            }
+            Item::Capability(_)
+            | Item::Conformance(_)
+            | Item::Const(_)
+            | Item::Domain(_)
+            | Item::Measure(_)
+            | Item::Package(_)
+            | Item::Proposition(_)
+            | Item::Use(_)
+            | Item::TypeAlias(_) => {}
+        }
+    }
+
+    for domain in domains.iter_mut() {
+        domain.uses.sort();
+        domain.uses.dedup();
+    }
+    Ok(())
+}
