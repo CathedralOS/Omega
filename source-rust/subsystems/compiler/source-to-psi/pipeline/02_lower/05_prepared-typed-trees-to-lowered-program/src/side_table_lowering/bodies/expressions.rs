@@ -348,24 +348,35 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .expressions
                     .expression_handles(elements_span)
                     .to_vec();
-                let expected_scalar_type = match result_type {
-                    Some(ValueType::Record(record_id, _, _)) => self
-                        .context
-                        .records
-                        .get(record_id)
-                        .and_then(|record| match record.shape {
-                            StorageShape::FixedArray { element, .. } => {
-                                self.context.records.get(element)
-                            }
-                            _ => None,
-                        })
-                        .and_then(|elem_rec| match elem_rec.shape {
-                            StorageShape::PrimitiveScalar {
-                                scalar_type,
-                                qualification,
-                            } => Some(ValueType::Scalar(scalar_type, qualification)),
-                            _ => None,
-                        }),
+                let expected_scalar_type = match expected.or(result_type) {
+                    Some(ValueType::Record(record_id, _, _)) => {
+                        self.context
+                            .records
+                            .get(record_id)
+                            .and_then(|record| match record.shape {
+                                StorageShape::FixedArray {
+                                    element,
+                                    qualification,
+                                    ..
+                                } => self.context.records.get(element).and_then(|elem_rec| {
+                                    match elem_rec.shape {
+                                        StorageShape::PrimitiveScalar {
+                                            scalar_type,
+                                            qualification: elem_qual,
+                                        } => {
+                                            let effective = if qualification.is_none() {
+                                                elem_qual
+                                            } else {
+                                                qualification
+                                            };
+                                            Some(ValueType::Scalar(scalar_type, effective))
+                                        }
+                                        _ => None,
+                                    }
+                                }),
+                                _ => None,
+                            })
+                    }
                     _ => None,
                 };
                 let expected_element_record = match expected.or(result_type) {
@@ -395,7 +406,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 let mut elements = Vec::with_capacity(element_handles.len());
                 for element_handle in element_handles {
-                    let mut elem = self.lower_expression(element_handle)?;
+                    let mut elem = self.lower_expression_into(
+                        element_handle,
+                        syntax_trees::types::TypeReferenceHandle::default(),
+                        expected_scalar_type.or(expected_element_record),
+                        false,
+                    )?;
                     if matches!(
                         elem.kind,
                         ExpressionKind::Borrow { ref place, .. }

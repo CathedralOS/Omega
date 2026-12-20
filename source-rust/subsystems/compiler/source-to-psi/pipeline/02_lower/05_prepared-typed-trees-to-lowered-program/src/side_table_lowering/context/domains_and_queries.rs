@@ -304,6 +304,38 @@ impl<'a> SideTableContext<'a> {
                 }) || (subject_row.data_first == symbol
                     && (subject_row.data_second as usize) < domain_type_parameters.len())
             }
+            TypeKind::Slice => {
+                let lowered = self.lower_type_for_reference(
+                    machine,
+                    definition.target_type,
+                    subject,
+                    specialization,
+                )?;
+                match lowered {
+                    Some(ValueType::Record(lowered_id, _, _)) => {
+                        lowered_id == effective_carrier
+                            || match (
+                                self.records.get(lowered_id).map(|rec| &rec.shape),
+                                self.records.get(effective_carrier).map(|rec| &rec.shape),
+                            ) {
+                                (
+                                    Some(StorageShape::ElementView {
+                                        element: target_elem,
+                                        qualification: target_qual,
+                                        ..
+                                    }),
+                                    Some(StorageShape::ElementView {
+                                        element: carrier_elem,
+                                        qualification: carrier_qual,
+                                        ..
+                                    }),
+                                ) => target_elem == carrier_elem && target_qual == carrier_qual,
+                                _ => false,
+                            }
+                    }
+                    _ => false,
+                }
+            }
             _ => matches!(
                 self.lower_type(machine, subject, specialization)?,
                 Some(ValueType::Record(lowered, _, _)) if lowered == effective_carrier

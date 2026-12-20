@@ -942,7 +942,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     StorageShape::PrimitiveScalar {
                                         scalar_type,
                                         qualification: elem_qual,
-                                    } => ValueType::Scalar(scalar_type, elem_qual),
+                                    } => {
+                                        let effective = if qualification.is_none() {
+                                            elem_qual
+                                        } else {
+                                            qualification
+                                        };
+                                        ValueType::Scalar(scalar_type, effective)
+                                    }
                                     _ => ValueType::Record(
                                         element,
                                         qualification,

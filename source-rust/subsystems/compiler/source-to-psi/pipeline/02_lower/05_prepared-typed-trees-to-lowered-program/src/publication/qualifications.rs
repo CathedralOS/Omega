@@ -1792,8 +1792,14 @@ impl Qualifications {
             }
         }
         for (_, record) in records.iter() {
-            if let crate::StorageShape::Reference { referent, .. } = record.shape
-                && let Some(ref_record) = records.get(referent)
+            let target_scalar_record = match record.shape {
+                crate::StorageShape::Reference { referent, .. } => Some(referent),
+                crate::StorageShape::ElementView { element, .. }
+                | crate::StorageShape::FixedArray { element, .. } => Some(element),
+                _ => None,
+            };
+            if let Some(target) = target_scalar_record
+                && let Some(ref_record) = records.get(target)
                 && let crate::StorageShape::PrimitiveScalar { scalar_type, .. } = ref_record.shape
             {
                 for &(instance, scalar_id) in &self.domains {
@@ -1801,7 +1807,7 @@ impl Qualifications {
                         .scalar_domain_row(scalar_id)
                         .is_some_and(|row| row.carrier == scalar_type)
                     {
-                        pending.push((referent, scalar_type, Some(instance), scalar_id));
+                        pending.push((target, scalar_type, Some(instance), scalar_id));
                     }
                 }
             }
