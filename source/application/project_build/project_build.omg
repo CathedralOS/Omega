@@ -601,10 +601,17 @@ machine retry_check_product<'stage, 'library>(
     }
 }
 
-// Pending means the entry and its pages have been lowered. A bound
-// Product resolves its Build selections here, before Stage 06 checks
-// calls through those members.
-machine retain_product_with_providers<'stage, 'library>(
+// Only source page exhaustion requests a larger slab. Symbol capacity
+// and other resolution failures retain their Stage 02 diagnostics.
+data ProductResolution [copy] {
+    case PageCapacity;
+    case InvalidImports;
+    case Resolved(resolved: |resolver|::ModuleResult);
+}
+
+// Each newly selected implementation can introduce more boundary calls.
+// Resolve one source set at a time. Only the closed set enters typing.
+machine resolve_product<'stage, 'library>(
     origin: |build_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
@@ -613,15 +620,17 @@ machine retain_product_with_providers<'stage, 'library>(
     retained_children: @|child_selections|::Retained,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
-    parsed: @|syntax|::ParsedText
-) -> |batch|::BatchResult
+    parsed: @|syntax|::ParsedText,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    extras: @mutable |build_sources|::ExtraMembers,
+    remaining: u64
+) -> ProductResolution
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable extras: |build_sources|::ExtraMembers;
-    let first: |batch|::BatchResult = blocks? |build_sources|::retain_with_extra(
+    let captured: |batch|::BatchResult = blocks? |build_sources|::retain_with_extra(
         source,
         parsed,
         logical_path,
@@ -630,85 +639,40 @@ machine retain_product_with_providers<'stage, 'library>(
         inputs,
         slabs,
         origin,
-        @extras
+        extras
     );
-    transition first in |batch|::BatchResult::Complete {
-        false -> first,
-        true ->
-            match retained_children.provider_count == 0u64 {
-                true -> first,
-                false ->
-                    blocks? expand_providers(
-                        origin,
-                        source,
-                        logical_path,
-                        prefix,
-                        inventory,
-                        retained_children,
-                        inputs,
-                        slabs,
-                        parsed,
-                        @mutable extras,
-                        |child_selections|::MAX_CHILD_PROVIDERS,
-                        first
-                    )
-            }
-    }
-
-    machine expand_providers<'stage, 'library>(
-        origin: |build_sources|::Origin<'stage, 'library>,
-        source: @[u8],
-        logical_path: @[u8],
-        prefix: @[u8],
-        inventory: @|capture|::Inventory,
-        retained_children: @|child_selections|::Retained,
-        inputs: @mutable |build_sources|::Workspace,
-        slabs: @mutable |page_slabs|::PageSlabs,
-        parsed: @|syntax|::ParsedText,
-        extras: @mutable |build_sources|::ExtraMembers,
-        remaining: u64,
-        last_complete: |batch|::BatchResult
-    ) -> |batch|::BatchResult
-        reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-        blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
-        transition {
-            remaining == 0u64 -> last_complete,
-            !|child_selections|::collect_missing_providers(retained_children, inputs, extras) -> last_complete,
-            _ -> {
-                let next: |batch|::BatchResult = blocks? |build_sources|::retain_with_extra(
-                    source,
-                    parsed,
-                    logical_path,
-                    prefix,
-                    inventory,
-                    inputs,
-                    slabs,
-                    origin,
-                    extras
-                );
-                transition next in |batch|::BatchResult::Complete {
-                    false -> next,
-                    true ->
-                        blocks? expand_providers(
-                            origin,
-                            source,
-                            logical_path,
-                            prefix,
-                            inventory,
-                            retained_children,
-                            inputs,
-                            slabs,
-                            parsed,
-                            extras,
-                            remaining - 1u64,
-                            next
-                        )
+    transition captured {
+        |batch|::BatchResult::PageCapacity -> ProductResolution::PageCapacity,
+        |batch|::BatchResult::Complete { .. } -> {
+            let result: |resolver|::ModuleResult = |build_sources|::resolve_entry(@parsed.roots, inputs, slabs, resolved);
+            transition {
+                !(result in |resolver|::ModuleResult::Complete) || retained_children.provider_count == 0 -> ProductResolution::Resolved { resolved: result },
+                _ -> {
+                    let previous: u64 = extras.count;
+                    transition {
+                        !|child_selections|::collect_missing_providers(retained_children, inputs, slabs, resolved, extras) -> ProductResolution::InvalidImports,
+                        extras.count == previous -> ProductResolution::Resolved { resolved: result },
+                        remaining == 0 -> ProductResolution::Resolved { resolved: |resolver|::ModuleResult::Capacity },
+                        _ ->
+                            blocks? resolve_product(
+                                origin,
+                                source,
+                                logical_path,
+                                prefix,
+                                inventory,
+                                retained_children,
+                                inputs,
+                                slabs,
+                                parsed,
+                                resolved,
+                                extras,
+                                remaining - 1
+                            )
+                    }
                 }
             }
-        }
+        },
+        _ -> ProductResolution::InvalidImports
     }
 }
 
@@ -732,7 +696,8 @@ machine lower_product<'stage, 'library>(
     transition logical_path.length == 0 {
         true -> SourceCheck::InvalidImports,
         false -> {
-            let retained: |batch|::BatchResult = blocks? retain_product_with_providers(
+            mutable extras: |build_sources|::ExtraMembers;
+            let resolution: ProductResolution = blocks? resolve_product(
                 origin,
                 source,
                 logical_path,
@@ -741,12 +706,14 @@ machine lower_product<'stage, 'library>(
                 retained_children,
                 inputs,
                 slabs,
-                @workspace.parsed
+                @workspace.parsed,
+                @mutable workspace.resolved,
+                @mutable extras,
+                |child_selections|::MAX_CHILD_PROVIDERS
             );
-            transition retained {
-                |batch|::BatchResult::PageCapacity -> SourceCheck::PageCapacity,
-                |batch|::BatchResult::Complete { .. } -> {
-                    let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(@workspace.parsed.roots, inputs, slabs, @mutable workspace.resolved);
+            transition resolution {
+                ProductResolution::PageCapacity -> SourceCheck::PageCapacity,
+                ProductResolution::Resolved { resolved } -> {
                     transition {
                         !(resolved in |resolver|::ModuleResult::Complete) ->
                             match resolved {
