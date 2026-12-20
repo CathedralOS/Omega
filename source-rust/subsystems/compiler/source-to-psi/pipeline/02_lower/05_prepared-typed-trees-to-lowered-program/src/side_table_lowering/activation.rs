@@ -185,10 +185,11 @@ fn identity_from_type_arg(
         .ok_or("activation type argument missing type row")?;
     match row.kind {
         TypeKind::Unit => Ok(bare(TypeForm::Unit)),
-        TypeKind::Bool => {
+        TypeKind::Bool if row.is_truth_only_boolean() => {
             terminal_semantics::calls::owned_activation::scalar_identity(ScalarType::Boolean)
                 .ok_or("missing bool identity")
         }
+        TypeKind::Bool => Err("activation does not yet preserve a Boolean storage width"),
         TypeKind::Int => {
             let integer = context
                 .integer_type(type_id)

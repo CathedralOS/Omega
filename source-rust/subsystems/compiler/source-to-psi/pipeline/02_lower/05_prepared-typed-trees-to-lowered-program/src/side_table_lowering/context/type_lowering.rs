@@ -2211,7 +2211,14 @@ impl<'a> SideTableContext<'a> {
         };
         match row.kind {
             TypeKind::Unit | TypeKind::Never => Ok(None),
-            TypeKind::Bool => Ok(Some(ValueType::plain(ScalarType::Boolean))),
+            TypeKind::Bool if row.is_truth_only_boolean() => {
+                Ok(Some(ValueType::plain(ScalarType::Boolean)))
+            }
+            TypeKind::Bool => Err(refuse(
+                machine_id,
+                Construct::Machine,
+                Unserved::Type("scalar lowering does not yet preserve a Boolean storage width"),
+            )),
             TypeKind::Int => {
                 let scalar = self.integer_type(type_id).ok_or_else(|| {
                     let message = if row.data_second > u32::from(u16::MAX) {
