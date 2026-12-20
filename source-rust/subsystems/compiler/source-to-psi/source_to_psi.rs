@@ -104,40 +104,6 @@ pub fn release_in_process_frontend_caches() {
     driver::parse_source_batch::clear_in_process_parses();
 }
 
-/// Share the portable route between direct source requests and the compiler facade.
-/// Keep observations private until provider and dependency admission succeeds.
-fn try_portable_product(
-    source: &StageSource<'_>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Option<compile_product::SideTableCompiledProduct> {
-    // Stage timings and usage advisories into local accumulators so a declined portable
-    // attempt leaves caller-visible metrics and advisories untouched.
-    let mut observed = declaration_usage
-        .as_ref()
-        .map(|_| DeclarationUsageAdvisories::default());
-    let mut attempt = if timings.is_enabled() {
-        CompileTimings::enabled()
-    } else {
-        CompileTimings::default()
-    };
-    let compiled = SideTablePipelineRequest::compile_stage_product(
-        source,
-        None,
-        observed.as_mut(),
-        &mut attempt,
-    )
-    .ok()?;
-    if !compiled.ready_for_portable_source(source) {
-        return None;
-    }
-    timings.extend(&attempt);
-    if let (Some(usage), Some(observed)) = (declaration_usage, observed) {
-        usage.extend(&observed);
-    }
-    Some(compiled)
-}
-
 /// Return the source judgment's advisories as soon as the Product is checked.
 pub fn check(
     source: StageSource<'_>,
@@ -169,31 +135,6 @@ pub fn compile_with_timings(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedPsi, Vec<Diagnostic>> {
-    if let Some(activation) = source.product.policy.activation {
-        let expected = activation.source();
-        let rejoined = source.parsed.files.files().any(|file| {
-            (file.continues_capture_of(expected)
-                && file.package_identity == expected.package_identity)
-                || (source.product.subject.is_none()
-                    && file.origin == source_admission::SourceOrigin::User
-                    && (file.continues_capture_of(expected) || expected.continues_capture_of(file)))
-                || (file.package_identity == source.product.subject
-                    && file.continues_capture_of(expected))
-        });
-        if !rejoined {
-            return Err(vec![Diagnostic::error(
-                "retained declaration is absent or changed in the admitted source context",
-            )]);
-        }
-    }
-    let mut declaration_usage = declaration_usage;
-    if let Some(compiled) = try_portable_product(&source, declaration_usage.as_deref_mut(), timings)
-    {
-        if let Some(advisories) = advisories {
-            advisories.extend(compiled.advisories);
-        }
-        return Ok(compiled.psi);
-    }
     let publication = publish_product_source(source, advisories, declaration_usage, timings)?;
     admit_portable(&publication.checked, publication.unavailable)?;
     Ok(publication.artifact)
