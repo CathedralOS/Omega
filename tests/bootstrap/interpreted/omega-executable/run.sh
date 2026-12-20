@@ -17,10 +17,18 @@ fi
 
 if [ "$IDENTITY_ONLY" = 0 ]; then
     command -v python3 >/dev/null 2>&1 || {
+        for option in "$@"; do
+            case "$option" in
+                --fixed-point-request*|--request-sha256*)
+                    echo "Omega fixed point requires python3" >&2
+                    exit 2 ;;
+            esac
+        done
         echo "Omega executable: skipped (python3 absent)"
         exit 0
     }
     require_seed_execution_host "Omega executable"
+    export ALPHA_SEED ALPHA_SEED_SHA256
 fi
 
 OUTPUT_DIR=${OMEGA_EXECUTABLE_BUILD_DIR:-"$OMEGA_REPO_ROOT/build/omega-executable"}
