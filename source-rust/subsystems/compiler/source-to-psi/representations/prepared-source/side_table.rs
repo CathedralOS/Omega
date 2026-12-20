@@ -786,6 +786,8 @@ pub struct PreparedSideTable {
 
     /// Dense specialization headers indexed by 1-based [`SpecId`].
     pub specs: Vec<SpecializationEntry>,
+    /// Each closed record visit paired with its field implementations.
+    pub record_visitors: Vec<(SpecId, SpecId)>,
     /// Flat contiguous backing buffer of type argument IDs for all [`Self::specs`].
     pub spec_type_args: Vec<u32>,
     /// Flat contiguous backing buffer of packed constrained `TypeReferenceHandle`s for [`Self::specs`].

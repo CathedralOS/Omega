@@ -29,7 +29,9 @@ mod machine_contracts;
 mod math_and_types;
 mod propositions;
 
-pub(super) use domains::{domain_predicate, domain_predicate_with_arguments, indexed_clauses};
+pub(super) use domains::{
+    applied_record_predicate, domain_predicate, domain_predicate_with_arguments, indexed_clauses,
+};
 pub(crate) use domains::{
     lower_data_requires, lower_domain_entry_clauses, lower_generic_width_requires,
     lower_open_generic_layout_requires, lower_record_requires_facts,

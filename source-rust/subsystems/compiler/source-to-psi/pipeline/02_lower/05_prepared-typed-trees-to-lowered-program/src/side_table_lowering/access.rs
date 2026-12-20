@@ -1475,8 +1475,34 @@ pub(super) fn declarations(
                 predicate_carrier = qualified_carrier;
             }
         }
-        let predicate =
-            super::contracts::domain_predicate(context, machine, definition, predicate_carrier)?;
+        let predicate = if let Some(index) = application_index
+            && !definition.facts.is_empty()
+            && let ValueType::Record(record, ..) = predicate_carrier
+        {
+            let (owner, arguments, _, _) = &context.generic_access_domains[index];
+            if *owner != instance.declaration.arena_index()
+                || !generic_type_domain_matches(context, definition, arguments.len())
+            {
+                return Err(unsupported(machine));
+            }
+            let mut types = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                let super::context::CanonicalGenericArg::Raw(raw) = argument else {
+                    return Err(unsupported(machine));
+                };
+                types.push(*raw);
+            }
+            super::contracts::applied_record_predicate(
+                context,
+                machine,
+                definition,
+                record,
+                predicate_carrier,
+                &types,
+            )?
+        } else {
+            super::contracts::domain_predicate(context, machine, definition, predicate_carrier)?
+        };
         let application =
             application_index.map(|index| context.generic_access_domains[index].3.as_slice());
         let issuers = |routes: Vec<ExpressionHandle>| -> Checked<Vec<Issuer>> {

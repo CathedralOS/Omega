@@ -837,6 +837,16 @@ impl<'a> SideTableContext<'a> {
         else {
             return None;
         };
+        // An ordinary parent contributes a contract to its boundary child.
+        // Only signatures declared on a boundary require slot dispatch.
+        if !self
+            .syntax
+            .items
+            .state_signatures(boundary.machines)
+            .contains(&requirement.signature)
+        {
+            return None;
+        }
         let owner = boundary.name.as_str(self.syntax);
         let provider = conformance
             .alias

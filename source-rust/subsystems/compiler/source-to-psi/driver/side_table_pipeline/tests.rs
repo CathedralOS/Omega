@@ -1237,6 +1237,18 @@ fn partition_transfers_the_residual_before_returning_the_detached_owner() {
 }
 
 #[test]
+fn ordinary_parent_conformer_remains_callable_through_its_declared_requirement() {
+    let root = repo_root();
+    let artifact = publish_sample_entry_with_imports(
+        &root,
+        "samples/spec/build/generic_calling_policy/controls/ordinary_parent_owner/main.omg",
+        &root.join("source/library"),
+    )
+    .expect("an ordinary inherited method can run fused");
+    assert_sealed_psi_artifact(&artifact);
+}
+
+#[test]
 fn direct_boundary_conformer_call_names_the_required_slot() {
     let root = repo_root();
     let Err(errors) = publish_sample_entry_with_imports(
@@ -6146,6 +6158,54 @@ fn publish_inline_with_bundled_library(
     let result = publish_sample_entry_with_imports(&temp_dir, "main.omg", &library_root);
     let _ = std::fs::remove_dir_all(&temp_dir);
     result
+}
+
+#[test]
+fn applied_domain_predicate_preserves_the_selected_type() {
+    let program = r#"
+data Payload [copy] {
+    case Number(value: i32);
+    case Flag(value: bool);
+}
+domain<T> Payload::Typed<T> requires ((self in Payload::Number) && T == i32)
+    || ((self in Payload::Flag) && T == bool);
+public machine main() -> u64 {
+    let number: Payload in Typed<i32> = (Payload::Number { value: 7 }) as + Typed<i32>;
+    0u64
+}
+"#;
+    let publish = |source| publish_inline_with_bundled_library("applied_domain", source);
+    assert_sealed_psi_artifact(&publish(program).expect("the number case carries i32"));
+    let wrong = program.replace("Typed<i32>", "Typed<bool>");
+    let errors = publish(&wrong).expect_err("a number cannot establish the flag predicate");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("cannot prove")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn borrowed_array_domain_removal_preserves_the_call_loan() {
+    let program = r#"
+use {omega}/language/core/collections/byte_observation.omg as observations;
+domain [u8; 2]::Text requires |observations|::valid_utf8(@self[..]);
+machine size(bytes: @[u8; 2]) -> u64 { bytes.length }
+machine forward(text: @[u8; 2] in Text) -> u64 { size(text as - Text) }
+public machine main() -> u64 {
+    let text: [u8; 2] in Text = "ok" as + Text;
+    forward(@text)
+}
+"#;
+    let publish = |source| publish_inline_with_bundled_library("borrowed_array_cast", source);
+    assert_sealed_psi_artifact(&publish(program).expect("explicit domain removal"));
+    let implicit = program.replace("text as - Text", "text");
+    let errors = publish(&implicit).expect_err("the call cannot discard an attached domain");
+    assert!(
+        errors.iter().any(|error| error.message.contains("Text")),
+        "{errors:?}"
+    );
 }
 
 #[test]

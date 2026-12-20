@@ -442,7 +442,7 @@ pub(super) fn emit_root_binding(
             builder_expr,
             0,
             prepare_sig_info.as_ref(),
-        );
+        )?;
         let ticket_type = lowerer
             .context
             .boundaries
@@ -705,7 +705,7 @@ pub(super) fn try_lower_designated_build_expression(
         )
     });
     let adapted_builder =
-        lowerer.adapt_call_argument(builder_arg, builder_expr, 0, prepare_sig_info.as_ref());
+        lowerer.adapt_call_argument(builder_arg, builder_expr, 0, prepare_sig_info.as_ref())?;
     let prepare_call = make_boundary_call(
         prepare_boundary,
         vec![adapted_builder],
@@ -1637,7 +1637,7 @@ fn lower_simple_selection(
         )
     });
     let adapted_builder =
-        lowerer.adapt_call_argument(builder, builder_expr, 0, prepare_sig_info.as_ref());
+        lowerer.adapt_call_argument(builder, builder_expr, 0, prepare_sig_info.as_ref())?;
     let ticket_type = lowerer
         .context
         .boundaries
@@ -1827,7 +1827,7 @@ fn lower_targeted_selection(
             .map(|item| (item.position, item.access))
             .collect(),
     );
-    let adapted = lowerer.adapt_call_argument(*builder, builder_value, 0, Some(&parameters));
+    let adapted = lowerer.adapt_call_argument(*builder, builder_value, 0, Some(&parameters))?;
     let ticket = make_boundary_call(
         prepare,
         vec![adapted],
@@ -1869,7 +1869,7 @@ fn lower_targeted_selection(
                     .map(|item| (item.position, item.access))
                     .collect(),
             );
-            lowerer.adapt_call_argument(*argument, value, position, Some(&parameters))
+            lowerer.adapt_call_argument(*argument, value, position, Some(&parameters))?
         } else {
             value
         };

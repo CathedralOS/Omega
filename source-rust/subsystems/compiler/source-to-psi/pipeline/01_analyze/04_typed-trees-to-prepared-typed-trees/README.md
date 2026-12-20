@@ -1,5 +1,7 @@
 # Typed preparation (Psi 04)
 
+Record reflection pairs each closed visit with the field specializations selected for its visitor in `PreparedSideTable::record_visitors`. Reused specializations retain the same association as newly created ones.
+
 Every program's typed trees pass through [`prepare_typed_trees`](src/preparation.rs),
 which runs an explicit ordered list of passes and returns
 [`PreparedTypedTrees`](../../../representations/prepared-source/lib.rs). That

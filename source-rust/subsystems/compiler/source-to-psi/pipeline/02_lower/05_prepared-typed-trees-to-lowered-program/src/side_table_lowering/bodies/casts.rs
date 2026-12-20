@@ -5,6 +5,55 @@
 use super::*;
 
 impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
+    pub(super) fn requalify_borrow(
+        &mut self,
+        mut operand: Expression,
+        access: language_core::ReferenceAccess,
+        result: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let Some(ValueType::Record(_, qualification, regions)) = result else {
+            return Err(self.index_error());
+        };
+        let backing = operand.result.ok_or_else(|| self.index_error())?;
+        let descriptor = self.context.intern_reference_record(
+            self.machine_id,
+            backing,
+            crate::lower::places::borrowed_access(access),
+        )?;
+        operand.result = Some(ValueType::Record(
+            descriptor,
+            backing.qualification(),
+            regions,
+        ));
+        let parent = Expression {
+            call_context: None,
+            kind: ExpressionKind::Requalify(Box::new(operand)),
+            result: Some(ValueType::Record(descriptor, qualification, regions)),
+            source,
+        };
+        if access == language_core::ReferenceAccess::Mutable {
+            return Ok(parent);
+        }
+        let place = Expression {
+            call_context: None,
+            kind: ExpressionKind::Referent(Box::new(parent)),
+            result,
+            source,
+        };
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::Borrow {
+                access: language_core::ReferenceAccess::Shared,
+                place: Box::new(place),
+                home: None,
+                window: None,
+            },
+            result,
+            source,
+        })
+    }
+
     pub(super) fn lower_cast_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -489,43 +538,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return Err(self.index_error());
                 }
-                let backing = operand.result.ok_or_else(|| self.index_error())?;
-                let descriptor = self.context.intern_reference_record(
-                    self.machine_id,
-                    backing,
-                    crate::lower::places::borrowed_access(access),
-                )?;
-                operand.result = Some(ValueType::Record(
-                    descriptor,
-                    backing.qualification(),
-                    regions,
-                ));
-                let parent = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Requalify(Box::new(operand)),
-                    result: Some(ValueType::Record(descriptor, qualification, regions)),
-                    source,
-                };
-                if access == language_core::ReferenceAccess::Mutable {
-                    return Ok(parent);
-                }
-                let place = Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Referent(Box::new(parent)),
-                    result,
-                    source,
-                };
-                return Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Borrow {
-                        access: language_core::ReferenceAccess::Shared,
-                        place: Box::new(place),
-                        home: None,
-                        window: None,
-                    },
-                    result,
-                    source,
-                });
+                return self.requalify_borrow(operand, access, result, source);
             }
             if let ExpressionKind::Slot(slot) = operand.kind
                 && entry.kind == language_core::cast_form::CastEntryKind::Remove

@@ -440,6 +440,13 @@ pub fn incoming_byte_sequence_argument_predicates(
     if source.access == StructuralAccess::WriteOnlyBorrow || !source.path.is_empty() {
         return None;
     }
+    // The fixed-array proof requires the exact producer immediately
+    // before this use, or an owned arrival proved on every incoming edge.
+    if let Some(facts) = super::fixed_arrays::immediate_argument_predicates(
+        module, machine, position.0, position.1, source,
+    ) {
+        return Some(facts);
+    }
     unchanged_shared_view_predicates(module, machine, analysis, position, source.place).or_else(
         || {
             if !module

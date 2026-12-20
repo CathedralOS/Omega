@@ -674,7 +674,7 @@ pub(super) fn seed_reflection_visitor_specializations(
     explicit_static_args: &[StaticMachineArgument],
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
-) {
+) -> Vec<SpecId> {
     let IndexedPreparationInputs {
         syntax,
         dense_index,
@@ -687,7 +687,7 @@ pub(super) fn seed_reflection_visitor_specializations(
         Some(Intrinsic::InspectRecordFields) => (true, false),
         Some(Intrinsic::VisitRuntimeFields | Intrinsic::VisitRuntimeFieldsMut) => (false, false),
         Some(Intrinsic::VisitActiveFields | Intrinsic::VisitActiveFieldsMut) => (false, true),
-        _ => return,
+        _ => return Vec::new(),
     };
     let traits = ResolvedTraits {
         syntax,
@@ -699,7 +699,7 @@ pub(super) fn seed_reflection_visitor_specializations(
         .first()
         .and_then(|argument| traits.subject_data(argument))
     else {
-        return;
+        return Vec::new();
     };
     let members = syntax.items.data_members(subject_data.members);
     if members
@@ -707,7 +707,7 @@ pub(super) fn seed_reflection_visitor_specializations(
         .any(|member| matches!(member, DataMember::Variant(_)))
         != active_case
     {
-        return;
+        return Vec::new();
     }
     let subject_arguments = subject_type
         .and_then(TypeId::new)
@@ -722,10 +722,10 @@ pub(super) fn seed_reflection_visitor_specializations(
         .visitors(expression_slot)
         .and_then(|binding| index.machine_by_symbol(binding.field_symbol))
     else {
-        return;
+        return Vec::new();
     };
     if visitor_template.is_bodyless {
-        return;
+        return Vec::new();
     }
     // Avoid closing impossible specializations. The full case proof is
     // checked against the applied record in Stage 05 before omitting an arm.
@@ -764,20 +764,21 @@ pub(super) fn seed_reflection_visitor_specializations(
         }
         _ => &[],
     });
+    let mut visitors = Vec::new();
     for field in fields {
         if !include_erased && field.relevance == language_core::BindingRelevance::Erased {
             continue;
         }
         let Some(field_slot) = dense_index.type_reference_slot(field.type_reference) else {
-            continue;
+            return Vec::new();
         };
         let Some(field_ty) = typed.type_reference_type(field_slot) else {
-            continue;
+            return Vec::new();
         };
         let visitor_args = match visitor_template.generic_param_count {
             0 => None,
             1 => Some(substitute_type_id(field_ty, typed, subject_arguments)),
-            _ => continue,
+            _ => return Vec::new(),
         };
         let before_count = prepared.specialization_count();
         if let Some(visitor_spec_id) = prepared.register_specialization(
@@ -787,11 +788,18 @@ pub(super) fn seed_reflection_visitor_specializations(
             visitor_args.as_slice(),
             0,
             0,
-        ) && prepared.specialization_count() > before_count
-        {
-            worklist.push(visitor_spec_id);
+        ) {
+            if prepared.specialization_count() > before_count {
+                worklist.push(visitor_spec_id);
+            }
+            if !active_case {
+                visitors.push(visitor_spec_id);
+            }
+        } else {
+            return Vec::new();
         }
     }
+    visitors
 }
 
 /// Validates that a reflection field-visitation primitive's visitor callback accepts every
