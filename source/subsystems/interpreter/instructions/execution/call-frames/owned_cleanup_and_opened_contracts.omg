@@ -96,7 +96,7 @@ public machine validate_owned_cleanup_target(
                 true -> {
                     let target_matches: bool = (check.target_structural_parameter_count == 1u64) && check.target_result_is_unit && (check.target_scalar_parameter_count == 0u64)
                         && (check.target_parameter_position == 0u64) && (check.target_parameter_type_id == check.declaration_type_id) && (check.target_parameter_access == ACCESS_OWNED)
-                        && (check.target_parameter_multiplicity == check.declaration_multiplicity);
+                        && (check.declaration_multiplicity <= MULT_LINEAR) && (check.target_parameter_multiplicity == check.declaration_multiplicity);
                     match target_matches {
                         true -> CLEANUP_OK,
                         false -> CLEANUP_BAD_TARGET_SIGNATURE
@@ -116,9 +116,9 @@ public machine validate_opened_contract_result_remap(
     match (!check.has_opened_contract) || (check.public_type_id == check.concrete_type_id) {
         true -> OPENED_REMAP_SKIP,
         false -> {
-            let valid: bool = (check.result_type_id == check.public_type_id) && (check.result_multiplicity == check.public_multiplicity) && check.qualifications_match_public
-                && check.projected_qualifications_match_public && check.qualification_establishments_empty && check.public_declaration_identity_present
-                && (check.public_declaration_identity == check.concrete_declaration_identity) && check.public_shape_is_record;
+            let valid: bool = (check.result_type_id == check.public_type_id) && (check.result_multiplicity <= MULT_LINEAR) && (check.result_multiplicity == check.public_multiplicity)
+                && check.qualifications_match_public && check.projected_qualifications_match_public && check.qualification_establishments_empty
+                && check.public_declaration_identity_present && (check.public_declaration_identity == check.concrete_declaration_identity) && check.public_shape_is_record;
             match valid {
                 true -> OPENED_REMAP_APPLY,
                 false -> OPENED_REMAP_MALFORMED

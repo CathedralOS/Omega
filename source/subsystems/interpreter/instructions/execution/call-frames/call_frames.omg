@@ -306,6 +306,73 @@ machine plan_transferred_slice_loop(
     }
 }
 
+machine transferred_place_seen_before(
+    args: @[CallArgBinding],
+    scan_index: u64,
+    limit: u64,
+    target_place: u64
+) -> bool
+    requires limit <= args.length
+    requires scan_index <= limit
+    terminates by limit - scan_index {
+    transition (scan_index >= limit) {
+        true -> false,
+        false -> {
+            let prior: CallArgBinding = args[scan_index];
+            let prior_transfers: bool = prior.arg_access == ACCESS_OWNED && prior.param_multiplicity != MULT_UNRESTRICTED && prior.path_empty;
+            transition (prior_transfers && prior.source_place == target_place) {
+                true -> true,
+                false -> transferred_place_seen_before(args, scan_index + 1u64, limit, target_place)
+            }
+        }
+    }
+}
+
+machine preflight_transferred_slice_loop(
+    args: @[CallArgBinding],
+    arg_index: u64,
+    arg_count: u64,
+    retired_capacity: u64,
+    retired_count: u64
+) -> u64
+    requires arg_count <= args.length
+    requires arg_index <= arg_count
+    requires retired_count <= retired_capacity
+    terminates by arg_count - arg_index {
+    transition (arg_index >= arg_count) {
+        true -> FRAME_OK,
+        false -> {
+            let binding: CallArgBinding = args[arg_index];
+            transition (binding.arg_access > ACCESS_MUTABLE || binding.param_multiplicity > MULT_LINEAR) {
+                true -> FRAME_INVALID_INPUT,
+                false -> {
+                    let transfers_whole: bool = binding.arg_access == ACCESS_OWNED && binding.param_multiplicity != MULT_UNRESTRICTED && binding.path_empty;
+                    transition (!transfers_whole) {
+                        true -> preflight_transferred_slice_loop(args, arg_index + 1u64, arg_count, retired_capacity, retired_count),
+                        false -> {
+                            transition (!binding.source_live) {
+                                true -> FRAME_MISSING_SOURCE,
+                                false -> {
+                                    transition (transferred_place_seen_before(args, 0u64, arg_index, binding.source_place)) {
+                                        true -> preflight_transferred_slice_loop(args, arg_index + 1u64, arg_count, retired_capacity, retired_count),
+                                        false -> {
+                                            transition (retired_count >= retired_capacity) {
+                                                true -> FRAME_INVALID_INPUT,
+                                                false ->
+                                                    preflight_transferred_slice_loop(args, arg_index + 1u64, arg_count, retired_capacity, retired_count + 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine plan_transferred_call_sources_slices(
     args: @[CallArgBinding],
     arg_count: u64,
@@ -317,7 +384,17 @@ public machine plan_transferred_call_sources_slices(
                 retired_count: 0u64,
                 needs_frontier_clone: false
             },
-        false -> plan_transferred_slice_loop(args, 0u64, arg_count, out_retired_places, 0u64, false)
+        false -> {
+            let preflight_status: u64 = preflight_transferred_slice_loop(args, 0u64, arg_count, out_retired_places.length, 0u64);
+            transition (preflight_status != FRAME_OK) {
+                true -> TransferPlanSliceOutcome {
+                        status: preflight_status,
+                        retired_count: 0u64,
+                        needs_frontier_clone: false
+                    },
+                false -> plan_transferred_slice_loop(args, 0u64, arg_count, out_retired_places, 0u64, false)
+            }
+        }
     }
 }
 

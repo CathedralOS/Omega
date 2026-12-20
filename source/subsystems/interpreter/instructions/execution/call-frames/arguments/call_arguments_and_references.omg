@@ -59,9 +59,14 @@ public machine call_access_covers(
     source_access: u32,
     required_access: u32
 ) -> bool {
-    match source_access == required_access {
-        true -> true,
-        false -> source_access == ARG_ACCESS_MUTABLE_BORROW && (required_access == ARG_ACCESS_SHARED_BORROW || required_access == ARG_ACCESS_WRITE_ONLY_BORROW)
+    match source_access <= ARG_ACCESS_WRITE_ONLY_BORROW && required_access <= ARG_ACCESS_WRITE_ONLY_BORROW {
+        false -> false,
+        true ->
+            match source_access == required_access {
+                true -> true,
+                false ->
+                    source_access == ARG_ACCESS_MUTABLE_BORROW && (required_access == ARG_ACCESS_SHARED_BORROW || required_access == ARG_ACCESS_WRITE_ONLY_BORROW)
+            }
     }
 }
 
@@ -128,32 +133,40 @@ public machine classify_structural_call_argument(
     public_type_matches: bool,
     public_access_matches_argument: bool
 ) -> CallArgumentRouteOutcome {
-    match parameter_access == ARG_ACCESS_OWNED && is_literal_scalar_array {
+    match parameter_access > ARG_ACCESS_WRITE_ONLY_BORROW || argument_access > ARG_ACCESS_WRITE_ONLY_BORROW {
         true -> CallArgumentRouteOutcome {
-                status: CALL_ARG_OK,
-                carrier_kind: CARRIER_SCALAR_ARRAY,
+                status: CALL_ARG_ERR_MALFORMED,
+                carrier_kind: CARRIER_OPAQUE_DESCRIPTOR,
                 records_opened_owner: false
             },
         false ->
-            match has_opened_public_argument && !argument_ends_with_referent {
-                false -> CallArgumentRouteOutcome {
+            match parameter_access == ARG_ACCESS_OWNED && is_literal_scalar_array {
+                true -> CallArgumentRouteOutcome {
                         status: CALL_ARG_OK,
-                        carrier_kind: CARRIER_OPAQUE_DESCRIPTOR,
+                        carrier_kind: CARRIER_SCALAR_ARRAY,
                         records_opened_owner: false
                     },
-                true ->
-                    match !public_type_matches || !public_access_matches_argument || argument_access != parameter_access || (parameter_access == ARG_ACCESS_OWNED
-                            && !argument_path_is_empty) {
-                        true ->
-                            CallArgumentRouteOutcome {
-                                status: CALL_ARG_ERR_MALFORMED,
-                                carrier_kind: CARRIER_OPAQUE_DESCRIPTOR,
-                                records_opened_owner: false
-                            },
+                false ->
+                    match has_opened_public_argument && !argument_ends_with_referent {
                         false -> CallArgumentRouteOutcome {
                                 status: CALL_ARG_OK,
                                 carrier_kind: CARRIER_OPAQUE_DESCRIPTOR,
-                                records_opened_owner: true
+                                records_opened_owner: false
+                            },
+                        true ->
+                            match !public_type_matches || !public_access_matches_argument || argument_access != parameter_access || (parameter_access == ARG_ACCESS_OWNED
+                                    && !argument_path_is_empty) {
+                                true ->
+                                    CallArgumentRouteOutcome {
+                                        status: CALL_ARG_ERR_MALFORMED,
+                                        carrier_kind: CARRIER_OPAQUE_DESCRIPTOR,
+                                        records_opened_owner: false
+                                    },
+                                false -> CallArgumentRouteOutcome {
+                                        status: CALL_ARG_OK,
+                                        carrier_kind: CARRIER_OPAQUE_DESCRIPTOR,
+                                        records_opened_owner: true
+                                    }
                             }
                     }
             }
@@ -185,55 +198,64 @@ public machine resolve_element_view_argument_access(
     view_access: u32,
     direct_rebinding_valid: bool
 ) -> ElementViewAccessOutcome {
-    match is_borrowed_storage_parameter && !has_borrowed_storage_ceiling {
+    match parameter_access > ARG_ACCESS_WRITE_ONLY_BORROW || argument_access > ARG_ACCESS_WRITE_ONLY_BORROW {
         true -> ElementViewAccessOutcome {
-                status: CALL_ARG_OK,
-                skip_binding: true,
+                status: CALL_ARG_ERR_MALFORMED,
+                skip_binding: false,
                 effective_access: ARG_ACCESS_SHARED_BORROW
             },
         false ->
-            match parameter_access == ARG_ACCESS_OWNED {
-                true ->
-                    match argument_access != ARG_ACCESS_OWNED || !parameter_type_matches_resolved || !owned_multiplicity_matches {
-                        true -> ElementViewAccessOutcome {
-                                status: CALL_ARG_ERR_MALFORMED,
-                                skip_binding: false,
-                                effective_access: ARG_ACCESS_OWNED
-                            },
-                        false -> ElementViewAccessOutcome {
-                                status: CALL_ARG_OK,
-                                skip_binding: false,
-                                effective_access: view_access
-                            }
+            match is_borrowed_storage_parameter && !has_borrowed_storage_ceiling {
+                true -> ElementViewAccessOutcome {
+                        status: CALL_ARG_OK,
+                        skip_binding: true,
+                        effective_access: ARG_ACCESS_SHARED_BORROW
                     },
                 false ->
-                    match is_borrowed_storage_parameter {
+                    match parameter_access == ARG_ACCESS_OWNED {
                         true ->
-                            match argument_access != parameter_access {
-                                true ->
-                                    ElementViewAccessOutcome {
+                            match argument_access != ARG_ACCESS_OWNED || !parameter_type_matches_resolved || !owned_multiplicity_matches || view_access > ARG_ACCESS_WRITE_ONLY_BORROW {
+                                true -> ElementViewAccessOutcome {
                                         status: CALL_ARG_ERR_MALFORMED,
                                         skip_binding: false,
-                                        effective_access: ARG_ACCESS_SHARED_BORROW
+                                        effective_access: ARG_ACCESS_OWNED
                                     },
-                                false ->
-                                    ElementViewAccessOutcome {
+                                false -> ElementViewAccessOutcome {
                                         status: CALL_ARG_OK,
                                         skip_binding: false,
-                                        effective_access: borrowed_storage_ceiling_access
+                                        effective_access: view_access
                                     }
                             },
                         false ->
-                            match direct_rebinding_valid {
-                                true -> ElementViewAccessOutcome {
-                                        status: CALL_ARG_OK,
-                                        skip_binding: false,
-                                        effective_access: parameter_access
+                            match is_borrowed_storage_parameter {
+                                true ->
+                                    match argument_access != parameter_access || borrowed_storage_ceiling_access > ARG_ACCESS_WRITE_ONLY_BORROW {
+                                        true ->
+                                            ElementViewAccessOutcome {
+                                                status: CALL_ARG_ERR_MALFORMED,
+                                                skip_binding: false,
+                                                effective_access: ARG_ACCESS_SHARED_BORROW
+                                            },
+                                        false ->
+                                            ElementViewAccessOutcome {
+                                                status: CALL_ARG_OK,
+                                                skip_binding: false,
+                                                effective_access: borrowed_storage_ceiling_access
+                                            }
                                     },
-                                false -> ElementViewAccessOutcome {
-                                        status: CALL_ARG_ERR_MALFORMED,
-                                        skip_binding: false,
-                                        effective_access: parameter_access
+                                false ->
+                                    match direct_rebinding_valid {
+                                        true -> ElementViewAccessOutcome {
+                                                status: CALL_ARG_OK,
+                                                skip_binding: false,
+                                                effective_access: parameter_access
+                                            },
+                                        false ->
+                                            ElementViewAccessOutcome {
+                                                status: CALL_ARG_ERR_MALFORMED,
+                                                skip_binding: false,
+                                                effective_access: parameter_access
+                                            }
                                     }
                             }
                     }
