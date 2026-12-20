@@ -28,54 +28,48 @@ machine require_true(
 public machine test_dominance_diamond_multi_root_and_invalid()
     satisfies ControlGraphTests::run
     crashes? Trap {
-    // 1:1 mirror of `dominance::tests::diamond_and_multiple_entries_keep_exact_dominators`.
-    let preds: [u64; 4] = [
-        0u64,
-        |dom|::bit_u64(0u64),
-        |dom|::bit_u64(0u64),
-        |dom|::bit_u64(1u64) | |dom|::bit_u64(2u64)
-    ];
-    let ordered: [u64; 4] = [0u64, 2u64, 1u64, 3u64];
-    let e: |dom|::DominanceInterval = |dom|::empty_interval();
-    mutable nodes: [|dom|::DominanceInterval; 4] = [e, e, e, e];
+    let offsets: [u32; 5] = [0, 0, 1, 2, 4];
+    let preds: [u32; 4] = [0, 0, 1, 2];
+    let ordered: [u32; 4] = [0, 2, 1, 3];
+    let single: [bool; 4] = [true, false, false, false];
+    let multiple: [bool; 4] = [true, false, true, false];
+    mutable work: [|dom|::DominanceNode; 5];
+    mutable nodes: [|dom|::DominanceInterval; 4];
+    require_true(|dom|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..], @mutable nodes[..]));
+    require_true(|dom|::dominates(nodes[0], nodes[3]) && !|dom|::dominates(nodes[1], nodes[3]));
+    require_true(nodes[3].depth == 2u32 && |dom|::has_parent(nodes[3]) && nodes[3].parent == 0u32);
+    require_true(nodes[0].traversal_end == 4u32 && nodes[3].traversal_start == 1u32);
+    require_true(nodes[1].traversal_start == 2u32 && nodes[2].traversal_start == 3u32);
+    require_true(|dom|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @multiple[..], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::dominates(nodes[0], nodes[3]) && nodes[3].depth == 1u32);
+    require_true(!|dom|::has_parent(nodes[3]) && nodes[3].parent == |dom|::NO_PARENT);
 
-    let ok1: bool = |dom|::dominance_forest(@preds[..], @ordered[..], |dom|::bit_u64(0u64), 4u64, @mutable nodes[..]);
-    require_true(ok1);
-    require_true(|dom|::dominates(nodes[0u64], nodes[3u64]));
-    require_true(!|dom|::dominates(nodes[1u64], nodes[3u64]));
-    require_true(nodes[3u64].depth == 2u32);
-    require_true(|dom|::has_parent(nodes[3u64]) && nodes[3u64].parent == 0u32);
+    // Visit the join before either predecessor. Only the next pass can
+    // determine its parent, which is earlier than the join in this order.
+    let deferred: [u32; 4] = [0, 3, 1, 2];
+    require_true(|dom|::dominance_forest(@offsets[..], @preds[..], @deferred[..], @single[..], @mutable work[..], @mutable nodes[..]));
+    require_true(nodes[3].parent == 0u32 && nodes[3].depth == 2u32);
 
-    let ok2: bool = |dom|::dominance_forest(@preds[..], @ordered[..], |dom|::bit_u64(0u64) | |dom|::bit_u64(2u64), 4u64, @mutable nodes[..]);
-    require_true(ok2);
-    require_true(!|dom|::dominates(nodes[0u64], nodes[3u64]));
-    require_true(nodes[3u64].depth == 1u32);
-    require_true(!|dom|::has_parent(nodes[3u64]) && nodes[3u64].parent == |dom|::NO_PARENT);
-
-    // 1:1 mirror of `dominance::tests::incomplete_or_foreign_topology_has_no_tree`.
-    let empty_u64: [u64; 1] = [0u64];
-    let ok_empty: bool = |dom|::dominance_forest(@empty_u64[..], @empty_u64[..], 0u64, 0u64, @mutable nodes[..]);
-    require_true(ok_empty);
-
-    // Foreign slot in ordered ([1] with count=1).
-    let bad_ord1: [u64; 1] = [1u64];
-    require_true(!|dom|::dominance_forest(@empty_u64[..], @bad_ord1[..], |dom|::bit_u64(0u64), 1u64, @mutable nodes[..]));
-
-    // Foreign predecessor bit (bit 1 with count=1).
-    let bad_pred1: [u64; 1] = [|dom|::bit_u64(1u64)];
-    require_true(!|dom|::dominance_forest(@bad_pred1[..], @empty_u64[..], |dom|::bit_u64(0u64), 1u64, @mutable nodes[..]));
-
-    // Missing root (roots=0 with count=1).
-    require_true(!|dom|::dominance_forest(@empty_u64[..], @empty_u64[..], 0u64, 1u64, @mutable nodes[..]));
-
-    // Duplicate slot in ordered ([0, 0]).
-    let dup_ord: [u64; 2] = [0u64, 0u64];
-    let preds2: [u64; 2] = [0u64, |dom|::bit_u64(0u64)];
-    require_true(!|dom|::dominance_forest(@preds2[..], @dup_ord[..], |dom|::bit_u64(0u64), 2u64, @mutable nodes[..]));
-
-    // Non-RPO order ([1, 0] where 0 -> 1).
-    let non_rpo: [u64; 2] = [1u64, 0u64];
-    require_true(!|dom|::dominance_forest(@preds2[..], @non_rpo[..], |dom|::bit_u64(0u64), 2u64, @mutable nodes[..]));
+    // Validate even predecessor rows of an explicit root.
+    let foreign: [u32; 1] = [1];
+    let foreign_offsets: [u32; 2] = [0, 1];
+    let duplicate: [u32; 2] = [0, 0];
+    let reversed: [u32; 2] = [1, 0];
+    let forward: [u32; 2] = [0, 1];
+    let no_roots: [bool; 1] = [false];
+    let descending: [u32; 3] = [0, 2, 1];
+    let disconnected: [u32; 3] = [0, 0, 0];
+    require_true(|dom|::dominance_forest(@offsets[..1], @preds[..0], @ordered[..0], @single[..0], @mutable work[..1], @mutable nodes[..0]));
+    require_true(!|dom|::dominance_forest(@offsets[..2], @preds[..0], @foreign [..], @single[..1], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::dominance_forest(@foreign_offsets[..], @foreign [..], @ordered[..1], @single[..1], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::dominance_forest(@offsets[..2], @preds[..0], @ordered[..1], @no_roots[..], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::dominance_forest(@offsets[..3], @preds[..1], @duplicate[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::dominance_forest(@offsets[..3], @preds[..1], @reversed[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::dominance_forest(@descending[..], @preds[..1], @forward[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::dominance_forest(@disconnected[..], @preds[..0], @forward[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::dominance_forest(@offsets[..3], @ordered[1..2], @forward[..], @single[..2], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..4], @mutable nodes[..]));
+    require_true(!|dom|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..], @mutable nodes[..3]));
 }
 
 public machine test_validation_cycles_and_required_invocation()
@@ -84,13 +78,9 @@ public machine test_validation_cycles_and_required_invocation()
     // Validation checks.
     let ids_ok: [u64; 3] = [10u64, 20u64, 30u64];
     let ids_dup: [u64; 3] = [10u64, 20u64, 20u64];
-    let succs_ok: [u64; 3] = [
-        |dom|::bit_u64(1u64),
-        |dom|::bit_u64(2u64),
-        |dom|::bit_u64(1u64)
-    ];
-    let succs_unreach: [u64; 3] = [|dom|::bit_u64(1u64), 0u64, 0u64];
-    let succs_bad_tgt: [u64; 3] = [|dom|::bit_u64(5u64), 0u64, 0u64];
+    let succs_ok: [u64; 3] = [|cg|::bit_u64(1u64), |cg|::bit_u64(2u64), |cg|::bit_u64(1u64)];
+    let succs_unreach: [u64; 3] = [|cg|::bit_u64(1u64), 0u64, 0u64];
+    let succs_bad_tgt: [u64; 3] = [|cg|::bit_u64(5u64), 0u64, 0u64];
 
     require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_ok[..], 3u64) == |cg|::ERR_OK);
     require_true(|cg|::validate_control_graph(@ids_dup[..], 10u64, @succs_ok[..], 3u64) == |cg|::ERR_DUPLICATE_BLOCK);
@@ -100,7 +90,7 @@ public machine test_validation_cycles_and_required_invocation()
 
     // Cyclic SCC detection: 0 -> 1 <-> 2 => {1, 2} cyclic, 0 not cyclic.
     let cyc: u64 = |cg|::cyclic_component_members_mask(@succs_ok[..], 3u64);
-    require_true(cyc == (|dom|::bit_u64(1u64) | |dom|::bit_u64(2u64)));
+    require_true(cyc == (|cg|::bit_u64(1u64) | |cg|::bit_u64(2u64)));
 
     // Required invocation body evaluation:
     // Machine 0: required target (enters=true, returns=false).
@@ -111,7 +101,7 @@ public machine test_validation_cycles_and_required_invocation()
     ];
 
     // Body A: block 0 calls machine 0 then returns -> Required (never reaches return because callee 0 doesn't return without entering).
-    let body_req: [|cg|::DirectBlockSummary; 1] = [|cg|::DirectBlockSummary { call_mask: |dom|::bit_u64(0u64), returns: true, succ_mask: 0u64 }];
+    let body_req: [|cg|::DirectBlockSummary; 1] = [|cg|::DirectBlockSummary { call_mask: |cg|::bit_u64(0u64), returns: true, succ_mask: 0u64 }];
     let res_req: |cg|::BeforeInvocation = |cg|::eval_body_before_invocation(@body_req[..], 1u64, 0u64, @summaries[..], 2u64);
     require_true(|cg|::classify_invocation_on_return(res_req) == |cg|::INVOC_REQUIRED);
 
@@ -120,15 +110,15 @@ public machine test_validation_cycles_and_required_invocation()
         |cg|::DirectBlockSummary {
             call_mask: 0u64,
             returns: false,
-            succ_mask: |dom|::bit_u64(1u64) | |dom|::bit_u64(2u64)
+            succ_mask: |cg|::bit_u64(1u64) | |cg|::bit_u64(2u64)
         },
         |cg|::DirectBlockSummary {
-            call_mask: |dom|::bit_u64(0u64),
+            call_mask: |cg|::bit_u64(0u64),
             returns: true,
             succ_mask: 0u64
         },
         |cg|::DirectBlockSummary {
-            call_mask: |dom|::bit_u64(1u64),
+            call_mask: |cg|::bit_u64(1u64),
             returns: true,
             succ_mask: 0u64
         }
@@ -137,7 +127,7 @@ public machine test_validation_cycles_and_required_invocation()
     require_true(|cg|::classify_invocation_on_return(res_byp) == |cg|::INVOC_BYPASSED);
 
     // Body C: block 0 only calls machine 1 and returns -> Unreached.
-    let body_unr: [|cg|::DirectBlockSummary; 1] = [|cg|::DirectBlockSummary { call_mask: |dom|::bit_u64(1u64), returns: true, succ_mask: 0u64 }];
+    let body_unr: [|cg|::DirectBlockSummary; 1] = [|cg|::DirectBlockSummary { call_mask: |cg|::bit_u64(1u64), returns: true, succ_mask: 0u64 }];
     let res_unr: |cg|::BeforeInvocation = |cg|::eval_body_before_invocation(@body_unr[..], 1u64, 0u64, @summaries[..], 2u64);
     require_true(|cg|::classify_invocation_on_return(res_unr) == |cg|::INVOC_UNREACHED);
 }
@@ -263,7 +253,7 @@ machine init_chain_adj_loop(
         false -> {},
         true -> {
             let next_mask: u64 = match node_index + 1u64 < 64u64 {
-                true -> |dom|::bit_u64(node_index + 1u64),
+                true -> |cg|::bit_u64(node_index + 1u64),
                 false -> 0u64
             };
             adj[node_index] = next_mask;
@@ -343,16 +333,16 @@ public machine test_reach_from_frontier_edge_cases()
         0u64
     ];
     init_chain_adj_loop(@mutable chain[..], 0u64);
-    require_true(|cg|::reach_from(@chain[..], 64u64, |dom|::bit_u64(0u64)) == 18446744073709551615u64);
+    require_true(|cg|::reach_from(@chain[..], 64u64, |cg|::bit_u64(0u64)) == 18446744073709551615u64);
     require_true(|cg|::reach_from(@chain[..], 64u64, 0u64) == 0u64);
 
     // 2. count == 0 preserves start_mask without reading adj_masks.
     require_true(|cg|::reach_from(@chain[..], 0u64, 5u64) == 5u64);
 
     // 3. Bits >= count in start_mask or adj_masks are preserved but never expanded.
-    let small: [u64; 2] = [|dom|::bit_u64(1u64), |dom|::bit_u64(5u64)];
-    let reached: u64 = |cg|::reach_from(@small[..], 2u64, |dom|::bit_u64(0u64) | |dom|::bit_u64(7u64));
-    require_true(reached == (|dom|::bit_u64(0u64) | |dom|::bit_u64(1u64) | |dom|::bit_u64(5u64) | |dom|::bit_u64(7u64)));
+    let small: [u64; 2] = [|cg|::bit_u64(1u64), |cg|::bit_u64(5u64)];
+    let reached: u64 = |cg|::reach_from(@small[..], 2u64, |cg|::bit_u64(0u64) | |cg|::bit_u64(7u64));
+    require_true(reached == (|cg|::bit_u64(0u64) | |cg|::bit_u64(1u64) | |cg|::bit_u64(5u64) | |cg|::bit_u64(7u64)));
 }
 
 public machine test_control_graph_entrypoints_wiring()
@@ -434,97 +424,46 @@ machine build_72_block_rpo_csr(
     }
 }
 
-public machine test_dominance_forest_rpo_u32_csr_unbounded()
+machine rank_chain(
+    ordered: @mutable [u32],
+    roots: @mutable [bool],
+    i: u64
+)
+    requires i <= ordered.length && ordered.length <= roots.length && ordered.length <= 72u64
+    terminates by ordered.length - i {
+    transition i < ordered.length {
+        false -> {},
+        true -> {
+            ordered[i] = i as u32;
+            roots[i] = i == 0u64;
+            rank_chain(ordered, roots, i + 1u64)
+        }
+    }
+}
+
+public machine test_dominance_large_multi_entry_graph()
     satisfies ControlGraphTests::run
     crashes? Trap {
-    // 72-block CFG in RPO 0..72 with 6 loop back-edges and a diamond at 68 -> {69, 70} -> 71.
+    // Six loop back edges, then a diamond at 68 -> {69, 70} -> 71.
     mutable offsets: [u32; 73];
     mutable preds: [u32; 96];
     let edge_count: u64 = build_72_block_rpo_csr(@mutable offsets[..], @mutable preds[..], 0u64, 0u64);
-    mutable immediate_out: [u32; 73];
-    mutable first_child: [u32; 73];
-    mutable next_sibling: [u32; 73];
-    mutable stack_parent: [u32; 73];
-    mutable stack_child: [u32; 73];
-    mutable nodes_out: [|dom|::DominanceInterval; 72];
+    mutable ordered: [u32; 72];
+    mutable roots: [bool; 72];
+    rank_chain(@mutable ordered[..], @mutable roots[..], 0u64);
+    mutable work: [|dom|::DominanceNode; 73];
+    mutable nodes: [|dom|::DominanceInterval; 72];
+    require_true(|dom|::dominance_forest(@offsets[..], @preds[..edge_count], @ordered[..], @roots[..], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::has_parent(nodes[0]) && nodes[0].depth == 1u32);
+    require_true(nodes[71].parent == 68u32 && nodes[71].depth == 70u32);
+    require_true(|dom|::dominates(nodes[0], nodes[71]) && |dom|::dominates(nodes[68], nodes[71]));
+    require_true(!|dom|::dominates(nodes[69], nodes[71]) && !|dom|::dominates(nodes[70], nodes[71]));
 
-    let ok: bool = |dom|::dominance_forest_rpo_u32_csr(
-        @offsets[..],
-        @preds[..],
-        72u64,
-        edge_count,
-        @mutable immediate_out[..],
-        @mutable first_child[..],
-        @mutable next_sibling[..],
-        @mutable stack_parent[..],
-        @mutable stack_child[..],
-        @mutable nodes_out[..]
-    );
-    require_true(ok);
-    require_true(!|dom|::has_parent(nodes_out[0u64]) && nodes_out[0u64].depth == 1u32);
-    require_true(|dom|::has_parent(nodes_out[71u64]) && nodes_out[71u64].parent == 68u32);
-    require_true(|dom|::dominates(nodes_out[0u64], nodes_out[71u64]));
-    require_true(|dom|::dominates(nodes_out[68u64], nodes_out[71u64]));
-    require_true(!|dom|::dominates(nodes_out[69u64], nodes_out[71u64]));
-    require_true(!|dom|::dominates(nodes_out[70u64], nodes_out[71u64]));
-    require_true(nodes_out[71u64].depth == 70u32);
-
-    // Fail-closed checks: empty graph succeeds, non-monotone / out-of-range / non-RPO / unreachable fail.
-    let empty_off: [u32; 1] = [0u32];
-    let empty_preds: [u32; 1] = [0u32];
-    require_true(|dom|::dominance_forest_rpo_u32_csr(
-        @empty_off[..],
-        @empty_preds[..],
-        0u64,
-        0u64,
-        @mutable immediate_out[..],
-        @mutable first_child[..],
-        @mutable next_sibling[..],
-        @mutable stack_parent[..],
-        @mutable stack_child[..],
-        @mutable nodes_out[..]
-    ));
-    let bad_mono: [u32; 3] = [0u32, 2u32, 1u32];
-    let bad_preds: [u32; 2] = [0u32, 0u32];
-    require_true(!|dom|::dominance_forest_rpo_u32_csr(
-        @bad_mono[..],
-        @bad_preds[..],
-        2u64,
-        1u64,
-        @mutable immediate_out[..],
-        @mutable first_child[..],
-        @mutable next_sibling[..],
-        @mutable stack_parent[..],
-        @mutable stack_child[..],
-        @mutable nodes_out[..]
-    ));
-    let bad_oob_off: [u32; 3] = [0u32, 0u32, 1u32];
-    let bad_oob_pred: [u32; 1] = [2u32];
-    require_true(!|dom|::dominance_forest_rpo_u32_csr(
-        @bad_oob_off[..],
-        @bad_oob_pred[..],
-        2u64,
-        1u64,
-        @mutable immediate_out[..],
-        @mutable first_child[..],
-        @mutable next_sibling[..],
-        @mutable stack_parent[..],
-        @mutable stack_child[..],
-        @mutable nodes_out[..]
-    ));
-    let unreach_off: [u32; 3] = [0u32, 0u32, 0u32];
-    require_true(!|dom|::dominance_forest_rpo_u32_csr(
-        @unreach_off[..],
-        @empty_preds[..],
-        2u64,
-        0u64,
-        @mutable immediate_out[..],
-        @mutable first_child[..],
-        @mutable next_sibling[..],
-        @mutable stack_parent[..],
-        @mutable stack_child[..],
-        @mutable nodes_out[..]
-    ));
+    // A second entry beyond the first 64 blocks must change the join.
+    roots[70] = true;
+    require_true(|dom|::dominance_forest(@offsets[..], @preds[..edge_count], @ordered[..], @roots[..], @mutable work[..], @mutable nodes[..]));
+    require_true(!|dom|::has_parent(nodes[71]) && nodes[71].depth == 1u32);
+    require_true(!|dom|::dominates(nodes[68], nodes[71]) && nodes[69].parent == 68u32);
 }
 
 machine init_72_machine_chain(

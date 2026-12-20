@@ -10,7 +10,17 @@
 // `psi/semantics/src/execution/control_graph/{control_graph,required_invocation}.rs`.
 
 use {omega}/language/core/numeric/integer.omg;
-use dominance.omg as dom;
+
+const MAX_BLOCKS: u64 = 64u64;
+
+public machine bit_u64(
+    idx: u64
+) -> u64 {
+    match idx < 64u64 {
+        true -> 1u64 << idx,
+        _ -> 0u64
+    }
+}
 
 public const ERR_OK: u32 = 0u32;
 public const ERR_DUPLICATE_BLOCK: u32 = 1u32;
@@ -39,7 +49,7 @@ public machine reach_from(
     count: u64,
     start_mask: u64
 ) -> u64
-    requires count <= |dom|::MAX_BLOCKS && count <= adj_masks.length {
+    requires count <= MAX_BLOCKS && count <= adj_masks.length {
     let valid_mask: u64 = match count == 64u64 {
         true -> 18446744073709551615u64,
         false -> (1u64 << count) - 1u64
@@ -54,7 +64,7 @@ public machine reach_from(
         frontier: u64,
         remaining: u64
     ) -> u64
-        requires count <= |dom|::MAX_BLOCKS && count <= adj_masks.length && remaining <= count
+        requires count <= MAX_BLOCKS && count <= adj_masks.length && remaining <= count
         terminates by remaining {
         transition remaining > 0u64 {
             true -> {
@@ -86,7 +96,7 @@ public machine validate_control_graph(
     succ_masks: @[u64],
     count: u64
 ) -> u32
-    requires count <= |dom|::MAX_BLOCKS && count <= sorted_block_ids.length && count <= succ_masks.length {
+    requires count <= MAX_BLOCKS && count <= sorted_block_ids.length && count <= succ_masks.length {
     let dup: bool = match count < 2u64 {
         true -> false,
         _ -> has_duplicate(sorted_block_ids, count, 1u64)
@@ -101,7 +111,7 @@ public machine validate_control_graph(
                     match has_unknown_target(succ_masks, count, 0u64) {
                         true -> ERR_UNKNOWN_TARGET,
                         _ -> {
-                            let reached: u64 = reach_from(succ_masks, count, |dom|::bit_u64(entry_index));
+                            let reached: u64 = reach_from(succ_masks, count, bit_u64(entry_index));
                             let all_mask: u64 = match count == 64u64 {
                                 true -> 18446744073709551615u64,
                                 _ -> (1u64 << count) - 1u64
@@ -178,7 +188,7 @@ public machine validate_control_graph(
         count: u64,
         i: u64
     ) -> bool
-        requires count <= |dom|::MAX_BLOCKS && count <= succ_masks.length && i <= count
+        requires count <= MAX_BLOCKS && count <= succ_masks.length && i <= count
         terminates by count - i {
         transition i < count {
             true -> {
@@ -203,7 +213,7 @@ public machine cyclic_component_members_mask(
     succ_masks: @[u64],
     count: u64
 ) -> u64
-    requires count <= |dom|::MAX_BLOCKS && count <= succ_masks.length {
+    requires count <= MAX_BLOCKS && count <= succ_masks.length {
     scan(succ_masks, count, 0u64, 0u64)
 
     machine scan(
@@ -212,14 +222,14 @@ public machine cyclic_component_members_mask(
         b: u64,
         acc: u64
     ) -> u64
-        requires count <= |dom|::MAX_BLOCKS && count <= succ_masks.length && b <= count
+        requires count <= MAX_BLOCKS && count <= succ_masks.length && b <= count
         terminates by count - b {
         transition b < count {
             true -> {
                 // `b` is on a cycle iff `b` can reach `b` in >= 1 step.
                 let fwd: u64 = reach_from(succ_masks, count, succ_masks[b]);
-                let next_acc: u64 = match (fwd & |dom|::bit_u64(b)) != 0u64 {
-                    true -> acc | |dom|::bit_u64(b),
+                let next_acc: u64 = match (fwd & bit_u64(b)) != 0u64 {
+                    true -> acc | bit_u64(b),
                     _ -> acc
                 };
                 scan(succ_masks, count, b + 1u64, next_acc)
@@ -237,11 +247,11 @@ public machine eval_body_before_invocation(
     summaries: @[BeforeInvocation],
     machine_count: u64
 ) -> BeforeInvocation
-    requires block_count <= |dom|::MAX_BLOCKS && block_count <=
-    blocks.length && machine_count <= |dom|::MAX_BLOCKS && machine_count <= summaries.length {
+    requires block_count <= MAX_BLOCKS && block_count <=
+    blocks.length && machine_count <= MAX_BLOCKS && machine_count <= summaries.length {
     match entry_block < block_count {
         false -> BeforeInvocation { enters: false, returns: false },
-        _ -> rounds(blocks, block_count, summaries, machine_count, |dom|::bit_u64(entry_block), 0u64, false, false, 0u64)
+        _ -> rounds(blocks, block_count, summaries, machine_count, bit_u64(entry_block), 0u64, false, false, 0u64)
     }
 
     machine check_calls(
@@ -252,11 +262,11 @@ public machine eval_body_before_invocation(
         enters: bool,
         all_return: bool
     ) -> BeforeInvocation
-        requires machine_count <= |dom|::MAX_BLOCKS && machine_count <= summaries.length && m <= machine_count
+        requires machine_count <= MAX_BLOCKS && machine_count <= summaries.length && m <= machine_count
         terminates by machine_count - m {
         transition m < machine_count {
             true ->
-                match (call_mask & |dom|::bit_u64(m)) == 0u64 {
+                match (call_mask & bit_u64(m)) == 0u64 {
                     true -> check_calls(call_mask, summaries, machine_count, m + 1u64, enters, all_return),
                     _ -> {
                         let s: BeforeInvocation = summaries[m];
@@ -279,12 +289,12 @@ public machine eval_body_before_invocation(
         enters: bool,
         returns: bool
     ) -> BeforeInvocation
-        requires block_count <= |dom|::MAX_BLOCKS && block_count <=
-        blocks.length && machine_count <= |dom|::MAX_BLOCKS && machine_count <= summaries.length && b <= block_count
+        requires block_count <= MAX_BLOCKS && block_count <=
+        blocks.length && machine_count <= MAX_BLOCKS && machine_count <= summaries.length && b <= block_count
         terminates by block_count - b {
         transition b < block_count {
             true ->
-                match (frontier & |dom|::bit_u64(b)) == 0u64 {
+                match (frontier & bit_u64(b)) == 0u64 {
                     true -> step_frontier(blocks, block_count, summaries, machine_count, frontier, visited, b + 1u64, next_frontier, enters, returns),
                     _ -> {
                         let blk: DirectBlockSummary = blocks[b];
@@ -315,12 +325,12 @@ public machine eval_body_before_invocation(
         b: u64,
         acc: u64
     ) -> u64
-        requires block_count <= |dom|::MAX_BLOCKS && block_count <=
-        blocks.length && machine_count <= |dom|::MAX_BLOCKS && machine_count <= summaries.length && b <= block_count
+        requires block_count <= MAX_BLOCKS && block_count <=
+        blocks.length && machine_count <= MAX_BLOCKS && machine_count <= summaries.length && b <= block_count
         terminates by block_count - b {
         transition b < block_count {
             true ->
-                match (frontier & |dom|::bit_u64(b)) == 0u64 {
+                match (frontier & bit_u64(b)) == 0u64 {
                     true -> collect_next_frontier(blocks, block_count, summaries, machine_count, frontier, visited, b + 1u64, acc),
                     _ -> {
                         let blk: DirectBlockSummary = blocks[b];
@@ -347,8 +357,8 @@ public machine eval_body_before_invocation(
         returns: bool,
         iter: u64
     ) -> BeforeInvocation
-        requires block_count <= |dom|::MAX_BLOCKS && block_count <=
-        blocks.length && machine_count <= |dom|::MAX_BLOCKS && machine_count <= summaries.length && iter <= block_count
+        requires block_count <= MAX_BLOCKS && block_count <=
+        blocks.length && machine_count <= MAX_BLOCKS && machine_count <= summaries.length && iter <= block_count
         terminates by block_count - iter {
         transition iter < block_count && frontier != 0u64 {
             true -> {
