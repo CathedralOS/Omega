@@ -37,6 +37,12 @@ class OcreqMultifileTests(unittest.TestCase):
                 "local-build-app-group-fixture",
                 "local-build-dep-group-forward",
                 "local-build-app-group-forward",
+                "local-build-dep-group-forward-open",
+                "local-build-app-group-forward-open",
+                "local-build-dep-group-forward-infer",
+                "local-build-app-group-forward-infer",
+                "local-build-dep-group-forward-empty",
+                "local-build-app-group-forward-empty",
             ],
         )
         self.assertGreaterEqual(len(refusals), 9)

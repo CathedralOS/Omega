@@ -1198,10 +1198,21 @@ def ocreq_multifile_cases():
                b"public machine setup<const Test:Action>() { mutable buf:Buffer; Test(@mutable buf); }")
     forwarding = (b"public data Action = machine() crashes? Trap; "
                   b"public machine setup<const Test:Action>() crashes? Trap { Test(); }")
+    bounded = forwarding.replace(b"Trap;", b"Trap reaches none;")
+
+    def restrict_adapter(source):
+        return source.replace(b"Trap {", b"Trap reaches none {")
+
     for label, declaration, registration, adapter, expected in (
         ("local-build-dep-group", b"run() crashes? Trap", group, b"", 42),
         ("local-build-dep-group-fixture", b"run(buf:@mutable Buffer)", adapted, fixture, 42),
         ("local-build-dep-group-forward", b"run() crashes? Trap", adapted, forwarding, 42),
+        ("local-build-dep-group-forward-open", b"run() crashes? Trap reaches none", adapted, forwarding, 42),
+        ("local-build-dep-group-forward-infer", b"run() crashes? Trap reaches none", adapted, bounded, 42),
+        ("local-build-dep-group-forward-empty", b"run() crashes? Trap reaches none", adapted, restrict_adapter(bounded), 42),
+        ("refuse-local-build-dep-group-forward-open-requirement", b"run() crashes? Trap", adapted, bounded, None),
+        ("refuse-local-build-dep-group-forward-open-callback", b"run() crashes? Trap reaches none",
+         adapted, restrict_adapter(forwarding), None),
         ("refuse-local-build-dep-group-forward-arity", b"run()", adapted, fixture, None),
         ("refuse-local-build-dep-group-forward-effect", b"run()", adapted, forwarding, None),
         ("refuse-local-build-dep-group-fixture", b"run(buf:@mutable u8)", adapted, fixture, None),
