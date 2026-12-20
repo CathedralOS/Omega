@@ -24,95 +24,103 @@ pub fn callable_display_path(identity: &str) -> Cow<'_, str> {
 /// `ref(array(named(name(u8)),literal(16)))`, `parameter(...)`, etc.) as
 /// readable Omega syntax for diagnostics.
 pub fn display_type(identity: &str) -> String {
-    let trimmed = identity.trim();
-    let unescaped = unescape_atom(trimmed);
+    let mut output = String::new();
+    append_type(&mut output, identity);
+    output
+}
+
+// Append each layer to the same output, including array bounds.
+fn append_type(output: &mut String, identity: &str) {
+    let unescaped = unescape_atom(identity.trim());
     let text = unescaped.as_ref();
     let Some((tag, body)) = parse_call(text) else {
-        return text.to_owned();
+        output.push_str(text);
+        return;
     };
     match tag {
         "named" => {
-            if let Some(("name", inner)) = parse_call(body) {
-                display_type(inner)
-            } else {
-                display_type(body)
-            }
+            let name = match parse_call(body) {
+                Some(("name", inner)) => inner,
+                _ => body,
+            };
+            append_type(output, name);
         }
-        "name" | "index-expression" => display_type(body),
+        "name" | "index-expression" => append_type(output, body),
         "compiler-type" => {
-            if let Some(("atom", inner)) = parse_call(body) {
-                unescape_atom(inner).into_owned()
-            } else {
-                unescape_atom(body).into_owned()
-            }
+            let atom = match parse_call(body) {
+                Some(("atom", inner)) => inner,
+                _ => body,
+            };
+            output.push_str(&unescape_atom(atom));
         }
         "atom" | "literal" | "integer" | "const-parameter" | "path" => {
-            unescape_atom(body).into_owned()
+            output.push_str(&unescape_atom(body));
         }
         "nominal" => {
             for arg in top_level_parts(body) {
                 if let Some(("path", authored)) = parse_call(arg) {
-                    return unwrap_nested_machine(unescape_atom(authored));
+                    output.push_str(&unwrap_nested_machine(unescape_atom(authored)));
+                    return;
                 }
             }
-            text.to_owned()
+            output.push_str(text);
         }
-        "ref" => {
+        "ref" | "ref-mut" | "mut-ref" | "ref-write" => {
             let mut parts = top_level_parts(body);
-            match (parts.next(), parts.next(), parts.next()) {
-                (Some(referent), None, None) => format!("@{}", display_type(referent)),
-                (Some(first), Some(second), None)
-                    if parse_call(first) == Some(("mutable", "yes")) =>
-                {
-                    format!("@mutable {}", display_type(second))
-                }
-                (Some(_), Some(referent), None) => format!("@{}", display_type(referent)),
-                _ => text.to_owned(),
-            }
-        }
-        "ref-mut" | "mut-ref" | "ref-write" => {
-            let mut parts = top_level_parts(body);
-            let Some(referent) = parts.next() else {
-                return text.to_owned();
+            let (Some(first), second, None) = (parts.next(), parts.next(), parts.next()) else {
+                output.push_str(text);
+                return;
             };
-            let _ = parts.next();
-            if parts.next().is_some() {
-                return text.to_owned();
-            }
-            let access = if tag == "ref-write" {
-                "write"
-            } else {
-                "mutable"
+            // A region follows the referent. Only legacy mutable(...) flags
+            // precede it, so an optional second field is not always the type.
+            let (access, referent) = match (tag, first, second) {
+                ("ref", "mutable(yes)", Some(inner)) => ("@mutable ", inner),
+                ("ref", "mutable(no)", Some(inner)) => ("@", inner),
+                ("ref", _, _) => ("@", first),
+                ("ref-write", _, _) => ("@write ", first),
+                _ => ("@mutable ", first),
             };
-            format!("@{access} {}", display_type(referent))
+            output.push_str(access);
+            append_type(output, referent);
         }
         "array" => {
             let mut parts = top_level_parts(body);
             if let (Some(element), Some(length), None) = (parts.next(), parts.next(), parts.next())
             {
-                format!("[{}; {}]", display_type(element), display_type(length))
+                output.push('[');
+                append_type(output, element);
+                output.push_str("; ");
+                append_type(output, length);
+                output.push(']');
             } else {
-                text.to_owned()
+                output.push_str(text);
             }
         }
-        "slice" => format!("[{}]", display_type(body)),
+        "slice" => {
+            output.push('[');
+            append_type(output, body);
+            output.push(']');
+        }
         "parameter" => {
             let mut is_const = false;
-            let mut ty = None;
-            for arg in top_level_parts(body) {
-                match parse_call(arg) {
-                    Some(("mutable", "yes" | "no")) => {}
-                    Some(("const", "yes")) => is_const = true,
-                    Some(("const", "no")) => {}
-                    _ => ty = Some(display_type(arg)),
+            let mut parameter_type = None;
+            for part in top_level_parts(body) {
+                match part {
+                    "mutable(yes)" | "mutable(no)" | "const(no)" => {}
+                    "const(yes)" => is_const = true,
+                    _ => parameter_type = Some(part),
                 }
             }
-            let Some(ty) = ty else {
-                return text.to_owned();
-            };
-            if is_const { format!("const {ty}") } else { ty }
+            if let Some(parameter_type) = parameter_type {
+                if is_const {
+                    output.push_str("const ");
+                }
+                append_type(output, parameter_type);
+            } else {
+                output.push_str(text);
+            }
         }
-        _ => text.to_owned(),
+        _ => output.push_str(text),
     }
 }
 

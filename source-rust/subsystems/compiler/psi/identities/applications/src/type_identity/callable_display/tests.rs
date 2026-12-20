@@ -37,6 +37,46 @@ fn requirement_path_looks_through_the_nominal_owner() {
 }
 
 #[test]
+fn display_type_keeps_the_referent_and_nested_type_structure() {
+    for (identity, expected) in [
+        (
+            "ref(compiler-type(atom(i64)),region(owner(schema),ordinal(1)))",
+            "@i64",
+        ),
+        (
+            "ref-mut(ref(compiler-type(atom(i64)),region(owner(schema),ordinal(1))),region(owner(schema),ordinal(0)))",
+            "@mutable @i64",
+        ),
+        ("ref(mutable(yes),named(name(Bucket)))", "@mutable Bucket"),
+        ("ref(mutable(no),named(name(Bucket)))", "@Bucket"),
+        (
+            "parameter(mutable(no),const(yes),slice(ref(named(name(Record)))))",
+            "const [@Record]",
+        ),
+        (
+            "array(slice(array(ref-mut(named(name(Item))),literal(7))),literal(4))",
+            "[[[@mutable Item; 7]]; 4]",
+        ),
+        (
+            "ref\\(array\\(named\\(name\\(u8\\)\\)\\,literal\\(16\\)\\)\\)",
+            "@[u8; 16]",
+        ),
+        ("ref(one,two,three)", "ref(one,two,three)"),
+        ("array(named(name(Item)))", "array(named(name(Item)))"),
+        (
+            "parameter(mutable(no),const(no))",
+            "parameter(mutable(no),const(no))",
+        ),
+        (
+            "opaque(ref(array(named(name(u8)),literal(16))))",
+            "opaque(ref(array(named(name(u8)),literal(16))))",
+        ),
+    ] {
+        assert_eq!(display_type(identity), expected, "{identity}");
+    }
+}
+
+#[test]
 fn requirement_path_uses_the_enclosing_machines_name() {
     assert_eq!(
         requirement_path(
