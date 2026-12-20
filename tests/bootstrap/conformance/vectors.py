@@ -877,7 +877,11 @@ def ocreq_multifile_cases():
     # The Build sorts between two same-named entries. Change only the
     # executed Alpha binding while keeping the Linux binding fixed.
     alpha = b"Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);"
+    riscv = alpha.replace(b"alpha_bootstrap", b"linux_riscv64").replace(b"|one|", b"|two|")
     for label, binding, expected in (
+        ("local-build-riscv-entry", riscv + alpha, 42),
+        ("refuse-local-build-riscv-entry-duplicate", riscv + alpha + riscv, None),
+        ("refuse-local-build-profile-entry", alpha + riscv.replace(b"linux_riscv64", b"cross_platform_cli"), None),
         ("local-build-first", alpha, 42),
         ("local-build-second", alpha.replace(b"|one|", b"|two|"), 43),
         ("refuse-local-build-no-alpha", b"", None),
@@ -921,7 +925,11 @@ def ocreq_multifile_cases():
                  + other.replace(b"alpha_bootstrap)", b"alpha_bootstrap, checks)"))
     caller = (b"use env.omg;public machine start()->u8 reaches none{"
               b"|env|::Target::prepare();|env|::Target::value()}")
+    # The bundled Linux exit helper selects all three Linux targets.
+    linux = other.replace(b"alpha_bootstrap", b"linux_arm64") + other.replace(b"alpha_bootstrap", b"linux_riscv64")
     for label, selection, run, definitions, expected in (
+        ("provider-linux-targets", linux + choose, caller, providers, 42),
+        ("refuse-local-build-unknown-linux-target", linux.replace(b"riscv64", b"riscv65") + choose, caller, providers, None),
         ("provider-first", choose, caller, providers, 42),
         ("provider-second", other, caller, providers, 43),
         ("provider-isolated", choose + test_only, caller, with_tests, 42),
