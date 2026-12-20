@@ -1,0 +1,11 @@
+machine neg_any(d: i32) -> u32 {
+    transition d < 0i32 {
+        true -> (-d) as u32,
+        _ -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    let v: u32 = neg_any(-1i32);
+    transition v == 1u32 { true -> 42u8, _ -> 1u8 }
+}

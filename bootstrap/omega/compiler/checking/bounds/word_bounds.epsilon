@@ -558,6 +558,21 @@ machine OmegaScalarCompiler::prove_word_ceiling(
     machine sentinel_kind(lroot: i32, init: i32) {
         transition self.value_kinds[init] {
             OmegaCheckedValueKind::Call -> sentinel_callee(lroot, self.value_payloads[init])
+            OmegaCheckedValueKind::MatchExpr -> sentinel_expr(lroot, init)
+            OmegaCheckedValueKind::JoinedMatchValue -> sentinel_expr(lroot, init)
+            _ -> place_upper()
+        }
+    }
+    machine sentinel_expr(lroot: i32, init: i32) {
+        transition (lroot >= 65536) && (lroot < 81920) {
+            true -> sentinel_expr_guard(lroot, init)
+            _ -> place_upper()
+        }
+    }
+    machine sentinel_expr_guard(lroot: i32, init: i32) {
+        transition self.sentinel_match_excludes_ceiling(source, state_index, before, lroot,
+            init, maximum, cap_high, guard, truth, 8) == 1 {
+            true -> 1
             _ -> place_upper()
         }
     }
@@ -2437,6 +2452,15 @@ machine OmegaScalarCompiler::is_neg_i64_max_literal(@mutable self, expression: i
     }
 }
 
+machine OmegaScalarCompiler::is_i32_min_literal(@mutable self, expression: i32) -> i32 {
+    let origin: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::NegativeI32Literal ->
+            (self.cell_types[98304 + origin] == 33) && (self.value_payloads[origin] == -2147483648)
+        _ -> 0
+    }
+}
+
 machine OmegaScalarCompiler::is_i64_min_literal(@mutable self, expression: i32) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
     transition self.value_kinds[origin] {
@@ -3487,8 +3511,9 @@ machine OmegaScalarCompiler::prove_signed_negate_safe(
                 self.value_guard.condition, self.value_guard.truth)
             17 -> self.prove_signed_range(source, state_index, before, operand, 1, -32767, 0, 0,
                 self.value_guard.condition, self.value_guard.truth)
-            33 -> self.prove_signed_range(source, state_index, before, operand, 1, -2147483647, 0, 0,
-                self.value_guard.condition, self.value_guard.truth)
+            33 -> (self.prove_signed_range(source, state_index, before, operand, 1, -2147483647, 0, 0,
+                self.value_guard.condition, self.value_guard.truth) == 1) ||
+                (self.place_not_i32_min(state_index, before, operand) == 1)
             65 -> (self.prove_signed_range(source, state_index, before, operand, 1, -2147483647, 0, 0,
                 self.value_guard.condition, self.value_guard.truth) == 1) ||
                 (self.place_not_i64_min(state_index, before, operand) == 1)
@@ -3554,6 +3579,130 @@ machine OmegaScalarCompiler::signed_add_above_min(
     machine retry_side(row: OmegaBinaryExpressionSyntax, retry: i32) {
         transition retry {
             1 -> check_side(row, row.left, 0)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::place_not_i32_min(
+    @mutable self, state_index: i32, before: i32, expression: i32
+) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> direct(expression)
+        _ -> 0
+    }
+    machine direct(expr: i32) {
+        let root: i32 = self.place_roots[expr];
+        let off: i32 = self.place_offsets[expr];
+        transition (root >= 0) && (off >= 0) && (self.place_extent[expr] == 8) &&
+            (self.place_types[expr] == 33) &&
+            ((self.guard_implies(OmegaGuardGoal::PlaceNotSignedMin(root, off),
+                self.value_guard.condition, self.value_guard.truth) == 1) ||
+             (self.statement_arm_goal(state_index, before, root, off,
+                self.place_fields[expr], self.place_types[expr],
+                OmegaGuardGoal::PlaceNotSignedMin(root, off)) == 1)) {
+            true -> 1
+            _ -> snapshot(self.immutable_value_source(expr))
+        }
+    }
+    machine snapshot(origin: i32) {
+        transition (origin != expression) && (self.value_states[origin] == state_index) {
+            true -> snap_kind(origin)
+            _ -> 0
+        }
+    }
+    machine snap_kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Place -> snap_place(origin, self.value_befores[origin])
+            _ -> 0
+        }
+    }
+    machine snap_place(origin: i32, origin_before: i32) {
+        let root: i32 = self.place_roots[origin];
+        let off: i32 = self.place_offsets[origin];
+        return (root >= 0) && (off >= 0) && (self.place_extent[origin] == 8) &&
+            (self.place_types[origin] == 33) &&
+            (self.statement_arm_goal(state_index, origin_before, root, off,
+                self.place_fields[origin], self.place_types[origin],
+                OmegaGuardGoal::PlaceNotSignedMin(root, off)) == 1);
+    }
+}
+
+// Prove an initializer `expr` for immutable local `lroot` satisfies `<= (maximum, cap_high)`
+// whenever every leaf arm either fits directly or equals a literal excluded by an active
+// `lroot != (slow, shigh)` guard. Handles nested `MatchExpr` and `JoinedMatchValue` blocks.
+machine OmegaScalarCompiler::sentinel_match_excludes_ceiling(
+    @mutable self, source: @[u8], state_index: i32, before: i32, lroot: i32,
+    expr: i32, maximum: i32, cap_high: i32, guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (expr >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Literal -> lit_ok(self.value_payloads[expr], 0)
+            OmegaCheckedValueKind::WideLiteral -> lit_ok(self.value_payloads[expr], self.wide_literal_highs[expr])
+            OmegaCheckedValueKind::MatchExpr -> match_row(self.parser.expressions[expr])
+            OmegaCheckedValueKind::JoinedMatchValue -> joined(self.value_payloads[expr])
+            _ -> self.prove_word_ceiling(source, state_index, self.value_befores[expr],
+                expr, maximum, cap_high, -1, 1)
+        }
+    }
+    machine lit_ok(low: i32, high: i32) {
+        let ne_goal: OmegaGuardGoal = OmegaGuardGoal::PlaceNotEqualWord(lroot, 0, low, high);
+        return (omega_word_at_most(low, high, maximum, cap_high) == 1) ||
+            ((guard >= 0) && (self.guard_implies(ne_goal, guard, truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before, ne_goal) == 1);
+    }
+    machine match_row(mrow: OmegaExpressionSyntax) {
+        transition (mrow.payload2 < 0) && (mrow.payload0 >= 0) && (mrow.payload1 >= 0) {
+            true -> match_arm(mrow, self.parser.match_arms[mrow.payload0])
+            _ -> 0
+        }
+    }
+    machine match_arm(mrow: OmegaExpressionSyntax, choice: OmegaValueMatchArm) {
+        transition choice.next_arm < 0 {
+            true -> (self.sentinel_match_excludes_ceiling(source, state_index, before, lroot,
+                    choice.value, maximum, cap_high, guard, truth, depth - 1) == 1) &&
+                (self.sentinel_match_excludes_ceiling(source, state_index, before, lroot,
+                    mrow.payload1, maximum, cap_high, guard, truth, depth - 1) == 1)
+            _ -> 0
+        }
+    }
+    machine joined(test: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let end: i32 = self.parser.match_ends[test];
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) {
+            true -> walk(test, test + 1, end, 0)
+            _ -> 0
+        }
+    }
+    machine walk(test: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> inspect(test, cursor, limit, found, self.parser.statements[cursor])
+            _ -> found
+        }
+    }
+    machine inspect(test: i32, cursor: i32, limit: i32, found: i32, srow: OmegaStatementSyntax) {
+        transition srow.kind {
+            OmegaStatementKind::CaseArmBody -> walk(test, self.parser.arm_scope_ends[cursor], limit, found)
+            OmegaStatementKind::ArmResult -> check_arm(test, cursor, limit, found, srow.item_index)
+            _ -> walk(test, cursor + 1, limit, found)
+        }
+    }
+    machine check_arm(test: i32, cursor: i32, limit: i32, found: i32, arm_expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> prove_arm(test, cursor, limit, arm_expr)
+            _ -> walk(test, cursor + 1, limit, found)
+        }
+    }
+    machine prove_arm(test: i32, cursor: i32, limit: i32, arm_expr: i32) {
+        transition (arm_expr >= 0) &&
+            (self.sentinel_match_excludes_ceiling(source, state_index, before, lroot,
+                arm_expr, maximum, cap_high, guard, truth, depth - 1) == 1) {
+            true -> walk(test, cursor + 1, limit, 1)
             _ -> 0
         }
     }

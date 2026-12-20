@@ -1,0 +1,11 @@
+machine neg_not_other(d: i32) -> u32 {
+    transition d < 0i32 && d != -2147483647i32 {
+        true -> (-d) as u32,
+        _ -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    let v: u32 = neg_not_other(-2i32);
+    transition v == 2u32 { true -> 42u8, _ -> 1u8 }
+}

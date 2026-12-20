@@ -570,8 +570,12 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     machine not_signed_min_stable(row: OmegaBinaryExpressionSyntax, root: i32, offset: i32) {
         transition (stable_only == 0) ||
             ((self.pure_value(expression) == 1) && (self.stable_predicate(self.value_states[expression], expression) == 1)) {
-            true -> ((self.guard_place(row.left, root, offset) == 1) && (self.is_i64_min_literal(row.right) == 1)) ||
-                ((self.guard_place(row.right, root, offset) == 1) && (self.is_i64_min_literal(row.left) == 1))
+            true -> ((self.guard_place(row.left, root, offset) == 1) &&
+                    ((self.is_i64_min_literal(row.right) == 1) ||
+                     ((self.cell_types[98304 + row.left] == 33) && (self.is_i32_min_literal(row.right) == 1)))) ||
+                ((self.guard_place(row.right, root, offset) == 1) &&
+                    ((self.is_i64_min_literal(row.left) == 1) ||
+                     ((self.cell_types[98304 + row.right] == 33) && (self.is_i32_min_literal(row.left) == 1))))
             _ -> 0
         }
     }
@@ -950,7 +954,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                               scope, scope_truth, use_active, stable_only) == 1))))
             OmegaGuardGoal::PlaceNotSignedMin{root, offset} ->
                 (self.guard_place(other, root, offset) == 1) &&
-                    (((strict == 1) && (self.is_i64_min_literal(subject) == 1)) ||
+                    (((strict == 1) &&
+                      ((self.is_i64_min_literal(subject) == 1) ||
+                       ((self.cell_types[98304 + other] == 33) && (self.is_i32_min_literal(subject) == 1)))) ||
                      (self.signed_i64_lit_at_least(subject, 1, -2147483648, strict) == 1))
             OmegaGuardGoal::DiffAtBound{state, minuend, subtrahend, limit, limit_off, strength} ->
                 ((limit_off == 1) &&
