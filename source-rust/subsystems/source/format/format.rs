@@ -12,8 +12,9 @@
 //    redundant default import-alias removals). If output equals input, we skip verification
 //    because the input already parsed identically.
 //
-// Directory traversal (`format_paths`) skips `.git`, `target`, `build`, and `.agents`, then
-// sorts and deduplicates paths so `--check` reports stay deterministic across filesystems.
+// Directory traversal (`format_paths`) skips symlinks as well as `.git`, `target`, `build`, and
+// `.agents`, then sorts and deduplicates paths so `--check` reports stay deterministic across
+// filesystems.
 
 // Scope boundary: this module only rewrites layout, trailing commas, and redundant default
 // `as <stem>` import aliases. Semantic rewrites belong in `rewrite/`. `FormatRules` stays
@@ -161,7 +162,7 @@ fn collect_omg_files(path: &Path, source_files: &mut Vec<PathBuf>) -> Result<(),
 enum ChildEntryKind {
     Directory,
     File,
-    NeedsMetadata, // Symlink or filesystem where `DirEntry::file_type` requires a `stat` fallback.
+    NeedsMetadata, // Filesystem where `DirEntry::file_type` failed and requires an `lstat` fallback.
 }
 
 fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -170,6 +171,7 @@ fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Resu
         let directory_entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
         let child_path = directory_entry.path();
         let entry_kind = match directory_entry.file_type() {
+            Ok(file_type) if file_type.is_symlink() => continue,
             Ok(file_type) if file_type.is_dir() => {
                 if let Some(directory_name) =
                     child_path.file_name().and_then(std::ffi::OsStr::to_str)
@@ -185,7 +187,8 @@ fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Resu
                 }
                 ChildEntryKind::File
             }
-            Ok(_) | Err(_) => ChildEntryKind::NeedsMetadata,
+            Ok(_) => continue,
+            Err(_) => ChildEntryKind::NeedsMetadata,
         };
         children.push((child_path, entry_kind));
     }
@@ -197,8 +200,11 @@ fn collect_omg_files_in_dir(dir: &Path, source_files: &mut Vec<PathBuf>) -> Resu
             ChildEntryKind::Directory => collect_omg_files_in_dir(&child_path, source_files)?,
             ChildEntryKind::File => source_files.push(child_path),
             ChildEntryKind::NeedsMetadata => {
-                let child_metadata = std::fs::metadata(&child_path)
+                let child_metadata = std::fs::symlink_metadata(&child_path)
                     .map_err(|error| format!("{}: {error}", child_path.display()))?;
+                if child_metadata.file_type().is_symlink() {
+                    continue;
+                }
                 if child_metadata.is_dir() {
                     if let Some(directory_name) =
                         child_path.file_name().and_then(std::ffi::OsStr::to_str)

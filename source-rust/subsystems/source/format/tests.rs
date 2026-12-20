@@ -235,6 +235,47 @@ fn check_mode_and_in_place_write_work_on_files_and_directories() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(unix)]
+#[test]
+fn directory_traversal_skips_symlinks_cycles_and_dangling_links() {
+    use std::os::unix::fs::symlink;
+
+    let base = temp_dir_path("symlink_traversal");
+    let root = base.join("project");
+    let nested = root.join("nested");
+    let external_dir = base.join("external");
+    std::fs::create_dir_all(&nested).expect("create nested dir");
+    std::fs::create_dir_all(&external_dir).expect("create external dir");
+
+    let unformatted = "machine f() -> bool { true }\n";
+    let inside_file = nested.join("inside.omg");
+    let external_file = external_dir.join("outside.omg");
+    std::fs::write(&inside_file, unformatted).expect("write inside file");
+    std::fs::write(&external_file, unformatted).expect("write external file");
+
+    // Plant a directory cycle, an out-of-tree directory link, an out-of-tree file link,
+    // and a dangling symlink inside the traversed tree.
+    symlink(&root, nested.join("loop_to_root")).expect("symlink cycle");
+    symlink(&external_dir, root.join("external_dir_link")).expect("symlink external dir");
+    symlink(&external_file, root.join("external_file_link.omg")).expect("symlink external file");
+    symlink(base.join("does_not_exist.omg"), root.join("dangling.omg")).expect("dangling symlink");
+
+    let report = format_paths(std::slice::from_ref(&root), false).expect("format project dir");
+    assert_eq!(report.checked_files, 1);
+    assert_eq!(report.changed_files, vec![inside_file.clone()]);
+    assert_ne!(
+        std::fs::read_to_string(&inside_file).expect("read formatted inside"),
+        unformatted
+    );
+    // Out-of-tree target must remain completely untouched.
+    assert_eq!(
+        std::fs::read_to_string(&external_file).expect("read external"),
+        unformatted
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn formats_all_bundled_library_sources_idempotently() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
