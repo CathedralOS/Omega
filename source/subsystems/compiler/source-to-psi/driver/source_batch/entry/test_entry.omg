@@ -36,9 +36,38 @@ machine name(
     }
 }
 
-// The direct runner supplies no arguments and grants no effects. Declared
+// An unguarded crash allowance grants no service or input. Stage 06
+// already checked the body's crash ceiling against its requirement.
+// Discovery must still reject guards and other entry obligations.
+machine direct_clauses(
+    page: @|machines|::ClausePage,
+    first: u64,
+    count: u64
+) -> bool
+    terminates by count {
+    transition {
+        count == 0 -> true,
+        first == 0 || first > page.used as u64 || first > page.items.length -> false,
+        _ -> {
+            let clause: |machines|::OperationalClause = page.items[first - 1];
+            let allowed: bool = match clause.kind {
+                |machines|::ClauseKind::Crashes { cause, modality } ->
+                    clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |ir|::CRASH_TRAP || cause == |ir|::CRASH_ABORT),
+                _ -> false
+            };
+            transition allowed {
+                true -> direct_clauses(page, first + 1, count - 1),
+                false -> false
+            }
+        }
+    }
+}
+
+// The direct runner supplies no arguments and grants no services. Declared
 // fixture inputs, open parameters and richer contracts need another proof.
 machine direct(
+    roots: @|parser|::ParsedRootItems,
+    generation: u32,
     body: |machines|::Machine,
     typed: @|types|::TypedSyntaxSideTable,
     symbol: u32
@@ -47,7 +76,9 @@ machine direct(
     transition {
         symbol == 0 || at >= typed.sym_types.length || at >= typed.boundary_owner.length || typed.boundary_owner[at] != 0 -> false,
         body.boundary || body.parameters.count != 0 || body.native_callback_parameters.count != 0 || body.return_type.arena_index != 0 -> false,
-        body.generics.type_parameters.count != 0 || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 || body.clauses.count != 0 -> false,
+        body.generics.type_parameters.count != 0 || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 -> false,
+        body.clauses.count != 0 && body.clauses.start.generation != generation -> false,
+        !direct_clauses(@roots.clauses, body.clauses.start.arena_index as u64, body.clauses.count as u64) -> false,
         body.service_reaches.count != 0 || body.service_reach_is_installation_bound || body.suspend_modality != |semantics|::MODALITY_NEVER || body.block_modality != |semantics|::MODALITY_NEVER ->
             false,
         _ -> {
@@ -119,7 +150,7 @@ machine requirement(
                             transition {
                                 index >= (roots.signatures.used as u64) || index >= roots.signatures.items.length -> 0,
                                 !roots.signatures.items[index].bodyless || body.terminates_guarantee != roots.signatures.items[index].terminates_guarantee -> 0,
-                                !direct(roots.signatures.items[index], typed, id) -> 0,
+                                !direct(roots, binding.generation, roots.signatures.items[index], typed, id) -> 0,
                                 _ -> id
                             }
                         }
@@ -180,7 +211,8 @@ machine walk(
                     match {
                         declaration.satisfies_clause.arena_index == 0 -> true,
                         symbol <= |symbols|::ROOT_SYMBOL || symbol > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
-                        declaration.bodyless || !direct(declaration, typed, symbol) || table.symbol_kind[slot] != |symbols|::KIND_MACHINE -> false,
+                        declaration.bodyless || !direct(roots, binding.generation, declaration, typed, symbol) || table.symbol_kind[slot] != |symbols|::KIND_MACHINE ->
+                            false,
                         table.symbol_parent[slot] != |symbols|::ROOT_SYMBOL || (table.symbol_decl_index[slot] as u64) != index || table.machine_name_spans[slot].source_id != binding.source_id ->
                             false,
                         path.count != 1 || path.start.generation != binding.generation || component == 0 || component >(roots.used as u64) || component > roots.members.length ->
@@ -193,6 +225,7 @@ machine walk(
                             let body: u64 = machine_id as u64;
                             match {
                                 target == 0 || spec == 0 || machine_id == 0 || machine_id > program.machine_count || body > program.machines.length -> false,
+                                body > program.machine_requirement.length || program.machine_requirement[body - 1] != target -> false,
                                 program.machines[body - 1].sym_id != symbol || program.machines[body - 1].param_count != 0 || program.machines[body - 1].return_type != |types|::TYPE_UNIT ->
                                     false,
                                 _ -> {
