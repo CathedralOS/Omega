@@ -395,14 +395,12 @@ impl TerminalExecution<'_> {
                         | crate::TerminalScalarValue::HostAddress { .. }
                         | crate::TerminalScalarValue::UndeterminedNaN(_) => return Err(malformed()),
                     };
-                    let end = field
-                        .byte_offset
-                        .checked_add(field.byte_width)
-                        .ok_or(malformed())?;
-                    bytes
-                        .get_mut(field.byte_offset..end)
-                        .ok_or(malformed())?
-                        .copy_from_slice(&bits.to_le_bytes()[..field.byte_width]);
+                    write_private_entry_ram_field_bytes(
+                        &mut bytes,
+                        field.byte_offset,
+                        field.byte_width,
+                        bits,
+                    )?;
                 }
                 Ok((original.recipe.input().position, bytes))
             })
@@ -895,5 +893,63 @@ impl TerminalExecution<'_> {
                 result: declaration.result.clone(),
             });
         Ok(true)
+    }
+}
+
+fn write_private_entry_ram_field_bytes(
+    bytes: &mut [u8],
+    byte_offset: usize,
+    byte_width: usize,
+    bits: u128,
+) -> Result<(), TerminalInterpretError> {
+    let end = byte_offset.checked_add(byte_width).ok_or(malformed())?;
+    let le_bytes = bits.to_le_bytes();
+    let source = le_bytes.get(..byte_width).ok_or(malformed())?;
+    bytes
+        .get_mut(byte_offset..end)
+        .ok_or(malformed())?
+        .copy_from_slice(source);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_private_entry_ram_field_bytes;
+    use crate::boundary::errors::TerminalInterpretError;
+
+    #[test]
+    fn private_entry_ram_field_bytes_writes_valid_widths_and_rejects_oversized_or_oob() {
+        let mut buffer = [0u8; 24];
+        write_private_entry_ram_field_bytes(&mut buffer, 2, 4, 0x1122_3344).unwrap();
+        assert_eq!(&buffer[2..6], &[0x44, 0x33, 0x22, 0x11]);
+
+        write_private_entry_ram_field_bytes(
+            &mut buffer,
+            8,
+            16,
+            0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
+        )
+        .unwrap();
+        assert_eq!(
+            &buffer[8..24],
+            &0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10_u128.to_le_bytes()
+        );
+
+        let snapshot = buffer;
+        // Oversized width (> 16 bytes for u128) must fail closed without panicking.
+        assert!(matches!(
+            write_private_entry_ram_field_bytes(&mut buffer, 0, 17, 7),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        // Offset + width overflow and buffer out-of-bounds must fail closed.
+        assert!(matches!(
+            write_private_entry_ram_field_bytes(&mut buffer, usize::MAX, 1, 7),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(matches!(
+            write_private_entry_ram_field_bytes(&mut buffer, 22, 4, 7),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert_eq!(buffer, snapshot);
     }
 }

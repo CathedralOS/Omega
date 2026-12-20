@@ -170,13 +170,13 @@ pub(crate) fn scalar_storage_fragments(
     if fragments.len() > 1 && !fragments.is_sorted_by_key(|fragment| fragment.bit_offset) {
         fragments.sort_by_key(|fragment| fragment.bit_offset);
     }
-    // Require exact, gap-free coverage of [start, end) so we never synthesize
-    // scalar bytes out of padding or unmapped holes.
+    // Require exact, gap-free, non-overlapping coverage of [start, end) so we never
+    // synthesize scalar bytes out of padding or ambiguous overlapping fragments.
     let mut covered = start;
-    for fragment in &fragments {
+    for (index, fragment) in fragments.iter().enumerate() {
         let first = fragment.bit_offset;
         let next = first.checked_add(fragment.bit_length)?;
-        if first > covered || next <= covered {
+        if covered == end || first > covered || (index > 0 && first < covered) || next <= covered {
             return None;
         }
         covered = next.min(end);
@@ -438,4 +438,140 @@ pub(crate) fn backing_scalar_path(
         }
     }
     terminal_semantics::canonical_primitive_path(*types, backing, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scalar_storage_fragments;
+    use crate::embedding::program::ProgramDeclarations;
+    use semantic_vocabulary::{
+        AuthoredBitFragment, AuthoredBitFragments, AuthoredFieldStorage, AuthoredRecordStorage,
+        IntegerSign, IntegerType, ScalarType, StructuralFieldId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralRecordStorage, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    fn scalar_field(
+        id: u64,
+        scalar: ScalarType,
+        storage: AuthoredFieldStorage,
+    ) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(scalar),
+            storage: Some(storage),
+        }
+    }
+
+    fn record_decl(
+        id: u64,
+        byte_size: u64,
+        fields: Vec<StructuralFieldDeclaration>,
+    ) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::Record {
+                fields,
+                storage: StructuralRecordStorage::Authored(AuthoredRecordStorage {
+                    byte_size,
+                    byte_alignment: 1,
+                }),
+            },
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn scalar_storage_fragments_accepts_disjoint_coverage_and_rejects_overlapping_fragments() {
+        let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+        let u16_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap());
+        let fragment = |dst_lsb, width| {
+            AuthoredFieldStorage::Fragmented(AuthoredBitFragments::new([AuthoredBitFragment {
+                container_byte_offset: 0,
+                container_width_bits: 16,
+                destination_lsb: dst_lsb,
+                source_lsb: 0,
+                width,
+            }]))
+        };
+
+        // Positive 1: exact disjoint fragmented fields [0, 8) and [8, 16) covering [0, 16).
+        let disjoint = [record_decl(
+            1,
+            2,
+            vec![
+                scalar_field(1, u8_scalar, fragment(0, 8)),
+                scalar_field(2, u8_scalar, fragment(8, 8)),
+            ],
+        )];
+        let types = ProgramDeclarations::new(&disjoint);
+        let found = scalar_storage_fragments(&types, disjoint[0].id, 0, 2, &mut |_, _| None)
+            .expect("disjoint fragments cover [0, 16)");
+        assert_eq!(found.len(), 2);
+
+        // Positive 2: sub-slice starting inside a wider backing scalar ([0, 16) + [16, 32) read at [8, 24)).
+        let wider = [record_decl(
+            2,
+            4,
+            vec![
+                scalar_field(
+                    1,
+                    u16_scalar,
+                    AuthoredFieldStorage::Direct { byte_offset: 0 },
+                ),
+                scalar_field(
+                    2,
+                    u16_scalar,
+                    AuthoredFieldStorage::Direct { byte_offset: 2 },
+                ),
+            ],
+        )];
+        let types = ProgramDeclarations::new(&wider);
+        let found = scalar_storage_fragments(&types, wider[0].id, 1, 2, &mut |_, _| None)
+            .expect("sub-slice spanning two contiguous scalars is valid");
+        assert_eq!(found.len(), 2);
+
+        // Negative 1: overlapping fragments [0, 8) and [4, 16) must be rejected.
+        let overlapping = [record_decl(
+            3,
+            2,
+            vec![
+                scalar_field(1, u8_scalar, fragment(0, 8)),
+                scalar_field(2, u16_scalar, fragment(4, 12)),
+            ],
+        )];
+        let types = ProgramDeclarations::new(&overlapping);
+        assert!(
+            scalar_storage_fragments(&types, overlapping[0].id, 0, 2, &mut |_, _| None).is_none()
+        );
+
+        // Negative 2: gapped fragments [0, 4) and [8, 16) must be rejected.
+        let gapped = [record_decl(
+            4,
+            2,
+            vec![
+                scalar_field(1, u8_scalar, fragment(0, 4)),
+                scalar_field(2, u8_scalar, fragment(8, 8)),
+            ],
+        )];
+        let types = ProgramDeclarations::new(&gapped);
+        assert!(scalar_storage_fragments(&types, gapped[0].id, 0, 2, &mut |_, _| None).is_none());
+    }
 }
