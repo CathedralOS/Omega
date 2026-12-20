@@ -1,0 +1,11 @@
+data Pool {
+    str_pool_len: u64;
+}
+machine bad_diff(tbl: @Pool, base: u64, len: u64, i: u64) -> u64
+    requires base <= tbl.str_pool_len
+    requires i < len {
+    base + i
+}
+public machine main() -> u8 {
+    42u8
+}

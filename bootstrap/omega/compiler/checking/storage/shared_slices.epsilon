@@ -6810,7 +6810,7 @@ machine OmegaScalarCompiler::check_slice_index_place(@mutable self, source: @[u8
     }
     machine element(elem: i32) {
         transition (self.copy_index_element(source, elem) > 0) ||
-            (((access == 0) || (access == 2)) && (elem >= 100000) && (elem < 104096) && (self.type_size(source, elem) > 0)) {
+            ((access >= 0) && (access <= 2) && (elem >= 100000) && (elem < 104096) && (self.type_size(source, elem) > 0)) {
             true -> selector(elem)
             _ -> incomplete()
         }
