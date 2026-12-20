@@ -550,7 +550,7 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
     buffers.companion.entry_id = 2;
     buffers.companion.fingerprint[31] = 17;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
-    let count: u64 = |publish|::CANONICAL_MAX_OPS - 2;
+    let count: u64 = |publish|::BUILD_MAX_CALL_SITES - 2;
     let registrations: u64 = buffers.session.host.sites.length;
     |fixtures|::check(count >= registrations + 2);
     buffers.companion.count = count;
@@ -587,7 +587,7 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
         registrations: u64,
         index: u64
     )
-        requires index <= calls.length && calls.length <= |publish|::CANONICAL_MAX_OPS
+        requires index <= calls.length && calls.length <= |publish|::BUILD_MAX_CALL_SITES
         terminates by calls.length - index {
         transition index < calls.length {
             true -> {

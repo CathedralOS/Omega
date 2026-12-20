@@ -60,6 +60,8 @@ public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 // 1,033+ Build selections passing two scalar arguments each (> 2,048).
 // Reserve headroom for the full multi-platform system Build module.
 public const CANONICAL_MAX_OPS: u64 = 16384u64;
+// Build manifests carry far fewer host call sites than Product instruction streams.
+public const BUILD_MAX_CALL_SITES: u64 = 16384u64;
 public const CANONICAL_MAX_ARGS: u64 = 4096u64;
 // The system Build declares closed locator types across all hosted import
 // width triples. Their coordinates, fields and cases share this pool with

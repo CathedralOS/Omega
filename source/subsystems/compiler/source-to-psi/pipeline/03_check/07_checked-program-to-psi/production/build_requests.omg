@@ -63,7 +63,7 @@ public data Companions {
     count: u64;
     // Each call consumes a published operation. Only registrations
     // also need a descriptor in the host's dependency table.
-    calls: [Call; |codec|::CANONICAL_MAX_OPS];
+    calls: [Call; |codec|::BUILD_MAX_CALL_SITES];
     refused: bool;
 }
 

@@ -24,7 +24,7 @@ public data Trace {
     root: u64;
     count: u64;
     invalid: bool;
-    seen: [bool; |canonical|::CANONICAL_MAX_OPS];
+    seen: [bool; |canonical|::BUILD_MAX_CALL_SITES];
 }
 
 public machine observe(
