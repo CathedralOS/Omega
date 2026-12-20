@@ -485,6 +485,49 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn strict_counterexample_allows_proved_nonincrease_only_with_cycle_descent() {
+    // A zero skip preserves the count. Only the return transfer guarantees progress.
+    let source = r#"
+machine count(
+    remaining: u64,
+    skipped: u64
+) -> u64
+    terminates by remaining {
+    transition remaining > skipped {
+        true -> step(remaining - skipped),
+        false -> remaining
+    }
+
+    machine step(
+        remaining: u64
+    ) -> u64
+        requires remaining > 0
+        terminates by remaining {
+        count(remaining - 1, 0)
+    }
+}
+
+public machine main()
+    crashes? Trap {
+    transition count(3, 1) == 0 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+"#;
+    assert_positive_native_eq_psi_every_validator("optional_skip_then_decrement", source);
+
+    let stalled = source.replace("count(remaining - 1, 0)", "count(remaining, 0)");
+    assert_negative_rejected_cleanly(
+        "optional_skip_without_decrement",
+        &stalled,
+        &["terminates by"],
+    );
+}
+
+#[test]
 fn positive_three_state_and_four_state_mutual_recursion_cycles() {
     let source = r#"
 machine three_cycle(remaining: u64, checksum: u64) -> u64
