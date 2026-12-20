@@ -139,22 +139,24 @@ machine OmegaScalarCompiler::prove_term_ceiling_wide(@mutable self, source: @[u8
     }
     machine cancel_add(node: OmegaEquationTerm) {
         transition node {
-            OmegaEquationTerm::Addition{left, right} -> cancel_left(self.equation_terms[left], right)
+            OmegaEquationTerm::Addition{left, right} -> cancel_left(left, self.equation_terms[left], right)
             _ -> 0
         }
     }
-    machine cancel_left(lnode: OmegaEquationTerm, right: i32) {
+    machine cancel_left(left: i32, lnode: OmegaEquationTerm, right: i32) {
         transition lnode {
-            OmegaEquationTerm::Parameter{s1} -> cancel_right(s1, self.equation_terms[right])
-            _ -> 0
+            OmegaEquationTerm::Parameter{s1} -> cancel_right(left, s1, right, self.equation_terms[right])
+            _ -> self.prove_field_sum_under_limit(source, state, before,
+                left, right, first, count, target, 0, -1, maximum, cap_high, guard, truth)
         }
     }
-    machine cancel_right(s1: i32, rnode: OmegaEquationTerm) {
+    machine cancel_right(left: i32, s1: i32, right: i32, rnode: OmegaEquationTerm) {
         transition rnode {
             OmegaEquationTerm::Parameter{s2} -> cancel_args(
                 self.equation_argument(s1, first, count, target),
                 self.equation_argument(s2, first, count, target))
-            _ -> 0
+            _ -> self.prove_field_sum_under_limit(source, state, before,
+                left, right, first, count, target, 0, -1, maximum, cap_high, guard, truth)
         }
     }
     machine cancel_args(a1: i32, a2: i32) {

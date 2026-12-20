@@ -1,0 +1,21 @@
+data Lists [copy] { pending_count: u64; page_used: u32; }
+data Table [copy] { handle_count: u32; handles: [u64; 16]; }
+data Parser [copy] { lists: Lists; pending: [u64; 8]; }
+machine finish_values(lists: @mutable Lists, pending: @[u64], value_base: u64, page: @mutable [u64]) -> u64
+    requires value_base <= lists.pending_count, lists.pending_count <= pending.length
+    requires (lists.page_used as u64) <= page.length
+    requires lists.pending_count - value_base <= page.length - (lists.page_used as u64)
+    requires lists.pending_count - value_base <= 4294967295u64 - (lists.page_used as u64) { 0u64 }
+machine collect_bad(parser: @mutable Parser, table: @mutable Table) -> u64 {
+    let count: u64 = parser.lists.pending_count;
+    let used: u64 = table.handle_count as u64;
+    transition count <= parser.pending.length && used <= table.handles.length &&
+        count <= 4294967295u64 - used {
+        false -> 0u64,
+        true -> {
+            parser.lists.page_used = table.handle_count;
+            finish_values(@mutable parser.lists, @parser.pending[..], 0, @mutable table.handles[..])
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }
