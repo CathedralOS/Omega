@@ -1075,7 +1075,9 @@ pub fn visit_at(
                 let row = match operation(&op.kind) {
                     Other(77) if borrow_reach_matches(module, machine, op) => AddressBorrow,
                     Other(78) if borrow_reach_matches(module, machine, op) => MutabilityUpgrade,
-                    row => row,
+                    row @ (Other(_) | AddressBorrow | MutabilityUpgrade | MayBlock
+                    | CallerTransfer | Atomic(_) | Fence(_) | CatalogCall
+                    | BoundaryCall(_) | ProcessExit(_)) => row,
                 };
                 emit(if matches!(row, Other(125 | 126)) && *transfer {
                     CallerTransfer
