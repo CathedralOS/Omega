@@ -1395,3 +1395,29 @@ public machine test_primitive_home_mirror_and_outer_frame_symbol_lookup()
     assert_eq_u64(|r|::select_nested_arg_parameter_scope(true, 55u64, 77u64), 55u64);
     assert_eq_u64(|r|::select_nested_arg_parameter_scope(false, 55u64, 77u64), 77u64);
 }
+
+public machine test_data_requires_authored_clause_origin_lookup()
+    satisfies Stage05QualificationsTests::run
+    crashes? Trap {
+    // Mirrors `#24560` `default_obligations::install` + `reports/describe.rs`.
+    let origins: [|r|::DataRequiresOriginRow; 2] = [
+        |r|::DataRequiresOriginRow {
+            machine_id: 7u64,
+            operation_id: 42u64,
+            canonical_clause: 0u32,
+            authored_clause: 1u32
+        },
+        |r|::DataRequiresOriginRow {
+            machine_id: 7u64,
+            operation_id: 42u64,
+            canonical_clause: 1u32,
+            authored_clause: 0u32
+        }
+    ];
+    assert_true(|r|::resolve_authored_data_requires_clause(@origins[..], 7u64, 42u64, 0u32) == 1u32);
+    assert_true(|r|::resolve_authored_data_requires_clause(@origins[..], 7u64, 42u64, 1u32) == 0u32);
+    // Unremapped machine/op/clause falls back to canonical clause index.
+    assert_true(|r|::resolve_authored_data_requires_clause(@origins[..], 7u64, 42u64, 2u32) == 2u32);
+    assert_true(|r|::resolve_authored_data_requires_clause(@origins[..], 8u64, 42u64, 0u32) == 0u32);
+    assert_true(|r|::resolve_authored_data_requires_clause(@origins[..], 7u64, 99u64, 0u32) == 0u32);
+}
