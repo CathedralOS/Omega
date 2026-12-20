@@ -1,9 +1,4 @@
-// Unified canonical Psi semantic verification facade wiring all three
-// combined semantic verifier packages in `psi/semantics/verifiers/`:
-//   1. `psi_dataflow_and_cells_verifier` (27 subpackages: descriptor dataflow, private cells, spin termination)
-//   2. `psi_callables_packages_and_content_verifier` (29 subpackages: callables, packages/supply, membership/content)
-//   3. `psi_ownership_and_sync_verifier` (28 subpackages: affine ownership, lock-order, sync/borrows)
-
+// Each verifier consumes the facts of its own domain.
 use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
 use {psi_callables_packages_and_content_verifier}/callables_packages_and_content_verifier.omg as cpcv;
 use {psi_callables_packages_and_content_verifier}/pillars/callables_verifier.omg as cpc_callables;
@@ -12,20 +7,6 @@ use {psi_callables_packages_and_content_verifier}/pillars/membership_and_content
 use {psi_callables_packages_and_content_verifier}/refusals.omg as cpc_refusals;
 use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as osv;
 use {psi_ownership_and_sync_verifier}/refusals.omg as os_refusals;
-
-public const SEMANTIC_PILLAR_NONE: u8 = 0u8;
-public const SEMANTIC_PILLAR_DATAFLOW_AND_CELLS: u8 = 1u8;
-public const SEMANTIC_PILLAR_CALLABLES_AND_CONTENT: u8 = 2u8;
-public const SEMANTIC_PILLAR_OWNERSHIP_AND_SYNC: u8 = 3u8;
-
-public data PsiSemanticPillarsVerdict [copy] {
-    admitted: bool;
-    failing_pillar: u8;
-    refusal_code: u32;
-    dataflow_substage: u8;
-    callables_subpackages_verified: u64;
-    ownership_subpackages_verified: u64;
-}
 
 public machine verify_psi_dataflow_private_cells_and_spin(
     request: @|dcv|::DataflowCellsSpinRequest
@@ -46,67 +27,4 @@ public machine verify_psi_ownership_lock_order_and_sync(
     bundle: @mutable |osv|::OwnershipAndSyncBundle
 ) -> |os_refusals|::SemanticVerifyOutcome {
     |osv|::verify_ownership_lock_order_and_sync(bundle)
-}
-
-machine continue_ownership_pillar(
-    callables_total: u64,
-    ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
-) -> PsiSemanticPillarsVerdict {
-    match |osv|::verify_ownership_lock_order_and_sync(ownership_bundle) {
-        |os_refusals|::SemanticVerifyOutcome::Refused { reason } ->
-            PsiSemanticPillarsVerdict {
-                admitted: false,
-                failing_pillar: SEMANTIC_PILLAR_OWNERSHIP_AND_SYNC,
-                refusal_code: |os_refusals|::refusal_code(reason) as u32,
-                dataflow_substage: |dcv|::VERIFIER_STAGE_NONE,
-                callables_subpackages_verified: callables_total,
-                ownership_subpackages_verified: 0u64
-            },
-        |os_refusals|::SemanticVerifyOutcome::Admitted { summary } ->
-            PsiSemanticPillarsVerdict {
-                admitted: true,
-                failing_pillar: SEMANTIC_PILLAR_NONE,
-                refusal_code: |dcv|::VERIFIER_ADMITTED,
-                dataflow_substage: |dcv|::VERIFIER_STAGE_NONE,
-                callables_subpackages_verified: callables_total,
-                ownership_subpackages_verified: summary.total_subpackages_verified
-            }
-    }
-}
-
-// Fail-closed combined verification gate across all three canonical
-// `psi/semantics/verifiers/` packages (84 semantic subpackages total).
-public machine verify_all_psi_semantic_pillars(
-    dataflow_request: @|dcv|::DataflowCellsSpinRequest,
-    callable_bundle: @|cpc_callables|::CallableVerificationBundle,
-    package_bundle: @|cpc_packages|::PackageAndSupplyVerificationBundle,
-    content_bundle: @|cpc_content|::MembershipAndContentVerificationBundle,
-    callable_scratch: @mutable |cpc_refusals|::VerifierScratch,
-    ownership_bundle: @mutable |osv|::OwnershipAndSyncBundle
-) -> PsiSemanticPillarsVerdict {
-    let dc_verdict: |dcv|::DataflowCellsSpinVerdict = |dcv|::verify_dataflow_private_cells_and_spin(dataflow_request);
-    transition dc_verdict.admitted {
-        false ->
-            PsiSemanticPillarsVerdict {
-                admitted: false,
-                failing_pillar: SEMANTIC_PILLAR_DATAFLOW_AND_CELLS,
-                refusal_code: dc_verdict.refusal_code,
-                dataflow_substage: dc_verdict.failing_stage,
-                callables_subpackages_verified: 0u64,
-                ownership_subpackages_verified: 0u64
-            },
-        true ->
-            match |cpcv|::verify_callables_packages_and_content(callable_bundle, package_bundle, content_bundle, callable_scratch) {
-                |cpc_refusals|::CombinedVerifyOutcome::Refused { reason } ->
-                    PsiSemanticPillarsVerdict {
-                        admitted: false,
-                        failing_pillar: SEMANTIC_PILLAR_CALLABLES_AND_CONTENT,
-                        refusal_code: reason.code,
-                        dataflow_substage: |dcv|::VERIFIER_STAGE_NONE,
-                        callables_subpackages_verified: 0u64,
-                        ownership_subpackages_verified: 0u64
-                    },
-                |cpc_refusals|::CombinedVerifyOutcome::Admitted { summary } -> continue_ownership_pillar(summary.total_subpackages_verified, ownership_bundle)
-            }
-    }
 }

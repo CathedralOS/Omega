@@ -525,18 +525,6 @@ public machine test_wired_dataflow_and_cells_verifier_entrypoints()
     mutable bad_spin: |spin_verifier|::SpinTerminationRequest = spin_req;
     bad_spin.orbit_step = 0u64;
     assert_true(!|combined_verifier|::dataflow_and_cells_verify_spin_termination(@bad_spin).admitted);
-
-    // Module projection & combined request builder entrypoints (positive + fail-closed twins).
-    let proj_df: |dataflow_verifier|::DescriptorDataflowRequest = |combined_verifier|::dataflow_and_cells_project_descriptor_dataflow(1u64, 2u64, true);
-    let proj_cells: |cells_verifier|::PrivateCellsRequest = |combined_verifier|::dataflow_and_cells_project_private_cells(1u64, 2u64, true);
-    let proj_spin: |spin_verifier|::SpinTerminationRequest = |combined_verifier|::dataflow_and_cells_project_spin_termination(2u64, true);
-    let mod_req: |combined_verifier|::DataflowCellsSpinRequest = |combined_verifier|::module_dataflow_cells_spin_request(1u64, 2u64, true);
-    let mod_req_unpublished: |combined_verifier|::DataflowCellsSpinRequest = |combined_verifier|::module_dataflow_cells_spin_request(1u64, 2u64, false);
-    assert_true(|combined_verifier|::dataflow_and_cells_verify_descriptor_dataflow(@proj_df).admitted);
-    assert_true(|combined_verifier|::dataflow_and_cells_verify_private_cells(@proj_cells).admitted);
-    assert_true(|combined_verifier|::dataflow_and_cells_verify_spin_termination(@proj_spin).admitted);
-    assert_true(|combined_verifier|::verify_dataflow_private_cells_and_spin(@mod_req).admitted);
-    assert_true(!|combined_verifier|::verify_dataflow_private_cells_and_spin(@mod_req_unpublished).admitted);
 }
 
 // ---------- Descriptor Dataflow Unbounded Slice-Stage Helpers & Tests ----------

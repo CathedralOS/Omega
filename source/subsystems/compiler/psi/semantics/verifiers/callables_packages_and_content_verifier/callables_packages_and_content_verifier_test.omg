@@ -1644,30 +1644,6 @@ public machine test_wired_callables_packages_and_content_verifier_entrypoints(
         |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING
     );
 
-    // Module bundle initializers & cluster_refused entrypoints (positive + fail-closed twins).
-    mutable proj_c: |callables_verifier|::CallableVerificationBundle = c_bundle;
-    mutable proj_p: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = p_bundle;
-    mutable proj_m: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = m_bundle;
-    |combined_verifier|::callables_packages_and_content_init_module_callable_bundle(1u64, 2u64, true, @mutable proj_c);
-    |combined_verifier|::callables_packages_and_content_init_module_package_bundle(2u64, true, @mutable proj_p);
-    |combined_verifier|::callables_packages_and_content_init_module_content_bundle(1u64, 2u64, true, @mutable proj_m);
-    let proj_ok: bool = match |combined_verifier|::verify_callables_packages_and_content(@proj_c, @proj_p, @proj_m, scratch) {
-        |refusals|::CombinedVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(proj_ok);
-    |combined_verifier|::init_module_callables_packages_content_bundles(1u64, 2u64, true, @mutable proj_c, @mutable proj_p, @mutable proj_m);
-    let mod_ok: bool = match |combined_verifier|::verify_callables_packages_and_content(@proj_c, @proj_p, @proj_m, scratch) {
-        |refusals|::CombinedVerifyOutcome::Admitted { .. } -> true,
-        _ -> false
-    };
-    require_true(mod_ok);
-    |combined_verifier|::init_module_callables_packages_content_bundles(1u64, 2u64, false, @mutable proj_c, @mutable proj_p, @mutable proj_m);
-    let mod_unpub_refused: bool = match |combined_verifier|::verify_callables_packages_and_content(@proj_c, @proj_p, @proj_m, scratch) {
-        |refusals|::CombinedVerifyOutcome::Admitted { .. } -> false,
-        _ -> true
-    };
-    require_true(mod_unpub_refused);
     expect_cluster_refusal(
         |combined_verifier|::callables_packages_and_content_cluster_refused(|refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING, 7u64),
         |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING

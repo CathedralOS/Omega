@@ -32,16 +32,14 @@ public data Workspace {
     installed_policy: |installed|::Workspace;
     publication: |frontend|::ApplicationPublicationWorkspace;
     verification: |verify|::PsiVerifyWorkspace;
-    semantics: |verify|::SemanticPillarsWorkspace;
     artifact: [u8; MAX_ARTIFACT_BYTES];
     backend_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
 }
 
 // Off-stack verification workspace for `omega run <program.psi>` so saved
-// execution runs the same `PSIART` v4 + three-pillar `psi/semantics/` gate.
+// execution can supply its own identity storage.
 public data SavedVerifyScratch {
     state: |verify|::VerificationState;
-    semantics: |verify|::SemanticPillarsWorkspace;
 }
 
 public data SavedExecutionCheck [copy] {
@@ -79,7 +77,7 @@ public machine check_default_application(
 }
 
 // Re-verify a checked default application for `omega --check --verify` through
-// the full `PSIART` v4 + three-pillar `psi/semantics/` trust boundary.
+// the same publication, catalogue and target checks as saved programs.
 public machine verify_checked_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
@@ -131,13 +129,8 @@ machine verify_checked_publication(
         _ -> {
             mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-            policy.require_scalar_closure = false;
-            match |verify|::verify_psiart_v4_module_with_derived_semantics(
-                    @workspace.artifact[..published.written],
-                    @policy,
-                    @mutable workspace.verification,
-                    @mutable workspace.semantics
-                ) {
+            policy.bodies = |verify|::BodyInspection::Catalog;
+            match |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {
                 |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
                     summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(@summary.program_fingerprint, @published.fingerprint),
                 |refusals|::ArtifactVerifyOutcome::Refused { .. } -> false
@@ -264,13 +257,8 @@ public machine verify_portable_application(
         _ -> {
             mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
             policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-            policy.require_scalar_closure = false;
-            transition |verify|::verify_psiart_v4_module_with_derived_semantics(
-                    @workspace.artifact[..published.written],
-                    @policy,
-                    @mutable workspace.verification,
-                    @mutable workspace.semantics
-                ) {
+            policy.bodies = |verify|::BodyInspection::Catalog;
+            transition |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {
                 |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
                     match reason {
                         |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
@@ -324,7 +312,6 @@ public machine emit_saved_application(
         target,
         @mutable workspace.verification.ids[..],
         @mutable workspace.verification.state,
-        @mutable workspace.semantics,
         @mutable workspace.backend_workspace,
         image
     )
@@ -338,20 +325,11 @@ public machine emit_saved_with_slots(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome {
-    emit_verified_input(
-        artifact,
-        manifest,
-        target,
-        ids,
-        @mutable workspace.verification.state,
-        @mutable workspace.semantics,
-        @mutable workspace.backend_workspace,
-        image
-    )
+    emit_verified_input(artifact, manifest, target, ids, @mutable workspace.verification.state, @mutable workspace.backend_workspace, image)
 }
 
 // Verify a saved `.psi` artifact crossing the `omega run` trust boundary
-// through `PSIART` v4 + all three canonical `psi/semantics/` verifier pillars.
+// before the interpreter installs the selected entry.
 public machine verify_saved_for_execution(
     artifact: @[u8],
     limits: |closed|::PsiLoadLimits,
@@ -366,8 +344,8 @@ public machine verify_saved_for_execution(
     };
     policy.limits = limits;
     policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-    policy.require_scalar_closure = false;
-    match |verify|::verify_psiart_v4_module_with_slots_and_derived_semantics(artifact, @policy, ids, @mutable scratch.state, @mutable scratch.semantics) {
+    policy.bodies = |verify|::BodyInspection::Catalog;
+    match |verify|::verify_psiart_v4_module_with_slots(artifact, @policy, ids, @mutable scratch.state) {
         |refusals|::ArtifactVerifyOutcome::Verified { .. } -> SavedExecutionCheck::Admitted,
         |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
             match reason {
@@ -383,14 +361,13 @@ machine emit_verified_input(
     target: u8,
     ids: @mutable [|prefix|::IdentitySlot],
     verification: @mutable |verify|::VerificationState,
-    semantics: @mutable |verify|::SemanticPillarsWorkspace,
     backend: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
     image: @mutable [u8]
 ) -> Outcome {
     mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     policy.manifest = |verify|::ManifestRequirement::Identity { digest: manifest };
     policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-    transition |verify|::verify_psiart_v4_module_with_slots_and_derived_semantics(artifact, @policy, ids, verification, semantics) {
+    transition |verify|::verify_psiart_v4_module_with_slots(artifact, @policy, ids, verification) {
         |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
             match reason {
                 |refusals|::VerifyRefusal::ManifestCustodyMismatch -> Outcome::ManifestMismatch,

@@ -6,7 +6,6 @@
 //
 // Directory map:
 // - `callables_packages_and_content_verifier.omg` -- package entry point, combined gate, and pillar facade wrappers
-// - `module_projection.omg`                       -- module-level bundle initialization from decoded Psi summaries
 // - `refusals.omg`                                -- semantic refusal kinds, cluster outcomes, and scratch buffers
 // - `pillars/`                                    -- `callables_verifier.omg`, `membership_and_content_verifier.omg`,
 //                                                    `packages_and_supply_verifier.omg`
@@ -44,7 +43,6 @@ use {closed_conformances}/closed_conformances.omg;
 use {psi_closed_predicates}/evaluators/budget.omg as predicate_budget;
 use {psi_closed_predicates}/evaluators/ieee.omg as predicate_ieee;
 use {closed_reach}/closed_reach.omg;
-use module_projection.omg as projection;
 use pillars/callables_verifier.omg;
 use pillars/membership_and_content_verifier.omg;
 use pillars/packages_and_supply_verifier.omg;
@@ -77,49 +75,6 @@ public machine verify_callables_packages_and_content(
         |refusals|::ClusterVerifyOutcome::Refused { reason } -> |refusals|::CombinedVerifyOutcome::Refused { reason: reason },
         |refusals|::ClusterVerifyOutcome::Admitted { summary } -> continue_combined_after_callables(summary, package_bundle, content_bundle, scratch)
     }
-}
-
-public machine init_module_callables_packages_content_bundles(
-    entry_machine_id: u64,
-    machine_count: u64,
-    has_publication: bool,
-    callable_bundle: @mutable |callables_verifier|::CallableVerificationBundle,
-    package_bundle: @mutable |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle,
-    content_bundle: @mutable |membership_and_content_verifier|::MembershipAndContentVerificationBundle
-) {
-    |projection|::init_module_callable_bundle(entry_machine_id, machine_count, has_publication, callable_bundle);
-    |projection|::init_module_package_bundle(machine_count, has_publication, package_bundle);
-    |projection|::init_module_content_bundle(entry_machine_id, machine_count, has_publication, content_bundle);
-}
-
-// ---------------------------------------------------------------------------
-// Pillar, projection, and refusal facade wrappers
-// ---------------------------------------------------------------------------
-
-public machine callables_packages_and_content_init_module_callable_bundle(
-    entry_machine_id: u64,
-    machine_count: u64,
-    has_publication: bool,
-    bundle: @mutable |callables_verifier|::CallableVerificationBundle
-) {
-    |projection|::init_module_callable_bundle(entry_machine_id, machine_count, has_publication, bundle);
-}
-
-public machine callables_packages_and_content_init_module_package_bundle(
-    machine_count: u64,
-    has_publication: bool,
-    bundle: @mutable |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle
-) {
-    |projection|::init_module_package_bundle(machine_count, has_publication, bundle);
-}
-
-public machine callables_packages_and_content_init_module_content_bundle(
-    entry_machine_id: u64,
-    machine_count: u64,
-    has_publication: bool,
-    bundle: @mutable |membership_and_content_verifier|::MembershipAndContentVerificationBundle
-) {
-    |projection|::init_module_content_bundle(entry_machine_id, machine_count, has_publication, bundle);
 }
 
 public machine callables_packages_and_content_verify_callables(
