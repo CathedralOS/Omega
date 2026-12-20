@@ -15,7 +15,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 // Preserve only the live roots, newest first. A later arm can establish
 // more locals or transfer a root without affecting its sibling.
 public data InheritedLocals [copy] {
-    places: [u16; |codec|::CANONICAL_MAX_CLEANUP_ACTIONS];
+    places: [u32; |codec|::CANONICAL_MAX_CLEANUP_ACTIONS];
     count: u64;
 }
 
@@ -261,10 +261,10 @@ public machine branch_discards(
             index >= input.cleanup_actions.length || count >= pending.places.length -> false,
             _ -> {
                 let place: u64 = input.cleanup_actions[index].place_id;
-                transition place == 0 || place > 65535 {
+                transition place == 0 || place > 4294967295 {
                     true -> false,
                     false -> {
-                        pending.places[count] = place as u16;
+                        pending.places[count] = place as u32;
                         remember(input, index + 1, pending, count + 1)
                     }
                 }
