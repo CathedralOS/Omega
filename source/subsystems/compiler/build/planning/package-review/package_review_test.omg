@@ -4416,3 +4416,28 @@ public machine test_package_review_visibility_prefix_and_qualified_slots(
     require_true(!|dom|::provider_slot_domain_sets_match(7u64, @placed_domains[..], 2u64, 7u64, @single_domain[..], 1u64));
     require_true(!|dom|::provider_slot_domain_sets_match(7u64, @placed_domains[..], 2u64, 8u64, @placed_domains[..], 2u64));
 }
+
+public machine test_external_provider_target_filter_and_owner_const_substitution(
+    _bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap {
+    // Mirrors `#24484` `policy.rs::external_provider_applies_to_target`.
+    require_true(|pp|::external_provider_applies_to_target(false, false, |pp|::SEALED_FAMILY_WASM, true, false));
+    require_true(!|pp|::external_provider_applies_to_target(false, false, |pp|::SEALED_FAMILY_WASM, false, false));
+    require_true(|pp|::external_provider_applies_to_target(false, false, |pp|::SEALED_FAMILY_FIXED_IMAGE, false, true));
+    require_true(!|pp|::external_provider_applies_to_target(false, false, |pp|::SEALED_FAMILY_FIXED_IMAGE, false, false));
+    require_true(|pp|::external_provider_applies_to_target(false, false, |pp|::SEALED_FAMILY_HOSTED, false, false));
+    require_true(|pp|::external_provider_applies_to_target(false, false, |pp|::SEALED_FAMILY_NONE, false, false));
+    require_true(|pp|::external_provider_applies_to_target(true, true, |pp|::SEALED_FAMILY_NONE, false, false));
+    require_true(!|pp|::external_provider_applies_to_target(true, false, |pp|::SEALED_FAMILY_NONE, false, false));
+    // Unknown sealed family stays fail-closed (applies -> refused in inventory).
+    require_true(|pp|::external_provider_applies_to_target(false, false, 255u8, false, false));
+
+    // Mirrors `#24496` `contracts.rs`: concrete owner const substitution in inherited clauses.
+    require_true(|pp|::resolve_owner_const_argument_for_inherited_requirement(0u64, 2u64, 2u64, true) == |pp|::OWNER_CONST_SUBSTITUTE);
+    require_true(|pp|::resolve_owner_const_argument_for_inherited_requirement(2u64, 2u64, 2u64, true) == |pp|::OWNER_CONST_KEEP_BINDER);
+    require_true(|pp|::resolve_owner_const_argument_for_inherited_requirement(0u64, 2u64, 0u64, false) == |pp|::OWNER_CONST_KEEP_BINDER);
+    require_true(|pp|::resolve_owner_const_argument_for_inherited_requirement(1u64, 2u64, 1u64, true) == |pp|::OWNER_CONST_UNAVAILABLE);
+    require_true(|pp|::resolve_owner_const_argument_for_inherited_requirement(0u64, 2u64, 2u64, false) == |pp|::OWNER_CONST_UNAVAILABLE);
+}

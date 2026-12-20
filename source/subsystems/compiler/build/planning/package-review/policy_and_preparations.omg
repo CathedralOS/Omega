@@ -284,8 +284,7 @@ machine toolchain_sources_strictly_ascending(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> true,
             true ->
@@ -303,8 +302,7 @@ public machine lookup_sorted_toolchain_source(
     sources: @[ToolchainSourceDigestEntry],
     target_source_id: u64
 ) -> u64
-    ensures result <= sources.length
-{
+    ensures result <= sources.length {
     match sources.length == 0u64 || !toolchain_sources_strictly_ascending(sources) {
         true -> sources.length,
         false -> {
@@ -340,8 +338,7 @@ public machine lookup_sorted_toolchain_source(
         requires lo <= rows.length
         requires len <= rows.length - lo
         ensures result <= rows.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> rows.length,
             false -> {
@@ -442,8 +439,7 @@ public machine insert_accounted_service_sorted_unique(
     service_id: u64
 ) -> AccountedServicesMergeResult
     requires current_count <= out_services.length
-    ensures result.count <= out_services.length
-{
+    ensures result.count <= out_services.length {
     match current_count == 0u64 {
         true ->
             match out_services.length > 0u64 {
@@ -495,8 +491,7 @@ public machine insert_accounted_service_sorted_unique(
     ) -> u64
         requires low_index <= high_index && high_index <= values.length
         ensures result <= values.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> low_index,
             true -> {
@@ -525,8 +520,7 @@ public machine insert_accounted_service_sorted_unique(
         cursor: u64
     )
         requires insert_at <= cursor && cursor < xs.length
-        terminates by cursor - insert_at
-    {
+        terminates by cursor - insert_at {
         transition cursor > insert_at {
             false -> {},
             true -> {
@@ -542,8 +536,7 @@ machine pp_compact_sorted_u64(
     count: u64
 ) -> u64
     requires count <= buf.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -564,8 +557,7 @@ machine pp_compact_sorted_u64(
         idx: u64
     ) -> bool
         requires n <= xs.length && idx >= 1u64 && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> true,
             true ->
@@ -582,8 +574,7 @@ machine pp_compact_sorted_u64(
         heap_size: u64
     )
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -619,8 +610,7 @@ machine pp_compact_sorted_u64(
         heap_size: u64
     )
         requires heap_size <= values.length && remaining_roots <= heap_size
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             false -> {},
             true -> {
@@ -636,8 +626,7 @@ machine pp_compact_sorted_u64(
         heap_size: u64
     )
         requires heap_size <= values.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -659,8 +648,7 @@ machine pp_compact_sorted_u64(
     ) -> u64
         requires n <= xs.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= n
         ensures result <= n
-        terminates by n - read_idx
-    {
+        terminates by n - read_idx {
         transition read_idx < n {
             false -> write_idx,
             true -> {
@@ -688,8 +676,7 @@ public machine merge_accounted_services_sorted_unique(
     additions: @[u64]
 ) -> AccountedServicesMergeResult
     requires current_count <= out_services.length
-    ensures result.count <= out_services.length
-{
+    ensures result.count <= out_services.length {
     match additions.length == 0u64 {
         true -> AccountedServicesMergeResult { ok: true, count: current_count },
         false ->
@@ -711,8 +698,7 @@ public machine merge_accounted_services_sorted_unique(
     ) -> AccountedServicesMergeResult
         requires len <= dst.length && idx <= src.length
         ensures result.count <= dst.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             false ->
                 match dirty {
@@ -771,8 +757,7 @@ machine u64_slice_strictly_ascending(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> true,
             true ->
@@ -797,8 +782,7 @@ machine binary_contains_sorted_u64(
         high_index: u64
     ) -> bool
         requires low_index <= high_index && high_index <= rows.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> false,
             true -> {
@@ -843,8 +827,7 @@ machine all_services_in_verified_sorted_set(
     idx: u64
 ) -> bool
     requires idx <= services.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     transition idx < services.length {
         false -> true,
         true ->
@@ -980,4 +963,61 @@ public machine validate_provider_selection_coverage(
     covered_by_selected_plan: bool
 ) -> bool {
     !selection_matches_target || covered_by_selected_plan
+}
+
+// --- #24484 Target-family external provider filtering ---
+
+public const SEALED_FAMILY_NONE: u8 = 0u8;
+public const SEALED_FAMILY_HOSTED: u8 = 1u8;
+public const SEALED_FAMILY_WASM: u8 = 2u8;
+public const SEALED_FAMILY_FIXED_IMAGE: u8 = 3u8;
+
+// Mirrors `#24484` `policy.rs::external_provider_applies_to_target`:
+// skips Wasm/FixedImage sealed intrinsics outside their target families while
+// failing closed on matching families, Hosted, unsealed, and unknown tags.
+public machine external_provider_applies_to_target(
+    has_declared_target: bool,
+    declared_target_matches: bool,
+    sealed_intrinsic_family: u8,
+    target_is_wasm: bool,
+    target_is_fixed_image: bool
+) -> bool
+    reaches none {
+    match has_declared_target && !declared_target_matches {
+        true -> false,
+        false ->
+            match sealed_intrinsic_family {
+                2u8 -> target_is_wasm,
+                3u8 -> target_is_fixed_image,
+                1u8 -> true,
+                0u8 -> true,
+                _ -> true
+            }
+    }
+}
+
+// --- #24496 Inherited review clause owner const substitution ---
+
+public const OWNER_CONST_KEEP_BINDER: u8 = 0u8;
+public const OWNER_CONST_SUBSTITUTE: u8 = 1u8;
+public const OWNER_CONST_UNAVAILABLE: u8 = 2u8;
+
+// Mirrors `#24496` `contracts.rs::Scope::arithmetic_operand`:
+// substitutes concrete owner trait const arguments in inherited requirement clauses,
+// and fails closed if the ordinal is missing or the argument is not a const expression.
+public machine resolve_owner_const_argument_for_inherited_requirement(
+    binder_ordinal: u64,
+    owner_parameter_count: u64,
+    owner_trait_argument_count: u64,
+    argument_is_const_expression: bool
+) -> u8
+    reaches none {
+    match binder_ordinal < owner_parameter_count && owner_trait_argument_count > 0u64 {
+        false -> OWNER_CONST_KEEP_BINDER,
+        true ->
+            match binder_ordinal < owner_trait_argument_count && argument_is_const_expression {
+                true -> OWNER_CONST_SUBSTITUTE,
+                false -> OWNER_CONST_UNAVAILABLE
+            }
+    }
 }
