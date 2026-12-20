@@ -139,8 +139,11 @@ public machine populate_construction(
 
     let s16: |run|::StoreAndEncoderOutcome = add_many_imports_case(move s15, "imports-fit-one-unit-at-a-time", provider, 0u64);
     let s17: |run|::StoreAndEncoderOutcome = add_many_imports_case(move s16, "duplicate-alias-after-declaration", provider, 1u64);
-    let s18: |run|::StoreAndEncoderOutcome = add_combined_imports(move s17, "imports-exceed-one-unit", provider, false);
-    add_combined_imports(move s18, "imports-exceed-one-unit-invalid-tail", provider, true)
+    // main occupies the last root when the file has 4,095 imports.
+    let at_limit: |run|::StoreAndEncoderOutcome = add_combined_imports(move s17, "imports-fill-one-unit", provider, 4095u64, false);
+    let over_limit: |run|::StoreAndEncoderOutcome = add_combined_imports(move at_limit, "imports-exceed-one-unit", provider, 4096u64, false);
+    let extra: |run|::StoreAndEncoderOutcome = add_combined_imports(move over_limit, "imports-overflow-before-main", provider, 4097u64, false);
+    add_combined_imports(move extra, "imports-exceed-one-unit-invalid-tail", provider, 4096u64, true)
 
     // Force indexed syntax. The callee precedes the wrapper, so its global
     // state number is smaller than the first state of the wrapper file.
@@ -1068,6 +1071,7 @@ public machine populate_construction(
         state: |run|::StoreAndEncoderOutcome,
         case_name: @[u8],
         provider: @[u8],
+        import_count: u64,
         unterminated_tail: bool
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
@@ -1084,7 +1088,7 @@ public machine populate_construction(
                 match |buf|::buffer_open(204800u64) {
                     |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                     |buf|::BufferOpenOutcome::Ok { buffer as c_init } ->
-                        match push_import_lines(move c_init, 0u64, 4096u64) {
+                        match push_import_lines(move c_init, 0u64, import_count) {
                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                 |buf|::buffer_close(move kept_buffer);
                                 |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
@@ -1102,6 +1106,7 @@ public machine populate_construction(
                                             move encoder,
                                             case_name,
                                             provider,
+                                            import_count == 4095u64 && !unterminated_tail,
                                             unterminated_tail
                                         );
                                         |buf|::buffer_close(move c_buf);
@@ -1118,6 +1123,7 @@ public machine populate_construction(
             encoder: |wire|::PacketEncoder,
             case_name: @[u8],
             provider: @[u8],
+            is_exit: bool,
             unterminated_tail: bool
         ) -> |run|::StoreAndEncoderOutcome
             reaches |vm|::OsPageMemory
@@ -1127,9 +1133,9 @@ public machine populate_construction(
             transition c_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
-                    let status: i32 = match unterminated_tail {
-                        true -> 1i32,
-                        false -> 2i32
+                    let status: i32 = match is_exit {
+                        true -> 42i32,
+                        false -> match unterminated_tail { true -> 1i32, false -> 2i32 }
                     };
                     let offset: u64 = match unterminated_tail {
                         true -> c_buf.length,
@@ -1140,7 +1146,7 @@ public machine populate_construction(
                         case_name,
                         @raw[0..c_buf.length],
                         provider,
-                        false,
+                        is_exit,
                         status,
                         0u64,
                         offset
