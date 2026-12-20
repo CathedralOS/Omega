@@ -904,56 +904,78 @@ machine OmegaScalarCompiler::retain_natural_rank(@mutable self, source: @[u8], s
         left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
         transition lrow.operator {
             OmegaBinaryOperatorKind::Add -> poly_wide_triple_b(lrow.left, lrow.right, tail_slot,
-                left_expr, right_expr, acc_offset, lit_kind)
+                left_expr, right_expr, acc_offset, lit_kind, 1)
+            _ -> diff_pair_left(left_expr, right_expr, acc_offset, lit_kind)
+        }
+    }
+    machine poly_wide_triple_retry(head_expr: i32, mid_expr: i32, tail_slot: i32,
+        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32, swap: i32) {
+        transition swap {
+            1 -> poly_wide_triple_b(mid_expr, head_expr, tail_slot,
+                left_expr, right_expr, acc_offset, lit_kind, 0)
             _ -> diff_pair_left(left_expr, right_expr, acc_offset, lit_kind)
         }
     }
     machine poly_wide_triple_b(head_expr: i32, mid_expr: i32, tail_slot: i32,
-        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
+        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32, swap: i32) {
         let mid_slot: i32 = self.decode_rank_scaled_param(source, state, mid_expr, lit_kind);
         let mid_w: i32 = self.literal_value;
         transition (mid_slot >= 0) && (mid_slot != tail_slot) && (mid_w >= 1) {
-            true -> poly_wide_triple_head(head_expr, mid_slot, mid_w, tail_slot,
-                left_expr, right_expr, acc_offset, lit_kind)
-            _ -> diff_pair_left(left_expr, right_expr, acc_offset, lit_kind)
+            true -> poly_wide_triple_head(head_expr, mid_expr, mid_slot, mid_w, tail_slot,
+                left_expr, right_expr, acc_offset, lit_kind, swap)
+            _ -> poly_wide_triple_retry(head_expr, mid_expr, tail_slot, left_expr, right_expr, acc_offset, lit_kind, swap)
         }
     }
-    machine poly_wide_triple_head(head_expr: i32, mid_slot: i32, mid_w: i32, tail_slot: i32,
-        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
+    machine poly_wide_triple_head(head_expr: i32, mid_expr: i32, mid_slot: i32, mid_w: i32, tail_slot: i32,
+        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32, swap: i32) {
         let hex: OmegaExpressionSyntax = self.parser.expressions[head_expr];
         transition hex.kind {
             OmegaExpressionKind::Binary -> poly_wide_triple_head_op(self.parser.binary_expressions[hex.payload0],
-                mid_slot, mid_w, tail_slot, left_expr, right_expr, acc_offset, lit_kind)
-            _ -> diff_pair_left(left_expr, right_expr, acc_offset, lit_kind)
+                head_expr, mid_expr, mid_slot, mid_w, tail_slot, left_expr, right_expr, acc_offset, lit_kind, swap)
+            _ -> poly_wide_triple_retry(head_expr, mid_expr, tail_slot, left_expr, right_expr, acc_offset, lit_kind, swap)
         }
     }
-    machine poly_wide_triple_head_op(hrow: OmegaBinaryExpressionSyntax, mid_slot: i32, mid_w: i32, tail_slot: i32,
-        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
+    machine poly_wide_triple_head_op(hrow: OmegaBinaryExpressionSyntax, head_expr: i32, mid_expr: i32,
+        mid_slot: i32, mid_w: i32, tail_slot: i32,
+        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32, swap: i32) {
         transition hrow.operator {
-            OmegaBinaryOperatorKind::Multiply -> poly_wide_triple_commit(hrow, mid_slot, mid_w, tail_slot,
-                left_expr, right_expr, acc_offset, lit_kind)
+            OmegaBinaryOperatorKind::Multiply -> poly_wide_triple_commit(hrow, head_expr, mid_expr, mid_slot, mid_w, tail_slot,
+                left_expr, right_expr, acc_offset, lit_kind, swap)
             OmegaBinaryOperatorKind::Add -> poly_quad_b(hrow.left, hrow.right, mid_slot, mid_w, tail_slot,
                 left_expr, right_expr, acc_offset, lit_kind)
-            _ -> diff_pair_left(left_expr, right_expr, acc_offset, lit_kind)
+            _ -> poly_wide_triple_retry(head_expr, mid_expr, tail_slot, left_expr, right_expr, acc_offset, lit_kind, swap)
         }
     }
-    machine poly_wide_triple_commit(hrow: OmegaBinaryExpressionSyntax, b_slot: i32, b_weight: i32, c_slot: i32,
-        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
+    machine poly_wide_triple_commit(hrow: OmegaBinaryExpressionSyntax, head_expr: i32, mid_expr: i32,
+        b_slot: i32, b_weight: i32, c_slot: i32,
+        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32, swap: i32) {
         transition self.scan_rank_u64_weight(source, state, hrow.left, lit_kind) {
             1 -> poly_wide_triple_a(self.literal_value, self.literal_high,
-                self.rank_param_slot_cast(source, state, hrow.right), b_slot, b_weight, c_slot,
-                left_expr, right_expr, acc_offset, lit_kind)
-            _ -> diff_pair_left(left_expr, right_expr, acc_offset, lit_kind)
+                self.rank_param_slot_cast(source, state, hrow.right), head_expr, mid_expr, b_slot, b_weight, c_slot,
+                left_expr, right_expr, acc_offset, lit_kind, swap)
+            _ -> poly_wide_triple_commit_rhs(hrow, head_expr, mid_expr, b_slot, b_weight, c_slot,
+                left_expr, right_expr, acc_offset, lit_kind, swap)
         }
     }
-    machine poly_wide_triple_a(w_lo: i32, w_hi: i32, a_slot: i32, b_slot: i32, b_weight: i32, c_slot: i32,
-        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32) {
+    machine poly_wide_triple_commit_rhs(hrow: OmegaBinaryExpressionSyntax, head_expr: i32, mid_expr: i32,
+        b_slot: i32, b_weight: i32, c_slot: i32,
+        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32, swap: i32) {
+        transition self.scan_rank_u64_weight(source, state, hrow.right, lit_kind) {
+            1 -> poly_wide_triple_a(self.literal_value, self.literal_high,
+                self.rank_param_slot_cast(source, state, hrow.left), head_expr, mid_expr, b_slot, b_weight, c_slot,
+                left_expr, right_expr, acc_offset, lit_kind, swap)
+            _ -> poly_wide_triple_retry(head_expr, mid_expr, c_slot, left_expr, right_expr, acc_offset, lit_kind, swap)
+        }
+    }
+    machine poly_wide_triple_a(w_lo: i32, w_hi: i32, a_slot: i32, head_expr: i32, mid_expr: i32,
+        b_slot: i32, b_weight: i32, c_slot: i32,
+        left_expr: i32, right_expr: i32, acc_offset: i32, lit_kind: i32, swap: i32) {
         transition (a_slot >= 0) && (a_slot != b_slot) && (a_slot != c_slot) &&
             (omega_unsigned_width(self.parameter_type(source, a_slot)) > 0) &&
             (omega_unsigned_width(self.parameter_type(source, b_slot)) > 0) &&
             (omega_unsigned_width(self.parameter_type(source, c_slot)) > 0) {
             true -> remember_wide_triple(a_slot, b_slot, c_slot, w_lo, w_hi, b_weight, acc_offset)
-            _ -> diff_pair_left(left_expr, right_expr, acc_offset, lit_kind)
+            _ -> poly_wide_triple_retry(head_expr, mid_expr, c_slot, left_expr, right_expr, acc_offset, lit_kind, swap)
         }
     }
     machine remember_wide_triple(a_slot: i32, b_slot: i32, c_slot: i32, w_lo: i32, w_hi: i32, b_weight: i32, acc_offset: i32) {
@@ -2645,6 +2667,201 @@ machine OmegaScalarCompiler::prove_expr_le_cell(
         transition (offset == 8) &&
             (self.prove_index_at_length(source, caller, before, expr, root, guard, truth, 0) == 1) {
             true -> 1
+            _ -> self.guard_proves_add_le_cell(caller, before, self.immutable_value_source(expr), root, offset, guard, truth)
+        }
+    }
+}
+
+// Prove `val <= (root, offset)` when `val` is a checked unsigned addition
+// `a + K` (in any unsigned width) and an active or enclosing guard proves
+// `(a as uT) + K2 <= (root, offset)` with `K2 >= K` for the same immutable
+// integer place `a`.
+machine OmegaScalarCompiler::guard_proves_add_le_cell(
+    @mutable self, caller: i32, before: i32, val: i32,
+    root: i32, offset: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (val >= 0) && (root >= 0) && (offset >= 0) {
+        true -> val_kind()
+        _ -> 0
+    }
+    machine val_kind() {
+        transition self.value_kinds[val] {
+            OmegaCheckedValueKind::ExactAddition -> val_add(self.parser.binary_expressions[self.value_payloads[val]])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> val_bin(self.parser.binary_expressions[self.parser.expressions[val].payload0])
+            OmegaCheckedValueKind::ExactWordArithmetic -> val_bin(self.parser.binary_expressions[self.parser.expressions[val].payload0])
+            _ -> 0
+        }
+    }
+    machine val_bin(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Add -> val_add(brow)
+            _ -> 0
+        }
+    }
+    machine val_add(brow: OmegaBinaryExpressionSyntax) {
+        let rk: i32 = self.interval_literal(brow.right);
+        transition rk >= 0 {
+            true -> val_base(self.unwrap_unsigned_widening(self.immutable_value_source(brow.left)), rk)
+            _ -> val_add_lhs(brow, self.interval_literal(brow.left))
+        }
+    }
+    machine val_add_lhs(brow: OmegaBinaryExpressionSyntax, lk: i32) {
+        transition lk >= 0 {
+            true -> val_base(self.unwrap_unsigned_widening(self.immutable_value_source(brow.right)), lk)
+            _ -> 0
+        }
+    }
+    machine val_base(base: i32, k: i32) {
+        transition base >= 0 {
+            true -> val_base_kind(base, k)
+            _ -> 0
+        }
+    }
+    machine val_base_kind(base: i32, k: i32) {
+        transition self.value_kinds[base] {
+            OmegaCheckedValueKind::Place -> val_base_place(base, k)
+            _ -> 0
+        }
+    }
+    machine val_base_place(base: i32, k: i32) {
+        transition (self.place_indirect[base] == 0) && (self.immutable_integer_place(caller, base) == 1) {
+            true -> check_guard(self.place_roots[base], self.place_offsets[base], self.place_fields[base], k)
+            _ -> 0
+        }
+    }
+    machine check_guard(aroot: i32, aoff: i32, afld: i32, k: i32) {
+        transition (guard >= 0) &&
+            (self.walk_add_le_cell_guard(caller, aroot, aoff, afld, k, root, offset, guard, truth, 0) == 1) {
+            true -> 1
+            _ -> check_enclosing(aroot, aoff, afld, k)
+        }
+    }
+    machine check_enclosing(aroot: i32, aoff: i32, afld: i32, k: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(caller)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> walk_edge(body.first_statement, self.enclosing_match_edges[body.first_statement + before], aroot, aoff, afld, k)
+            _ -> 0
+        }
+    }
+    machine walk_edge(fbase: i32, edge: i32, aroot: i32, aoff: i32, afld: i32, k: i32) {
+        transition edge > 0 {
+            true -> check_edge(fbase, edge - 1, 1, aroot, aoff, afld, k)
+            _ -> walk_neg(fbase, edge, aroot, aoff, afld, k)
+        }
+    }
+    machine walk_neg(fbase: i32, edge: i32, aroot: i32, aoff: i32, afld: i32, k: i32) {
+        transition edge < 0 {
+            true -> check_edge(fbase, -1 - edge, 0, aroot, aoff, afld, k)
+            _ -> 0
+        }
+    }
+    machine check_edge(fbase: i32, test: i32, want: i32, aroot: i32, aoff: i32, afld: i32, k: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (self.preserve_entry_place(caller, before, root, offset) == 1) &&
+            (self.walk_add_le_cell_guard(caller, aroot, aoff, afld, k, root, offset, cond, want, 0) == 1) {
+            true -> 1
+            _ -> walk_edge(fbase, self.enclosing_match_edges[test], aroot, aoff, afld, k)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::walk_add_le_cell_guard(
+    @mutable self, caller: i32, aroot: i32, aoff: i32, afld: i32, k: i32,
+    root: i32, offset: i32, cond: i32, want: i32, depth: i32
+) -> i32 {
+    transition (cond >= 0) && (depth < 12) {
+        true -> inspect(self.parser.expressions[self.immutable_value_source(cond)])
+        _ -> 0
+    }
+    machine inspect(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> bin(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Unary -> un(self.parser.unary_expressions[row.payload0])
+            _ -> 0
+        }
+    }
+    machine un(urow: OmegaUnaryExpressionSyntax) {
+        transition urow.operator {
+            OmegaUnaryOperatorKind::LogicalNot ->
+                self.walk_add_le_cell_guard(caller, aroot, aoff, afld, k, root, offset, urow.operand, 1 - want, depth + 1)
+            _ -> 0
+        }
+    }
+    machine bin(brow: OmegaBinaryExpressionSyntax) {
+        transition want {
+            1 -> bin_pos(brow)
+            _ -> bin_neg(brow)
+        }
+    }
+    machine bin_pos(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And ->
+                (self.walk_add_le_cell_guard(caller, aroot, aoff, afld, k, root, offset, brow.left, 1, depth + 1) == 1) ||
+                (self.walk_add_le_cell_guard(caller, aroot, aoff, afld, k, root, offset, brow.right, 1, depth + 1) == 1)
+            OmegaBinaryOperatorKind::Less -> match_pair(brow.left, brow.right)
+            OmegaBinaryOperatorKind::LessEqual -> match_pair(brow.left, brow.right)
+            OmegaBinaryOperatorKind::Greater -> match_pair(brow.right, brow.left)
+            OmegaBinaryOperatorKind::GreaterEqual -> match_pair(brow.right, brow.left)
+            _ -> 0
+        }
+    }
+    machine bin_neg(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Or ->
+                (self.walk_add_le_cell_guard(caller, aroot, aoff, afld, k, root, offset, brow.left, 0, depth + 1) == 1) ||
+                (self.walk_add_le_cell_guard(caller, aroot, aoff, afld, k, root, offset, brow.right, 0, depth + 1) == 1)
+            OmegaBinaryOperatorKind::Greater -> match_pair(brow.left, brow.right)
+            OmegaBinaryOperatorKind::GreaterEqual -> match_pair(brow.left, brow.right)
+            OmegaBinaryOperatorKind::Less -> match_pair(brow.right, brow.left)
+            OmegaBinaryOperatorKind::LessEqual -> match_pair(brow.right, brow.left)
+            _ -> 0
+        }
+    }
+    machine match_pair(lo: i32, hi: i32) {
+        transition self.ordered_right_read(hi, root, offset) {
+            1 -> lo_kind(self.immutable_value_source(lo))
+            _ -> 0
+        }
+    }
+    machine lo_kind(src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::ExactAddition -> lo_add(self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> lo_bin(self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::ExactWordArithmetic -> lo_bin(self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            _ -> 0
+        }
+    }
+    machine lo_bin(lrow: OmegaBinaryExpressionSyntax) {
+        transition lrow.operator {
+            OmegaBinaryOperatorKind::Add -> lo_add(lrow)
+            _ -> 0
+        }
+    }
+    machine lo_add(lrow: OmegaBinaryExpressionSyntax) {
+        let rk: i32 = self.interval_literal(lrow.right);
+        transition rk >= k {
+            true -> lo_base(self.unwrap_unsigned_widening(self.immutable_value_source(lrow.left)))
+            _ -> lo_add_lhs(lrow, self.interval_literal(lrow.left))
+        }
+    }
+    machine lo_add_lhs(lrow: OmegaBinaryExpressionSyntax, lk: i32) {
+        transition lk >= k {
+            true -> lo_base(self.unwrap_unsigned_widening(self.immutable_value_source(lrow.right)))
+            _ -> 0
+        }
+    }
+    machine lo_base(lbase: i32) {
+        transition lbase >= 0 {
+            true -> lo_base_kind(lbase)
+            _ -> 0
+        }
+    }
+    machine lo_base_kind(lbase: i32) {
+        transition self.value_kinds[lbase] {
+            OmegaCheckedValueKind::Place ->
+                (self.place_indirect[lbase] == 0) && (self.place_roots[lbase] == aroot) &&
+                (self.place_offsets[lbase] == aoff) && (self.place_fields[lbase] == afld) &&
+                (self.immutable_integer_place(caller, lbase) == 1)
             _ -> 0
         }
     }
@@ -2690,7 +2907,35 @@ machine OmegaScalarCompiler::prove_expr_lt_cell(
         transition (offset == 8) &&
             (self.prove_index_at_length(source, caller, before, expr, root, guard, truth, 1) == 1) {
             true -> 1
+            _ -> entry_bridge_start()
+        }
+    }
+    machine entry_bridge_start() {
+        transition (root >= 0) && (root < 65536) && (offset == 0) &&
+            (self.preserve_entry_place(caller, before, root, 0) == 1) {
+            true -> entry_bridge_scan(0)
             _ -> 0
+        }
+    }
+    machine entry_bridge_scan(idx: i32) {
+        transition idx < self.bound_count[caller] {
+            true -> entry_bridge_row(idx, self.entry_bounds[self.bound_first[caller] + idx])
+            _ -> 0
+        }
+    }
+    machine entry_bridge_row(idx: i32, fact: OmegaEntryBound) {
+        transition fact.kind {
+            OmegaEntryBoundKind::StrictOrder -> entry_bridge_match(idx, fact)
+            _ -> entry_bridge_scan(idx + 1)
+        }
+    }
+    machine entry_bridge_match(idx: i32, fact: OmegaEntryBound) {
+        transition (fact.right == root) && (fact.right_offset == 0) && (fact.right_field < 0) &&
+            (fact.field < 0) && (fact.root >= 0) && (fact.root < 65536) &&
+            (self.preserve_entry_place(caller, before, fact.root, fact.offset) == 1) &&
+            (self.prove_expr_le_cell(source, caller, before, expr, fact.root, fact.offset, guard, truth) == 1) {
+            true -> 1
+            _ -> entry_bridge_scan(idx + 1)
         }
     }
 }

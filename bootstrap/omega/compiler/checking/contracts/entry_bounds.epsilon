@@ -9504,8 +9504,103 @@ machine OmegaScalarCompiler::guard_proves_expr_le_slice(
     }
     machine match_pair(lo: i32, hi: i32, is_strict: i32) {
         return (is_strict >= strict) &&
-            (self.slice_length_operand(hi, rslot) == 1) &&
+            ((self.slice_length_operand(hi, rslot) == 1) ||
+             (self.expr_le_slice_length_chain(hi, rslot, 0) == 1)) &&
             (self.same_scalar_expr(lo, val_expr) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::same_min_operand(@mutable self, a: i32, b: i32) -> i32 {
+    let la: i32 = self.interval_literal(a);
+    return (self.same_scalar_expr(a, b) == 1) ||
+        (self.same_unsigned_value(a, b) == 1) ||
+        (self.same_scalar_place(a, b) == 1) ||
+        ((la >= 0) && (la == self.interval_literal(b)));
+}
+
+// Prove `expr <= rslot.length` through chains of immutable 2-arm min-match locals
+// (such as `min(min(a.length, b.length), MAX)`) or 2-arm matches whose arms both
+// satisfy `<= rslot.length`.
+machine OmegaScalarCompiler::expr_le_slice_length_chain(
+    @mutable self, expr: i32, rslot: i32, depth: i32
+) -> i32 {
+    transition (expr >= 0) && (depth < 8) {
+        true -> direct()
+        _ -> 0
+    }
+    machine direct() {
+        transition self.slice_length_operand(expr, rslot) {
+            1 -> 1
+            _ -> unwrap(self.immutable_value_source(expr))
+        }
+    }
+    machine unwrap(orig: i32) {
+        transition self.value_kinds[orig] {
+            OmegaCheckedValueKind::MatchExpr -> match_row(self.parser.expressions[orig])
+            _ -> 0
+        }
+    }
+    machine match_row(row: OmegaExpressionSyntax) {
+        transition (row.payload0 >= 0) && (row.payload1 >= 0) {
+            true -> match_two(row.payload2, self.parser.match_arms[row.payload0], row.payload1)
+            _ -> 0
+        }
+    }
+    machine match_two(subject: i32, choice: OmegaValueMatchArm, fallback: i32) {
+        transition choice.next_arm < 0 {
+            true -> match_pick(subject, choice, fallback)
+            _ -> 0
+        }
+    }
+    machine match_pick(subject: i32, choice: OmegaValueMatchArm, fallback: i32) {
+        transition subject >= 0 {
+            true -> match_subj(subject, choice, fallback, self.parser.expressions[choice.condition])
+            _ -> match_cond(choice.condition, choice.value, fallback)
+        }
+    }
+    machine match_subj(subject: i32, choice: OmegaValueMatchArm, fallback: i32, pat: OmegaExpressionSyntax) {
+        transition pat.kind {
+            OmegaExpressionKind::Boolean -> match_subj_bool(subject, choice, fallback, pat.payload0)
+            _ -> 0
+        }
+    }
+    machine match_subj_bool(subject: i32, choice: OmegaValueMatchArm, fallback: i32, bval: i32) {
+        transition bval {
+            1 -> match_cond(subject, choice.value, fallback)
+            0 -> match_cond(subject, fallback, choice.value)
+            _ -> 0
+        }
+    }
+    machine match_cond(test: i32, arm_true: i32, arm_false: i32) {
+        let trow: OmegaExpressionSyntax = self.parser.expressions[test];
+        transition trow.kind {
+            OmegaExpressionKind::Binary -> match_cmp(self.parser.binary_expressions[trow.payload0], arm_true, arm_false)
+            _ -> both_arms(arm_true, arm_false)
+        }
+    }
+    machine match_cmp(cmp: OmegaBinaryExpressionSyntax, arm_true: i32, arm_false: i32) {
+        let l_eq_t: i32 = self.same_min_operand(cmp.left, arm_true);
+        let r_eq_f: i32 = self.same_min_operand(cmp.right, arm_false);
+        let l_eq_f: i32 = self.same_min_operand(cmp.left, arm_false);
+        let r_eq_t: i32 = self.same_min_operand(cmp.right, arm_true);
+        transition cmp.operator {
+            OmegaBinaryOperatorKind::Less -> check_min((l_eq_t == 1) && (r_eq_f == 1), arm_true, arm_false)
+            OmegaBinaryOperatorKind::LessEqual -> check_min((l_eq_t == 1) && (r_eq_f == 1), arm_true, arm_false)
+            OmegaBinaryOperatorKind::Greater -> check_min((l_eq_f == 1) && (r_eq_t == 1), arm_true, arm_false)
+            OmegaBinaryOperatorKind::GreaterEqual -> check_min((l_eq_f == 1) && (r_eq_t == 1), arm_true, arm_false)
+            _ -> both_arms(arm_true, arm_false)
+        }
+    }
+    machine check_min(is_min: i32, arm_true: i32, arm_false: i32) {
+        transition is_min {
+            1 -> (self.expr_le_slice_length_chain(arm_true, rslot, depth + 1) == 1) ||
+                (self.expr_le_slice_length_chain(arm_false, rslot, depth + 1) == 1)
+            _ -> both_arms(arm_true, arm_false)
+        }
+    }
+    machine both_arms(arm_true: i32, arm_false: i32) {
+        return (self.expr_le_slice_length_chain(arm_true, rslot, depth + 1) == 1) &&
+            (self.expr_le_slice_length_chain(arm_false, rslot, depth + 1) == 1);
     }
 }
 
