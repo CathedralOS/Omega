@@ -87,11 +87,7 @@ public data ScaledMultiFileCompileWorkspace {
     typed_pages: [|type_batch|::TypedPage; MAX_SCALED_MULTI_FILE_PAGES];
     prepared_pages: [|prepare|::PreparedPage; MAX_SCALED_MULTI_FILE_PAGES];
     resolved: |rside|::ResolvedSyntaxSideTable;
-    typed: |tside|::TypedSyntaxSideTable;
     prepared: |prep|::PreparedSyntaxSideTable;
-    lowered: |ir|::LoweredProgram;
-    verdict: |verdict|::CheckedProgramVerdict;
-    publication: |stage07|::CanonicalPsiPublishWorkspace;
 }
 
 data DemandLoadOutcome [copy] {
@@ -1253,6 +1249,12 @@ public machine compile_multi_file_scaled_to_canonical_psiart_v4(
     output: @mutable [u8]
 ) -> MultiFileCompileResult
     crashes? Trap {
+    // Keep these tables in the callee. Together with the caller's source
+    // pages, request and response they exceed one Alpha invocation frame.
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    mutable lowered: |ir|::LoweredProgram;
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
     compile_multi_file_with_slices(
         source_arena,
         files,
@@ -1268,11 +1270,11 @@ public machine compile_multi_file_scaled_to_canonical_psiart_v4(
         @mutable workspace.typed_pages[..],
         @mutable workspace.prepared_pages[..],
         @mutable workspace.resolved,
-        @mutable workspace.typed,
+        @mutable typed,
         @mutable workspace.prepared,
-        @mutable workspace.lowered,
-        @mutable workspace.verdict,
-        @mutable workspace.publication,
+        @mutable lowered,
+        @mutable checked,
+        @mutable publication,
         output
     )
 }
