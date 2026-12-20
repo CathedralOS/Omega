@@ -1097,7 +1097,7 @@ public machine tree_read_to_string_cached(
                                                 match cached_state == UTF8_VIEW_INVALID {
                                                     true -> failed_utf8_read(ERR_INVALID_DATA, slot, true),
                                                     false -> {
-                                                        cache.validations_performed = cache.validations_performed +% 1u64;
+                                                        cache.validations_performed = cache.validations_performed +| 1u64;
                                                         match bytes_are_valid_utf8(@tail[0u64..span.len]) {
                                                             true -> {
                                                                 cache.states[slot] = UTF8_VIEW_VALID;
@@ -1874,7 +1874,7 @@ public machine tree_read_to_string_cached_slice_trusted(
                                                 match cached_state == UTF8_VIEW_INVALID {
                                                     true -> failed_utf8_read(ERR_INVALID_DATA, slot, true),
                                                     false -> {
-                                                        cache_header.validations_performed = cache_header.validations_performed +% 1u64;
+                                                        cache_header.validations_performed = cache_header.validations_performed +| 1u64;
                                                         match bytes_are_valid_utf8(@tail[0u64..span.len]) {
                                                             true -> {
                                                                 cache_states[slot] = UTF8_VIEW_VALID;
@@ -1934,11 +1934,15 @@ public machine tree_build_sorted_slice(
         false ->
             match count > entries.length {
                 true -> {
+                    header.len = 0u64;
+                    header.sorted_fast_pushes = 0u64;
                     header.err = ERR_INVALID_INPUT;
                 },
                 false ->
                     match !entries_shapes_valid(path_pool, @entries[..], count, 0u64) {
                         true -> {
+                            header.len = 0u64;
+                            header.sorted_fast_pushes = 0u64;
                             header.err = ERR_INVALID_INPUT;
                         },
                         false ->
@@ -1952,10 +1956,13 @@ public machine tree_build_sorted_slice(
                                     drain_entries(path_pool, entries, count);
                                     match entries_strictly_ascending(path_pool, @entries[..], count, 1u64) {
                                         false -> {
+                                            header.len = 0u64;
+                                            header.sorted_fast_pushes = 0u64;
                                             header.err = ERR_ALREADY_EXISTS;
                                         },
                                         true -> {
                                             header.len = count;
+                                            header.sorted_fast_pushes = 0u64;
                                         }
                                     }
                                 }

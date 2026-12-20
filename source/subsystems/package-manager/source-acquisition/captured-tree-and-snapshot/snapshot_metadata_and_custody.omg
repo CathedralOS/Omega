@@ -262,13 +262,30 @@ machine copy_id_into_slice_loop(
     }
 }
 
+machine check_hex64_identity_loop(
+    identity: @[u8],
+    idx: u64
+) -> bool
+    requires identity.length == IDENTITY_HEX_LEN && idx <= IDENTITY_HEX_LEN
+    terminates by IDENTITY_HEX_LEN - idx {
+    transition (idx < IDENTITY_HEX_LEN) {
+        true -> {
+            transition (is_ascii_hex(identity[idx])) {
+                true -> check_hex64_identity_loop(identity, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
 public machine encode_local_snapshot_metadata_into(
     file_count: u64,
     byte_count: u64,
     identity: @[u8],
     out: @mutable [u8]
 ) -> u64 {
-    transition (identity.length != IDENTITY_HEX_LEN || out.length < EXACT_META_BYTES) {
+    transition (identity.length != IDENTITY_HEX_LEN || out.length < EXACT_META_BYTES || !check_hex64_identity_loop(identity, 0u64)) {
         true -> ERR_INVALID_IDENTITY,
         false -> {
             // Policy tag "SNAP" (4 bytes)
@@ -291,10 +308,14 @@ public machine encode_local_snapshot_metadata(
     identity: @[u8; 64]
 ) -> EncodedMeta {
     mutable buf: [u8; 96] = zero96();
-    let _status: u64 = encode_local_snapshot_metadata_into(file_count, byte_count, @identity[..], @mutable buf[..]);
+    let status: u64 = encode_local_snapshot_metadata_into(file_count, byte_count, @identity[..], @mutable buf[..]);
+    let encoded_len: u64 = match status == META_OK {
+        true -> EXACT_META_BYTES,
+        false -> 0u64
+    };
     EncodedMeta {
         bytes: buf,
-        len: EXACT_META_BYTES,
+        len: encoded_len,
         exact_capacity: EXACT_META_BYTES
     }
 }

@@ -308,6 +308,26 @@ public machine test_snapshot_metadata_codec_and_retained_storage_custody()
     assert_true(trailing.err == |sm|::ERR_TRAILING_BYTES);
     assert_true(trailing.identity_allocs == 0u64);
 
+    // Non-hex identity rejected by both encoders before mutating output buffers.
+    mutable bad_hex_id: [u8; 64] = id64;
+    bad_hex_id[63u64] = 103u8; // 'g' (not ASCII hex)
+    mutable sentinel_wire: [u8; 96] = zero_value::<[u8; 96]>();
+    sentinel_wire[0u64] = 170u8;
+    sentinel_wire[91u64] = 170u8;
+    assert_true(|sm|::encode_local_snapshot_metadata_into(17u64, 4096u64, @bad_hex_id[..], @mutable sentinel_wire[..]) == |sm|::ERR_INVALID_IDENTITY);
+    assert_true(sentinel_wire[0u64] == 170u8 && sentinel_wire[91u64] == 170u8);
+
+    // 1-byte-short output buffer (91 < 92) fails closed leaving output untouched.
+    mutable short_wire: [u8; 91] = zero_value::<[u8; 91]>();
+    short_wire[0u64] = 187u8;
+    short_wire[90u64] = 187u8;
+    assert_true(|sm|::encode_local_snapshot_metadata_into(17u64, 4096u64, @id64[..], @mutable short_wire[..]) == |sm|::ERR_INVALID_IDENTITY);
+    assert_true(short_wire[0u64] == 187u8 && short_wire[90u64] == 187u8);
+
+    // Array-returning wrapper reports len == 0 when identity is non-hex.
+    let enc_bad: |sm|::EncodedMeta = |sm|::encode_local_snapshot_metadata(17u64, 4096u64, @bad_hex_id);
+    assert_true(enc_bad.len == 0u64 && enc_bad.bytes[0u64] == 0u8);
+
     // Retained storage custody validation
     let valid_custody: |sm|::RetainedStorageCustody = |sm|::RetainedStorageCustody {
         root_id: 77u64,
@@ -752,15 +772,32 @@ public machine test_captured_tree_heapsort_builder_and_trusted_cached_reads()
     assert_true(rd2.err == |ct|::TREE_OK && rd2.entry_index == 15u64 && rd2.reused_cached_view && cache_hdr.validations_performed == 1u64);
 
     // 3. Negative twins: duplicate path -> ERR_ALREADY_EXISTS; invalid node kind -> ERR_INVALID_INPUT.
+    // Reusing a previously populated header must clear len/sorted_fast_pushes on failure.
     entries[31u64] = entries[10u64];
-    mutable dup_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable dup_hdr: |ct|::CapturedTreeHeader = fast_hdr;
     |ep|::captured_tree_build_sorted_slice(@mutable dup_hdr, @pool[..], @mutable entries[..], 32u64);
-    assert_true(dup_hdr.err == |ct|::ERR_ALREADY_EXISTS && dup_hdr.len == 0u64);
+    assert_true(dup_hdr.err == |ct|::ERR_ALREADY_EXISTS && dup_hdr.len == 0u64 && dup_hdr.sorted_fast_pushes == 0u64);
 
     entries[4u64].kind = 99u64;
-    mutable bad_hdr: |ct|::CapturedTreeHeader = |ct|::tree_header_new();
+    mutable bad_hdr: |ct|::CapturedTreeHeader = fast_hdr;
     |ep|::captured_tree_build_sorted_slice(@mutable bad_hdr, @pool[..], @mutable entries[..], 32u64);
-    assert_true(bad_hdr.err == |ct|::ERR_INVALID_INPUT && bad_hdr.len == 0u64);
+    assert_true(bad_hdr.err == |ct|::ERR_INVALID_INPUT && bad_hdr.len == 0u64 && bad_hdr.sorted_fast_pushes == 0u64);
+
+    // 4. UTF-8 validation counter saturates at u64::MAX instead of wrapping to 0.
+    entries[4u64].kind = |ct|::NODE_FILE;
+    mutable sat_hdr: |ct|::Utf8ViewCacheHeader = |ct|::Utf8ViewCacheHeader { validations_performed: 18446744073709551615u64 };
+    mutable sat_states: [u8; 32] = zero_value::<[u8; 32]>();
+    let rd_sat: |ct|::CachedUtf8ReadOutcome = |ep|::captured_tree_read_to_string_cached_slice_trusted(
+        @pool[..],
+        @entries[..],
+        31u64,
+        @spans[..],
+        @payload[..],
+        @mutable sat_hdr,
+        @mutable sat_states[..],
+        @target_path[..]
+    );
+    assert_true(rd_sat.err == |ct|::TREE_OK && sat_hdr.validations_performed == 18446744073709551615u64);
 
     machine seed_rev_32_paths(
         p: @mutable [u8],
