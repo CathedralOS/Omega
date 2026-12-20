@@ -1,0 +1,135 @@
+// Turn resolved, source-authored calls into marker deletions. The table
+// is indexed by root declaration. A zero symbol means there is no unique
+// checked body for that declaration in this file.
+use headers.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as analysis;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {source_rewrite}/plan.omg;
+use {source_rewrite}/rules.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public machine collect(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|headers|::Table,
+    nodes: @[|analysis|::MachineEffectNode],
+    candidates: @mutable [|plan|::RewriteCandidateRow],
+    count: u64
+) -> u64
+    requires count <= candidates.length
+    ensures result <= candidates.length {
+    let expressions: u64 = roots.tables.expressions.count;
+    match {
+        expressions > roots.tables.expressions.nodes.length || expressions > resolved.expr_syms.length || roots.count > roots.items.length -> count,
+        _ -> scan(roots, resolved, table, nodes, candidates, count, 0, expressions)
+    }
+}
+
+machine scan(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|headers|::Table,
+    nodes: @[|analysis|::MachineEffectNode],
+    candidates: @mutable [|plan|::RewriteCandidateRow],
+    count: u64,
+    offset: u64,
+    limit: u64
+) -> u64
+    requires count <= candidates.length
+    requires offset <= limit && limit <= roots.tables.expressions.nodes.length && limit <= resolved.expr_syms.length
+    requires roots.count <= roots.items.length
+    ensures result <= candidates.length
+    terminates by limit - offset {
+    transition offset == limit || count == candidates.length {
+        true -> count,
+        false -> {
+            let next: u64 = match roots.tables.expressions.nodes[offset] {
+                |values|::ExpressionNode::Call { value } -> {
+                    let decision: |analysis|::CallMarkerStripDecision = select_markers(roots, resolved, table, nodes, resolved.expr_syms[offset], value);
+                    transition decision.emit {
+                        false -> count,
+                        true -> {
+                            let target: |spans|::SyntaxSpan = value.target.source_span.span;
+                            candidates[count] = |plan|::RewriteCandidateRow {
+                                anchor: |plan|::ByteSpan { start: target.start, end: target.end },
+                                rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
+                                target_kind: |plan|::TARGET_CALL_MARKER,
+                                strip_suspend: decision.strip_suspend,
+                                strip_block: decision.strip_block
+                            };
+                            count + 1
+                        }
+                    }
+                },
+                _ -> count
+            };
+            scan(roots, resolved, table, nodes, candidates, next, offset + 1, limit)
+        }
+    }
+}
+
+machine select_markers(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    table: @|headers|::Table,
+    nodes: @[|analysis|::MachineEffectNode],
+    symbol: u32,
+    call: |values|::TableCallExpression
+) -> |analysis|::CallMarkerStripDecision {
+    let keep: |analysis|::CallMarkerStripDecision = |analysis|::CallMarkerStripDecision { .. };
+    let acknowledgement: |semantics|::CallOperationalAcknowledgement = call.operational_acknowledgement;
+    let target: |spans|::SyntaxSourceSpan = call.target.source_span;
+    let identifier: u64 = symbol as u64;
+    transition {
+        acknowledgement.origin != |semantics|::ACK_ORIGIN_SOURCE || !|semantics|::ack_has_waiting_acknowledgement(acknowledgement) -> keep,
+        !call.target_is_static || call.receiver.arena_index != 0 || target.source_id != 0 || target.span.start >= target.span.end -> keep,
+        identifier == 0 || identifier > resolved.symbol_decl_index.length || symbol > resolved.symbol_count -> keep,
+        _ -> {
+            let root: u64 = resolved.symbol_decl_index[identifier - 1] as u64;
+            transition root >= table.items.length || table.items[root].symbol != symbol || table.items[root].has_type_parameters || table.items[root].slot >= nodes.length {
+                true -> keep,
+                false -> {
+                    let required: |analysis|::MachineEffectNode = nodes[table.items[root].slot];
+                    let site: |analysis|::CallSiteAccum = |analysis|::CallSiteAccum {
+                        has_suspend: |semantics|::modality_is_possible(acknowledgement.suspend_modality),
+                        has_block: |semantics|::modality_is_possible(acknowledgement.block_modality),
+                        needs_suspend: required.may_suspend,
+                        needs_block: required.may_block,
+                        in_generic_template: !ordinary_caller(roots, target.span, 0),
+                        checked_in_generic_form: false
+                    };
+                    |analysis|::decide_call_marker_strip(site)
+                }
+            }
+        }
+    }
+}
+
+// An instantiated callback cannot establish the generic caller's upper
+// bound. Keep the markers if the enclosing body is unknown or generic.
+machine ordinary_caller(
+    roots: @|parser|::ParsedRootItems,
+    target: |spans|::SyntaxSpan,
+    offset: u64
+) -> bool
+    requires offset <= roots.items.length
+    terminates by roots.items.length - offset {
+    transition offset >= roots.count || offset == roots.items.length {
+        true -> false,
+        false ->
+            match roots.items[offset] {
+                |parser|::Root::Machine { declaration } -> {
+                    let location: |spans|::SyntaxSourceSpan = declaration.span;
+                    match location.source_id == 0 && location.span.start <= target.start && location.span.end >= target.end {
+                        true ->
+                            !declaration.boundary && !declaration.bodyless && declaration.generics.type_parameters.count == 0 && declaration.nested_machines.count == 0,
+                        false -> ordinary_caller(roots, target, offset + 1)
+                    }
+                },
+                _ -> ordinary_caller(roots, target, offset + 1)
+            }
+    }
+}

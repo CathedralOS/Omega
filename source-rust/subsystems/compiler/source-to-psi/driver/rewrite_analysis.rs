@@ -317,6 +317,35 @@ impl MachineEffects {
     const INVOKE: Self = Self(1 << 5);
     const UNKNOWN: Self = Self(u8::MAX);
 
+    fn published_waits(machine: &TerminalMachine) -> Self {
+        let mut required = Self::default();
+        if machine.published_may_suspend {
+            required.merge(Self::SUSPEND);
+        }
+        if machine.published_may_block {
+            required.merge(Self::BLOCK);
+        }
+        required
+    }
+
+    fn exclude_editable_waits(&mut self, machine: &syntax_trees::item::Machine) {
+        if !machine.type_parameters.is_empty() {
+            return;
+        }
+        if machine.suspends
+            && machine.suspend_modality == OperationalModality::May
+            && !machine.suspends_keyword_source_spans.is_empty()
+        {
+            self.0 &= !Self::SUSPEND.0;
+        }
+        if machine.blocks
+            && machine.block_modality == OperationalModality::May
+            && !machine.blocks_keyword_source_spans.is_empty()
+        {
+            self.0 &= !Self::BLOCK.0;
+        }
+    }
+
     fn crash(cause: CrashCause) -> Self {
         match cause {
             CrashCause::Trap => Self::TRAP,
@@ -390,9 +419,8 @@ fn machine_cfg_has_cycle(machine: &TerminalMachine) -> bool {
     false
 }
 
-fn analyze_checked_machine_effects(module: &TerminalModule) -> Vec<MachineEffects> {
+fn propagate_machine_effects(module: &TerminalModule, effects: &mut [MachineEffects]) {
     let machine_count = module.machines.len();
-    let mut effects = vec![MachineEffects::default(); machine_count];
     // Store each caller's targets in one contiguous range. The most recent
     // caller of each target also identifies duplicate edges within a body.
     let mut callees = Vec::new();
@@ -498,9 +526,30 @@ fn analyze_checked_machine_effects(module: &TerminalModule) -> Vec<MachineEffect
             }
         }
         if !changed {
-            return effects;
+            return;
         }
     }
+}
+
+// Keep authored markers separate from the requirements of the staged call.
+struct CallSiteAccum {
+    has_suspend: bool,
+    has_block: bool,
+    needs_suspend: bool,
+    needs_block: bool,
+    in_generic_template: bool,
+    checked_in_generic_form: bool,
+}
+
+fn decide_call_marker_strip(site: &CallSiteAccum) -> Option<(bool, bool)> {
+    if site.in_generic_template && !site.checked_in_generic_form {
+        // Never strip markers inside a generic body using only concrete
+        // specializations without its universal generic check form.
+        return None;
+    }
+    let strip_suspend = site.has_suspend && !site.needs_suspend;
+    let strip_block = site.has_block && !site.needs_block;
+    (strip_suspend || strip_block).then_some((strip_suspend, strip_block))
 }
 
 pub fn analyze_source_rewrites_from_side_tables(
@@ -509,10 +558,7 @@ pub fn analyze_source_rewrites_from_side_tables(
     writable_root: &Path,
     timings: &mut CompileTimings,
 ) -> Result<SourceRewriteAnalysis, Vec<Diagnostic>> {
-    use syntax_trees::expression::ExpressionNode;
-    use syntax_trees::item::{CapabilityContractKind, Item};
-    use syntax_trees::types::TypeReferenceNode;
-    use syntax_trees::visit::visit_machine_expressions;
+    use syntax_trees::item::Item;
 
     let mut syntax_copy = parsed.syntax.clone();
     let mut source_items = syntax_copy.take_selected_items(&parsed.files)?;
@@ -545,7 +591,6 @@ pub fn analyze_source_rewrites_from_side_tables(
     let checked = crate::driver::side_table_pipeline::check_syntax_via_side_tables(request)?;
     let module = &checked.checked.program().elaboration().module;
     let names = &checked.checked.program().elaboration().names;
-    let effects = analyze_checked_machine_effects(module);
 
     let matches_target_name = |candidate: &str, target_name: &str| -> bool {
         let without_id = candidate
@@ -583,13 +628,24 @@ pub fn analyze_source_rewrites_from_side_tables(
         std::fs::canonicalize(writable_root).unwrap_or_else(|_| writable_root.to_path_buf());
     let mut findings = Vec::new();
     let mut snapshots = Vec::new();
-    let mut seen_snapshot_ids = Vec::new();
+    let mut writable_sources = vec![false; parsed.files.len()];
+    let clauses_selected =
+        query.redundant_effect_clauses || query.redundant_terminates || query.redundant_invokes;
+    let mut editable_headers = Vec::with_capacity(if clauses_selected {
+        syntax.roots.items.len()
+    } else {
+        0
+    });
+    // The least fixed point may narrow only an editable opt-out. All
+    // other contracts remain requirements for callers, including those
+    // in other files or declared after their uses.
+    let mut effects: Vec<_> = module
+        .machines
+        .iter()
+        .map(MachineEffects::published_waits)
+        .collect();
 
-    if query.redundant_effect_clauses
-        || query.redundant_terminates
-        || query.redundant_call_markers
-        || query.redundant_invokes
-    {
+    if clauses_selected || query.redundant_call_markers {
         for &handle in &syntax.roots.items {
             let Item::Machine(machine) = syntax.root_item(handle) else {
                 continue;
@@ -607,189 +663,75 @@ pub fn analyze_source_rewrites_from_side_tables(
             {
                 continue;
             }
-            let file_canonical =
-                std::fs::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
-            if !file_canonical.starts_with(&writable_root) && !file.path.starts_with(&writable_root)
-            {
-                continue;
-            }
-
-            if query.redundant_call_markers {
-                visit_machine_expressions(&syntax, machine, None, &|_| None, &mut |expr_handle| {
-                    let ExpressionNode::Call(call) = syntax.expressions.expression(expr_handle)
-                    else {
-                        return;
-                    };
-                    let acknowledgement = call.operational_acknowledgement;
-                    if acknowledgement.origin != CallOperationalAcknowledgementOrigin::Source
-                        || !acknowledgement.has_waiting_acknowledgement()
-                        || call.receiver.is_valid()
-                    {
-                        return;
-                    }
-                    let callee_name = call.target.as_str(&syntax);
-                    let Some(callee_slot) = find_unique_machine_slot(callee_name) else {
-                        return;
-                    };
-                    let strip_suspend = acknowledgement.suspend_modality.is_possible()
-                        && !effects[callee_slot].contains(MachineEffects::SUSPEND);
-                    let strip_block = acknowledgement.block_modality.is_possible()
-                        && !effects[callee_slot].contains(MachineEffects::BLOCK);
-                    if strip_suspend || strip_block {
-                        let call_source_span = call.target.source_span();
-                        findings.push(SourceRewriteFinding {
-                            source_id: call_source_span.source_id,
-                            path: file.path.clone(),
-                            kind: SourceRewriteFindingKind::CallMarker {
-                                call_span: call_source_span.span,
-                                strip_suspend,
-                                strip_block,
-                            },
-                            description: format!(
-                                "remove redundant call acknowledgement on `{callee_name}`"
-                            ),
-                        });
-                    }
-                });
-            }
-
-            if can_rewrite_machine_clauses(&syntax, machine) {
-                let checked_slot = find_unique_machine_slot(machine_name);
-                let is_call_free_leaf = syntax_machine_is_call_free_leaf(&syntax, machine);
-
-                if query.redundant_terminates
-                    && !machine.terminates_guarantee
-                    && machine.type_parameters.count() == 0
+            if !writable_sources[source_span.source_id.0] {
+                let file_canonical =
+                    std::fs::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
+                if !file_canonical.starts_with(&writable_root)
+                    && !file.path.starts_with(&writable_root)
                 {
-                    let provably_terminates = match checked_slot {
-                        Some(slot) => !effects[slot].contains(MachineEffects::DIVERGE),
-                        None => {
-                            syntax.items.state_handles(machine.states).len() <= 1
-                                && is_call_free_leaf
-                        }
-                    };
-                    if provably_terminates {
-                        findings.push(SourceRewriteFinding {
-                            source_id: source_span.source_id,
-                            path: file.path.clone(),
-                            kind: SourceRewriteFindingKind::MachineTerminatesOptOut {
-                                machine_span: source_span.span,
-                            },
-                            description: format!(
-                                "remove unnecessary `terminates?` on private machine `{machine_name}`"
-                            ),
-                        });
-                    }
+                    continue;
                 }
-
-                if query.redundant_effect_clauses {
-                    let machine_may_suspend = match checked_slot {
-                        Some(slot) => effects[slot].contains(MachineEffects::SUSPEND),
-                        None => !is_call_free_leaf,
-                    };
-                    let machine_may_block = match checked_slot {
-                        Some(slot) => effects[slot].contains(MachineEffects::BLOCK),
-                        None => !is_call_free_leaf,
-                    };
-                    if machine.suspends
-                        && machine.suspend_modality == OperationalModality::May
-                        && !machine_may_suspend
-                        && let Some(kw_span) = machine.suspends_keyword_source_spans.first()
-                    {
-                        findings.push(SourceRewriteFinding {
-                            source_id: kw_span.source_id,
-                            path: file.path.clone(),
-                            kind: SourceRewriteFindingKind::MachineSuspendsOptOut {
-                                keyword_span: kw_span.span,
-                            },
-                            description: format!(
-                                "private machine `{machine_name}` declares `suspends?` but never suspends"
-                            ),
-                        });
-                    }
-                    if machine.blocks
-                        && machine.block_modality == OperationalModality::May
-                        && !machine_may_block
-                        && let Some(kw_span) = machine.blocks_keyword_source_spans.first()
-                    {
-                        findings.push(SourceRewriteFinding {
-                            source_id: kw_span.source_id,
-                            path: file.path.clone(),
-                            kind: SourceRewriteFindingKind::MachineBlocksOptOut {
-                                keyword_span: kw_span.span,
-                            },
-                            description: format!(
-                                "private machine `{machine_name}` declares `blocks?` but never blocks"
-                            ),
-                        });
-                    }
-                    for contract in syntax.items.capability_contracts(machine.contracts) {
-                        if let CapabilityContractKind::Crashes {
-                            cause,
-                            modality: OperationalModality::May,
-                        } = contract.kind
-                        {
-                            let cause_reachable = match checked_slot {
-                                Some(slot) => effects[slot].contains(MachineEffects::crash(cause)),
-                                None => !is_call_free_leaf,
-                            };
-                            if !cause_reachable && let Some(kw_span) = contract.keyword_source_span
-                            {
-                                findings.push(SourceRewriteFinding {
-                                    source_id: kw_span.source_id,
-                                    path: file.path.clone(),
-                                    kind: SourceRewriteFindingKind::MachineCrashesOptOut {
-                                        keyword_span: kw_span.span,
-                                    },
-                                    description: format!(
-                                        "private machine `{machine_name}` declares `crashes? {cause:?}` but never crashes with `{cause:?}`"
-                                    ),
-                                });
-                            }
-                        }
-                    }
-                }
-
-                // A specialization cannot prove that every callback binding is inert.
-                if query.redundant_invokes
-                    && !machine.invokes.is_empty()
-                    && machine.type_parameters.is_empty()
-                    && checked_slot
-                        .is_some_and(|slot| !effects[slot].contains(MachineEffects::INVOKE))
-                {
-                    for &invoke_handle in syntax
-                        .type_references
-                        .type_reference_handles(machine.invokes)
-                    {
-                        let TypeReferenceNode::Named(handler_ident) =
-                            syntax.type_references.type_reference(invoke_handle)
-                        else {
-                            continue;
-                        };
-                        let handler_name = handler_ident.as_str(&syntax);
-                        let handler_span = handler_ident.source_span();
-                        findings.push(SourceRewriteFinding {
-                            source_id: handler_span.source_id,
-                            path: file.path.clone(),
-                            kind: SourceRewriteFindingKind::MachineInvokesClause {
-                                clause_span: handler_span.span,
-                            },
-                            description: format!(
-                                "private machine `{machine_name}` declares `invokes {handler_name}` but never invokes `{handler_name}`"
-                            ),
-                        });
-                    }
-                }
-            }
-
-            if !seen_snapshot_ids.contains(&file.source_id) {
-                seen_snapshot_ids.push(file.source_id);
+                writable_sources[source_span.source_id.0] = true;
                 snapshots.push(SourceRewriteSnapshot {
                     source_id: file.source_id,
                     path: file.path.clone(),
                     source: Arc::clone(&file.source),
                 });
             }
+
+            if clauses_selected && can_rewrite_machine_clauses(&syntax, machine) {
+                let checked_slot = find_unique_machine_slot(machine_name).filter(|&slot| {
+                    names
+                        .get(module.machines[slot].id)
+                        .and_then(|row| row.declared)
+                        == Some(source_span)
+                });
+                if query.redundant_effect_clauses
+                    && let Some(slot) = checked_slot
+                {
+                    effects[slot].exclude_editable_waits(machine);
+                }
+                editable_headers.push((machine, file, checked_slot));
+            }
+        }
+    }
+
+    propagate_machine_effects(module, &mut effects);
+    for (machine, file, checked_slot) in editable_headers {
+        collect_clause_findings(
+            &syntax,
+            machine,
+            file,
+            query,
+            checked_slot.map(|slot| effects[slot]),
+            &mut findings,
+        );
+    }
+
+    // Both clause and call decisions read the same solved requirements.
+    if query.redundant_call_markers {
+        for &handle in &syntax.roots.items {
+            let Item::Machine(machine) = syntax.root_item(handle) else {
+                continue;
+            };
+            let source_id = machine.name.source_span().source_id;
+            if machine.boundary
+                || machine.bodyless
+                || writable_sources.get(source_id.0) != Some(&true)
+            {
+                continue;
+            }
+            let Some(file) = parsed.files.get(source_id) else {
+                continue;
+            };
+            collect_call_markers(
+                &syntax,
+                machine,
+                file,
+                &effects,
+                &find_unique_machine_slot,
+                &mut findings,
+            );
         }
     }
 
@@ -797,6 +739,185 @@ pub fn analyze_source_rewrites_from_side_tables(
         findings,
         snapshots,
     })
+}
+
+fn collect_call_markers(
+    syntax: &syntax_trees::SyntaxTrees,
+    machine: &syntax_trees::item::Machine,
+    file: &SourceFile,
+    effects: &[MachineEffects],
+    find_unique_machine_slot: &impl Fn(&str) -> Option<usize>,
+    findings: &mut Vec<SourceRewriteFinding>,
+) {
+    use syntax_trees::expression::ExpressionNode;
+    use syntax_trees::visit::visit_machine_expressions;
+
+    visit_machine_expressions(syntax, machine, None, &|_| None, &mut |expression| {
+        let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
+            return;
+        };
+        let acknowledgement = call.operational_acknowledgement;
+        if acknowledgement.origin != CallOperationalAcknowledgementOrigin::Source
+            || !acknowledgement.has_waiting_acknowledgement()
+            || call.receiver.is_valid()
+        {
+            return;
+        }
+        let callee_name = call.target.as_str(syntax);
+        let Some(callee_slot) = find_unique_machine_slot(callee_name) else {
+            return;
+        };
+        let required = effects[callee_slot];
+        let decision = decide_call_marker_strip(&CallSiteAccum {
+            has_suspend: acknowledgement.suspend_modality.is_possible(),
+            has_block: acknowledgement.block_modality.is_possible(),
+            needs_suspend: required.contains(MachineEffects::SUSPEND),
+            needs_block: required.contains(MachineEffects::BLOCK),
+            in_generic_template: !machine.type_parameters.is_empty(),
+            // This pass sees specializations, not generic check forms.
+            checked_in_generic_form: false,
+        });
+        let call_source_span = call.target.source_span();
+        if let Some((strip_suspend, strip_block)) = decision
+            && call_source_span.source_id == file.source_id
+        {
+            findings.push(SourceRewriteFinding {
+                source_id: call_source_span.source_id,
+                path: file.path.clone(),
+                kind: SourceRewriteFindingKind::CallMarker {
+                    call_span: call_source_span.span,
+                    strip_suspend,
+                    strip_block,
+                },
+                description: format!("remove redundant call acknowledgement on `{callee_name}`"),
+            });
+        }
+    });
+}
+
+fn collect_clause_findings(
+    syntax: &syntax_trees::SyntaxTrees,
+    machine: &syntax_trees::item::Machine,
+    file: &SourceFile,
+    query: SourceRewriteQuery,
+    checked: Option<MachineEffects>,
+    findings: &mut Vec<SourceRewriteFinding>,
+) {
+    use syntax_trees::item::CapabilityContractKind;
+    use syntax_trees::types::TypeReferenceNode;
+
+    let machine_name = machine.name.as_str(syntax);
+    let source_span = machine.name.source_span();
+    let is_call_free_leaf = checked.is_none() && syntax_machine_is_call_free_leaf(syntax, machine);
+
+    if query.redundant_terminates
+        && !machine.terminates_guarantee
+        && machine.type_parameters.count() == 0
+    {
+        let provably_terminates = match checked {
+            Some(effects) => !effects.contains(MachineEffects::DIVERGE),
+            None => syntax.items.state_handles(machine.states).len() <= 1 && is_call_free_leaf,
+        };
+        if provably_terminates {
+            findings.push(SourceRewriteFinding {
+                source_id: source_span.source_id,
+                path: file.path.clone(),
+                kind: SourceRewriteFindingKind::MachineTerminatesOptOut {
+                    machine_span: source_span.span,
+                },
+                description: format!(
+                    "remove unnecessary `terminates?` on private machine `{machine_name}`"
+                ),
+            });
+        }
+    }
+
+    if query.redundant_effect_clauses {
+        let possible =
+            |effect| checked.map_or(!is_call_free_leaf, |effects| effects.contains(effect));
+        if machine.suspends
+            && machine.suspend_modality == OperationalModality::May
+            && !possible(MachineEffects::SUSPEND)
+            && let Some(keyword_span) = machine.suspends_keyword_source_spans.first()
+        {
+            findings.push(SourceRewriteFinding {
+                source_id: keyword_span.source_id,
+                path: file.path.clone(),
+                kind: SourceRewriteFindingKind::MachineSuspendsOptOut {
+                    keyword_span: keyword_span.span,
+                },
+                description: format!(
+                    "private machine `{machine_name}` declares `suspends?` but never suspends"
+                ),
+            });
+        }
+        if machine.blocks
+            && machine.block_modality == OperationalModality::May
+            && !possible(MachineEffects::BLOCK)
+            && let Some(keyword_span) = machine.blocks_keyword_source_spans.first()
+        {
+            findings.push(SourceRewriteFinding {
+                source_id: keyword_span.source_id,
+                path: file.path.clone(),
+                kind: SourceRewriteFindingKind::MachineBlocksOptOut {
+                    keyword_span: keyword_span.span,
+                },
+                description: format!(
+                    "private machine `{machine_name}` declares `blocks?` but never blocks"
+                ),
+            });
+        }
+        for contract in syntax.items.capability_contracts(machine.contracts) {
+            if let CapabilityContractKind::Crashes {
+                cause,
+                modality: OperationalModality::May,
+            } = contract.kind
+                && !possible(MachineEffects::crash(cause))
+                && let Some(keyword_span) = contract.keyword_source_span
+            {
+                findings.push(SourceRewriteFinding {
+                    source_id: keyword_span.source_id,
+                    path: file.path.clone(),
+                    kind: SourceRewriteFindingKind::MachineCrashesOptOut {
+                        keyword_span: keyword_span.span,
+                    },
+                    description: format!(
+                        "private machine `{machine_name}` declares `crashes? {cause:?}` but never crashes with `{cause:?}`"
+                    ),
+                });
+            }
+        }
+    }
+
+    // A specialization cannot prove that every callback binding is inert.
+    if query.redundant_invokes
+        && !machine.invokes.is_empty()
+        && machine.type_parameters.is_empty()
+        && checked.is_some_and(|effects| !effects.contains(MachineEffects::INVOKE))
+    {
+        for &invoke_handle in syntax
+            .type_references
+            .type_reference_handles(machine.invokes)
+        {
+            let TypeReferenceNode::Named(handler_ident) =
+                syntax.type_references.type_reference(invoke_handle)
+            else {
+                continue;
+            };
+            let handler_name = handler_ident.as_str(syntax);
+            let handler_span = handler_ident.source_span();
+            findings.push(SourceRewriteFinding {
+                source_id: handler_span.source_id,
+                path: file.path.clone(),
+                kind: SourceRewriteFindingKind::MachineInvokesClause {
+                    clause_span: handler_span.span,
+                },
+                description: format!(
+                    "private machine `{machine_name}` declares `invokes {handler_name}` but never invokes `{handler_name}`"
+                ),
+            });
+        }
+    }
 }
 
 // A call marker belongs to its expression. Only the machine-clause rules
@@ -1055,27 +1176,6 @@ mod tests {
         fn has_block(&self, key: (u32, u32)) -> bool {
             self.blocks.contains(key)
         }
-    }
-
-    #[derive(Default)]
-    struct CallSiteAccum {
-        has_suspend: bool,
-        has_block: bool,
-        needs_suspend: bool,
-        needs_block: bool,
-        in_generic_template: bool,
-        checked_in_generic_form: bool,
-    }
-
-    fn decide_call_marker_strip(acc: &CallSiteAccum) -> Option<(bool, bool)> {
-        if acc.in_generic_template && !acc.checked_in_generic_form {
-            // Never strip markers inside a generic body using only concrete
-            // specializations without its universal generic check form.
-            return None;
-        }
-        let strip_suspend = acc.has_suspend && !acc.needs_suspend;
-        let strip_block = acc.has_block && !acc.needs_block;
-        (strip_suspend || strip_block).then_some((strip_suspend, strip_block))
     }
 
     use super::*;

@@ -263,6 +263,114 @@ machine plan_header(
     )
 }
 
+// The only expression with an authored acknowledgement is the last
+// call. Supply its resolved symbol separately from the parsed spelling.
+machine plan_marker(
+    workspace: @mutable TestWorkspace,
+    program_text: @[u8],
+    rule_mask: u8,
+    callee: u32
+) -> |analysis|::Outcome
+    crashes? Trap {
+    require_true(|syntax|::parse_text(program_text, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
+    let count: u64 = workspace.parsed.roots.tables.expressions.count;
+    match count > 0 && count <= workspace.resolved.expr_syms.length {
+        true -> {
+            workspace.resolved.expr_syms[count - 1] = callee;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    |analysis|::plan(
+        program_text,
+        rule_mask,
+        @workspace.parsed.roots,
+        @workspace.resolved,
+        @workspace.program,
+        @mutable workspace.scratch,
+        @mutable workspace.planned,
+        @mutable workspace.replacement[..]
+    )
+}
+
+machine require_replacement(
+    workspace: @TestWorkspace,
+    outcome: |analysis|::Outcome,
+    count: u64,
+    expected: @[u8]
+)
+    crashes? Trap {
+    transition outcome {
+        |analysis|::Outcome::Changed { edit_count, written_length } -> {
+            require_true(edit_count == count);
+            transition written_length <= workspace.replacement.length {
+                true -> require_true(|source|::verify_rewrite_unchanged(@workspace.replacement[..written_length], expected)),
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_call_markers_follow_the_remaining_contract(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap {
+    prepare_helper(workspace);
+    let markers: u8 = |source|::REWRITE_MASK_CALL_MARKERS;
+    let combined: u8 = markers | |source|::REWRITE_MASK_EFFECT_CLAUSES;
+    let program_text: @[u8] = "machine helper() blocks? { }\nmachine caller() blocks? { suspends? blocks? helper(); }";
+    let one: |analysis|::Outcome = plan_marker(workspace, program_text, markers, 1);
+    require_replacement(workspace, one, 1, "machine helper() blocks? { }\nmachine caller() blocks? { blocks? helper(); }");
+    let both: |analysis|::Outcome = plan_marker(workspace, program_text, combined, 1);
+    require_replacement(workspace, both, 3, "machine helper() { }\nmachine caller() blocks? { helper(); }");
+
+    // Bind the second declaration and its direct edge to the public
+    // helper. The caller must inherit the retained blocking requirement.
+    prepare_call(workspace);
+    workspace.program.blocks[0].inst_count = 0;
+    workspace.program.blocks[1].inst_count = 1;
+    workspace.program.insts[0].arg_a = 19;
+    workspace.program.machines[1].sym_id = 2;
+    workspace.resolved.symbol_count = 2;
+    workspace.resolved.symbol_kind[1] = |symbols|::KIND_MACHINE;
+    workspace.resolved.symbol_decl_index[1] = 1;
+    workspace.resolved.machine_name_spans[1].span.start = 37;
+    workspace.resolved.machine_name_spans[1].span.end = 43;
+    let caller: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "caller");
+    workspace.resolved.symbol_name[1] = caller;
+    workspace.resolved.symbol_is_public[0] = true;
+    let protected: |analysis|::Outcome = plan_marker(workspace, program_text, combined, 1);
+    require_replacement(workspace, protected, 1, "machine helper() blocks? { }\nmachine caller() blocks? { blocks? helper(); }");
+    workspace.resolved.symbol_is_public[0] = false;
+    let private_result: |analysis|::Outcome = plan_marker(workspace, program_text, combined, 1);
+    require_replacement(workspace, private_result, 4, "machine helper() { }\nmachine caller() { helper(); }");
+}
+
+public machine test_call_markers_require_a_resolved_ordinary_call(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap {
+    prepare_helper(workspace);
+    let markers: u8 = |source|::REWRITE_MASK_CALL_MARKERS;
+    let program_text: @[u8] = "machine helper() suspends? { }\nmachine caller() suspends? { suspends? blocks? helper(); }";
+    let one: |analysis|::Outcome = plan_marker(workspace, program_text, markers, 1);
+    require_replacement(workspace, one, 1, "machine helper() suspends? { }\nmachine caller() suspends? { suspends? helper(); }");
+    require_true(plan_marker(workspace, program_text, markers, 0) in |analysis|::Outcome::Unchanged);
+    let generic: @[u8] = "machine helper() { }\nmachine caller<const Count: u64>() { blocks? helper(); }";
+    require_true(plan_marker(workspace, generic, markers, 1) in |analysis|::Outcome::Unchanged);
+    workspace.program.blocks[0].terminator_kind = |lowered|::TERM_NONE;
+    require_true(plan_marker(workspace, program_text, markers, 1) in |analysis|::Outcome::Unchanged);
+    require_true(workspace.planned.edit_count == 0);
+}
+
 public machine test_invokes_uses_callee_entries_and_callback_bindings(
     workspace: @mutable TestWorkspace
 )

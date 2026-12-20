@@ -2,11 +2,11 @@
 // supplies machine effects. Parsed roots and resolved name spans identify
 // editable declarations. The exact source supplies tokens and edit spans.
 // Only Changed authorizes a staged recheck. This package never touches disk.
+use call_markers.omg;
+use headers.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
-use {syntax_trees_text}/statements/control_flow.omg as flow;
-use {syntax_trees_text}/storage/relocation.omg as spans;
 use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg as rw_analysis;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {omega_source}/source.omg as src;
@@ -69,22 +69,26 @@ public machine plan(
                                 @mutable workspace.call_edges[..],
                                 0
                             );
-                            |rw_analysis|::run_effect_fixpoint(@mutable workspace.effect_nodes[..machine_count], @workspace.call_edges[..edge_count]);
                             let tokens: @[|rw_tokens|::CodeToken] = @workspace.tokens.tokens[..token_count];
-                            let candidate_count: u64 = collect_candidates(
+                            mutable table: |headers|::Table;
+                            |headers|::index(
                                 source,
                                 roots,
                                 resolved,
                                 program,
-                                machine_count,
-                                @workspace.effect_nodes[..],
                                 tokens,
-                                0,
-                                tokens.length,
-                                rule_mask,
-                                @mutable workspace.candidates[..],
+                                (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0,
+                                @mutable workspace.effect_nodes[..machine_count],
+                                @mutable table,
                                 0
                             );
+                            |rw_analysis|::run_effect_fixpoint(@mutable workspace.effect_nodes[..machine_count], @workspace.call_edges[..edge_count]);
+                            let nodes: @[|rw_analysis|::MachineEffectNode] = @workspace.effect_nodes[..machine_count];
+                            let clause_count: u64 = collect_headers(roots, @table, nodes, 0, rule_mask, @mutable workspace.candidates[..], 0);
+                            let candidate_count: u64 = match (rule_mask & |src|::REWRITE_MASK_CALL_MARKERS) != 0 {
+                                true -> |call_markers|::collect(roots, resolved, @table, nodes, @mutable workspace.candidates[..], clause_count),
+                                false -> clause_count
+                            };
                             plan_candidates(source, tokens, @workspace.candidates[..candidate_count], edits, replacement)
                         }
                     }
@@ -182,8 +186,10 @@ machine build_effect_nodes(
             nodes[machine_index] = |rw_analysis|::MachineEffectNode {
                 rewritable: !scanned.incomplete,
                 may_diverge: scanned.incomplete || program.progress[machine_index].may_diverge,
-                may_suspend: scanned.incomplete,
-                may_block: scanned.incomplete,
+                // Until headers.index binds a checked contract, neither
+                // waiting axis can be ruled out.
+                may_suspend: true,
+                may_block: true,
                 all_crashes: scanned.incomplete,
                 crash_mask: scanned.crash_mask,
                 all_invokes: scanned.incomplete || scanned.may_invoke,
@@ -327,108 +333,6 @@ machine scan_machine_blocks(
     }
 }
 
-machine unique_machine_slot(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    program: @|lowered_ir|::LoweredProgram,
-    name_bytes: @[u8],
-    slot: u64,
-    machine_count: u64,
-    found_slot: u64,
-    match_count: u64
-) -> u64
-    requires slot <= machine_count
-    requires machine_count <= program.machines.length
-    terminates by machine_count - slot {
-    transition slot == machine_count {
-        true ->
-            match match_count == 1u64 {
-                true -> found_slot,
-                false -> machine_count
-            },
-        false -> {
-            let symbol: u32 = program.machines[slot].sym_id;
-            let symbol_slot: u64 = (symbol as u64) -| 1u64;
-            let matched: bool = symbol > 0u32 && symbol <= resolved.symbol_count && symbol_slot < |resolved_table|::MAX_SYMBOLS && resolved.symbol_kind[symbol_slot] == |resolved_table|::KIND_MACHINE
-                && |resolved_table|::name_equals(@resolved.names, resolved.symbol_name[symbol_slot], name_bytes);
-            transition matched {
-                true -> unique_machine_slot(resolved, program, name_bytes, slot + 1u64, machine_count, slot, match_count +| 1u64),
-                false -> unique_machine_slot(resolved, program, name_bytes, slot + 1u64, machine_count, found_slot, match_count)
-            }
-        }
-    }
-}
-
-// The assembly parser represents a graph as one entry statement. An empty
-// Omega body has no statements, but it is still a body.
-machine ordinary_body(
-    statements: @|flow|::StatementTable,
-    body: |spans|::PageHandleSpan
-) -> bool {
-    let first: u64 = body.start.arena_index as u64;
-    transition {
-        body.count == 0 -> true,
-        first == 0 || first > statements.handle_count as u64 || first > statements.handles.length -> false,
-        _ -> {
-            let handle: u64 = statements.handles[first - 1].arena_index as u64;
-            handle > 0 && handle <= statements.count as u64 && handle <= statements.statements.length && !(statements.statements[handle - 1] in |flow|::StatementNode::AuthoredAssembly)
-        }
-    }
-}
-
-// The default header has an empty clause span and authorizes no edits.
-data EditableHeader [copy] {
-    slot: u64;
-    clauses: |spans|::PageHandleSpan;
-    may_suspend: bool;
-    may_block: bool;
-    has_type_parameters: bool;
-}
-
-// A unique short name alone cannot identify a declaration. Bind the checked
-// symbol back to the exact name in the writable root page (source ID zero).
-machine editable_header(
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    symbol: u32,
-    machine_slot: u64,
-    name: |rw_tokens|::CodeToken
-) -> EditableHeader {
-    let none: EditableHeader = EditableHeader { .. };
-    let id: u64 = symbol as u64;
-    transition {
-        id == 0 || id > resolved.symbol_count as u64 || id > |resolved_table|::MAX_SYMBOLS -> none,
-        _ -> {
-            let slot: u64 = id - 1;
-            let root: u64 = resolved.symbol_decl_index[slot] as u64;
-            let location: |spans|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
-            transition {
-                resolved.symbol_is_public[slot] || location.source_id != 0 -> none,
-                location.span.start != name.start || location.span.end != name.start +| name.len -> none,
-                root >= roots.count || root >= roots.items.length -> none,
-                _ ->
-                    match roots.items[root] {
-                        |parser|::Root::Machine { declaration } ->
-                            match {
-                                declaration.is_public || declaration.boundary || declaration.bodyless || declaration.satisfies_clause.arena_index != 0 -> none,
-                                declaration.span.source_id != 0 || declaration.span.span.start > location.span.start || location.span.end > declaration.span.span.end ->
-                                    none,
-                                !ordinary_body(@roots.tables.statements, declaration.statements) -> none,
-                                _ ->
-                                    EditableHeader {
-                                        slot: machine_slot,
-                                        clauses: declaration.clauses,
-                                        may_suspend: declaration.suspend_modality == |semantics|::MODALITY_MAY,
-                                        may_block: declaration.block_modality == |semantics|::MODALITY_MAY,
-                                        has_type_parameters: declaration.generics.type_parameters.count != 0
-                                    }
-                            },
-                        _ -> none
-                    }
-            }
-        }
-    }
-}
-
 machine clause_candidate(
     anchor: |rw_plan|::ByteSpan,
     rule: u8,
@@ -458,8 +362,7 @@ machine redundant_crash(
 
 machine append_clause(
     clause: |machines|::OperationalClause,
-    header: EditableHeader,
-    machine_span: |rw_plan|::ByteSpan,
+    header: |headers|::Header,
     node: |rw_analysis|::MachineEffectNode,
     rule_mask: u8,
     candidates: @mutable [|rw_plan|::RewriteCandidateRow],
@@ -474,14 +377,14 @@ machine append_clause(
     transition {
         clause.keyword.source_id != 0 || keyword.start >= keyword.end -> false,
         clause.kind in |machines|::ClauseKind::TerminatesQuestion && (rule_mask & |src|::REWRITE_MASK_TERMINATES) != 0 && !node.may_diverge -> {
-            candidates[candidate_count] = clause_candidate(machine_span, |rw_rules|::RULE_REDUNDANT_TERMINATES, |rw_plan|::TARGET_MACHINE_TERMINATES);
+            candidates[candidate_count] = clause_candidate(header.machine_span, |rw_rules|::RULE_REDUNDANT_TERMINATES, |rw_plan|::TARGET_MACHINE_TERMINATES);
             true
         },
-        effects && clause.kind in |machines|::ClauseKind::Suspends && header.may_suspend && !node.may_suspend -> {
+        effects && clause.kind in |machines|::ClauseKind::Suspends && header.suspend_modality == |semantics|::MODALITY_MAY && !node.may_suspend -> {
             candidates[candidate_count] = clause_candidate(keyword, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_SUSPENDS);
             true
         },
-        effects && clause.kind in |machines|::ClauseKind::Blocks && header.may_block && !node.may_block -> {
+        effects && clause.kind in |machines|::ClauseKind::Blocks && header.block_modality == |semantics|::MODALITY_MAY && !node.may_block -> {
             candidates[candidate_count] = clause_candidate(keyword, |rw_rules|::RULE_REDUNDANT_EFFECT_CLAUSES, |rw_plan|::TARGET_MACHINE_BLOCKS);
             true
         },
@@ -501,9 +404,8 @@ machine append_clause(
 // predicate or parameter type do not belong to the machine's effects.
 machine collect_clauses(
     clauses: @[|machines|::OperationalClause],
-    header: EditableHeader,
+    header: |headers|::Header,
     offset: u64,
-    machine_span: |rw_plan|::ByteSpan,
     node: |rw_analysis|::MachineEffectNode,
     rule_mask: u8,
     candidates: @mutable [|rw_plan|::RewriteCandidateRow],
@@ -517,100 +419,42 @@ machine collect_clauses(
         true -> candidate_count,
         false -> {
             let clause: |machines|::OperationalClause = clauses[offset];
-            let added: bool = append_clause(clause, header, machine_span, node, rule_mask, candidates, candidate_count);
+            let added: bool = append_clause(clause, header, node, rule_mask, candidates, candidate_count);
             let next: u64 = match added {
                 true -> candidate_count + 1,
                 false -> candidate_count
             };
-            collect_clauses(clauses, header, offset + 1, machine_span, node, rule_mask, candidates, next)
+            collect_clauses(clauses, header, offset + 1, node, rule_mask, candidates, next)
         }
     }
 }
 
-machine header_at_token(
-    source: @[u8],
+machine collect_headers(
     roots: @|parser|::ParsedRootItems,
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    program: @|lowered_ir|::LoweredProgram,
-    machine_count: u64,
-    code_tokens: @[|rw_tokens|::CodeToken],
-    cursor: u64
-) -> EditableHeader
-    requires machine_count <= program.machines.length
-    requires cursor < code_tokens.length {
-    let none: EditableHeader = EditableHeader { .. };
-    transition {
-        code_tokens[cursor].kind != |rw_tokens|::TOK_MACHINE || cursor + 1 >= code_tokens.length -> none,
-        _ -> {
-            let name_token: |rw_tokens|::CodeToken = code_tokens[cursor + 1];
-            let start: u64 = name_token.start;
-            let length: u64 = name_token.len;
-            match name_token.kind == |rw_tokens|::TOK_IDENT && start <= source.length && length <= source.length - start {
-                false -> none,
-                true -> {
-                    let name: @[u8] = @source[start..start + length];
-                    let slot: u64 = unique_machine_slot(resolved, program, name, 0, machine_count, 0, 0);
-                    match slot < machine_count {
-                        true -> editable_header(roots, resolved, program.machines[slot].sym_id, slot, name_token),
-                        false -> none
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine collect_candidates(
-    source: @[u8],
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    program: @|lowered_ir|::LoweredProgram,
-    machine_count: u64,
+    table: @|headers|::Table,
     nodes: @[|rw_analysis|::MachineEffectNode],
-    code_tokens: @[|rw_tokens|::CodeToken],
-    token_cursor: u64,
-    token_count: u64,
+    root: u64,
     rule_mask: u8,
     candidates: @mutable [|rw_plan|::RewriteCandidateRow],
     candidate_count: u64
 ) -> u64
-    requires machine_count <= program.machines.length
-    requires machine_count <= nodes.length
-    requires token_count <= code_tokens.length
-    requires token_cursor <= token_count
+    requires root <= table.items.length
     requires candidate_count <= candidates.length
     ensures result <= candidates.length
-    terminates by token_count - token_cursor {
-    transition token_cursor == token_count {
+    terminates by table.items.length - root {
+    transition root >= roots.count || root == table.items.length || candidate_count == candidates.length {
         true -> candidate_count,
         false -> {
-            let header: EditableHeader = header_at_token(source, roots, resolved, program, machine_count, @code_tokens[..token_count], token_cursor);
+            let header: |headers|::Header = table.items[root];
             let first: u64 = header.clauses.start.arena_index as u64;
             let start: u64 = first -| 1;
             let end: u64 = start +| (header.clauses.count as u64);
-            let next_count: u64 = match {
+            let next: u64 = match {
+                header.symbol == 0 || header.slot >= nodes.length -> candidate_count,
                 first == 0 || start >= end || end > roots.clauses.used as u64 || end > roots.clauses.items.length -> candidate_count,
-                header.slot >= machine_count || !nodes[header.slot].rewritable -> candidate_count,
-                _ -> {
-                    let token: |rw_tokens|::CodeToken = code_tokens[token_cursor];
-                    let machine_span: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan { start: token.start, end: token.start +| token.len };
-                    collect_clauses(@roots.clauses.items[start..end], header, 0, machine_span, nodes[header.slot], rule_mask, candidates, candidate_count)
-                }
+                _ -> collect_clauses(@roots.clauses.items[start..end], header, 0, nodes[header.slot], rule_mask, candidates, candidate_count)
             };
-            collect_candidates(
-                source,
-                roots,
-                resolved,
-                program,
-                machine_count,
-                nodes,
-                code_tokens,
-                token_cursor + 1u64,
-                token_count,
-                rule_mask,
-                candidates,
-                next_count
-            )
+            collect_headers(roots, table, nodes, root + 1, rule_mask, candidates, next)
         }
     }
 }
