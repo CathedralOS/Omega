@@ -837,6 +837,16 @@ machine build(builder: @mutable BuildPlan) {
     }
 }
 
+const SELECT_CHANGE: &str = r#"use main.omg as app;
+use {omega}/language/core/memory/unsafe.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "record_update" };
+    Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder);
+    Build::select_provider::<|app|::Change, |app|::Provider>(builder, windows_x86_64);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+}"#;
+
 #[test]
 fn selected_provider_with_host_reach_checks_the_actual_record_through_a_helper() {
     let declarations = DECLARATIONS
@@ -875,15 +885,6 @@ public machine main()
     }
 }
 "#;
-    let build = r#"use main.omg as app;
-use {omega}/language/core/memory/unsafe.omg;
-
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "record_update" };
-    Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder);
-    Build::select_provider::<|app|::Change, |app|::Provider>(builder, windows_x86_64);
-    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
-}"#;
     for (name, effect, result, success, succeeded) in [
         ("host-record", "", "bool", "true", "changed"),
         ("blocking-record", "blocks?", "bool", "true", "changed"),
@@ -906,13 +907,74 @@ machine build(builder: @mutable BuildPlan) {
             let main = program.replace("FIELD", field);
             let (ok, report) = project::check(
                 &label,
-                &[("main.omg", &main), ("build.omg", build)],
+                &[("main.omg", &main), ("build.omg", SELECT_CHANGE)],
                 &["--check", "--target", "windows_x86_64", "build.omg"],
             );
             assert_eq!(ok, allowed, "{label}: {report}");
             if !allowed {
                 assert!(report.contains("not allowed to write"), "{label}: {report}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_checked_provider_reads_only_permitted_bytes_while_updating_a_record() {
+    let declarations = DECLARATIONS
+        .replace("WRITERS", "[]")
+        .replace("allow_writers", "allow_readers")
+        .replace("amount: u32", "amount: [u8; 2]");
+    let source = r#"use {omega}/language/core/memory/unsafe.omg;
+DECLARATIONS
+public data Counter { value: u32; }
+public data Status [copy] { case Updated; case Failed; }
+public boundary trait Change {
+    machine update(counter: @mutable Counter, bytes: @[u8]) -> Status
+        blocks? reaches |unsafe|::ForeignCodeExecution;
+}
+
+public Provider satisfies Change {
+    machine update(counter: @mutable Counter, bytes: @[u8]) -> Status blocks? {
+        transition bytes.length == 2 && bytes[0] == 7 {
+            true -> {
+                counter.value = 9;
+                Status::Updated
+            },
+            false -> Status::Failed
+        }
+    }
+}
+
+machine forward(counter: @mutable Counter, bytes: @[u8]) -> Status
+    blocks? reaches |unsafe|::ForeignCodeExecution {
+    blocks? Change::update(counter, bytes)
+}
+
+public machine main()
+    blocks? reaches |unsafe|::ForeignCodeExecution
+    crashes? Trap {
+    let fixed: Ticket in Stamped = stamp(Ticket { amount: [7, 9] });
+    let scratch: Ticket = Ticket { amount: [7, 9] };
+    mutable counter: Counter = Counter { value: 0 };
+    let changed: Status = blocks? forward(@mutable counter, @FIELD.amount[..]);
+    transition changed in Status::Updated && counter.value == 9 {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+"#;
+    for (field, allowed) in [("scratch", true), ("fixed", false)] {
+        let main = source
+            .replace("DECLARATIONS", &declarations)
+            .replace("FIELD", field);
+        let (ok, report) = project::check(
+            &format!("provider-bytes-{field}"),
+            &[("main.omg", &main), ("build.omg", SELECT_CHANGE)],
+            &["--check", "--target", "windows_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{field}: {report}");
+        if !allowed {
+            assert!(report.contains("not allowed to read"), "{field}: {report}");
         }
     }
 }
