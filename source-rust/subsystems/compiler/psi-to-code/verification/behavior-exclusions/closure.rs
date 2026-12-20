@@ -224,7 +224,7 @@ impl BehaviorExclusions {
             )
         };
         if let Some(machines) = selected_machines {
-            if machines.binary_search(&entry).is_err() {
+            if !machines.contains(&entry) {
                 return Err(vec![
                     Diagnostic::error("selected behavior scope does not cover its entry")
                         .with_refusal_kind(
@@ -644,29 +644,19 @@ pub fn establish_behavior_exclusions_with_components(
         deployment_target,
         verified_components,
     );
-    let mut visited = VisitedMachines::new(module.machines.len());
+    let mut visited_plain = VisitedMachines::new(module.machines.len());
     let mut candidates_buf = Vec::new();
     for &entry in entries {
-        if visited.contains(entry) {
-            continue;
-        }
         let Some(entry_body) = module.machine(entry) else {
+            if visited_plain.contains(entry) {
+                continue;
+            }
             report.gaps.push(EvidenceGap {
                 entry,
                 machine: entry,
                 block: None,
                 operation: None,
                 kind: EvidenceGapKind::UnknownEntry,
-            });
-            continue;
-        };
-        let Some(machine) = module.unoptimized_machine_behavior(entry) else {
-            report.gaps.push(EvidenceGap {
-                entry,
-                machine: entry,
-                block: None,
-                operation: None,
-                kind: EvidenceGapKind::MissingUnoptimizedBehavior(entry),
             });
             continue;
         };
@@ -678,6 +668,30 @@ pub fn establish_behavior_exclusions_with_components(
                 ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::IeeeFloat(_) => None,
             })
             .collect();
+        if open_callable_contracts.is_empty() && visited_plain.contains(entry) {
+            continue;
+        }
+        let Some(machine) = module.unoptimized_machine_behavior(entry) else {
+            report.gaps.push(EvidenceGap {
+                entry,
+                machine: entry,
+                block: None,
+                operation: None,
+                kind: EvidenceGapKind::MissingUnoptimizedBehavior(entry),
+            });
+            continue;
+        };
+        // Entries that accept open callable parameters can supply external
+        // implementations to `CallMachine` sites inside shared helpers already
+        // visited under an earlier entry with no open callables; isolate their
+        // traversal so those `CallMachine` contracts are always inspected.
+        let mut entry_visited;
+        let visited = if open_callable_contracts.is_empty() {
+            &mut visited_plain
+        } else {
+            entry_visited = VisitedMachines::new(module.machines.len());
+            &mut entry_visited
+        };
         let mut pending = VecDeque::from([machine]);
         while let Some(machine) = pending.pop_front() {
             if !visited.insert(machine.machine) {
@@ -1340,6 +1354,9 @@ fn component_receipt_covers_exclusions(
     exclusions: &BehaviorExclusions,
     component: &VerifiedComponentBoundaryExclusion<'_>,
 ) -> bool {
+    if component.receipt.verify_integrity().is_err() {
+        return false;
+    }
     let receipt_exclusions = component.receipt.exclusions();
     if !exclusions.crash_causes().iter().all(|cause| {
         receipt_exclusions
@@ -1562,6 +1579,13 @@ mod boundary_reach_tests {
         let diagnostic = check(&module, Some(&[entry, private])).unwrap_err();
         assert!(
             diagnostic[0]
+                .message
+                .contains("behavior exclusion violated: crash cause Trap is reachable")
+        );
+        // Unsorted selected scopes still recognize `entry` and check every member.
+        let unsorted_diagnostic = check(&module, Some(&[private, entry])).unwrap_err();
+        assert!(
+            unsorted_diagnostic[0]
                 .message
                 .contains("behavior exclusion violated: crash cause Trap is reachable")
         );
@@ -1947,6 +1971,195 @@ mod boundary_reach_tests {
             fixed_report.verdict(),
             BehaviorExclusionVerdict::Prohibited,
             "{fixed_report:?}"
+        );
+    }
+
+    #[test]
+    fn open_callable_contract_on_later_entry_still_inspects_shared_helper_and_entry() {
+        use semantic_vocabulary::{
+            CallableContractId, ContractId, CrashCause, EdgeId, ScalarQualificationSetId, ValueId,
+        };
+        use terminal_psi::{
+            Block, CrashRouteBucket, MachineContract, Operation, OperationResult,
+            TerminalCallableContract, TerminalCallableEnvelope, TerminalCallableTermination,
+            TerminalMachine, TerminalMachineResult, Terminator, UnoptimizedMachineBehavior,
+            ValueDeclaration,
+        };
+
+        let mut module = module();
+        let entry_a = MachineId::new(1).unwrap();
+        let entry_b = MachineId::new(2).unwrap();
+        let helper = MachineId::new(3).unwrap();
+        let block = BlockId::new(1).unwrap();
+        let edge = EdgeId::new(1).unwrap();
+        let contract = CallableContractId::new(1).unwrap();
+        let parent_service = ServiceId::new(2).unwrap();
+        let child_service = ServiceId::new(3).unwrap();
+
+        let mut identities = std::mem::take(&mut module.identities).into_builder();
+        let contract_identity = identities.intern("open_callback");
+        module.identities = identities.build();
+
+        let mut callable_proof = MachineContract::empty(ContractId::new(1).unwrap());
+        callable_proof.crash_routes.push(CrashRouteBucket {
+            cause: CrashCause::Trap,
+            alternatives: Vec::new(),
+        });
+        module
+            .execution
+            .callables
+            .contracts
+            .push(TerminalCallableContract {
+                id: contract,
+                identity: contract_identity,
+                requirement: None,
+                scalar_parameters: Vec::new(),
+                parameter_order: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: BoundaryMachineResult::Unit,
+                proof_result: TerminalMachineResult::Unit,
+                entry_claim_paths: Vec::new(),
+                result_claim_paths: Vec::new(),
+                result_reference_regions: Vec::new(),
+                proof: callable_proof,
+                evidence_contract: Vec::new(),
+                envelope: TerminalCallableEnvelope {
+                    service_reach: vec![child_service],
+                    invocations: Vec::new(),
+                    suspends: false,
+                    blocks: false,
+                    termination: TerminalCallableTermination::NotGuaranteed,
+                },
+            });
+
+        let make_machine = |id, parameters, operations| {
+            let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+            contract.parameters = parameters;
+            let mut entry_block = Block::plain(
+                block,
+                Vec::new(),
+                Terminator::ReturnUnit {
+                    edge,
+                    cleanup_actions: Vec::new(),
+                },
+            );
+            entry_block.operations = operations;
+            TerminalMachine {
+                call_formations: Vec::new(),
+                assembly_target_requirement: terminal_psi::RegisterTargetApplicability::Any,
+                id,
+                attachment: None,
+                ranked_scc: None,
+                structural_places: Vec::new(),
+                block_entry_claims: Vec::new(),
+                loan_completions: Vec::new(),
+                content_identity_reshuffles: Vec::new(),
+                content_partition_compositions: Vec::new(),
+                entry: block,
+                blocks: vec![entry_block],
+                contract,
+            }
+        };
+
+        let callable_param = vec![ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Callable(contract),
+            qualifications: ScalarQualificationSetId::ZERO,
+        }];
+        let helper_call_op = Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallMachine {
+                callee: ValueId::new(1).unwrap(),
+                contract,
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        );
+        module.machines = vec![
+            make_machine(entry_a, Vec::new(), Vec::new()),
+            make_machine(entry_b, callable_param.clone(), Vec::new()),
+            make_machine(helper, callable_param, vec![helper_call_op]),
+        ];
+        module.execution.unoptimized_behavior = module
+            .machines
+            .iter()
+            .map(UnoptimizedMachineBehavior::capture)
+            .collect();
+        // Both `entry_a` (no open callable) and `entry_b` (open callable `contract`) invoke `helper`.
+        for caller_idx in [0usize, 1usize] {
+            module.execution.unoptimized_behavior[caller_idx]
+                .operations
+                .push(UnoptimizedBehaviorOperation::Invocation {
+                    block,
+                    site: InvocationSite::Operation(OperationId::new(1).unwrap()),
+                    callee: helper,
+                });
+        }
+
+        let providers = build_providers::selections::SelectedProviderPlanFacts::default();
+        let trap_exclusions =
+            BehaviorExclusions::from_selections([BehaviorExclusion::CrashCause(CrashCause::Trap)]);
+        let service_exclusions =
+            BehaviorExclusions::from_selections([BehaviorExclusion::Service(parent_service)]);
+
+        // Positive twin: `entry_a` alone has no open callable parameter.
+        assert_eq!(
+            establish_behavior_exclusions_with_components(
+                &module,
+                &[entry_a],
+                &trap_exclusions,
+                &providers,
+                "linux_x86_64",
+                &[],
+            )
+            .verdict(),
+            BehaviorExclusionVerdict::Satisfied
+        );
+
+        // Negative twin 1: `entry_a` visiting `helper` first must not mask `entry_b`'s open callable.
+        assert_eq!(
+            establish_behavior_exclusions_with_components(
+                &module,
+                &[entry_a, entry_b],
+                &trap_exclusions,
+                &providers,
+                "linux_x86_64",
+                &[],
+            )
+            .verdict(),
+            BehaviorExclusionVerdict::Prohibited
+        );
+        assert_eq!(
+            establish_behavior_exclusions_with_components(
+                &module,
+                &[entry_a, entry_b],
+                &service_exclusions,
+                &providers,
+                "linux_x86_64",
+                &[],
+            )
+            .verdict(),
+            BehaviorExclusionVerdict::Prohibited
+        );
+
+        // Negative twin 2: `entry_a` visiting `helper` first must not skip `helper` itself as a later entry.
+        assert_eq!(
+            establish_behavior_exclusions_with_components(
+                &module,
+                &[entry_a, helper],
+                &trap_exclusions,
+                &providers,
+                "linux_x86_64",
+                &[],
+            )
+            .verdict(),
+            BehaviorExclusionVerdict::Prohibited
         );
     }
 }

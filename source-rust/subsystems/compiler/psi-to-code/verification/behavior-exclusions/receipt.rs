@@ -761,5 +761,117 @@ mod tests {
                 .message
                 .contains("weaker policy")
         );
+
+        // Unsorted `selected_machines` still verifies when both machines are clean.
+        let clean_both = artifact_with_bodies(false, false);
+        let clean_both_review = closure_review_for(&clean_both, &providers, profile);
+        let unsorted_scope = [dormant, entry];
+        let unsorted_inputs = BehaviorExclusionVerificationInputs {
+            artifact: &clean_both,
+            selected_machines: Some(&unsorted_scope),
+            closure_review: &clean_both_review,
+            ..inputs
+        };
+        let unsorted_receipt = verify_behavior_exclusions(&unsorted_inputs, &trap_only).unwrap();
+        assert_eq!(unsorted_receipt.selected_machines(), &[entry, dormant]);
+        assert_eq!(
+            verify_saved_publication_exclusions(
+                &unsorted_inputs,
+                &unsorted_receipt,
+                &required_trap,
+            )
+            .unwrap(),
+            unsorted_receipt
+        );
+
+        // A tampered component receipt must not discharge a boundary's crash contract.
+        let mut consumer = clean_both.semantic_module().clone();
+        let boundary_id = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+        let mut ids = std::mem::take(&mut consumer.identities).into_builder();
+        let boundary_name = ids.intern("pkg::Component::run()");
+        consumer.identities = ids.build();
+        consumer
+            .interfaces
+            .boundary_machines
+            .push(terminal_psi::BoundaryMachineDeclaration {
+                id: boundary_id,
+                declaration: None,
+                numeric_intrinsic: None,
+                role: terminal_psi::BoundaryDeclarationRole::Callable,
+                kind: terminal_psi::BoundaryRequirementKind::Trait,
+                completion: terminal_psi::BoundaryCompletion::NormalReturn,
+                unconditional_termination: false,
+                identity: boundary_name,
+                owner: terminal_psi::NominalDeclarationIdentity::new(boundary_name),
+                attachment: None,
+                parameter_order: Vec::new(),
+                scalar_parameters: Vec::new(),
+                crash_routes: vec![terminal_psi::CrashRouteBucket {
+                    cause: CrashCause::Trap,
+                    alternatives: Vec::new(),
+                }],
+                structural_parameters: Vec::new(),
+                result: terminal_psi::BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                requires: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service: Some(semantic_vocabulary::ServiceId::new(1).unwrap()),
+                published_synchronous_entries: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            });
+        consumer.execution.unoptimized_behavior[0].operations.push(
+            terminal_psi::UnoptimizedBehaviorOperation::BoundaryInvocation {
+                block: BlockId::new(1).unwrap(),
+                site: semantic_vocabulary::InvocationSite::Operation(
+                    semantic_vocabulary::OperationId::new(1).unwrap(),
+                ),
+                boundary: boundary_id,
+            },
+        );
+        let valid_component = VerifiedComponentBoundaryExclusion {
+            boundary: boundary_id,
+            supplier_module: clean.semantic_module(),
+            receipt: &receipt,
+        };
+        assert!(
+            trap_only
+                .validate_semantic_scope_with_components(
+                    &consumer,
+                    entry,
+                    Some(&[entry]),
+                    &providers,
+                    profile.target_name(),
+                    &[valid_component],
+                )
+                .is_ok()
+        );
+        let tampered_component = VerifiedComponentBoundaryExclusion {
+            boundary: boundary_id,
+            supplier_module: clean.semantic_module(),
+            receipt: &tampered,
+        };
+        assert!(
+            trap_only
+                .validate_semantic_scope_with_components(
+                    &consumer,
+                    entry,
+                    Some(&[entry]),
+                    &providers,
+                    profile.target_name(),
+                    &[tampered_component],
+                )
+                .is_err()
+        );
     }
 }
