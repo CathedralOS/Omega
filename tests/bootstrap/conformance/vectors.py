@@ -812,8 +812,8 @@ def ocreq_multifile_cases():
     """
     digest = b"\x11" * 32
 
-    def ws_lineage(member: bytes) -> bytes:
-        return b"\x03" + digest + struct.pack("<I", len(member)) + member
+    def ws_lineage(member: bytes, workspace=digest) -> bytes:
+        return b"\x03" + workspace + struct.pack("<I", len(member)) + member
 
     # The Build sorts between two same-named entries. Change only the
     # executed Alpha binding while keeping the Linux binding fixed.
@@ -1038,6 +1038,43 @@ def ocreq_multifile_cases():
             edges=[(1, 1, b"pkg", 0)], root_package=1, root_role=2,
         )
         yield label, req_bld, expected
+
+    # The app sorts before its supplier by key. The dependency's default
+    # alias is its declared name, while its location names a different directory.
+    registration = (b'_ = Build::dependency(builder, |dependency|::from_source('
+                    b'Source::Path { location: "../lib" }));')
+    for label, body, workspace, alias, scope, expected in (
+        ("local-build-path", registration, digest, b"pkg", 1, 42),
+        ("refuse-local-build-missing-path", b"", digest, b"pkg", 1, None),
+        ("refuse-local-build-extra-path", registration * 2, digest, b"pkg", 1, None),
+        ("refuse-local-build-wrong-path", registration.replace(b"../lib", b"../pkg"), digest, b"pkg", 1, None),
+        ("refuse-local-build-other-workspace", registration, b"\x22" * 32, b"pkg", 1, None),
+        ("refuse-local-build-wrong-alias", registration, digest, b"other", 1, None),
+        ("refuse-local-build-wrong-scope", registration, digest, b"pkg", 2, None),
+    ):
+        build = (b'use {omega}/build/dependency.omg; use run.omg; machine build(builder:@mutable BuildPlan){'
+                 b'builder.product=BuildProduct::Application{name:"app"};'
+                 b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);' + body + b'}')
+        app = dict(name=b"app", role=2, build=1, lineage_payload=ws_lineage(b"src/app"), member=b"src/app",
+                   snapshots=[
+                       (2, b"build.omg", (0, build)),
+                       (2, b"run.omg", (0, b'use {' + alias + b'}/mod.omg; public machine start()->u8 { |mod|::answer() }')),
+                   ])
+        supplier = dict(name=b"pkg", role=1, build=1, member=b"src/lib",
+                        lineage_payload=ws_lineage(b"src/lib", workspace),
+                        snapshots=[
+                            (2, b"build.omg", (0, b'machine build(builder:@mutable BuildPlan){'
+                                                  b'builder.product=BuildProduct::Package{name:"pkg"};}')),
+                            (2, b"mod.omg", (0, b'public machine answer()->u8 { 42 }')),
+                        ])
+        ordered = sorted([app, supplier], key=lambda row: blake3_package_key(row["name"], row["lineage_payload"]))
+        root = ordered.index(app)
+        request, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
+        yield label, request, expected
+        if expected is not None:
+            supplier["member"] = b"src/other"
+            changed, _ = ocreq_multi_package_request(ordered, [(root, scope, alias, 1 - root)], root)
+            yield "refuse-local-build-member-drift", changed, None
 
     # Refusal: executable .omg in dependency package.
     req_exec, _ = ocreq_multi_package_request(

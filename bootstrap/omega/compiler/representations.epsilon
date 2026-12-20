@@ -59,6 +59,8 @@ data OmegaRequestOwner {
     previous_key: i32;
     key_start: i32;
     key_end: i32;
+    member: OmegaRelativeSpan;
+    has_build_edges: i32;
     role_offset: i32;
     first_edge: i32;
     edge_end: i32;

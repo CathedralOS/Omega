@@ -11,7 +11,7 @@
 // Admitted slice of the route: product `alpha_bootstrap_tape`, target
 // profile `alpha_bootstrap`, empty admissions (the contract assigns no
 // kinds), default-build applications with Product dependencies and named
-// leaf owners with a ground local Build. An authored
+// owners with ground local Builds and workspace Product paths. An authored
 // application selects the Alpha entry by executing its Build. The default
 // path retains its main convention. The subject commitment is shape-checked;
 // BLAKE3 verification belongs to the separate commitment phase.
@@ -142,39 +142,52 @@ machine Main::run(@mutable self, request: @[u8]) {
     machine invocation_commitment() {
         let start: i32 = self.structure.take_fixed(32);
         transition start >= 0 {
-            true -> owner_build(0)
+            true -> owner_build(self.structure.package_count)
             _ -> internal()
         }
     }
 
-    machine owner_build(pkg: i32) {
-        transition pkg < self.structure.package_count {
-            true -> check_owner(pkg)
+    // Reverse the validated graph order. Each supplier completes once before
+    // its requesters, leaving the application binding live for compilation.
+    machine owner_build(remaining: i32) {
+        transition remaining > 0 {
+            true -> check_owner(remaining - 1, self.structure.owners[remaining - 1].ready)
             _ -> select_entry()
         }
     }
-
-    machine check_owner(pkg: i32) {
+    machine check_owner(next: i32, pkg: i32) {
         transition self.compiler.parser.sources.request_builds[pkg].path.end > 0 {
-            true -> local_build(pkg)
-            _ -> owner_build(pkg + 1)
+            true -> local_build(next, pkg)
+            _ -> owner_build(next)
         }
     }
-
-    // Registration and provider replay are still required for non-leaves.
-    // Never let a Product edge supply an unverified Build binding.
-    machine local_build(pkg: i32) {
-        transition self.structure.owners[pkg].first_edge {
-            0 -> evaluate(pkg)
+    machine local_build(next: i32, pkg: i32) {
+        transition (self.structure.owners[pkg].has_build_edges == 0) &&
+            (self.compiler.evaluate_request_build(request, pkg, pkg == self.structure.root_package, 0) == 1) {
+            true -> registrations(next, pkg, self.compiler.parser.sources.first_dependency[pkg],
+                self.compiler.build.registration_count)
             _ -> build_incomplete()
         }
     }
-
-    machine evaluate(pkg: i32) {
-        transition self.compiler.evaluate_request_build(request, pkg, pkg == self.structure.root_package, 0) {
-            1 -> owner_build(pkg + 1)
+    machine registrations(next: i32, pkg: i32, edge: i32, remaining: i32) {
+        transition edge < self.compiler.parser.sources.dependency_count {
+            true -> replay(next, pkg, edge, remaining, self.compiler.parser.sources.dependencies[edge].target)
+            _ -> complete(next, remaining)
+        }
+    }
+    machine replay(next: i32, pkg: i32, edge: i32, remaining: i32, supplier: i32) {
+        transition (remaining > 0) && (self.compiler.replay_request_edge(request, edge,
+            self.structure.owners[pkg], self.structure.owners[supplier]) == 1) {
+            true -> consumed(next, pkg, edge, remaining)
             _ -> build_incomplete()
         }
+    }
+    machine consumed(next: i32, pkg: i32, edge: i32, remaining: i32) {
+        self.compiler.dependency_reach.active = 1;
+        transition true { true -> registrations(next, pkg, self.compiler.parser.sources.next_dependency[edge], remaining - 1) }
+    }
+    machine complete(next: i32, remaining: i32) {
+        transition remaining == 0 { true -> owner_build(next) _ -> build_incomplete() }
     }
 
     machine select_entry() {

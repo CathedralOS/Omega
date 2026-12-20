@@ -15,16 +15,17 @@ the Build and selects the exact Product file and machine bound to
 `alpha_bootstrap::ProgramEntry`. A preparing Build can select a literal
 `InterpretedBuild` entry in the same snapshot. Each handoff takes that
 file out of Product scope and gives the next stage a fresh plan. Missing
-files, cycles and invalid stages cannot fall back to `main`. The local
-Build route currently covers one package without dependency registrations
-or service providers.
+files, cycles and invalid stages cannot fall back to `main`.
 
 Default-build applications use the sole source file or `main.omg` and can
-reach dependencies through Product edges. D retains each local Build outside
-the Product file ordinals. A leaf dependency can declare its own matching
-Package through a ground Build. A missing or mismatched declaration stops
-compilation. Local Builds with outgoing edges still need registration
-checking and return Incomplete. The smoke program
+reach dependencies through Product edges. D keeps local Builds outside
+Product file ordinals and evaluates suppliers before their requesters.
+Each executed Package declaration must match its owner. A ground Build
+can register a Product dependency by canonical relative path within one
+workspace. Each edge requires the supplier's default alias, matching
+lineage and member paths, and exactly one registration. Local Builds with
+Build-purpose edges, service grants or provider selections still return
+Incomplete. The smoke program
 returns [42](../../conformance/omega/expected.txt).
 
 The test [execution driver](execution_driver.delta) frames the Epsilon source
