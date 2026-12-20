@@ -1,0 +1,17 @@
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
+use main.omg as application;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "linear_primitives" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|wait_wake|::WaitWake>(builder)];
+    _ = |dependency|::add(builder, system, @allowed[..]);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |application|::main);
+    let comparison: TestGroup = builder.tests.group::<|application|::Checks::exercise>();
+    Build::select_provider::<|synchronization|::AtomicParking, |application|::HostedWaitWake>(builder, linux_x86_64);
+    Build::select_provider::<|synchronization|::AtomicParking, |application|::UncontendedWaitWake>(builder, linux_x86_64, comparison);
+}

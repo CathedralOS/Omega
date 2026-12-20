@@ -945,3 +945,90 @@ fn byte_slice_shards_builds_across_hosted_targets_and_runs_natively_on_host() {
         }
     }
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn linear_synchronization_primitives() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/synchronization/positive/linear_primitives");
+    let source = fs::read_to_string(fixture.join("main.omg")).unwrap();
+    let compile = |program: &str, compare: bool| {
+        let scratch = TempDir::new("omega_linear_primitives");
+        fs::copy(fixture.join("build.omg"), scratch.path().join("build.omg")).unwrap();
+        fs::write(scratch.path().join("main.omg"), program).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .current_dir(scratch.path())
+            .env(
+                "OMEGA_LIBRARY_ROOT",
+                workspace_root().join("source/library"),
+            )
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK")
+            .env_remove("OMEGA_HOST_PACKAGE_LOCK_BLAKE3")
+            .stdin(Stdio::null())
+            .args([
+                "build",
+                if compare {
+                    "--compare-tests"
+                } else {
+                    "--tests"
+                },
+                "--target",
+                "linux_x86_64",
+                "build.omg",
+            ])
+            .output()
+            .unwrap();
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.success(), compare, "{report}");
+        if compare {
+            let status = Command::new(scratch.path().join("build/omega-program"))
+                .stdin(Stdio::null())
+                .status()
+                .unwrap();
+            assert!(status.success(), "hosted wait/wake entry failed: {status}");
+        }
+        report
+    };
+    let report = compile(&source, true);
+    for name in ["round_trip", "communication"] {
+        assert!(
+            report
+                .lines()
+                .any(|line| line.contains(&format!("test `{name}` in group"))
+                    && line.contains("native/Psi comparison agrees")),
+            "{report}"
+        );
+    }
+
+    for consumer in ["release", "release_permit", "fulfill", "close"] {
+        let call = source
+            .lines()
+            .find(|line| line.contains(&format!("|synchronization|::{consumer}::<u64>")))
+            .unwrap();
+        let report = compile(&source.replacen(call, "", 1), false);
+        assert!(
+            report.contains("a linear value is still held")
+                || report.contains("component disposition needs an established active case"),
+            "{consumer}: {report}"
+        );
+    }
+
+    // Even after erasing Held, the caller cannot discard the private debt
+    // or name its case to consume it outside the core package.
+    let release = "|synchronization|::release::<u64>(move guard);";
+    let erase = "let raw: |synchronization|::Guard<'storage, u64> = move guard as -Held<u64>;";
+    let discard = format!("{erase} let |synchronization|::Guard {{ .. }} = move raw;");
+    let report = compile(&source.replacen(release, &discard, 1), false);
+    assert!(report.contains("a linear value is still held"), "{report}");
+    let dismantle = format!("{erase} let |synchronization|::Guard {{ seal, .. }} = move raw;
+        transition move seal {{ |synchronization|::ReleaseSeal::Active {{ debt }} -> {{ let {{ .. }} = move debt; }} }}");
+    let report = compile(&source.replacen(release, &dismantle, 1), false);
+    assert!(
+        report.contains("ReleaseSeal") && report.contains("not public"),
+        "{report}"
+    );
+}
