@@ -178,7 +178,33 @@ public machine test_handle_set_inline_spill_and_unique_order(
     require_true(|h|::handle_eq(bufs.unique_out[0u64], |h|::handle_from_parts(20u32, 1u32)));
     require_true(|h|::handle_eq(bufs.unique_out[14u64], |h|::handle_from_parts(6u32, 1u32)));
     mutable tiny_diff_out: [|h|::Handle; 2];
+    let diff_sentinel: |h|::Handle = |h|::handle_from_parts(999u32, 9u32);
+    tiny_diff_out[0u64] = diff_sentinel;
+    tiny_diff_out[1u64] = diff_sentinel;
     require_true(!|hs|::hset_difference(@bufs.hset_b, @bufs.hset_a, @mutable tiny_diff_out[..]).ok);
+    require_true(|h|::handle_eq(tiny_diff_out[0u64], diff_sentinel) && |h|::handle_eq(tiny_diff_out[1u64], diff_sentinel));
+
+    // hset_extend_slice fails atomically on capacity overflow without mutating the set,
+    // and succeeds when duplicates keep distinct new handles within HSET_MAX_ITEMS.
+    |hs|::hset_reset(@mutable bufs.hset_a);
+    insert_range(@mutable bufs.hset_a, 1u32, 256u32, 1u32);
+    require_true(bufs.hset_a.len == 255u64);
+    let overflow_batch: [|h|::Handle; 2] = [
+        |h|::handle_from_parts(300u32, 1u32),
+        |h|::handle_from_parts(301u32, 1u32)
+    ];
+    require_true(!|hs|::hset_extend_slice(@mutable bufs.hset_a, @overflow_batch[..]).ok);
+    require_true(bufs.hset_a.len == 255u64 && !|hs|::hset_contains(@bufs.hset_a, |h|::handle_from_parts(300u32, 1u32)));
+    let exact_fit_batch: [|h|::Handle; 3] = [
+        |h|::handle_from_parts(1u32, 1u32),
+        |h|::handle_from_parts(300u32, 1u32),
+        |h|::handle_from_parts(300u32, 1u32)
+    ];
+    let fit_res: |hs|::HandleCountResult = |hs|::hset_extend_slice(@mutable bufs.hset_a, @exact_fit_batch[..]);
+    require_true(fit_res.ok && fit_res.count == 1u64 && bufs.hset_a.len == 256u64);
+    require_true(|hs|::hset_contains(@bufs.hset_a, |h|::handle_from_parts(300u32, 1u32)));
+    |hs|::hset_reset(@mutable bufs.hset_a);
+    insert_range(@mutable bufs.hset_a, 1u32, 6u32, 1u32);
 
     // Canonical sorted order check and pre-spilling bulk extend (`hset_extend_slice`).
     require_true(|hs|::hset_is_sorted_canonical(@bufs.hset_a));
@@ -355,11 +381,39 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
     let occ_2hole: [bool; 3] = [false, true, false];
     let free_2: [u32; 2] = [1u32, 3u32];
     require_true(|sa|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, true) == |sa|::SLOT_STORAGE_OK);
+    require_true(|sa|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[..], 1u32, true) == |sa|::SLOT_STORAGE_ERR_FRESH_DISAGREES);
     require_true(|sa|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, false) == |sa|::SLOT_STORAGE_ERR_NONUNIFORM_NO_SLOTS);
     require_true(|sa|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_1hole[..], @free_1[..], 1u32, false) == |sa|::SLOT_STORAGE_OK);
     require_true(|sa|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, false) == |sa|::SLOT_STORAGE_ERR_FREE_OMITS_VACANT);
     require_true(|sa|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_2hole[..], @free_2[..], 1u32, false) == |sa|::SLOT_STORAGE_OK);
     require_true(|sa|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_1hole[..], @free_dup[..], 1u32, false) == |sa|::SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED);
+
+    // SlotArena hardening: zero-generation handle rejection, atomic free on corrupt free_len,
+    // and fail-closed alloc on corrupt free_len or already-occupied free list entry.
+    |sa|::slot_arena_init(@mutable bufs.arena);
+    let h_fresh: |h|::OptHandle = |sa|::slot_arena_alloc(@mutable bufs.arena);
+    require_true(h_fresh.some);
+    let saved_fg: u32 = bufs.arena.fresh_generation;
+    bufs.arena.fresh_generation = 0u32;
+    require_true(!|sa|::slot_arena_resolve(@bufs.arena, |h|::handle_from_parts(1u32, 0u32)).valid);
+    bufs.arena.fresh_generation = saved_fg;
+
+    bufs.arena.free_len = |sa|::ARENA_MAX_SLOTS;
+    require_true(!|sa|::slot_arena_free(@mutable bufs.arena, h_fresh.handle));
+    require_true(bufs.arena.implicit_slot_metadata && bufs.arena.active_count == 1u64);
+    bufs.arena.free_len = |sa|::ARENA_MAX_SLOTS + 1u64;
+    require_true(!|sa|::slot_arena_alloc(@mutable bufs.arena).some && bufs.arena.len == 1u64);
+    bufs.arena.free_len = 0u64;
+
+    let h_second: |h|::OptHandle = |sa|::slot_arena_alloc(@mutable bufs.arena);
+    require_true(h_second.some && |sa|::slot_arena_free(@mutable bufs.arena, h_second.handle));
+    // Point free list top at still-occupied slot 1 -> must fail closed without aliasing slot 1.
+    bufs.arena.free_indices[0u64] = 1u32;
+    require_true(!|sa|::slot_arena_alloc(@mutable bufs.arena).some && bufs.arena.free_len == 1u64);
+    // Zero generation on vacant slot 2 -> must fail closed.
+    bufs.arena.free_indices[0u64] = 2u32;
+    bufs.arena.generations[1u64] = 0u32;
+    require_true(!|sa|::slot_arena_alloc(@mutable bufs.arena).some && bufs.arena.free_len == 1u64);
 }
 
 public machine test_id_table_id_set_and_index_hasher(
@@ -588,6 +642,61 @@ public machine test_normalized_identity_set(
     require_true(|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_b));
     require_true(|ns|::norm_set_union(@bufs.nset_b, @bufs.nset_u, @mutable bufs.nset_a));
     require_true(|ns|::norm_set_eq(@bufs.nset_a, @bufs.nset_u));
+
+    // Negative twins: corrupted len > NORMALIZED_SET_MAX fails closed instead of clamping.
+    bufs.nset_a.len = |ns|::NORMALIZED_SET_MAX + 1u64;
+    require_true(!|ns|::norm_set_contains_id(@bufs.nset_a, 1u64));
+    require_true(!|ns|::norm_set_insert(@mutable bufs.nset_a, 999u64));
+    require_true(!|ns|::norm_set_contains_subset(@bufs.nset_a, @bufs.nset_b));
+    require_true(!|ns|::norm_set_contains_subset(@bufs.nset_u, @bufs.nset_a));
+    require_true(!|ns|::norm_set_union(@bufs.nset_a, @bufs.nset_b, @mutable bufs.nset_u));
+    require_true(|ns|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0u64] == 1u64);
+
+    // Negative twins: norm_set_union and norm_set_from_slice fail atomically on overflow without modifying `out`.
+    |ns|::norm_set_init(@mutable bufs.nset_a);
+    |ns|::norm_set_init(@mutable bufs.nset_b);
+    fill_norm_range(@mutable bufs.nset_a, 1u64, 41u64);
+    fill_norm_range(@mutable bufs.nset_b, 100u64, 140u64);
+    require_true(!|ns|::norm_set_union(@bufs.nset_a, @bufs.nset_b, @mutable bufs.nset_u));
+    require_true(|ns|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0u64] == 1u64 && bufs.nset_u.items[5u64] == 30u64);
+
+    mutable too_many: [u64; 65];
+    fill_u64_seq(@mutable too_many[..], 0u64, 65u64);
+    require_true(!|ns|::norm_set_from_slice(@mutable bufs.nset_u, @too_many[..]));
+    require_true(|ns|::norm_set_len(@bufs.nset_u) == 6u64 && bufs.nset_u.items[0u64] == 1u64 && bufs.nset_u.items[5u64] == 30u64);
+
+    machine fill_norm_range(
+        set: @mutable |ns|::NormalizedIdentitySet,
+        current: u64,
+        end_exclusive: u64
+    )
+        requires current <= end_exclusive
+        terminates by end_exclusive - current
+        crashes? Trap {
+        transition current < end_exclusive {
+            true -> {
+                require_true(|ns|::norm_set_insert(set, current));
+                fill_norm_range(set, current + 1u64, end_exclusive)
+            },
+            _ -> {}
+        }
+    }
+
+    machine fill_u64_seq(
+        buf: @mutable [u64],
+        cursor: u64,
+        limit: u64
+    )
+        requires cursor <= limit && limit <= buf.length && limit <= 1000u64
+        terminates by limit - cursor {
+        transition cursor < limit {
+            true -> {
+                buf[cursor] = cursor + 1000u64;
+                fill_u64_seq(buf, cursor + 1u64, limit)
+            },
+            _ -> {}
+        }
+    }
 }
 
 public machine test_hierarchy_arena(
@@ -1432,6 +1541,65 @@ public machine test_rooted_arena_and_rows(
         @mutable t_base
     );
     require_true(!t_fail.ok && p_count == 1u64);
+
+    // index_page_positions rejects zero, duplicate, and unsorted generations atomically without mutating outputs.
+    mutable idx_pos: [u32; 16];
+    idx_pos[0u64] = 777u32;
+    mutable idx_len: u64 = 5u64;
+    mutable idx_base: u32 = 9u32;
+    let zero_gen_pages: [|pg|::PageEntry; 1] = [|pg|::PageEntry { generation: 0u32, live_count: 1u64, storage_len: 1u64 }];
+    require_true(!|pg|::index_page_positions(@zero_gen_pages[..], 1u64, @mutable idx_pos[..], @mutable idx_len, @mutable idx_base));
+    require_true(idx_pos[0u64] == 777u32 && idx_len == 5u64 && idx_base == 9u32);
+    let dup_gen_pages: [|pg|::PageEntry; 2] = [
+        |pg|::PageEntry { generation: 5u32, live_count: 1u64, storage_len: 1u64 },
+        |pg|::PageEntry { generation: 5u32, live_count: 1u64, storage_len: 1u64 }
+    ];
+    require_true(!|pg|::index_page_positions(@dup_gen_pages[..], 2u64, @mutable idx_pos[..], @mutable idx_len, @mutable idx_base));
+    require_true(idx_pos[0u64] == 777u32 && idx_len == 5u64 && idx_base == 9u32);
+    let unsorted_pages: [|pg|::PageEntry; 3] = [
+        |pg|::PageEntry { generation: 2u32, live_count: 1u64, storage_len: 1u64 },
+        |pg|::PageEntry { generation: 6u32, live_count: 1u64, storage_len: 1u64 },
+        |pg|::PageEntry { generation: 4u32, live_count: 1u64, storage_len: 1u64 }
+    ];
+    require_true(!|pg|::index_page_positions(@unsorted_pages[..], 3u64, @mutable idx_pos[..], @mutable idx_len, @mutable idx_base));
+    require_true(idx_pos[0u64] == 777u32 && idx_len == 5u64 && idx_base == 9u32);
+
+    // insert_page_sorted rejects corrupt page_base == 0 atomically without mutating additional_count.
+    let saved_p_base: u32 = p_base;
+    p_base = 0u32;
+    require_true(!|pg|::insert_page_sorted(
+        @mutable p_pages[..],
+        @mutable p_count,
+        @mutable p_pos[..],
+        @mutable p_pos_len,
+        @mutable p_base,
+        1u32,
+        |pg|::PageEntry { generation: 3u32, live_count: 1u64, storage_len: 1u64 }
+    ));
+    require_true(p_count == 1u64);
+    p_base = saved_p_base;
+
+    // take_pages_from rejects unsorted existing pages atomically without mutating count or taken_pages.
+    mutable bad_split_pages: [|pg|::PageEntry; 2] = [
+        |pg|::PageEntry { generation: 8u32, live_count: 1u64, storage_len: 1u64 },
+        |pg|::PageEntry { generation: 4u32, live_count: 1u64, storage_len: 1u64 }
+    ];
+    mutable bad_split_count: u64 = 2u64;
+    t_pages[0u64] = |pg|::PageEntry { generation: 99u32, live_count: 0u64, storage_len: 0u64 };
+    let bad_split: |pg|::SplitPagesResult = |pg|::take_pages_from(
+        @mutable bad_split_pages[..],
+        @mutable bad_split_count,
+        @mutable idx_pos[..],
+        @mutable idx_len,
+        @mutable idx_base,
+        1u32,
+        4u32,
+        @mutable t_pages[..],
+        @mutable t_pos[..],
+        @mutable t_pos_len,
+        @mutable t_base
+    );
+    require_true(!bad_split.ok && bad_split_count == 2u64 && t_pages[0u64].generation == 99u32);
 }
 
 public machine test_wired_all_arena_entrypoints(
@@ -1611,6 +1779,27 @@ public machine test_unbounded_slice_views_and_index_hasher(
     require_true(!|sa|::slot_arena_view_resolve(@sview, @s_big_gens[..], @s_big_occ[..], s1.handle).valid);
     let zero_res: |sa|::SlotResolveResult = |sa|::slot_arena_view_resolve(@sview, @s_big_gens[..], @s_big_occ[..], |h|::handle_invalid());
     require_true(!zero_res.valid && zero_res.is_zero);
+    // SlotArenaView hardening: zero-gen handle, atomic free on corrupt free_len, fail-closed alloc on corrupt free_len or occupied free slot.
+    mutable v_gens: [u32; 4];
+    mutable v_occ: [bool; 4];
+    mutable v_free: [u32; 4];
+    mutable v_view: |sa|::SlotArenaView = |sa|::slot_arena_view_init(@mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
+    let vh1: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable v_view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
+    require_true(vh1.some);
+    let saved_v_fg: u32 = v_view.fresh_generation;
+    v_view.fresh_generation = 0u32;
+    require_true(!|sa|::slot_arena_view_resolve(@v_view, @v_gens[..], @v_occ[..], |h|::handle_from_parts(1u32, 0u32)).valid);
+    v_view.fresh_generation = saved_v_fg;
+    v_view.free_len = 4u64;
+    require_true(!|sa|::slot_arena_view_free(@mutable v_view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..], vh1.handle));
+    require_true(v_view.implicit_slot_metadata && v_view.active_count == 1u64);
+    v_view.free_len = 5u64;
+    require_true(!|sa|::slot_arena_view_alloc(@mutable v_view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]).some && v_view.len == 1u64);
+    v_view.free_len = 0u64;
+    let vh2: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable v_view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
+    require_true(vh2.some && |sa|::slot_arena_view_free(@mutable v_view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..], vh2.handle));
+    v_free[0u64] = 1u32;
+    require_true(!|sa|::slot_arena_view_alloc(@mutable v_view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]).some && v_view.free_len == 1u64);
 
     // HandleSetView spill must enforce the 50% load cap without mutating `spilled` on failure.
     mutable tight_items: [|h|::Handle; 32];
@@ -1657,8 +1846,12 @@ public machine test_unbounded_slice_views_and_index_hasher(
     require_true(|ns|::norm_set_view_insert(@mutable rview, @mutable n_right[..], 5u64));
     let merged: |ns|::NormSetViewMergeResult = |ae|::arena_norm_set_view_union_into(@nview, @n_big[..], @rview, @n_right[..], @mutable n_merged[..]);
     require_true(merged.ok && merged.view.len == 71u64 && n_merged[70u64] == 100u64);
+    n_tiny_out[0u64] = 777u64;
+    n_tiny_out[3u64] = 888u64;
     let merged_fail: |ns|::NormSetViewMergeResult = |ae|::arena_norm_set_view_union_into(@nview, @n_big[..], @rview, @n_right[..], @mutable n_tiny_out[..]);
-    require_true(!merged_fail.ok);
+    require_true(!merged_fail.ok && n_tiny_out[0u64] == 777u64 && n_tiny_out[3u64] == 888u64);
+    let bad_nview: |ns|::NormalizedIdentitySetView = |ns|::NormalizedIdentitySetView { len: 10u64, cap: 4u64 };
+    require_true(!|ns|::norm_set_view_union_into(@bad_nview, @n_big[..], @rview, @n_right[..], @mutable n_merged[..]).ok);
 
     // Silence unused bufs warning by touching one scratch field.
     require_true(bufs.arena.len <= |sa|::ARENA_MAX_SLOTS);

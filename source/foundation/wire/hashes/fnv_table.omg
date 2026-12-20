@@ -858,8 +858,33 @@ public machine flat_fnv_bytes_rehash(
         header.entry_count > entries.length || header.entry_count > FNV_MAX_U32_ENCODED_ENTRIES || header.entry_count >= new_buckets.length ->
             FNV_INSERT_CAPACITY,
         _ -> {
-            fnv_clear_buckets(new_buckets);
-            rehash_loop(entries, header.entry_count, text_pool, new_buckets, 0u64)
+            transition validate_spans(entries, header.entry_count, text_pool, 0u64) {
+                false -> FNV_INSERT_INVALID_TEXT_SPAN,
+                true -> {
+                    fnv_clear_buckets(new_buckets);
+                    rehash_loop(entries, header.entry_count, text_pool, new_buckets, 0u64)
+                }
+            }
+        }
+    }
+
+    machine validate_spans(
+        entries: @[FlatFnvBytesEntry],
+        entry_count: u64,
+        text_pool: @[u8],
+        entry_index: u64
+    ) -> bool
+        requires entry_count <= entries.length && entry_index <= entry_count
+        terminates by entry_count - entry_index {
+        transition entry_index < entry_count {
+            false -> true,
+            true -> {
+                let entry: FlatFnvBytesEntry = entries[entry_index];
+                match entry.text_start <= text_pool.length && entry.text_len <= text_pool.length - entry.text_start {
+                    false -> false,
+                    true -> validate_spans(entries, entry_count, text_pool, entry_index + 1u64)
+                }
+            }
         }
     }
 

@@ -192,6 +192,26 @@ machine fill_positions_loop(
     }
 }
 
+machine validate_strictly_ascending_pages(
+    additional_pages: @[PageEntry],
+    additional_count: u64,
+    page_index: u64,
+    previous_generation: u32
+) -> bool
+    requires page_index <= additional_count && additional_count <= additional_pages.length
+    terminates by additional_count - page_index {
+    transition page_index < additional_count {
+        false -> true,
+        true -> {
+            let generation: u32 = additional_pages[page_index].generation;
+            match generation > previous_generation {
+                false -> false,
+                true -> validate_strictly_ascending_pages(additional_pages, additional_count, page_index + 1u64, generation)
+            }
+        }
+    }
+}
+
 // Single-pass exact-span rebuild of `page_positions` from sorted `additional_pages`.
 // Mirrors the optimized `PagedArenaSet::index_page_positions`.
 public machine index_page_positions(
@@ -208,17 +228,17 @@ public machine index_page_positions(
             true
         },
         false ->
-            match additional_count <= additional_pages.length {
+            match additional_count <= additional_pages.length && additional_count <= 0xFFFF_FFFEu64 {
                 false -> false,
                 true -> {
                     let first_gen: u32 = additional_pages[0u64].generation;
                     let last_idx: u64 = additional_count - 1u64;
                     let last_gen: u32 = additional_pages[last_idx].generation;
-                    match last_gen >= first_gen {
+                    match first_gen > 0u32 && last_gen >= first_gen {
                         false -> false,
                         true -> {
                             let span: u64 = ((last_gen - first_gen) as u64) + 1u64;
-                            match span <= page_positions.length {
+                            match span <= page_positions.length && validate_strictly_ascending_pages(additional_pages, additional_count, 1u64, first_gen) {
                                 false -> false,
                                 true -> {
                                     zero_u32_loop(page_positions, span, 0u64);
@@ -386,63 +406,79 @@ public machine insert_page_sorted(
             match count < additional_pages.length {
                 false -> false,
                 true -> {
-                    let is_append: bool = match count == 0u64 {
+                    let existing_valid: bool = match count == 0u64 {
                         true -> true,
-                        false -> entry.generation > additional_pages[count - 1u64].generation
+                        false ->
+                            additional_pages[0u64].generation > 0u32 && validate_strictly_ascending_pages(
+                                additional_pages,
+                                count,
+                                1u64,
+                                additional_pages[0u64].generation
+                            )
                     };
-                    match is_append {
-                        true ->
-                            match count == 0u64 {
+                    match existing_valid {
+                        false -> false,
+                        true -> {
+                            let is_append: bool = match count == 0u64 {
+                                true -> true,
+                                false -> entry.generation > additional_pages[count - 1u64].generation
+                            };
+                            match is_append {
                                 true ->
-                                    match page_positions.length >= 1u64 {
-                                        false -> false,
-                                        true -> {
-                                            additional_pages[0u64] = entry;
-                                            $additional_count = 1u64;
-                                            $positions_len = 0u64;
-                                            $page_base = entry.generation;
-                                            remember_page_position(page_positions, positions_len, entry.generation, entry.generation, 0u64)
+                                    match count == 0u64 {
+                                        true ->
+                                            match page_positions.length >= 1u64 {
+                                                false -> false,
+                                                true -> {
+                                                    additional_pages[0u64] = entry;
+                                                    $additional_count = 1u64;
+                                                    $positions_len = 0u64;
+                                                    $page_base = entry.generation;
+                                                    remember_page_position(page_positions, positions_len, entry.generation, entry.generation, 0u64)
+                                                }
+                                            },
+                                        false -> {
+                                            let base: u32 = $page_base;
+                                            match base > 0u32 && entry.generation >= base && ((entry.generation - base) as u64) < page_positions.length
+                                                    && count < 0xFFFF_FFFEu64 {
+                                                false -> false,
+                                                true -> {
+                                                    additional_pages[count] = entry;
+                                                    $additional_count = count + 1u64;
+                                                    remember_page_position(page_positions, positions_len, base, entry.generation, count)
+                                                }
+                                            }
                                         }
                                     },
                                 false -> {
-                                    let base: u32 = $page_base;
-                                    match entry.generation >= base && ((entry.generation - base) as u64) < page_positions.length && count < 0xFFFF_FFFEu64 {
+                                    let insert_position: u64 = first_page_at_or_after(additional_pages, count, entry.generation);
+                                    match insert_position <= count {
                                         false -> false,
                                         true -> {
-                                            additional_pages[count] = entry;
-                                            $additional_count = count + 1u64;
-                                            remember_page_position(page_positions, positions_len, base, entry.generation, count)
-                                        }
-                                    }
-                                }
-                            },
-                        false -> {
-                            let insert_position: u64 = first_page_at_or_after(additional_pages, count, entry.generation);
-                            match insert_position <= count {
-                                false -> false,
-                                true -> {
-                                    let duplicate: bool = match insert_position < count {
-                                        true -> additional_pages[insert_position].generation == entry.generation,
-                                        false -> false
-                                    };
-                                    match duplicate {
-                                        true -> false,
-                                        false -> {
-                                            let first_gen: u32 = match insert_position == 0u64 {
-                                                true -> entry.generation,
-                                                false -> additional_pages[0u64].generation
+                                            let duplicate: bool = match insert_position < count {
+                                                true -> additional_pages[insert_position].generation == entry.generation,
+                                                false -> false
                                             };
-                                            let last_gen: u32 = additional_pages[count - 1u64].generation;
-                                            let fits: bool = last_gen >= first_gen && ((last_gen - first_gen) as u64) + 1u64 <= page_positions.length
-                                                && count < 0xFFFF_FFFEu64;
-                                            match fits {
-                                                false -> false,
-                                                true -> {
-                                                    shift_pages_right(additional_pages, insert_position, count);
-                                                    additional_pages[insert_position] = entry;
-                                                    let next_count: u64 = count + 1u64;
-                                                    $additional_count = next_count;
-                                                    index_page_positions(additional_pages, next_count, page_positions, positions_len, page_base)
+                                            match duplicate {
+                                                true -> false,
+                                                false -> {
+                                                    let first_gen: u32 = match insert_position == 0u64 {
+                                                        true -> entry.generation,
+                                                        false -> additional_pages[0u64].generation
+                                                    };
+                                                    let last_gen: u32 = additional_pages[count - 1u64].generation;
+                                                    let fits: bool = last_gen >= first_gen && ((last_gen - first_gen) as u64) + 1u64 <= page_positions.length
+                                                        && count < 0xFFFF_FFFEu64;
+                                                    match fits {
+                                                        false -> false,
+                                                        true -> {
+                                                            shift_pages_right(additional_pages, insert_position, count);
+                                                            additional_pages[insert_position] = entry;
+                                                            let next_count: u64 = count + 1u64;
+                                                            $additional_count = next_count;
+                                                            index_page_positions(additional_pages, next_count, page_positions, positions_len, page_base)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -516,8 +552,17 @@ public machine take_pages_from(
                         taken_active: 0u64
                     },
                 true -> {
-                    let split_index: u64 = first_page_at_or_after(additional_pages, count, split_generation);
-                    match split_index <= count {
+                    let order_valid: bool = match count == 0u64 {
+                        true -> true,
+                        false ->
+                            additional_pages[0u64].generation > 0u32 && validate_strictly_ascending_pages(
+                                additional_pages,
+                                count,
+                                1u64,
+                                additional_pages[0u64].generation
+                            )
+                    };
+                    match order_valid {
                         false -> SplitPagesResult {
                                 ok: false,
                                 kept_count: count,
@@ -525,76 +570,95 @@ public machine take_pages_from(
                                 taken_active: 0u64
                             },
                         true -> {
-                            let taken_count: u64 = count - split_index;
-                            match taken_count <= taken_pages.length {
+                            let split_index: u64 = first_page_at_or_after(additional_pages, count, split_generation);
+                            match split_index <= count {
                                 false -> SplitPagesResult {
                                         ok: false,
                                         kept_count: count,
                                         taken_count: 0u64,
                                         taken_active: 0u64
                                     },
-                                true ->
-                                    match split_index == count {
-                                        true -> {
-                                            $taken_positions_len = 0u64;
-                                            $taken_page_base = 0u32;
-                                            SplitPagesResult {
-                                                ok: true,
+                                true -> {
+                                    let taken_count: u64 = count - split_index;
+                                    match taken_count <= taken_pages.length {
+                                        false -> SplitPagesResult {
+                                                ok: false,
                                                 kept_count: count,
                                                 taken_count: 0u64,
                                                 taken_active: 0u64
-                                            }
-                                        },
-                                        false -> {
-                                            let taken_first_gen: u32 = additional_pages[split_index].generation;
-                                            let taken_last_gen: u32 = additional_pages[count - 1u64].generation;
-                                            let taken_fits: bool = taken_last_gen >= taken_first_gen && ((taken_last_gen - taken_first_gen) as u64) + 1u64 <= taken_positions.length
-                                                && taken_count <= 0xFFFF_FFFEu64;
-                                            let kept_fits: bool = match split_index == 0u64 {
-                                                true -> true,
-                                                false -> {
-                                                    let kept_first_gen: u32 = additional_pages[0u64].generation;
-                                                    let kept_last_gen: u32 = additional_pages[split_index - 1u64].generation;
-                                                    let base: u32 = $page_base;
-                                                    let fast_ok: bool = base > 0u32 && kept_last_gen >= base && ((kept_last_gen - base) as u64) + 1u64 <= $positions_len;
-                                                    let rebuild_ok: bool = kept_last_gen >= kept_first_gen && ((kept_last_gen - kept_first_gen) as u64) + 1u64 <= page_positions.length
-                                                        && split_index <= 0xFFFF_FFFEu64;
-                                                    fast_ok || rebuild_ok
-                                                }
-                                            };
-                                            match taken_fits && kept_fits {
-                                                false -> SplitPagesResult {
-                                                        ok: false,
+                                            },
+                                        true ->
+                                            match split_index == count {
+                                                true -> {
+                                                    $taken_positions_len = 0u64;
+                                                    $taken_page_base = 0u32;
+                                                    SplitPagesResult {
+                                                        ok: true,
                                                         kept_count: count,
                                                         taken_count: 0u64,
                                                         taken_active: 0u64
-                                                    },
-                                                true -> {
-                                                    let taken_active: u64 = copy_taken_pages_loop(
-                                                        additional_pages,
-                                                        taken_pages,
-                                                        split_index,
-                                                        taken_count,
-                                                        0u64,
-                                                        0u64
-                                                    );
-                                                    $additional_count = split_index;
-                                                    let kept_ok: bool = match split_index == 0u64 {
-                                                        true -> {
-                                                            $positions_len = 0u64;
-                                                            $page_base = 0u32;
-                                                            true
-                                                        },
+                                                    }
+                                                },
+                                                false -> {
+                                                    let taken_first_gen: u32 = additional_pages[split_index].generation;
+                                                    let taken_last_gen: u32 = additional_pages[count - 1u64].generation;
+                                                    let taken_fits: bool = taken_last_gen >= taken_first_gen && ((taken_last_gen - taken_first_gen) as u64) + 1u64 <= taken_positions.length
+                                                        && taken_count <= 0xFFFF_FFFEu64;
+                                                    let kept_fits: bool = match split_index == 0u64 {
+                                                        true -> true,
                                                         false -> {
+                                                            let kept_first_gen: u32 = additional_pages[0u64].generation;
                                                             let kept_last_gen: u32 = additional_pages[split_index - 1u64].generation;
                                                             let base: u32 = $page_base;
-                                                            match base > 0u32 && kept_last_gen >= base {
+                                                            let fast_ok: bool = base > 0u32 && kept_last_gen >= base && ((kept_last_gen - base) as u64) + 1u64 <= $positions_len;
+                                                            let rebuild_ok: bool = kept_last_gen >= kept_first_gen && ((kept_last_gen - kept_first_gen) as u64) + 1u64 <= page_positions.length
+                                                                && split_index <= 0xFFFF_FFFEu64;
+                                                            fast_ok || rebuild_ok
+                                                        }
+                                                    };
+                                                    match taken_fits && kept_fits {
+                                                        false -> SplitPagesResult {
+                                                                ok: false,
+                                                                kept_count: count,
+                                                                taken_count: 0u64,
+                                                                taken_active: 0u64
+                                                            },
+                                                        true -> {
+                                                            let taken_active: u64 = copy_taken_pages_loop(
+                                                                additional_pages,
+                                                                taken_pages,
+                                                                split_index,
+                                                                taken_count,
+                                                                0u64,
+                                                                0u64
+                                                            );
+                                                            $additional_count = split_index;
+                                                            let kept_ok: bool = match split_index == 0u64 {
                                                                 true -> {
-                                                                    let kept_span: u64 = ((kept_last_gen - base) as u64) + 1u64;
-                                                                    match kept_span <= $positions_len {
+                                                                    $positions_len = 0u64;
+                                                                    $page_base = 0u32;
+                                                                    true
+                                                                },
+                                                                false -> {
+                                                                    let kept_last_gen: u32 = additional_pages[split_index - 1u64].generation;
+                                                                    let base: u32 = $page_base;
+                                                                    match base > 0u32 && kept_last_gen >= base {
                                                                         true -> {
-                                                                            $positions_len = kept_span;
-                                                                            true
+                                                                            let kept_span: u64 = ((kept_last_gen - base) as u64) + 1u64;
+                                                                            match kept_span <= $positions_len {
+                                                                                true -> {
+                                                                                    $positions_len = kept_span;
+                                                                                    true
+                                                                                },
+                                                                                false ->
+                                                                                    index_page_positions(
+                                                                                        additional_pages,
+                                                                                        split_index,
+                                                                                        page_positions,
+                                                                                        positions_len,
+                                                                                        page_base
+                                                                                    )
+                                                                            }
                                                                         },
                                                                         false ->
                                                                             index_page_positions(
@@ -605,35 +669,27 @@ public machine take_pages_from(
                                                                                 page_base
                                                                             )
                                                                     }
-                                                                },
-                                                                false ->
-                                                                    index_page_positions(
-                                                                        additional_pages,
-                                                                        split_index,
-                                                                        page_positions,
-                                                                        positions_len,
-                                                                        page_base
-                                                                    )
+                                                                }
+                                                            };
+                                                            let taken_ok: bool = index_page_positions(
+                                                                taken_pages,
+                                                                taken_count,
+                                                                taken_positions,
+                                                                taken_positions_len,
+                                                                taken_page_base
+                                                            );
+                                                            SplitPagesResult {
+                                                                ok: kept_ok && taken_ok,
+                                                                kept_count: split_index,
+                                                                taken_count: taken_count,
+                                                                taken_active: taken_active
                                                             }
                                                         }
-                                                    };
-                                                    let taken_ok: bool = index_page_positions(
-                                                        taken_pages,
-                                                        taken_count,
-                                                        taken_positions,
-                                                        taken_positions_len,
-                                                        taken_page_base
-                                                    );
-                                                    SplitPagesResult {
-                                                        ok: kept_ok && taken_ok,
-                                                        kept_count: split_index,
-                                                        taken_count: taken_count,
-                                                        taken_active: taken_active
                                                     }
                                                 }
                                             }
-                                        }
                                     }
+                                }
                             }
                         }
                     }
