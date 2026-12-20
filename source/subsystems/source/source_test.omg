@@ -16,6 +16,7 @@ use {source_complexity}/work_algebra.omg as cx_work;
 use {source_analysis}/access/access.omg as an_access;
 use {source_analysis}/access/induction.omg as an_ind;
 use {source_analysis}/allocation/allocation.omg as an_alloc;
+use {source_analysis}/allocation/call_arguments.omg;
 use {source_analysis}/allocation/lifetime.omg as an_life;
 use {source_analysis}/allocation/visits.omg as an_visits;
 use {source_analysis}/analysis.omg as an_driver;
@@ -554,6 +555,9 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         @mutable pool_used,
         "virtual_memory.omg::VirtualMemoryHost::allocate"
     );
+    mutable argument_bytes: [u8; 12];
+    argument_bytes[0] = 1;
+    argument_bytes[4] = 100;
     mutable alloc_sites: [|an_alloc|::AllocationSiteOp; 1];
     alloc_sites[0u64] = |an_alloc|::AllocationSiteOp {
         block_id: 2u64,
@@ -566,8 +570,7 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         has_structural_result: true,
         callee_machine_id: 0u64,
         declared_path: vm_alloc_path,
-        scalar_args_start: 0u64,
-        scalar_args_count: 1u64,
+        scalar_arguments: |call_arguments|::read_counted(@argument_bytes[..], 0),
         structural_args_count: 0u64,
         lifetime_op: |an_life|::LifetimeOp {
             operation_id: 5u64,
@@ -582,7 +585,6 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         has_location: true,
         location: |an_model|::Location { path: source_path, line: 20u32, column: 5u32 }
     };
-    let alloc_scalar_args: [u64; 1] = [100u64];
     mutable alloc_literals: [|an_visits|::ScalarLiteral; 1];
     alloc_literals[0u64] = |an_visits|::ScalarLiteral { value_id: 100u64, unsigned_value: 4096u64 };
     mutable empty_lt_blocks: [|an_life|::LifetimeBlock; 1];
@@ -599,7 +601,7 @@ public machine test_canonical_analysis_wire_and_rules_twins(
         |an_visits|::VisitsBoundOutcome { found: true, max_visits: 10u64 },
         @alloc_sites[..],
         1u64,
-        @alloc_scalar_args[..],
+        @argument_bytes[..],
         @alloc_literals[..],
         1u64,
         @empty_lt_blocks[..],

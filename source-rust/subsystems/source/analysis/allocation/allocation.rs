@@ -338,6 +338,11 @@ mod tests {
             library_kind("virtual_memory.omg::VirtualMemoryHost::allocate", 1, 0),
             Some((AllocationKind::VirtualMemory, 1))
         );
+        assert_eq!(
+            library_kind("bump/bump.omg::allocate", 2, 1),
+            Some((AllocationKind::Bump, 1))
+        );
+        assert_eq!(library_kind("bump/bump.omg::try_allocate", 2, 1), None);
         assert_eq!(library_kind("bump/bump.omg::allocate", 1, 1), None);
         assert_eq!(library_kind("user.omg::allocate", 2, 1), None);
         assert_eq!(library_kind("vec/vec.omg::grow", 0, 2), None);
