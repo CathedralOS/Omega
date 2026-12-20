@@ -403,7 +403,68 @@ public data BoundaryTypes {
     used: u64;
 }
 
+// Body typing checks one literal or destructure at a time, after its children.
+// A new epoch makes all previous selections absent, including after refusal.
+const FIELD_WORDS: u64 = (MAX_TYPED_SYMBOLS + 63) / 64;
+
+public data FieldSelection {
+    epoch: u32;
+    epochs: [u32; FIELD_WORDS];
+    words: [u64; FIELD_WORDS];
+}
+
+public machine begin_field_selection(
+    selection: @mutable FieldSelection
+) {
+    match selection.epoch == 4294967295u32 {
+        true -> {
+            selection.epochs = zero_value::<[u32; FIELD_WORDS]>();
+            selection.epoch = 1;
+        },
+        false -> {
+            selection.epoch = selection.epoch + 1;
+        }
+    };
+}
+
+public machine select_field_once(
+    selection: @mutable FieldSelection,
+    symbol: u32
+) -> bool {
+    let index: u64 = symbol as u64;
+    transition index > 0 && index <= MAX_TYPED_SYMBOLS && selection.epoch != 0 {
+        false -> false,
+        true -> {
+            let slot: u64 = index - 1;
+            let word: u64 = slot / 64;
+            let bit: u64 = 1u64 << ((slot % 64) as u8);
+            transition {
+                word >= selection.words.length -> false,
+                selection.epochs[word] != selection.epoch -> {
+                    selection.epochs[word] = selection.epoch;
+                    selection.words[word] = bit;
+                    true
+                },
+                (selection.words[word] & bit) != 0 -> false,
+                _ -> {
+                    selection.words[word] = selection.words[word] | bit;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine field_selected(
+    selection: @FieldSelection,
+    slot: u64
+) -> bool {
+    let word: u64 = slot / 64;
+    slot < MAX_TYPED_SYMBOLS && word < selection.words.length && selection.epoch != 0 && selection.epochs[word] == selection.epoch && (selection.words[word] & (1u64 << ((slot % 64) as u8))) != 0
+}
+
 public data TypedSyntaxSideTable {
+    selected_fields: FieldSelection;
     data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
     field_applications: [FieldApplication; MAX_TYPES];
     field_application_buckets: [u32; TYPE_HASH_BUCKETS];

@@ -105,6 +105,34 @@ machine make_span(
     |rel|::PageHandleSpan { start: make_handle(slot), count: count as u32 }
 }
 
+public machine test_field_selection_is_local_to_one_check()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable selection: |tside|::FieldSelection;
+    |tside|::begin_field_selection(@mutable selection);
+    require_ok(!|tside|::select_field_once(@mutable selection, 0));
+    require_ok(!|tside|::select_field_once(@mutable selection, (|rside|::MAX_SYMBOLS + 1) as u32));
+    require_ok(|tside|::select_field_once(@mutable selection, 1));
+    require_ok(|tside|::select_field_once(@mutable selection, 64));
+    require_ok(|tside|::select_field_once(@mutable selection, 65));
+    require_ok(|tside|::select_field_once(@mutable selection, |rside|::MAX_SYMBOLS as u32));
+    require_ok(!|tside|::select_field_once(@mutable selection, 64));
+    require_ok(|tside|::field_selected(@selection, 0));
+    require_ok(|tside|::field_selected(@selection, 63));
+    require_ok(|tside|::field_selected(@selection, 64));
+    require_ok(|tside|::field_selected(@selection, |rside|::MAX_SYMBOLS - 1));
+
+    |tside|::begin_field_selection(@mutable selection);
+    require_ok(|tside|::select_field_once(@mutable selection, 64));
+    require_ok(!|tside|::field_selected(@selection, 0));
+    require_ok(!|tside|::field_selected(@selection, 64));
+    // The second word still carries the first epoch when the counter wraps.
+    selection.epoch = 4294967295u32;
+    |tside|::begin_field_selection(@mutable selection);
+    require_ok(!|tside|::field_selected(@selection, 64));
+    require_ok(|tside|::select_field_once(@mutable selection, 65));
+}
+
 public machine test_mathematical_integer_signatures()
     satisfies TypeSyntaxTests::run
     crashes? Trap {

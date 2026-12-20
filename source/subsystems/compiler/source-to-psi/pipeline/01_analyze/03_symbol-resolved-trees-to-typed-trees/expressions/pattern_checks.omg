@@ -117,9 +117,9 @@ machine check_destructure(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, expected, subject),
         limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
         _ -> {
-            mutable seen: [bool; |rside|::MAX_SYMBOLS] = zero_value::<[bool; |rside|::MAX_SYMBOLS]>();
-            select(source, @tables.expressions, resolved, pattern.fields, owner, 0, @mutable seen[..], typed);
-            |records|::check_field_coverage(resolved, owner, @seen[..], pattern.has_rest, span.start, span.end, 0, limit, typed)
+            |tside|::begin_field_selection(@mutable typed.selected_fields);
+            select(source, @tables.expressions, resolved, pattern.fields, owner, 0, typed);
+            |records|::check_field_coverage(resolved, owner, pattern.has_rest, span.start, span.end, 0, limit, typed)
         }
     }
 
@@ -130,7 +130,6 @@ machine check_destructure(
         fields: |rel|::PageHandleSpan,
         owner: u32,
         offset: u32,
-        seen: @mutable [bool],
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= fields.count
@@ -143,18 +142,16 @@ machine check_destructure(
                 match field.selector.tag != |semantics|::PATTERN_SELECTOR_REST {
                     true -> {
                         let name: u32 = |queries|::lookup_identifier_name_id(source, @table.path_text, resolved, field.member);
-                        let symbol: u64 = |saved_subjects|::select_field(resolved, owner, field.selector, name) as u64;
+                        let symbol: u32 = |saved_subjects|::select_field(resolved, owner, field.selector, name);
                         let site: |rel|::SyntaxSpan = field.member.source_span.span;
-                        match symbol > 0 && symbol <= seen.length && !seen[symbol - 1] {
-                            true -> {
-                                seen[symbol - 1] = true;
-                            },
+                        match |tside|::select_field_once(@mutable typed.selected_fields, symbol) {
+                            true -> {},
                             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, site.start, site.end, owner, name)
                         };
                     },
                     false -> {}
                 };
-                select(source, table, resolved, fields, owner, offset + 1, seen, typed)
+                select(source, table, resolved, fields, owner, offset + 1, typed)
             },
             _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
         }
