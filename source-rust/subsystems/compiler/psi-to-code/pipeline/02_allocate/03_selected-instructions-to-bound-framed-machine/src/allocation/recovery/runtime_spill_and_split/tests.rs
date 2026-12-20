@@ -3642,6 +3642,73 @@ fn block_parameter_spill_elides_self_passing_back_edge_reload_and_store() {
             )),
             "modified back-edge B3 must still store the updated value into the spill slot"
         );
+
+        // B0 can also branch directly to B2, bypassing the B1 transfer.
+        // Only B2 can store the chosen value. The B3 copy chain must now
+        // deliver a real argument to the next iteration's entry store.
+        let mut branched = build_loop(true);
+        let entry = &mut Arc::make_mut(&mut branched.plan).functions[0].blocks[0];
+        let SelectedTerminator::Jump { successor, .. } = &entry.terminator else {
+            unreachable!();
+        };
+        let mut direct = successor.clone();
+        direct.psi_edge = Some(EdgeId::new(5).unwrap());
+        direct.block = SelectedBlockId(2);
+        direct.bindings[0].transport = SelectedValueTransport::Registers {
+            argument: v_init,
+            parameter: v_param,
+        };
+        entry.instructions.push(make_inst(
+            11,
+            SelectedInstructionKind::CompareI64Zero,
+            cmp_row,
+            &[v_init],
+        ));
+        entry.terminator = SelectedTerminator::ConditionalBranchZero {
+            instruction: make_inst(
+                1,
+                SelectedInstructionKind::ConditionalBranchZero,
+                br_row,
+                &[],
+            ),
+            when_zero: direct,
+            when_nonzero: successor.clone(),
+        };
+        let spill = |program: &SelectedProgram| {
+            spill_selected_runtime_value(
+                program,
+                0,
+                v_param,
+                &environment,
+                budget(),
+                &dominance(program),
+            )
+        };
+        let spilled = spill(&branched).expect("spill parameter after conditional transfer");
+        assign(&environment, &spilled).expect("allocate after conditional parameter spill");
+        let blocks = &spilled.transformed().functions[0].blocks;
+        let stores: Vec<_> = blocks.iter().flat_map(|block| block.instructions.iter())
+            .filter(|inst| matches!(inst.kind, SelectedInstructionKind::Store64 { slot, .. } if slot == spill_slot))
+            .collect();
+        assert_eq!(stores, [&blocks[2].instructions[0]]);
+        assert!(stores[0].operands.iter().any(|op| op.virtual_register == v_param && op.access == RegisterOperandAccess::Use));
+        assert!(
+            blocks[3]
+                .instructions
+                .iter()
+                .any(|inst| inst.id == SelectedInstructionId(7))
+        );
+
+        let entry = &mut Arc::make_mut(&mut branched.plan).functions[0].blocks[0];
+        let SelectedTerminator::ConditionalBranchZero { when_zero, .. } = &mut entry.terminator
+        else {
+            unreachable!();
+        };
+        when_zero.bindings[0].transport = SelectedValueTransport::Unused;
+        assert!(matches!(
+            spill(&branched),
+            Err(RuntimeSpillError::UnsupportedUse)
+        ));
     }
 }
 
