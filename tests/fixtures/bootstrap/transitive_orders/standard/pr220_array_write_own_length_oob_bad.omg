@@ -1,0 +1,15 @@
+data Tbl {
+    rows: [u64; 4];
+    pending: u64;
+}
+machine bad_oob(table: @mutable Tbl, val: u64) -> bool {
+    let pending: u64 = table.pending;
+    transition pending < table.rows.length {
+        false -> false,
+        true -> {
+            table.rows[table.rows.length - pending] = val;
+            true
+        }
+    }
+}
+public machine main() -> u8 { 42u8 }

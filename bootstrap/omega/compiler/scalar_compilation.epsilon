@@ -11756,7 +11756,9 @@ machine OmegaScalarCompiler::check_index(
         }
     }
     machine selector_loan(first_loan: i32) {
-        transition self.retain_index_loan(expression, access) {
+        // Hold a shared loan while checking the selector so pure reads such as
+        // table.rows.length succeed on write targets; mutations remain refused.
+        transition self.retain_index_loan(expression, 0) {
             1 -> selector(first_loan)
             _ -> 0
         }
