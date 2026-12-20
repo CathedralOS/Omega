@@ -451,9 +451,20 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
     let mut elaboration = lowered_addition();
     let machine = elaboration.module.machines[0].id;
     let boundary_id = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+    let parent_service_id = semantic_vocabulary::ServiceId::new(1).unwrap();
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    let parent_service_identity = identities.intern("ParentEntry");
     let boundary_identity = identities.intern("ParentEntry::value");
     elaboration.module.identities = identities.build();
+    elaboration
+        .module
+        .interfaces
+        .services
+        .push(terminal_psi::ServiceDeclaration {
+            id: parent_service_id,
+            identity: parent_service_identity,
+            parents: Vec::new(),
+        });
     elaboration.module.interfaces.boundary_machines.push(
         terminal_psi::BoundaryMachineDeclaration {
             id: boundary_id,
@@ -485,7 +496,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
             content_guarantees: Vec::new(),
             service_reach_is_installation_bound: false,
             fixed_service_reach: Vec::new(),
-            owning_service: None,
+            owning_service: Some(parent_service_id),
             published_service_ceiling: Vec::new(),
             published_synchronous_entries: Vec::new(),
         },
@@ -579,10 +590,39 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
         "CallingAbiDeclaration compact id must match its canonical CallingAbiIdentity"
     );
 
-    // Positive: inherited parent requirement emits both child and parent receiver applications
-    // and anchors StaticConformanceQuestion.application to the parent owner.
-    let surface = &elaboration.module.interfaces.service_schemas[0].surface;
+    // Positive: inherited parent requirement emits both child and parent receiver applications,
+    // preserves the child trait's own schema/policy application identity even when the inherited
+    // boundary carries the parent's `owning_service`, and anchors StaticConformanceQuestion.application
+    // to the parent owner.
+    let schema = &elaboration.module.interfaces.service_schemas[0];
+    assert_eq!(
+        elaboration.module.identities.text(schema.application),
+        Some("LocalEntry"),
+        "child schema application must not be overwritten by inherited parent owning_service"
+    );
+    assert_eq!(
+        elaboration
+            .module
+            .identities
+            .text(elaboration.module.interfaces.provider_selections[0].schema_application),
+        Some("LocalEntry"),
+        "selected provider schema application must match the child trait and calling policy request"
+    );
+    let policy_instances = elaboration.module.interfaces.calling_policy_requests[0]
+        .instances
+        .as_ref()
+        .expect("calling policy instances");
+    assert_eq!(
+        policy_instances[0].declaring_application,
+        elaboration.module.interfaces.provider_selections[0].schema_application,
+        "calling policy request declaring_application must match provider_selection schema_application"
+    );
+    let surface = &schema.surface;
     assert_eq!(surface.receiver_applications.len(), 2);
+    assert_eq!(
+        surface.identity_text(surface.receiver_applications[0].application),
+        "LocalEntry"
+    );
     assert!(
         elaboration
             .static_conformances

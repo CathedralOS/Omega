@@ -1,10 +1,10 @@
 // Stage 05 additive side-table translation cliff: lowers frozen `SyntaxTrees`
-// alongside Stage 02–04 additive side-tables (`DenseSyntaxIndex`, `ResolvedSideTable`,
+// alongside Stage 02Ã¢â‚¬â€œ04 additive side-tables (`DenseSyntaxIndex`, `ResolvedSideTable`,
 // `TypedSideTable`, `PreparedSideTable`) directly into canonical Terminal Psi
 // (`Elaboration`) without cloning AST trees or allocating `TypedTrees`.
 //
 // `lower_from_side_tables_internal` drives the cliff in order:
-// 1. Validate that Stages 02–04 recorded no refusals (fail closed).
+// 1. Validate that Stages 02Ã¢â‚¬â€œ04 recorded no refusals (fail closed).
 // 2. Plan declarations, signatures, trait-bound contracts, and theorem parameters
 //    (`declarations`, `contracts`).
 // 3. Lower machine bodies (`bodies`), plus a synthetic caller body when checking a
@@ -269,7 +269,7 @@ use self::declarations::lower_declarations_and_signatures;
 /// returns canonical Terminal Psi (`Elaboration`).
 pub struct SideTableLoweringInput<'a> {
     pub syntax: &'a SyntaxTrees, // Frozen Stage 01 syntax trees; never mutated or cloned.
-    pub dense_index: &'a DenseSyntaxIndex, // Dense handle-to-slot lookup shared by Stages 02–05.
+    pub dense_index: &'a DenseSyntaxIndex, // Dense handle-to-slot lookup shared by Stages 02Ã¢â‚¬â€œ05.
     pub resolved: &'a ResolvedSideTable, // Stage 02 name, symbol, and call-route resolutions; must be refusal-free.
     pub typed: &'a TypedSideTable, // Stage 03 type pool and expression types; must be refusal-free.
     pub prepared: &'a PreparedSideTable, // Stage 04 folded constants, specializations, and fixed layouts; must be refusal-free.
@@ -2724,43 +2724,13 @@ fn attach_provider_contracts(
         if selection.selected && selection.target_name.is_empty() {
             continue;
         }
-        let owning_service_text = selection
-            .methods
-            .iter()
-            .filter(|method| method.requirement_owner == selection.schema_name)
-            .chain(selection.methods.iter())
-            .find_map(|method| {
-                let bid = method.boundary_id?;
-                let owning_service = elaboration
-                    .module
-                    .interfaces
-                    .boundary_machines
-                    .iter()
-                    .find(|row| row.id == bid)
-                    .and_then(|row| row.owning_service)?;
-                elaboration
-                    .module
-                    .service(owning_service)
-                    .and_then(|service| identities.text(service.identity))
-                    .map(str::to_owned)
-            });
-        let schema_application_text = owning_service_text
-            .as_deref()
-            .or(selection.schema_application)
-            .unwrap_or(selection.schema_name);
-        let schema_application = identities.intern(schema_application_text);
-        let existing_by_application = elaboration
-            .module
-            .interfaces
-            .service_schemas
-            .iter()
-            .position(|row| {
-                row.application == schema_application
-                    && row.surface.identity_text(row.surface.trait_name) == selection.schema_name
-            });
-        let schema_declaration = existing_by_application
-            .map(|index| elaboration.module.interfaces.service_schemas[index].declaration)
-            .unwrap_or_else(|| identities.intern(selection.schema_name));
+        let (
+            owning_service_text,
+            schema_application_text,
+            schema_application,
+            existing_by_application,
+            schema_declaration,
+        ) = resolve_selection_schema_identities(elaboration, &mut identities, selection);
         let needs_schema = match existing_by_application {
             Some(index) => elaboration.module.interfaces.service_schemas[index]
                 .surface
@@ -2920,7 +2890,7 @@ fn attach_provider_contracts(
             if let Some(root_app) = surface.receiver_applications.first_mut() {
                 let receiver_app = owning_service_text
                     .as_deref()
-                    .unwrap_or(schema_application_text);
+                    .unwrap_or(&schema_application_text);
                 root_app.application = surface.identities.intern(receiver_app);
             }
             if let Some(index) = existing_by_application {
@@ -3262,7 +3232,7 @@ fn attach_provider_contracts(
                     declaration: declaration_handle,
                     requirement: requirement_handle,
                     application: if method.requirement_owner == selection.schema_name {
-                        schema_application_text.to_owned()
+                        schema_application_text.clone()
                     } else {
                         method.requirement_owner.to_owned()
                     },
@@ -3313,41 +3283,83 @@ fn attach_provider_contracts(
     Ok(())
 }
 
+fn resolve_selection_schema_identities(
+    elaboration: &Elaboration,
+    identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    selection: &SideTableProviderSelectionInput<'_>,
+) -> (
+    Option<String>,
+    String,
+    terminal_psi::TerminalIdentityIndex,
+    Option<usize>,
+    terminal_psi::TerminalIdentityIndex,
+) {
+    // Only inspect boundaries directly owned by this trait schema; inherited parent-trait
+    // boundaries carry the parent's `owning_service` and must not overwrite a child schema's
+    // application identity (otherwise selected `Calling<Policy>` requests diverge from the
+    // child's `service_schema` and `provider_selection` application).
+    let owning_service_text = selection
+        .methods
+        .iter()
+        .filter(|method| method.requirement_owner == selection.schema_name)
+        .find_map(|method| {
+            let boundary_id = method.boundary_id?;
+            let owning_service = elaboration
+                .module
+                .interfaces
+                .boundary_machines
+                .iter()
+                .find(|row| row.id == boundary_id)
+                .and_then(|row| row.owning_service)?;
+            elaboration
+                .module
+                .service(owning_service)
+                .and_then(|service| identities.text(service.identity))
+                .map(str::to_owned)
+        });
+    let schema_application_text = owning_service_text
+        .as_deref()
+        .or(selection.schema_application)
+        .unwrap_or(selection.schema_name)
+        .to_owned();
+    let schema_application = identities.intern(&schema_application_text);
+    let existing_by_application = elaboration
+        .module
+        .interfaces
+        .service_schemas
+        .iter()
+        .position(|row| {
+            row.application == schema_application
+                && row.surface.identity_text(row.surface.trait_name) == selection.schema_name
+        });
+    let schema_declaration = existing_by_application
+        .map(|index| elaboration.module.interfaces.service_schemas[index].declaration)
+        .unwrap_or_else(|| identities.intern(selection.schema_name));
+    (
+        owning_service_text,
+        schema_application_text,
+        schema_application,
+        existing_by_application,
+        schema_declaration,
+    )
+}
+
 fn attach_provider_policies(
     elaboration: &mut Elaboration,
     selections: &[SideTableProviderSelectionInput<'_>],
 ) -> Result<(), &'static str> {
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let mut updated_calling = false;
+    // Attach selected custom calling policies before default ABI fallbacks so an unselected
+    // conformance appearing earlier in `selections` cannot pre-populate a default-eligible ABI
+    // on a shared inherited boundary.
     for selection in selections {
-        if (!selection.selected
-            || selection.exported
-            || selection.composition_mode
-                == semantic_vocabulary::source_selections::CompositionMode::Independent)
-            && selection.calling_policy.is_none()
-        {
-            // Independent boundaries need a calling signature even without a custom policy.
-            for boundary in selection
-                .methods
-                .iter()
-                .filter_map(|method| method.boundary_id)
-            {
-                native_services::ensure_default_calling_abi(
-                    &mut elaboration.module,
-                    &mut identities,
-                    boundary,
-                    selection
-                        .schema_application
-                        .unwrap_or(selection.schema_name),
-                    &mut updated_calling,
-                )?;
-            }
-        }
         if selection.selected
             && let Some(policy_machine) = selection.calling_policy
         {
+            let (_, schema_application_text, schema_application, _, _) =
+                resolve_selection_schema_identities(elaboration, &mut identities, selection);
             let schema_declaration = identities.intern(selection.schema_name);
-            let schema_application = schema_declaration;
             let policy = terminal_psi::TargetMachineCallable::Machine(policy_machine);
             let policy_declaration = elaboration
                 .module
@@ -3377,7 +3389,7 @@ fn attach_provider_policies(
                 }
                 let abi_id = semantic_vocabulary::CallingSignatureId::for_application(
                     method.requirement_name,
-                    selection.schema_name,
+                    &schema_application_text,
                     std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
                 );
                 if !elaboration
@@ -3447,6 +3459,31 @@ fn attach_provider_policies(
             }
         }
     }
+    for selection in selections {
+        if (!selection.selected
+            || selection.exported
+            || selection.composition_mode
+                == semantic_vocabulary::source_selections::CompositionMode::Independent)
+            && selection.calling_policy.is_none()
+        {
+            // Independent boundaries need a calling signature even without a custom policy.
+            for boundary in selection
+                .methods
+                .iter()
+                .filter_map(|method| method.boundary_id)
+            {
+                native_services::ensure_default_calling_abi(
+                    &mut elaboration.module,
+                    &mut identities,
+                    boundary,
+                    selection
+                        .schema_application
+                        .unwrap_or(selection.schema_name),
+                    &mut updated_calling,
+                )?;
+            }
+        }
+    }
     if updated_calling {
         elaboration
             .module
@@ -3463,7 +3500,7 @@ fn attach_provider_policies(
     Ok(())
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) alongside explicitly seeded extra root
 /// symbols (such as target entry calling-policy conformance machines), returning
 /// the `(symbol_id, MachineId)` mapping for every lowered extra root.
@@ -3761,7 +3798,7 @@ impl SideTableLoweredRoots {
     }
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) alongside explicitly seeded extra root
 /// symbols and Build-selected provider conformances. Resolve the selected
 /// methods before storage planning and retain the lowered requirements for native services.
@@ -3836,7 +3873,7 @@ pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
     Ok((elaboration, mathematics, extra_roots, requirements, calls))
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]).
 pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elaboration> {
     let (elaboration, _) = lower_from_side_tables_with_calls(input)?;
@@ -3954,7 +3991,7 @@ fn lower_invocation_with_providers(
     Ok(elaboration)
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) for an explicit [`terminal_codec::TerminalPublication`]
 /// mode (e.g. [`terminal_codec::TerminalPublication::Invocation`] for Build stages).
 pub fn lower_from_side_tables_with_publication(
@@ -3966,7 +4003,7 @@ pub fn lower_from_side_tables_with_publication(
     Ok(elaboration)
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) with explicit provider selections and an
 /// explicit [`terminal_codec::TerminalPublication`] mode (e.g. Build invocations with
 /// interpreted provider overrides or defaults).
@@ -4020,7 +4057,7 @@ pub fn lower_from_side_tables_with_providers_publication_and_calls(
     Ok((elaboration, calls))
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) alongside extracted source call-site metadata
 /// `(machine, path, span)` for downstream Stage 07 dependency reach publication.
 pub fn lower_from_side_tables_with_calls(
@@ -4030,7 +4067,7 @@ pub fn lower_from_side_tables_with_calls(
     Ok((elaboration, calls))
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]), returning extracted call-site metadata and
 /// Stage 05 reset-and-reuse scratch buffer watermarks.
 pub fn lower_from_side_tables_with_metrics(
@@ -4042,7 +4079,7 @@ pub fn lower_from_side_tables_with_metrics(
     )
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) with an explicit publication mode, returning
 /// extracted call-site metadata and Stage 05 scratch buffer watermarks.
 pub fn lower_from_side_tables_with_metrics_and_publication(
