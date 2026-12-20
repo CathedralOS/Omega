@@ -717,3 +717,166 @@ public machine test_crashes_and_invokes_clause_boundaries_with_comparisons_and_s
     require_true(adjacent_applied.status == |plan|::PLAN_OK && adjacent_applied.written_length == adjacent_expected.length);
     require_true(slice_bytes_equal(@workspace.output[0u64..adjacent_expected.length], @adjacent_expected[..]));
 }
+
+public machine test_same_line_clause_groups_coordinate_cleanly(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap {
+    // 1. Multiple clauses alone on an indented line delete the entire line without conflict.
+    let standalone_group: [u8; 48] = "machine f()\n    suspends? blocks? terminates?\n{}";
+    let expected_standalone: [u8; 14] = "machine f()\n{}";
+    require_true(|tok|::scan_code_tokens(@standalone_group[..], @mutable workspace.stream));
+    let standalone_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let suspends_pos: u64 = find_substring(@standalone_group[..], "suspends");
+    let blocks_pos: u64 = find_substring(@standalone_group[..], "blocks");
+    let standalone_candidates: [|plan|::RewriteCandidateRow; 3] = [
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_BLOCKS,
+            anchor: make_test_span(blocks_pos, 6u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_SUSPENDS,
+            anchor: make_test_span(suspends_pos, 8u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_TERMINATES,
+            target_kind: |plan|::TARGET_MACHINE_TERMINATES,
+            anchor: make_test_span(0u64, 9u64),
+            strip_suspend: false,
+            strip_block: false
+        }
+    ];
+    require_true(|plan|::plan_file_edits(
+        @standalone_group[..],
+        @workspace.stream.tokens[0u64..standalone_tokens],
+        @standalone_candidates[..],
+        @mutable workspace.edits
+    ) == |plan|::PLAN_OK);
+    require_true(workspace.edits.edit_count == 3u64);
+    let applied_standalone: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@standalone_group[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied_standalone.status == |plan|::PLAN_OK && applied_standalone.written_length == expected_standalone.length);
+    require_true(slice_bytes_equal(@workspace.output[0u64..expected_standalone.length], @expected_standalone[..]));
+
+    // 2. Indented same-line clauses before a trailing comment preserve indentation and comment.
+    let with_comment: [u8; 46] = "machine f()\n    suspends? blocks? // keep\n{\n}\n";
+    let expected_comment: [u8; 28] = "machine f()\n    // keep\n{\n}\n";
+    require_true(|tok|::scan_code_tokens(@with_comment[..], @mutable workspace.stream));
+    let comment_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let comment_suspends: u64 = find_substring(@with_comment[..], "suspends");
+    let comment_blocks: u64 = find_substring(@with_comment[..], "blocks");
+    let comment_candidates: [|plan|::RewriteCandidateRow; 2] = [
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_SUSPENDS,
+            anchor: make_test_span(comment_suspends, 8u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_BLOCKS,
+            anchor: make_test_span(comment_blocks, 6u64),
+            strip_suspend: false,
+            strip_block: false
+        }
+    ];
+    require_true(|plan|::plan_file_edits(@with_comment[..], @workspace.stream.tokens[0u64..comment_tokens], @comment_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    let applied_comment: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@with_comment[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied_comment.status == |plan|::PLAN_OK && applied_comment.written_length == expected_comment.length);
+    require_true(slice_bytes_equal(@workspace.output[0u64..expected_comment.length], @expected_comment[..]));
+
+    // 3. Same-line clauses separated by a kept clause keep the middle clause intact.
+    let split_line: [u8; 57] = "machine f(x: u64)\n    suspends? requires x > 0 blocks?\n{}";
+    let expected_split: [u8; 39] = "machine f(x: u64)\n    requires x > 0\n{}";
+    require_true(|tok|::scan_code_tokens(@split_line[..], @mutable workspace.stream));
+    let split_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let split_suspends: u64 = find_substring(@split_line[..], "suspends");
+    let split_blocks: u64 = find_substring(@split_line[..], "blocks");
+    let split_candidates: [|plan|::RewriteCandidateRow; 2] = [
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_SUSPENDS,
+            anchor: make_test_span(split_suspends, 8u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_BLOCKS,
+            anchor: make_test_span(split_blocks, 6u64),
+            strip_suspend: false,
+            strip_block: false
+        }
+    ];
+    require_true(|plan|::plan_file_edits(@split_line[..], @workspace.stream.tokens[0u64..split_tokens], @split_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    let applied_split: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@split_line[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied_split.status == |plan|::PLAN_OK && applied_split.written_length == expected_split.length);
+    require_true(slice_bytes_equal(@workspace.output[0u64..expected_split.length], @expected_split[..]));
+
+    // 4. Inline header clauses plus a same-line call marker in the body coordinate cleanly.
+    let single_line: [u8; 52] = "machine f() suspends? blocks? { suspends? work(); }\n";
+    let expected_single: [u8; 24] = "machine f() { work(); }\n";
+    require_true(|tok|::scan_code_tokens(@single_line[..], @mutable workspace.stream));
+    let single_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let single_suspends: u64 = find_substring(@single_line[..], "suspends");
+    let single_blocks: u64 = find_substring(@single_line[..], "blocks");
+    let single_work: u64 = find_substring(@single_line[..], "work");
+    let single_candidates: [|plan|::RewriteCandidateRow; 3] = [
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_SUSPENDS,
+            anchor: make_test_span(single_suspends, 8u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_BLOCKS,
+            anchor: make_test_span(single_blocks, 6u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_CALL_MARKERS,
+            target_kind: |plan|::TARGET_CALL_MARKER,
+            anchor: make_test_span(single_work, 6u64),
+            strip_suspend: true,
+            strip_block: false
+        }
+    ];
+    require_true(|plan|::plan_file_edits(@single_line[..], @workspace.stream.tokens[0u64..single_tokens], @single_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    let applied_single: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@single_line[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied_single.status == |plan|::PLAN_OK && applied_single.written_length == expected_single.length);
+    require_true(slice_bytes_equal(@workspace.output[0u64..expected_single.length], @expected_single[..]));
+
+    // 5. Negative twin: guaranteed bare clause on the same line as an opt-out is still refused.
+    let mixed_guaranteed: [u8; 32] = "machine g()\n    suspends? blocks";
+    require_true(|tok|::scan_code_tokens(@mixed_guaranteed[..], @mutable workspace.stream));
+    let mixed_tokens: u64 = clamp_token_count(workspace.stream.token_count);
+    let mixed_suspends: u64 = find_substring(@mixed_guaranteed[..], "suspends");
+    let mixed_blocks: u64 = find_substring(@mixed_guaranteed[..], "blocks");
+    let mixed_candidates: [|plan|::RewriteCandidateRow; 2] = [
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_SUSPENDS,
+            anchor: make_test_span(mixed_suspends, 8u64),
+            strip_suspend: false,
+            strip_block: false
+        },
+        |plan|::RewriteCandidateRow {
+            rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES,
+            target_kind: |plan|::TARGET_MACHINE_BLOCKS,
+            anchor: make_test_span(mixed_blocks, 6u64),
+            strip_suspend: false,
+            strip_block: false
+        }
+    ];
+    require_true(|plan|::plan_file_edits(@mixed_guaranteed[..], @workspace.stream.tokens[0u64..mixed_tokens], @mixed_candidates[..], @mutable workspace.edits) == |plan|::PLAN_ERR_GUARANTEED_CLAUSE);
+}

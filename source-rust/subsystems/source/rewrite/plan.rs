@@ -79,7 +79,8 @@ pub fn plan_file_edits(
     }
 
     let mut line_lookup = LineLookup::new(source);
-    let mut edits = Vec::with_capacity(candidates.len());
+    let mut clause_edits = Vec::with_capacity(candidates.len());
+    let mut call_marker_edits = Vec::new();
     let mut marker_spans = Vec::new();
     for candidate in candidates {
         match &candidate.target {
@@ -98,7 +99,7 @@ pub fn plan_file_edits(
                 )?;
                 for &deletion_span in &marker_spans {
                     let (line, column) = line_lookup.line_and_column(deletion_span.start);
-                    edits.push(PlannedEdit {
+                    call_marker_edits.push(PlannedEdit {
                         span: deletion_span,
                         replacement: String::new(),
                         rule: candidate.rule,
@@ -110,10 +111,9 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineTerminatesOptOut { machine_span } => {
                 let raw_span = resolve_terminates_opt_out(&code_tokens, *machine_span)?;
-                let deletion_span = expand_clause_deletion_span(source, raw_span);
                 let (line, column) = line_lookup.line_and_column(raw_span.start);
-                edits.push(PlannedEdit {
-                    span: deletion_span,
+                clause_edits.push(PlannedEdit {
+                    span: raw_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -123,10 +123,9 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineSuspendsOptOut { keyword_span } => {
                 let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "suspends")?;
-                let deletion_span = expand_clause_deletion_span(source, raw_span);
                 let (line, column) = line_lookup.line_and_column(raw_span.start);
-                edits.push(PlannedEdit {
-                    span: deletion_span,
+                clause_edits.push(PlannedEdit {
+                    span: raw_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -136,10 +135,9 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineBlocksOptOut { keyword_span } => {
                 let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "blocks")?;
-                let deletion_span = expand_clause_deletion_span(source, raw_span);
                 let (line, column) = line_lookup.line_and_column(raw_span.start);
-                edits.push(PlannedEdit {
-                    span: deletion_span,
+                clause_edits.push(PlannedEdit {
+                    span: raw_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -149,10 +147,9 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineCrashesOptOut { keyword_span } => {
                 let raw_span = resolve_crashes_opt_out(&code_tokens, *keyword_span)?;
-                let deletion_span = expand_clause_deletion_span(source, raw_span);
                 let (line, column) = line_lookup.line_and_column(raw_span.start);
-                edits.push(PlannedEdit {
-                    span: deletion_span,
+                clause_edits.push(PlannedEdit {
+                    span: raw_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -162,10 +159,9 @@ pub fn plan_file_edits(
             }
             RewriteTarget::MachineInvokesClause { clause_span } => {
                 let raw_span = resolve_invokes_clause(&code_tokens, *clause_span)?;
-                let deletion_span = expand_clause_deletion_span(source, raw_span);
                 let (line, column) = line_lookup.line_and_column(raw_span.start);
-                edits.push(PlannedEdit {
-                    span: deletion_span,
+                clause_edits.push(PlannedEdit {
+                    span: raw_span,
                     replacement: String::new(),
                     rule: candidate.rule,
                     description: candidate.description.clone(),
@@ -176,18 +172,23 @@ pub fn plan_file_edits(
         }
     }
 
-    // Deduplicate identical byte edits (e.g. if multiple analysis views reported
-    // the exact same span) and reject any partial overlap.
+    // Deduplicate identical raw header-clause spans, reject overlapping raw spans,
+    // then expand whitespace/whole-line deletion coordinated across same-line groups.
+    sort_dedup_and_verify_non_overlapping(&mut clause_edits)?;
+    expand_clause_deletion_groups(source, &mut clause_edits);
+
+    let edits = if call_marker_edits.is_empty() {
+        clause_edits
+    } else if clause_edits.is_empty() {
+        sort_dedup_and_verify_non_overlapping(&mut call_marker_edits)?;
+        call_marker_edits
+    } else {
+        clause_edits.extend(call_marker_edits);
+        sort_dedup_and_verify_non_overlapping(&mut clause_edits)?;
+        clause_edits
+    };
+    // Final sanity check on non-overlap after coordinated expansion.
     if edits.len() > 1 {
-        let already_sorted = edits.windows(2).all(|pair| {
-            (pair[0].span.start, pair[0].span.end) <= (pair[1].span.start, pair[1].span.end)
-        });
-        if !already_sorted {
-            edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
-        }
-        edits.dedup_by(|left_edit, right_edit| {
-            left_edit.span == right_edit.span && left_edit.replacement == right_edit.replacement
-        });
         for pair in edits.windows(2) {
             if pair[0].span.end > pair[1].span.start {
                 return Err(format!(
@@ -198,6 +199,30 @@ pub fn plan_file_edits(
         }
     }
     Ok(edits)
+}
+
+fn sort_dedup_and_verify_non_overlapping(edits: &mut Vec<PlannedEdit>) -> Result<(), String> {
+    if edits.len() <= 1 {
+        return Ok(());
+    }
+    let already_sorted = edits.windows(2).all(|pair| {
+        (pair[0].span.start, pair[0].span.end) <= (pair[1].span.start, pair[1].span.end)
+    });
+    if !already_sorted {
+        edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+    }
+    edits.dedup_by(|left_edit, right_edit| {
+        left_edit.span == right_edit.span && left_edit.replacement == right_edit.replacement
+    });
+    for pair in edits.windows(2) {
+        if pair[0].span.end > pair[1].span.start {
+            return Err(format!(
+                "conflicting rewrite edits at bytes {}..{} and {}..{}",
+                pair[0].span.start, pair[0].span.end, pair[1].span.start, pair[1].span.end
+            ));
+        }
+    }
+    Ok(())
 }
 
 // Pre-validates bounds, strict non-overlap, and UTF-8 char boundaries while computing the
@@ -229,7 +254,10 @@ pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String
                 edit.span.start, edit.span.end
             ));
         }
-        output_length = output_length - (edit.span.end - edit.span.start) + edit.replacement.len();
+        output_length = output_length
+            .checked_sub(edit.span.end - edit.span.start)
+            .and_then(|remaining| remaining.checked_add(edit.replacement.len()))
+            .ok_or_else(|| "rewrite output length overflow".to_owned())?;
         previous_end = edit.span.end;
     }
 
@@ -786,65 +814,128 @@ fn scan_header_clause_end(tokens: &[CodeTok<'_>], payload_start_index: usize) ->
     tokens.len()
 }
 
-/// Expand a header clause deletion cleanly:
-/// - If the clause is the sole content on its line (only horizontal whitespace
-///   before and after, no comment), delete the entire line including its newline.
-/// - Otherwise, delete the clause plus one adjacent horizontal space (preserving
-///   any trailing comments and surrounding tokens cleanly).
-fn expand_clause_deletion_span(source: &str, raw: Span) -> Span {
+/// Coordinate header-clause deletion expansion across sorted, non-overlapping raw
+/// clause edits so multiple deletions on the same line never claim the same separator
+/// whitespace or leave an orphaned blank indented line behind.
+fn expand_clause_deletion_groups(source: &str, clause_edits: &mut [PlannedEdit]) {
     let bytes = source.as_bytes();
+    let mut group_start = 0usize;
+    while group_start < clause_edits.len() {
+        let mut group_end = group_start + 1;
+        while group_end < clause_edits.len() {
+            let previous_end = clause_edits[group_end - 1].span.end;
+            let next_start = clause_edits[group_end].span.start;
+            if bytes[previous_end..next_start].contains(&b'\n') {
+                break;
+            }
+            group_end += 1;
+        }
+        expand_same_line_clause_group(bytes, &mut clause_edits[group_start..group_end]);
+        group_start = group_end;
+    }
+}
 
-    // Scan left to the start of the line.
-    let mut line_start = raw.start;
-    let mut only_whitespace_before = true;
+fn expand_same_line_clause_group(bytes: &[u8], group: &mut [PlannedEdit]) {
+    let first_start = group[0].span.start;
+    let last_end = group[group.len() - 1].span.end;
+    let (line_start, only_whitespace_before) = scan_left_line(bytes, first_start);
+    let (line_end, only_whitespace_after) = scan_right_line(bytes, last_end);
+    let only_whitespace_between = group.windows(2).all(|pair| {
+        bytes[pair[0].span.end..pair[1].span.start]
+            .iter()
+            .all(|byte| matches!(byte, b' ' | b'\t' | b'\r'))
+    });
+
+    if only_whitespace_before && only_whitespace_after && only_whitespace_between {
+        let mut previous_end = line_start;
+        let last_index = group.len() - 1;
+        for (index, edit) in group.iter_mut().enumerate() {
+            let end = if index == last_index {
+                line_end
+            } else {
+                edit.span.end
+            };
+            edit.span = Span {
+                start: previous_end,
+                end,
+            };
+            previous_end = end;
+        }
+        return;
+    }
+
+    let mut line_leading_cleared = only_whitespace_before;
+    let mut previous_expanded_end = line_start;
+    for index in 0..group.len() {
+        let raw = group[index].span;
+        let next_limit = if index + 1 < group.len() {
+            group[index + 1].span.start
+        } else {
+            bytes.len()
+        };
+        let acts_as_line_start = (index == 0 && only_whitespace_before)
+            || (line_leading_cleared && previous_expanded_end == raw.start);
+        if !acts_as_line_start {
+            let start = strip_spaces_left(bytes, raw.start, previous_expanded_end);
+            group[index].span = Span {
+                start,
+                end: raw.end,
+            };
+            line_leading_cleared = false;
+            previous_expanded_end = raw.end;
+        } else {
+            let end = strip_spaces_right(bytes, raw.end, next_limit);
+            group[index].span = Span {
+                start: raw.start,
+                end,
+            };
+            previous_expanded_end = end;
+        }
+    }
+}
+
+fn scan_left_line(bytes: &[u8], start: usize) -> (usize, bool) {
+    let mut line_start = start;
     while line_start > 0 {
         let preceding_byte = bytes[line_start - 1];
         if preceding_byte == b'\n' {
-            break;
+            return (line_start, true);
         }
         if !matches!(preceding_byte, b' ' | b'\t' | b'\r') {
-            only_whitespace_before = false;
-            break;
+            return (line_start, false);
         }
         line_start -= 1;
     }
+    (0, true)
+}
 
-    // Scan right to the end of the line.
-    let mut line_end = raw.end;
-    let mut only_whitespace_after = true;
+fn scan_right_line(bytes: &[u8], end: usize) -> (usize, bool) {
+    let mut line_end = end;
     while line_end < bytes.len() {
         let current_byte = bytes[line_end];
         if current_byte == b'\n' {
-            line_end += 1;
-            break;
+            return (line_end + 1, true);
         }
         if !matches!(current_byte, b' ' | b'\t' | b'\r') {
-            only_whitespace_after = false;
-            break;
+            return (line_end, false);
         }
         line_end += 1;
     }
+    (line_end, true)
+}
 
-    if only_whitespace_before && only_whitespace_after {
-        return Span {
-            start: line_start,
-            end: line_end,
-        };
+fn strip_spaces_left(bytes: &[u8], start: usize, lower_bound: usize) -> usize {
+    let mut cursor = start;
+    while cursor > lower_bound && matches!(bytes[cursor - 1], b' ' | b'\t') {
+        cursor -= 1;
     }
+    cursor
+}
 
-    // Inline clause on a shared line (e.g. `machine f() terminates? {` or
-    // `machine f() terminates? // note`). Strip preceding horizontal spaces
-    // if preceded by a token on the same line, else strip trailing spaces.
-    let mut start = raw.start;
-    let mut end = raw.end;
-    if !only_whitespace_before {
-        while start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
-            start -= 1;
-        }
-    } else {
-        while end < bytes.len() && matches!(bytes[end], b' ' | b'\t') {
-            end += 1;
-        }
+fn strip_spaces_right(bytes: &[u8], end: usize, upper_bound: usize) -> usize {
+    let mut cursor = end;
+    while cursor < upper_bound && matches!(bytes[cursor], b' ' | b'\t') {
+        cursor += 1;
     }
-    Span { start, end }
+    cursor
 }

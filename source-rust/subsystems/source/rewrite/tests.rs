@@ -914,3 +914,230 @@ fn transaction_rejects_empty_manifest_and_non_directory_or_symlinked_recovery_jo
 
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn coordinates_same_line_clause_deletions_without_conflict_or_blank_lines() {
+    // 1. Multiple clauses alone on an indented continuation line delete the whole line
+    //    instead of failing with overlapping separator whitespace or leaving a blank line.
+    let standalone_group = "\
+machine f()
+    suspends? blocks? terminates?
+{
+}
+";
+    let suspends_pos = standalone_group.find("suspends").unwrap();
+    let blocks_pos = standalone_group.find("blocks").unwrap();
+    let machine_pos = standalone_group.find("machine f").unwrap();
+    let edits = plan_file_edits(
+        standalone_group,
+        &[
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineBlocksOptOut {
+                    keyword_span: Span {
+                        start: blocks_pos,
+                        end: blocks_pos + 6,
+                    },
+                },
+                description: "redundant `blocks?`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineSuspendsOptOut {
+                    keyword_span: Span {
+                        start: suspends_pos,
+                        end: suspends_pos + 8,
+                    },
+                },
+                description: "redundant `suspends?`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantTerminates,
+                target: RewriteTarget::MachineTerminatesOptOut {
+                    machine_span: Span {
+                        start: machine_pos,
+                        end: machine_pos + 9,
+                    },
+                },
+                description: "redundant `terminates?`".to_owned(),
+            },
+        ],
+    )
+    .expect("same-line clause group must plan without conflict");
+    assert_eq!(edits.len(), 3);
+    assert_eq!(
+        apply_edits(standalone_group, &edits).expect("apply standalone group"),
+        "machine f()\n{\n}\n"
+    );
+
+    // 2. Indented same-line clauses followed by a trailing comment preserve indentation and comment.
+    let with_comment = "\
+machine f()
+    suspends? blocks? // keep note
+{
+}
+";
+    let suspends_pos = with_comment.find("suspends").unwrap();
+    let blocks_pos = with_comment.find("blocks").unwrap();
+    let comment_edits = plan_file_edits(
+        with_comment,
+        &[
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineSuspendsOptOut {
+                    keyword_span: Span {
+                        start: suspends_pos,
+                        end: suspends_pos + 8,
+                    },
+                },
+                description: "redundant `suspends?`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineBlocksOptOut {
+                    keyword_span: Span {
+                        start: blocks_pos,
+                        end: blocks_pos + 6,
+                    },
+                },
+                description: "redundant `blocks?`".to_owned(),
+            },
+        ],
+    )
+    .expect("same-line clauses before comment must plan cleanly");
+    assert_eq!(
+        apply_edits(with_comment, &comment_edits).expect("apply with comment"),
+        "\
+machine f()
+    // keep note
+{
+}
+"
+    );
+
+    // 3. Two removed clauses separated by a kept clause or block comment keep the middle content.
+    let split_line = "\
+machine f(x: u64)
+    suspends? requires x > 0 blocks?
+{
+}
+";
+    let suspends_pos = split_line.find("suspends").unwrap();
+    let blocks_pos = split_line.find("blocks").unwrap();
+    let split_edits = plan_file_edits(
+        split_line,
+        &[
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineSuspendsOptOut {
+                    keyword_span: Span {
+                        start: suspends_pos,
+                        end: suspends_pos + 8,
+                    },
+                },
+                description: "redundant `suspends?`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineBlocksOptOut {
+                    keyword_span: Span {
+                        start: blocks_pos,
+                        end: blocks_pos + 6,
+                    },
+                },
+                description: "redundant `blocks?`".to_owned(),
+            },
+        ],
+    )
+    .expect("split same-line clauses must plan cleanly");
+    assert_eq!(
+        apply_edits(split_line, &split_edits).expect("apply split line"),
+        "\
+machine f(x: u64)
+    requires x > 0
+{
+}
+"
+    );
+
+    // 4. Inline header clauses combined with a same-line call marker in the body.
+    let single_line = "machine f() suspends? blocks? { suspends? work(); }\n";
+    let header_suspends = single_line.find("suspends").unwrap();
+    let header_blocks = single_line.find("blocks").unwrap();
+    let call_pos = single_line.find("work()").unwrap();
+    let single_line_edits = plan_file_edits(
+        single_line,
+        &[
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineSuspendsOptOut {
+                    keyword_span: Span {
+                        start: header_suspends,
+                        end: header_suspends + 8,
+                    },
+                },
+                description: "redundant `suspends?`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineBlocksOptOut {
+                    keyword_span: Span {
+                        start: header_blocks,
+                        end: header_blocks + 6,
+                    },
+                },
+                description: "redundant `blocks?`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantCallMarkers,
+                target: RewriteTarget::CallMarker {
+                    call_span: Span {
+                        start: call_pos,
+                        end: call_pos + 6,
+                    },
+                    strip_suspend: true,
+                    strip_block: false,
+                },
+                description: "redundant call `suspends?`".to_owned(),
+            },
+        ],
+    )
+    .expect("inline header clauses and call marker must plan cleanly");
+    assert_eq!(
+        apply_edits(single_line, &single_line_edits).expect("apply single line"),
+        "machine f() { work(); }\n"
+    );
+
+    // 5. Negative twin: overlapping raw clause spans are still rejected, and a guaranteed
+    //    clause on the same line as an opt-out is still refused.
+    let overlapping = "machine f(blocks: u64)\n    crashes? Trap blocks < 1u64\n{\n}\n";
+    let crashes_pos = overlapping.find("crashes").unwrap();
+    let inner_blocks_pos = overlapping.rfind("blocks").unwrap();
+    let overlap_error = plan_file_edits(
+        overlapping,
+        &[
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineCrashesOptOut {
+                    keyword_span: Span {
+                        start: crashes_pos,
+                        end: crashes_pos + 7,
+                    },
+                },
+                description: "redundant `crashes?`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineBlocksOptOut {
+                    keyword_span: Span {
+                        start: inner_blocks_pos,
+                        end: inner_blocks_pos + 6,
+                    },
+                },
+                description: "bogus guaranteed blocks".to_owned(),
+            },
+        ],
+    )
+    .expect_err("guaranteed operand inside crashes? must be refused");
+    assert!(overlap_error.contains("guaranteed"), "{overlap_error}");
+}
