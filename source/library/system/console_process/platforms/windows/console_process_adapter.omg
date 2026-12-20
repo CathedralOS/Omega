@@ -117,6 +117,22 @@ machine spawn_checked(
 }
 
 public ConsoleProcessWindowsProvider satisfies |cp|::ConsoleProcessService {
+    machine create_pipe(
+    ) -> |cp|::PipePairOutcome
+        blocks?
+        reaches none {
+        mutable reader: u64 = 0;
+        mutable writer: u64 = 0;
+        let status: u32 = |raw_cp|::WindowsConsoleProcessHost::create_pipe_raw(@mutable reader, @mutable writer);
+        transition status == 0 {
+            true -> |cp|::PipePairOutcome::Ok {
+                    reader: |cp|::PipeReader { handle: reader },
+                    writer: |cp|::PipeWriter { handle: writer }
+                },
+            false -> |cp|::PipePairOutcome::Error { kind: |raw_cp|::windows_process_error_to_kind(status) }
+        }
+    }
+
     machine spawn_empty(
         executable: @[u8],
         working_directory: @[u8],

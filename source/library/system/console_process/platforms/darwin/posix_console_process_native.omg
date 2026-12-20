@@ -228,16 +228,27 @@ machine close_pair<const Io: DarwinPosixConsoleProcessIo>(
     close_if_open::<Io>(pair[1]);
 }
 
-machine make_cloexec_pipe<const Io: DarwinPosixConsoleProcessIo>(
+public machine make_cloexec_pipe<const Io: DarwinPosixConsoleProcessIo>(
     pair: @mutable [i32; 2]
 ) -> i32
     reaches none {
     let rc: i32 = settle_i32(Io::pipe(pair));
     transition rc == 0 {
         true -> {
-            _ = Io::fcntl(pair[0], DARWIN_F_SETFD, DARWIN_FD_CLOEXEC);
-            _ = Io::fcntl(pair[1], DARWIN_F_SETFD, DARWIN_FD_CLOEXEC);
-            0
+            let first: i32 = settle_i32(Io::fcntl(pair[0], DARWIN_F_SETFD, DARWIN_FD_CLOEXEC));
+            let status: i32 = match first == 0 {
+                true -> settle_i32(Io::fcntl(pair[1], DARWIN_F_SETFD, DARWIN_FD_CLOEXEC)),
+                false -> first
+            };
+            match status != 0 {
+                true -> {
+                    close_pair::<Io>(pair);
+                    pair[0] = -1;
+                    pair[1] = -1;
+                },
+                false -> {}
+            };
+            status
         },
         false -> rc
     }

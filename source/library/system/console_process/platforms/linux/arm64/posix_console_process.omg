@@ -5,6 +5,13 @@ use {omega}/language/core/process/program_launch.omg as authority;
 
 // The linux_arm64 raw POSIX console-process provider.
 public LinuxArm64PosixConsoleProcess satisfies |posix|::PosixConsoleProcessHost {
+    machine create_pipe_raw(
+        pair: @mutable [i32; 2]
+    ) -> i32
+        reaches none {
+        |operations|::LinuxArm64PosixConsoleProcessIo::pipe2(pair, |linux_cp|::O_CLOEXEC)
+    }
+
     machine spawn_raw(
         executable: @[u8],
         arguments: @[@[u8]],

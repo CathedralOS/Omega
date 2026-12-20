@@ -1280,6 +1280,26 @@ machine neg_win_err_i32(
 }
 
 public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost {
+    machine create_pipe_raw(
+        reader: @mutable u64,
+        writer: @mutable u64
+    ) -> u32
+        reaches none {
+        // SECURITY_ATTRIBUTES with bInheritHandle = FALSE on both ends.
+        let attributes: [u64; 3] = [24, 0, 0];
+        let status: i32 = WindowsConsoleProcessIo::create_pipe(reader, writer, @attributes, 0);
+        transition status != 0 {
+            true -> 0,
+            false -> {
+                let code: u32 = WindowsConsoleProcessIo::get_last_error();
+                match code == 0 {
+                    true -> 1,
+                    false -> code
+                }
+            }
+        }
+    }
+
     machine spawn_raw(
         executable: @[u8],
         arguments: @[@[u8]],

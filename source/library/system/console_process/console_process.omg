@@ -58,6 +58,12 @@ public data PipeWriter {
     handle: u64;
 }
 
+// A local one-way pipe. Neither endpoint is a child-process handle.
+public data PipePairOutcome {
+    case Error(kind: ProcessErrorKind);
+    case Ok(reader: PipeReader, writer: PipeWriter);
+}
+
 public data SpawnedChild {
     process: ChildProcess;
     stdin: PipeWriter;
@@ -94,6 +100,11 @@ public data ProcessUnitOutcome [copy] {
 // Native console child-process service. Spawning reaches `ProgramLaunch`;
 // operations on already-spawned linear process and pipe handles reach `none`.
 public boundary trait ConsoleProcessService {
+    machine create_pipe(
+    ) -> PipePairOutcome
+        blocks?
+        reaches none;
+
     // Launch with no arguments or environment entries. Only the two paths
     // lend storage to the provider.
     machine spawn_empty(

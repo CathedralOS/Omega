@@ -25,6 +25,11 @@ public data PosixWaitRaw [copy] {
 }
 
 public boundary trait PosixConsoleProcessHost {
+    machine create_pipe_raw(
+        pair: @mutable [i32; 2]
+    ) -> i32
+        reaches none;
+
     machine spawn_raw(
         executable: @[u8],
         arguments: @[@[u8]],

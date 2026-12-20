@@ -26,7 +26,7 @@ const PATH_BUF_CAP: u64 = 4096;
 const SLAB_CAP: u64 = 32768;
 const MAX_ARGV: u64 = 128; // argv[0] + up to 127 args; slot 128 is NULL
 const MAX_ENVP: u64 = 64; // up to 64 env entries; slot 64 is NULL
-const O_CLOEXEC: i32 = 524288;
+public const O_CLOEXEC: i32 = 524288;
 const AT_FDCWD: i32 = -100;
 const F_SETFD: i32 = 2;
 // Linux asm-generic/ioctls.h. FIONREAD returns the unread byte count in an int.
