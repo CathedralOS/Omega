@@ -97,21 +97,29 @@ fn operation<'syntax>(
 }
 
 fn read_manifest(directory: &Path) -> Option<Manifest> {
-    let source = std::fs::read_to_string(directory.join("build.omg")).ok()?;
-    let source_id = source_text::SourceId(1);
+    let path = directory.join("build.omg");
+    let source: Arc<str> = std::fs::read_to_string(&path).ok()?.into();
+    // Product resolution defers BuildPlan bodies. Resolve the manifest as Build
+    // source so dependency declarations and borrowed alias targets share symbols.
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let source_id = sources
+        .add_checked_instance(
+            path,
+            source.clone(),
+            directory.to_owned(),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .source_id;
     let mut syntax = SyntaxTrees::new(source_id);
     let mut scratch = tokens::TokenScratch::default();
     let tokens = source_lexer::lex_unit_reusing(&source, &mut scratch).ok()?;
-    source_parser::parse_with_origin(
-        &mut syntax,
-        source_id,
-        Arc::from(source.as_str()),
-        None,
-        &tokens,
-    )
-    .ok()?;
-    let program =
-        resolve_to_side_table(SideTablePipelineRequest::from_syntax_trees(syntax).resolution);
+    source_parser::parse_with_origin(&mut syntax, source_id, source.clone(), None, &tokens).ok()?;
+    let mut resolution = SideTablePipelineRequest::from_syntax_trees(syntax).resolution;
+    resolution.sources = Some(Arc::new(sources));
+    let program = resolve_to_side_table(resolution);
     let syntax = &program.ast;
     let mut entries = syntax.root_items().filter_map(|item| match item {
         Item::Machine(machine) if machine.name.as_str(syntax) == "build" => Some(machine),

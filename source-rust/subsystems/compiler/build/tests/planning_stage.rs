@@ -934,7 +934,7 @@ fn provider_queries_reject_data_machines_and_the_satisfied_trait_name() {
     let fixture =
         fixture_repository::root().join("tests/fixtures/build/pass/product_description_paths_exit");
     let build = std::fs::read_to_string(fixture.join("build.omg")).unwrap();
-    for name in ["Packet", "ordinary", "Reader"] {
+    for name in ["Provider", "Packet", "ordinary", "Reader"] {
         let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
             "provider-role",
             false,
@@ -967,13 +967,18 @@ fn provider_queries_reject_data_machines_and_the_satisfied_trait_name() {
             Default::default(),
         )
         .unwrap();
-        let Err(failure) = interpret(stage, &mut ProductQueries { root: &acquired }) else {
+        let result = interpret(stage, &mut ProductQueries { root: &acquired });
+        if name == "Provider" {
+            assert!(result.is_ok(), "the declared provider must be visible");
+            continue;
+        }
+        let Err(failure) = result else {
             panic!("accepted {path} as a provider");
         };
         let messages = diagnostics::join_messages(&failure.into_diagnostics());
         assert!(
             messages.contains(&format!(
-                "Provider query `{path}` did not match a visible declaration"
+                "product provider `{path}` is not a product declaration visible from this build occurrence's package"
             )),
             "{messages}"
         );
@@ -2170,14 +2175,20 @@ fn build_receiver_facet_calls_apply_optimizations_report_and_log() {
     };
 
     let (receiver_opts, receiver_report, receiver_log) = evaluate(
-        "builder.optimizations.enable(Optimization::ControlFlowCleanup);\n\
+        "builder.optimizations.disable_all();\n\
+         builder.optimizations.enable(Optimization::CopyPropagation);\n\
+         builder.optimizations.disable(Optimization::CopyPropagation);\n\
+         builder.optimizations.enable(Optimization::ControlFlowCleanup);\n\
          builder.optimizations.enable(Optimization::AutoVectorize);\n\
          builder.optimizations.emit_report();\n\
          builder.log.write_line(\"receiver build log\");",
         "build-receiver-facet-calls",
     );
     let (qualified_opts, qualified_report, qualified_log) = evaluate(
-        "|Optimizations|::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);\n\
+        "|Optimizations|::disable_all(@mutable builder.optimizations);\n\
+         |Optimizations|::enable(@mutable builder.optimizations, Optimization::CopyPropagation);\n\
+         |Optimizations|::disable(@mutable builder.optimizations, Optimization::CopyPropagation);\n\
+         |Optimizations|::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);\n\
          |Optimizations|::enable(@mutable builder.optimizations, Optimization::AutoVectorize);\n\
          |Optimizations|::emit_report(@mutable builder.optimizations);\n\
          |BuildLog|::write_line(@mutable builder.log, \"receiver build log\");",
@@ -2232,19 +2243,28 @@ fn build_receiver_facet_calls_enforce_mutability_and_argument_types() {
         assert!(result.is_err(), "{reason}");
     };
 
-    expect_refused(
-        "use main.omg as app;\n\
-         machine enable_readonly(plan: @BuildPlan) {\n\
-             plan.optimizations.enable(Optimization::ControlFlowCleanup);\n\
-         }\n\
-         machine build(builder: @mutable BuildPlan) {\n\
-             builder.product = BuildProduct::Application { name: \"readonly_opt\" };\n\
-             Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
-             enable_readonly(builder);\n\
-         }\n",
-        "build-receiver-readonly",
-        "receiver optimization enable must fail when the BuildPlan receiver is shared",
-    );
+    for operation in [
+        "enable(Optimization::ControlFlowCleanup)",
+        "disable(Optimization::ControlFlowCleanup)",
+        "disable_all()",
+    ] {
+        let source = format!(
+            "use main.omg as app;\n\
+             machine change_readonly(plan: @BuildPlan) {{\n\
+                 plan.optimizations.{operation};\n\
+             }}\n\
+             machine build(builder: @mutable BuildPlan) {{\n\
+                 builder.product = BuildProduct::Application {{ name: \"readonly_opt\" }};\n\
+                 Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);\n\
+                 change_readonly(builder);\n\
+             }}\n"
+        );
+        expect_refused(
+            &source,
+            "build-receiver-readonly",
+            &format!("{operation} must fail when the BuildPlan receiver is shared"),
+        );
+    }
     expect_refused(
         "use main.omg as app;\n\
          machine build(builder: @mutable BuildPlan) {\n\
