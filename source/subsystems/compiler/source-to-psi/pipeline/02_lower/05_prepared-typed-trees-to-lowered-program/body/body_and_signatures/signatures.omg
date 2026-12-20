@@ -45,7 +45,7 @@ public data IndexLookup [copy] {
     index: u64;
 }
 
-machine binary_search_u64_8(
+machine find_erased_position(
     sorted: @[u64],
     low_index: u64,
     remaining_span: u64,
@@ -66,8 +66,8 @@ machine binary_search_u64_8(
                         true -> IndexLookup { found: true, index: mid_index },
                         false ->
                             match value < target {
-                                true -> binary_search_u64_8(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
-                                false -> binary_search_u64_8(sorted, low_index, half_span, target)
+                                true -> find_erased_position(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                false -> find_erased_position(sorted, low_index, half_span, target)
                             }
                     }
                 }
@@ -76,7 +76,7 @@ machine binary_search_u64_8(
     }
 }
 
-machine binary_search_borrowed_8(
+machine find_borrowed_position(
     sorted: @[BorrowedSlot],
     low_index: u64,
     remaining_span: u64,
@@ -97,8 +97,8 @@ machine binary_search_borrowed_8(
                         true -> IndexLookup { found: true, index: mid_index },
                         false ->
                             match value < target {
-                                true -> binary_search_borrowed_8(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
-                                false -> binary_search_borrowed_8(sorted, low_index, half_span, target)
+                                true -> find_borrowed_position(sorted, mid_index + 1u64, (remaining_span - half_span) - 1u64, target),
+                                false -> find_borrowed_position(sorted, low_index, half_span, target)
                             }
                     }
                 }
@@ -114,7 +114,7 @@ public machine sig_is_erased(
 ) -> bool {
     transition erased_len == 0u64 || erased_len > erased.length {
         true -> false,
-        false -> binary_search_u64_8(erased, 0u64, erased_len, position).found
+        false -> find_erased_position(erased, 0u64, erased_len, position).found
     }
 }
 
@@ -125,7 +125,7 @@ public machine sig_find_borrowed(
 ) -> IndexLookup {
     transition borrowed_len == 0u64 || borrowed_len > borrowed.length {
         true -> IndexLookup { found: false, index: 0u64 },
-        false -> binary_search_borrowed_8(borrowed, 0u64, borrowed_len, position)
+        false -> find_borrowed_position(borrowed, 0u64, borrowed_len, position)
     }
 }
 
@@ -134,56 +134,63 @@ public data PositionResult [copy] {
     position: u64;
 }
 
-// Fast O(1) when erased_len == 0; single binary search O(log E) otherwise.
+// Only the live prefix is sorted. Its last position and length must fit
+// the signature before any source, runtime or result position can be used.
+machine erased_positions_fit(
+    param_count: u64,
+    erased: @[u64],
+    erased_len: u64
+) -> bool
+    ensures !result || (erased_len <= erased.length && erased_len <= param_count) {
+    transition {
+        erased_len == 0u64 -> true,
+        erased_len > erased.length || erased_len > param_count -> false,
+        _ -> erased[erased_len - 1u64] < param_count
+    }
+}
+
 public machine sig_runtime_parameter_position(
     param_count: u64,
     erased: @[u64],
     erased_len: u64,
     source: u64
 ) -> PositionResult {
-    match source < param_count {
-        false -> PositionResult { found: false, position: 0u64 },
-        true -> {
-            transition erased_len == 0u64 || erased_len > erased.length {
-                true -> PositionResult { found: true, position: source },
-                false -> {
-                    let hit: IndexLookup = binary_search_u64_8(erased, 0u64, erased_len, source);
-                    match hit.found {
-                        true -> PositionResult { found: false, position: 0u64 },
-                        false ->
-                            match source >= hit.index {
-                                true -> PositionResult { found: true, position: source - hit.index },
-                                false -> PositionResult { found: false, position: 0u64 }
-                            }
-                    }
-                }
+    transition {
+        source >= param_count -> PositionResult { found: false, position: 0u64 },
+        !erased_positions_fit(param_count, erased, erased_len) -> PositionResult { found: false, position: 0u64 },
+        erased_len == 0u64 -> PositionResult { found: true, position: source },
+        _ -> {
+            let hit: IndexLookup = find_erased_position(erased, 0u64, erased_len, source);
+            match hit.found || hit.index > source {
+                true -> PositionResult { found: false, position: 0u64 },
+                false -> PositionResult { found: true, position: source - hit.index }
             }
         }
     }
 }
 
-machine source_pos_bsearch(
+// erased[i] - i counts runtime parameters before erased[i]. Skip the
+// whole equal run when consecutive erased parameters have the same rank.
+machine erased_before_runtime(
     erased: @[u64],
-    lo: u64,
-    hi: u64,
+    first: u64,
+    end: u64,
     runtime: u64
 ) -> u64
-    requires lo <= hi && hi <= erased.length
-    ensures result <= erased.length
-    terminates by hi - lo {
-    transition lo >= hi {
-        true -> lo,
+    requires first <= end && end <= erased.length
+    ensures result <= end
+    terminates by end - first {
+    transition first == end {
+        true -> first,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
-                false -> lo,
+            let middle: u64 = first + (end - first) / 2u64;
+            transition middle >= first && middle < end {
+                false -> first,
                 true -> {
-                    let ev: u64 = erased[mid];
-                    // Strictly ascending `erased` has `ev - mid` non-decreasing; find first `mid` with `ev - mid > runtime`.
-                    let past_runtime: bool = ev >= mid && (ev - mid) > runtime;
-                    match past_runtime {
-                        true -> source_pos_bsearch(erased, lo, mid, runtime),
-                        false -> source_pos_bsearch(erased, mid + 1u64, hi, runtime)
+                    let source: u64 = erased[middle];
+                    match source >= middle && source - middle > runtime {
+                        true -> erased_before_runtime(erased, first, middle, runtime),
+                        false -> erased_before_runtime(erased, middle + 1u64, end, runtime)
                     }
                 }
             }
@@ -191,31 +198,23 @@ machine source_pos_bsearch(
     }
 }
 
-// Fast O(1) when erased_len == 0; O(log E) binary search over strictly sorted
-// `erased` otherwise (lifts the old 16-parameter linear scan cap).
 public machine sig_source_parameter_position(
     param_count: u64,
     erased: @[u64],
     erased_len: u64,
     runtime: u64
 ) -> PositionResult {
-    match erased_len == 0u64 {
-        true ->
-            match runtime < param_count {
-                true -> PositionResult { found: true, position: runtime },
+    transition {
+        !erased_positions_fit(param_count, erased, erased_len) -> PositionResult { found: false, position: 0u64 },
+        runtime >= param_count - erased_len -> PositionResult { found: false, position: 0u64 },
+        erased_len == 0u64 -> PositionResult { found: true, position: runtime },
+        _ -> {
+            let prior: u64 = erased_before_runtime(erased, 0u64, erased_len, runtime);
+            match prior <= param_count && runtime < param_count - prior {
+                true -> PositionResult { found: true, position: runtime + prior },
                 false -> PositionResult { found: false, position: 0u64 }
-            },
-        false ->
-            match erased_len <= erased.length {
-                false -> PositionResult { found: false, position: 0u64 },
-                true -> {
-                    let prior_erased: u64 = source_pos_bsearch(erased, 0u64, erased_len, runtime);
-                    match prior_erased <= param_count && runtime < param_count - prior_erased {
-                        true -> PositionResult { found: true, position: runtime + prior_erased },
-                        false -> PositionResult { found: false, position: 0u64 }
-                    }
-                }
             }
+        }
     }
 }
 
@@ -272,7 +271,9 @@ public machine sig_structural_result_place(
     borrowed: @[BorrowedSlot],
     borrowed_len: u64
 ) -> PositionResult {
-    match !result_is_record {
+    let invalid: bool = param_count > param_is_record.length || !erased_positions_fit(param_count, erased, erased_len) || borrowed_len > param_count
+        || borrowed_len > borrowed.length || (borrowed_len > 0u64 && borrowed[borrowed_len - 1u64].position >= param_count);
+    match !result_is_record || invalid {
         true -> PositionResult { found: false, position: 0u64 },
         false -> {
             let inputs: u64 = count_place_inputs_loop(param_is_record, param_count, erased, erased_len, borrowed, borrowed_len, 0u64, 0u64, 0u64, 0u64);

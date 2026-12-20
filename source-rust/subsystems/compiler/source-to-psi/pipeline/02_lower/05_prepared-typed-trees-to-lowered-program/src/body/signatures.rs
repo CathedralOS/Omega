@@ -360,31 +360,44 @@ impl Signature {
         !self.erased.is_empty() && self.erased.binary_search(&position).is_ok()
     }
 
+    // The sorted positions form a subset of the source parameters. Reject an
+    // impossible extent before using either direction of the mapping.
+    fn runtime_parameter_count(&self) -> Option<usize> {
+        let count = self.parameters.len();
+        if self.erased.last().is_some_and(|&last| last >= count) {
+            return None;
+        }
+        count.checked_sub(self.erased.len())
+    }
+
     pub(crate) fn runtime_parameter_position(&self, source: usize) -> Option<usize> {
         self.parameters.get(source)?;
         if self.erased.is_empty() {
             return Some(source);
         }
-        let Err(erased_before) = self.erased.binary_search(&source) else {
-            return None;
-        };
-        Some(source - erased_before)
+        self.runtime_parameter_count()?;
+        let erased_before = self.erased.binary_search(&source).err()?;
+        source.checked_sub(erased_before)
     }
 
     #[cfg(test)]
     pub(crate) fn source_parameter_position(&self, runtime: usize) -> Option<usize> {
-        if runtime >= self.parameters.len() - self.erased.len() {
+        if runtime >= self.runtime_parameter_count()? {
             return None;
         }
-        // Each erased slot at or before the candidate shifts it one place.
-        let mut source = runtime;
-        for &position in &self.erased {
-            if position > source {
-                break;
+        // erased[i] - i is the number of runtime parameters before erased[i].
+        // Consecutive erasures share that rank, so skip the entire equal run.
+        let mut first = 0;
+        let mut end = self.erased.len();
+        while first < end {
+            let middle = first + (end - first) / 2;
+            if self.erased[middle].checked_sub(middle)? <= runtime {
+                first = middle + 1;
+            } else {
+                end = middle;
             }
-            source += 1;
         }
-        Some(source)
+        Some(runtime + first)
     }
 
     /// Returns borrow metadata if the formal at `position` is passed by reference.
@@ -413,6 +426,14 @@ impl Signature {
     /// Returns the structural result place ID, numbered after all structural inputs.
     pub fn structural_result_place(&self) -> Option<PlaceId> {
         if !matches!(self.result, Some(ValueType::Record(..))) {
+            return None;
+        }
+        self.runtime_parameter_count()?;
+        if self
+            .borrowed
+            .last()
+            .is_some_and(|borrow| borrow.position >= self.parameters.len())
+        {
             return None;
         }
         let inputs = formal_descriptors(
@@ -567,6 +588,35 @@ mod tests {
         assert_eq!(signature.source_parameter_position(usize::MAX), None);
         assert_eq!(signature.runtime_parameter_position(3), None);
         assert_eq!(signature.runtime_parameter_position(6), None);
+    }
+
+    #[test]
+    fn parameter_positions_require_a_complete_erasure_map() {
+        let mut signature = Signature::unread();
+        signature.parameters = vec![ValueType::plain(semantic_vocabulary::ScalarType::Boolean); 4];
+        signature.result = Some(ValueType::record(
+            semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
+        ));
+        for mask in 0..16 {
+            signature.erased = (0..4)
+                .filter(|position| mask & (1 << position) != 0)
+                .collect();
+            let mut runtime = 0;
+            for source in 0..4 {
+                if mask & (1 << source) != 0 {
+                    assert_eq!(signature.runtime_parameter_position(source), None);
+                } else {
+                    assert_eq!(signature.runtime_parameter_position(source), Some(runtime));
+                    assert_eq!(signature.source_parameter_position(runtime), Some(source));
+                    runtime += 1;
+                }
+            }
+            assert_eq!(signature.source_parameter_position(runtime), None);
+        }
+        signature.erased = vec![1, 4];
+        assert_eq!(signature.runtime_parameter_position(0), None);
+        assert_eq!(signature.source_parameter_position(0), None);
+        assert_eq!(signature.structural_result_place(), None);
     }
 
     #[test]
