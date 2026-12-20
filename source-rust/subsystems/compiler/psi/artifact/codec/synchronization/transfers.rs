@@ -60,6 +60,94 @@ pub(super) fn portable_provider_calls(module: &TerminalModule) -> bool {
     review_crossings(module, &[], true)
 }
 
+/// Admits an image whose suspending provider crossings are strictly
+/// unreachable from `root`, while still recomputing and verifying every
+/// crossing, plan, and site in the module via [`portable_provider_calls`].
+pub fn dormant_portable_provider_calls(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+) -> bool {
+    use terminal_semantics::suspension_frontier::call_may_suspend;
+    let Some(TargetMachineCallable::Machine(entry_id)) = root else {
+        return false;
+    };
+    if !module.machines.iter().any(|body| body.id == entry_id) {
+        return false;
+    }
+    let mut ids: Vec<_> = module
+        .machines
+        .iter()
+        .enumerate()
+        .map(|(slot, body)| (body.id, slot))
+        .collect();
+    ids.sort_unstable();
+    let lookup = |id| {
+        ids.binary_search_by_key(&id, |(key, _)| *key)
+            .ok()
+            .map(|index| ids[index].1)
+    };
+    let Some(entry_slot) = lookup(entry_id) else {
+        return false;
+    };
+    let mut live = vec![false; module.machines.len()];
+    let mut pending = vec![entry_slot];
+    let mut catalog_expanded = false;
+    while let Some(slot) = pending.pop() {
+        if std::mem::replace(&mut live[slot], true) {
+            continue;
+        }
+        let body = &module.machines[slot];
+        if body.declared_must_suspend || body.declared_must_block || body.published_may_suspend {
+            return false;
+        }
+        for instruction in body.operations() {
+            if instruction.suspension_crossing.is_some() {
+                return false;
+            }
+            match operation(&instruction.kind) {
+                SynchronizationRow::BoundaryCall(boundary) => {
+                    if call_may_suspend(module, instruction) != Some(false) {
+                        return false;
+                    }
+                    for candidate in &module.interfaces.provider_candidates {
+                        if candidate.boundary == boundary {
+                            let Some(target_slot) = lookup(candidate.candidate) else {
+                                return false;
+                            };
+                            pending.push(target_slot);
+                        }
+                    }
+                }
+                SynchronizationRow::CatalogCall if !catalog_expanded => {
+                    catalog_expanded = true;
+                    for descriptor in &module.execution.callables.descriptors {
+                        let Some(target_slot) = lookup(descriptor.machine) else {
+                            return false;
+                        };
+                        pending.push(target_slot);
+                    }
+                }
+                SynchronizationRow::CatalogCall
+                | SynchronizationRow::Other(_)
+                | SynchronizationRow::AddressBorrow
+                | SynchronizationRow::MutabilityUpgrade
+                | SynchronizationRow::MayBlock
+                | SynchronizationRow::CallerTransfer
+                | SynchronizationRow::Atomic(_)
+                | SynchronizationRow::Fence(_)
+                | SynchronizationRow::ProcessExit(_) => {}
+            }
+            if let Some(callee) = instruction.kind.direct_callee() {
+                let Some(target_slot) = lookup(callee) else {
+                    return false;
+                };
+                pending.push(target_slot);
+            }
+        }
+    }
+    portable_provider_calls(module)
+}
+
 // Recomputes `MachineFrontiers` plans when providers or callable descriptors
 // are present, and requires a 1:1 bijection between `suspension_crossing`
 // operations and entries in `suspension_call_plans` / `suspension_call_sites`.

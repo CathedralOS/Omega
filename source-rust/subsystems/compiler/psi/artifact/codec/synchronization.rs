@@ -15,6 +15,7 @@
 
 mod interrupts;
 mod transfers;
+pub use transfers::dormant_portable_provider_calls;
 pub(super) use transfers::review_build_waits;
 
 use semantic_vocabulary::{BoundaryMachineId, ExternalCompletionKind};
@@ -513,12 +514,16 @@ fn first_unreviewed_hardware_row(
     let portable = std::cell::LazyCell::new(|| {
         admission != Admission::Native && transfers::portable_provider_calls(module)
     });
+    let dormant_crossings = std::cell::LazyCell::new(|| {
+        admission == Admission::Native && transfers::dormant_portable_provider_calls(module, root)
+    });
     first_unreviewed_with(
         module,
         root,
         |row| {
             reviewed_for_publication(row)
                 || (matches!(row, SynchronizationRow::Other(121 | 122)) && *portable)
+                || (row == SynchronizationRow::Other(121) && *dormant_crossings)
         },
         |id| {
             local_provider_choice(module, id, admission, interrupts)
@@ -637,10 +642,16 @@ pub fn first_unreviewed_row(
 ) -> Option<(u64, u8)> {
     // A dormant address borrow is legal in a shared image. Capability
     // admission rejects any reached raw address operation before entry.
+    let dormant_crossings =
+        std::cell::LazyCell::new(|| transfers::dormant_portable_provider_calls(module, root));
     first_unreviewed_with(
         module,
         root,
-        |row| reviewed(row) || row == SynchronizationRow::AddressBorrow,
+        |row| {
+            reviewed(row)
+                || row == SynchronizationRow::AddressBorrow
+                || (row == SynchronizationRow::Other(121) && *dormant_crossings)
+        },
         |boundary| checked_synchronous_providers(module, boundary).is_some(),
         false,
         false,
@@ -1877,5 +1888,78 @@ mod tests {
                 .unwrap_err()
                 .contains("tag 255")
         );
+    }
+
+    #[test]
+    fn dormant_portable_provider_calls_requires_unreachable_bijection_and_entry() {
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let mut module = TerminalModule::declarations();
+        let mut live = artifact.semantic_module().machines[0].clone();
+        let live_id = semantic_vocabulary::MachineId::new(1).unwrap();
+        live.id = live_id;
+        live.published_may_suspend = false;
+        live.declared_must_block = false;
+        live.declared_must_suspend = false;
+        live.blocks = vec![terminal_psi::Block::plain(
+            live.entry,
+            vec![],
+            Terminator::ReturnUnit {
+                edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                cleanup_actions: vec![],
+            },
+        )];
+        let mut dormant = live.clone();
+        let dormant_id = semantic_vocabulary::MachineId::new(2).unwrap();
+        dormant.id = dormant_id;
+        dormant.published_may_suspend = true;
+        module.machines = vec![live, dormant];
+        module.entry = Some(TargetMachineCallable::Machine(live_id));
+
+        // No root cannot authorize dormant suspension crossings.
+        assert!(!dormant_portable_provider_calls(&module, None));
+        // Unreachable suspending body with empty crossings still fails `portable_provider_calls`.
+        assert!(!dormant_portable_provider_calls(&module, module.entry));
+
+        // Tampering with plan counts without matching sites/crossings must fail closed.
+        module.execution.suspension_call_plan_count = 1;
+        assert!(!dormant_portable_provider_calls(&module, module.entry));
+        assert_eq!(
+            first_unreviewed_publication_row(&module, module.entry),
+            Some((0, 121))
+        );
+        assert_eq!(first_unreviewed_row(&module, module.entry), Some((0, 121)));
+        module.execution.suspension_call_plan_count = 0;
+
+        // Live body marked `published_may_suspend` must fail closed.
+        module.machines[0].published_may_suspend = true;
+        assert!(!dormant_portable_provider_calls(&module, module.entry));
+        module.machines[0].published_may_suspend = false;
+
+        // Calling the dormant machine from the entry must fail closed.
+        module.machines[0].blocks[0]
+            .operations
+            .push(terminal_psi::Operation::unsuspended(
+                semantic_vocabulary::OperationId::new(999).unwrap(),
+                terminal_psi::OperationResult::Unit,
+                OperationKind::CallUnit {
+                    callee: dormant_id,
+                    arguments: vec![],
+                    erased_arguments: vec![],
+                    erased_proof_arguments: vec![],
+                    structural_arguments: vec![],
+                    claim_transfers: vec![],
+                    requirement_obligations: vec![],
+                    crash_continuations: vec![],
+                },
+            ));
+        assert!(!dormant_portable_provider_calls(&module, module.entry));
+
+        // `declared_must_suspend` anywhere fails closed even when unreachable.
+        module.machines[0].blocks[0].operations.clear();
+        module.machines[1].declared_must_suspend = true;
+        assert!(!dormant_portable_provider_calls(&module, module.entry));
     }
 }
