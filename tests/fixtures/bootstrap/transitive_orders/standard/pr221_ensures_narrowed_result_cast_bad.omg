@@ -1,0 +1,6 @@
+machine bad_narrow(cap: u16, x: u64) -> u64
+    requires cap >= 1u16
+    ensures (result as u16) < cap {
+    x
+}
+public machine main() -> u8 { 42u8 }

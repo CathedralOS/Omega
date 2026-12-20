@@ -1765,3 +1765,8 @@ pr220_scalar_array_write_own_length_ok	exit	42
 pr220_array_write_mutating_selector_bad	refuse	2	0	machine bad_mut_sel
 pr220_array_write_own_length_oob_bad	refuse	2	0	machine bad_oob
 pr220_array_write_own_length_underflow_bad	refuse	2	0	- pending - 1u64
+pr221_ensures_widened_result_cast_ok	exit	42
+pr221_ensures_widened_result_missing_bound_bad	refuse	2	0	ensures (result as u64) < cap
+pr221_ensures_widened_result_weak_le_bad	refuse	2	0	ensures (result as u64) < cap
+pr221_ensures_narrowed_result_cast_bad	refuse	2	0	ensures (result as u16) < cap
+pr221_ensures_widened_result_wrong_param_bad	refuse	2	0	ensures (result as u64) < cap
