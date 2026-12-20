@@ -602,16 +602,6 @@ fn discover_registered_test_roots(
     if registrations.peek().is_none() {
         return Ok(None);
     }
-    if disabled {
-        return Ok(Some((
-            Vec::new(),
-            vec![format!(
-                "registered tests disabled by Build (target `{}`)",
-                profile.target_name()
-            )],
-        )));
-    }
-
     struct ParsedTestGroup<'a> {
         operand_span: source_text::SourceSpan,
         qualifier: Option<String>,
@@ -680,6 +670,18 @@ fn discover_registered_test_roots(
     }
 
     validate_test_selection(selection, &group_names, &group_configs)?;
+
+    // Disabling execution still leaves a catalog for CLI validation. Stop
+    // before preparing Product source or discovering any executable roots.
+    if disabled {
+        return Ok(Some((
+            Vec::new(),
+            vec![format!(
+                "registered tests disabled by Build (target `{}`)",
+                profile.target_name()
+            )],
+        )));
+    }
 
     let stage_source = stage.source();
     let mut timings = source_compiler::CompileTimings::default();
