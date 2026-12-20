@@ -8,7 +8,6 @@ use {stage05_machine_conformers}/conformers.omg as mach_conf;
 use {stage05_machine_contracts}/contracts.omg as mach_ctr;
 use constant_inputs.omg as ci;
 use graph.omg as gr;
-use rankings.omg as rk;
 use {stage05_machine_rows_and_witnesses}/witnesses.omg as mach_wit;
 use {stage05_machine_rows_and_witnesses}/rows.omg as mach_rows;
 use {stage05_machine_shape_and_components}/components.omg as mach_shape;
@@ -122,15 +121,4 @@ public machine components_can_forward_entry(
     entry: u8
 ) -> bool {
     |gr|::can_forward_entry(entry)
-}
-
-public machine components_same_shape(
-    left_kind: u8,
-    left_type: u32,
-    left_qual: u32,
-    right_kind: u8,
-    right_type: u32,
-    right_qual: u32
-) -> bool {
-    |rk|::same_shape(left_kind, left_type, left_qual, right_kind, right_type, right_qual)
 }

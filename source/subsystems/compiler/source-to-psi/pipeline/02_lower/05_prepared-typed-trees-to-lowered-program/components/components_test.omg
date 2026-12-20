@@ -1,5 +1,4 @@
 use graph.omg as gr;
-use rankings.omg as rk;
 use constant_inputs.omg as ci;
 use components_entrypoints.omg as comp_ep;
 
@@ -321,97 +320,6 @@ public machine test_missing_rankings_propagation_and_unranked_witness()
     require_true(|gr|::forward_entry(|gr|::ENTRY_LOOP_HEAD) == |gr|::ENTRY_FORWARD);
 }
 
-public machine test_forwarded_rank_inputs_and_reborrowed_views()
-    satisfies Stage05LoweringComponentsTests::run
-    crashes? Trap {
-    let bool_param: |rk|::ParamShape = |rk|::ParamShape {
-        kind: |rk|::VAL_SCALAR,
-        type_id: 1u32,
-        qualification: 0u32,
-        region: 0u32,
-        is_slice_borrow: false
-    };
-    let u32_param: |rk|::ParamShape = |rk|::ParamShape {
-        kind: |rk|::VAL_SCALAR,
-        type_id: 2u32,
-        qualification: 0u32,
-        region: 0u32,
-        is_slice_borrow: false
-    };
-    let arg_slot0: |rk|::CallArgShape = |rk|::CallArgShape {
-        kind: |rk|::ARG_SLOT,
-        source_slot: 0u32,
-        same_borrow_result: true,
-        val_kind: |rk|::VAL_SCALAR,
-        type_id: 1u32,
-        qualification: 0u32,
-        region: 0u32
-    };
-    let arg_slot1: |rk|::CallArgShape = |rk|::CallArgShape {
-        kind: |rk|::ARG_SLOT,
-        source_slot: 1u32,
-        same_borrow_result: true,
-        val_kind: |rk|::VAL_SCALAR,
-        type_id: 1u32,
-        qualification: 0u32,
-        region: 0u32
-    };
-
-    // Ambiguous: [slot(0), slot(0)] marks source_slot 0 ambiguous.
-    let src1: [|rk|::ParamShape; 1] = [bool_param];
-    let dst2: [|rk|::ParamShape; 2] = [bool_param, bool_param];
-    let dup_args: [|rk|::CallArgShape; 2] = [arg_slot0, arg_slot0];
-    let f0: |rk|::ForwardedInput = |rk|::empty_forwarded_input();
-    mutable out: [|rk|::ForwardedInput; 2] = [f0, f0];
-    let n_dup: u64 = |rk|::compute_forwarded_inputs(@src1[..], @dst2[..], @dup_args[..], 2u64, @mutable out[..]);
-    require_true(n_dup == 1u64 && out[0].ambiguous);
-    require_true(|rk|::lookup_forwarded_target(@out[..], n_dup, 0u32) == |rk|::NO_SLOT);
-
-    // Permuted: [slot(1), slot(0)] maps 0 -> 1 and 1 -> 0.
-    let src2: [|rk|::ParamShape; 2] = [bool_param, bool_param];
-    let perm_args: [|rk|::CallArgShape; 2] = [arg_slot1, arg_slot0];
-    let n_perm: u64 = |rk|::compute_forwarded_inputs(@src2[..], @dst2[..], @perm_args[..], 2u64, @mutable out[..]);
-    require_true(n_perm == 2u64);
-    require_true(|rk|::lookup_forwarded_target(@out[..], n_perm, 0u32) == 1u32);
-    require_true(|rk|::lookup_forwarded_target(@out[..], n_perm, 1u32) == 0u32);
-
-    // Incompatible target type yields 0 forwarded inputs.
-    let dst_diff: [|rk|::ParamShape; 1] = [u32_param];
-    let single_arg: [|rk|::CallArgShape; 1] = [arg_slot0];
-    let n_diff: u64 = |rk|::compute_forwarded_inputs(@src1[..], @dst_diff[..], @single_arg[..], 1u64, @mutable out[..]);
-    require_true(n_diff == 0u64);
-
-    // Reborrowed view with distinct region still forwards as target formal 0.
-    let view_r1: |rk|::ParamShape = |rk|::ParamShape {
-        kind: |rk|::VAL_RECORD,
-        type_id: 3u32,
-        qualification: 0u32,
-        region: 1u32,
-        is_slice_borrow: true
-    };
-    let view_r2: |rk|::ParamShape = |rk|::ParamShape {
-        kind: |rk|::VAL_RECORD,
-        type_id: 3u32,
-        qualification: 0u32,
-        region: 2u32,
-        is_slice_borrow: true
-    };
-    let lent_arg: |rk|::CallArgShape = |rk|::CallArgShape {
-        kind: |rk|::ARG_BORROW_SLOT,
-        source_slot: 0u32,
-        same_borrow_result: true,
-        val_kind: |rk|::VAL_RECORD,
-        type_id: 3u32,
-        qualification: 0u32,
-        region: 1u32
-    };
-    let src_v: [|rk|::ParamShape; 1] = [view_r1];
-    let dst_v: [|rk|::ParamShape; 1] = [view_r2];
-    let args_v: [|rk|::CallArgShape; 1] = [lent_arg];
-    let n_view: u64 = |rk|::compute_forwarded_inputs(@src_v[..], @dst_v[..], @args_v[..], 1u64, @mutable out[..]);
-    require_true(n_view == 1u64 && |rk|::lookup_forwarded_target(@out[..], n_view, 0u32) == 0u32);
-}
-
 public machine test_cycle_invariant_const_inputs()
     satisfies Stage05LoweringComponentsTests::run
     crashes? Trap {
@@ -547,10 +455,6 @@ public machine test_wired_components_sibling_modules()
     // graph.omg
     require_true(|comp_ep|::components_can_forward_entry(|gr|::ENTRY_LOOP_HEAD));
     require_true(!|comp_ep|::components_can_forward_entry(|gr|::ENTRY_SEPARATE));
-
-    // rankings.omg
-    require_true(|comp_ep|::components_same_shape(|rk|::VAL_SCALAR, 1u32, 0u32, |rk|::VAL_SCALAR, 1u32, 0u32));
-    require_true(!|comp_ep|::components_same_shape(|rk|::VAL_SCALAR, 1u32, 0u32, |rk|::VAL_SCALAR, 2u32, 0u32));
 }
 
 machine init_empty_args_loop(
