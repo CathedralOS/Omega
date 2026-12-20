@@ -1,5 +1,7 @@
 // Provider plan schema validation and selected provider closure admission/lookup.
 // Mirrors `source-rust/subsystems/compiler/build/providers/{plans/validation.rs,selections.rs}` 1:1.
+use model/plans.omg;
+
 // Provider binding kinds (`ProviderBinding`).
 public const BINDING_FUNCTION_FIELD: u8 = 0u8;
 public const BINDING_IMPORT: u8 = 1u8;
@@ -52,7 +54,9 @@ public data PlanRowSummary [copy] {
 }
 
 public data SelectedPlanSummary [copy] {
-    report_fingerprint: u64;
+    plan_digest: [u8; 32];
+    schema_digest: [u8; 32];
+    toolchain_settled: bool;
     slot_id: u64;
     target_id: u64;
     provider_id: u64;
@@ -462,7 +466,7 @@ public machine validate_selected_provider_plans(
         transition i < ps.length {
             false -> SEL_OK,
             true ->
-                match ps[i].report_fingerprint == 0u64 {
+                match |plans|::report_key(@ps[i].plan_digest) == 0u64 {
                     true -> SEL_ERR_ZERO_IDENTITY,
                     false -> {
                         let st: u8 = check_pairs(ps, i, i + 1u64);
@@ -487,7 +491,7 @@ public machine validate_selected_provider_plans(
             true -> {
                 let a: SelectedPlanSummary = ps[i];
                 let b: SelectedPlanSummary = ps[j];
-                match a.report_fingerprint == b.report_fingerprint {
+                match |plans|::report_key(@a.plan_digest) == |plans|::report_key(@b.plan_digest) {
                     true -> SEL_ERR_DUPLICATE_IDENTITY,
                     false ->
                         match a.slot_id == b.slot_id {
@@ -604,7 +608,7 @@ public machine validate_installation_reach_resolutions(
         transition i < ps.length {
             false -> false,
             true ->
-                match ps[i].report_fingerprint == fp {
+                match |plans|::report_key(@ps[i].plan_digest) == fp {
                     true -> true,
                     false -> has_plan(ps, fp, i + 1u64)
                 }
@@ -860,7 +864,7 @@ public machine validate_external_requirement_applications(
         transition i < ps.length {
             false -> false,
             true ->
-                match ps[i].report_fingerprint == fp {
+                match |plans|::report_key(@ps[i].plan_digest) == fp {
                     true -> true,
                     false -> plan_exists(ps, fp, i + 1u64)
                 }
