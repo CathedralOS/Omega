@@ -311,6 +311,18 @@ public machine compile_saved_psi_with_inspection(
     |saved_psi|::compile_saved_psi_with_inspection(artifact_bytes, load_limits, selected_profile, workspace, image_output, ids, scratch)
 }
 
+public machine compile_saved_psi_with_inspection_and_externals(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |canonical_native|::CanonicalNativeResult {
+    |saved_psi|::compile_saved_psi_with_inspection_and_externals(artifact_bytes, load_limits, selected_profile, workspace, image_output, ids, scratch)
+}
+
 // Compiles an already-verified inspected scalar program through
 // `native_driver_saved_psi_to_native`.
 public machine compile_verified_psi_program(

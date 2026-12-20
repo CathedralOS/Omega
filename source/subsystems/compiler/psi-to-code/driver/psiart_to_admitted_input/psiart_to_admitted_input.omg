@@ -244,10 +244,77 @@ machine pack_call_arguments(
     }
 }
 
+machine pack_external_call_arguments(
+    operation: u64,
+    entry: |publication|::ExternalImportEntry,
+    locals: @mutable |record_fields|::LocalFields,
+    records: @|inputs|::Table,
+    span: |inputs|::Span,
+    in_entry_chain: bool,
+    scalars: @[u64],
+    operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    cursor: @mutable u64,
+    values: @mutable [u64]
+) -> bool {
+    let fields: u64 = |dense_values|::arity(records, span);
+    mutable rec_vals: [u64; 16];
+    transition {
+        fields > rec_vals.length || (entry.param_count as u64) > entry.param_kinds.length -> false,
+        !|record_fields|::call_arguments(operation, locals, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable rec_vals[..fields]) ->
+            false,
+        _ -> interleave(entry, entry.param_count as u64, @rec_vals[..fields], scalars, values, 0u64, 0u64, 0u64, 0u64)
+    }
+
+    machine interleave(
+        entry: |publication|::ExternalImportEntry,
+        param_count: u64,
+        rec_vals: @[u64],
+        scalars: @[u64],
+        values: @mutable [u64],
+        param_idx: u64,
+        rec_idx: u64,
+        scalar_idx: u64,
+        out_idx: u64
+    ) -> bool
+        requires param_idx <= param_count && param_count <= entry.param_kinds.length
+        terminates by param_count - param_idx {
+        transition param_idx == param_count {
+            true -> rec_idx == rec_vals.length && scalar_idx == scalars.length && out_idx == values.length,
+            false -> {
+                let kind: u8 = entry.param_kinds[param_idx];
+                transition {
+                    kind == |publication|::EXTERNAL_PARAM_SCALAR && scalar_idx < scalars.length && out_idx < values.length -> {
+                        values[out_idx] = scalars[scalar_idx];
+                        interleave(entry, param_count, rec_vals, scalars, values, param_idx + 1u64, rec_idx, scalar_idx + 1u64, out_idx + 1u64)
+                    },
+                    kind == |publication|::EXTERNAL_PARAM_POINTER && rec_idx < rec_vals.length && out_idx < values.length -> {
+                        values[out_idx] = rec_vals[rec_idx];
+                        interleave(entry, param_count, rec_vals, scalars, values, param_idx + 1u64, rec_idx + 1u64, scalar_idx, out_idx + 1u64)
+                    },
+                    kind == |publication|::EXTERNAL_PARAM_SLICE && rec_idx < rec_vals.length && rec_vals.length - rec_idx >= 2u64 && out_idx < values.length && values.length - out_idx >= 2u64 -> {
+                        let next_rec: u64 = rec_idx + 1u64;
+                        let next_out: u64 = out_idx + 1u64;
+                        transition next_rec < rec_vals.length && next_out < values.length {
+                            true -> {
+                                values[out_idx] = rec_vals[rec_idx];
+                                values[next_out] = rec_vals[next_rec];
+                                interleave(entry, param_count, rec_vals, scalars, values, param_idx + 1u64, next_rec + 1u64, scalar_idx, next_out + 1u64)
+                            },
+                            false -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
 machine lower_one_scalar_op(
     types: @|value_types|::ValueTypeTable,
     records: @|inputs|::Table,
     literals: @[u8],
+    external_imports: @|publication|::ExternalImportTable,
     arguments: @[u64],
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
@@ -407,18 +474,37 @@ machine lower_one_scalar_op(
                 _ -> {
                     let end: u64 = start + arg_count;
                     mutable call_at: u64 = dest_cursor;
-                    let packed: bool = pack_call_arguments(
-                        op.id,
-                        locals,
-                        records,
-                        op.record_arguments,
-                        in_entry_chain,
-                        @arguments[arg_start..arg_start + op.argument_count],
-                        @mutable out_input.operations[..],
-                        @mutable call_at,
-                        @mutable out_input.arguments.values[start..end]
-                    );
-                    transition packed && call_at < OP_CAPACITY {
+                    let is_external: bool = op.external_import != 0u64;
+                    let ext_idx: u64 = op.external_import -| 1u64;
+                    let packed: bool = match is_external {
+                        true ->
+                            ext_idx < external_imports.count && ext_idx < external_imports.entries.length && pack_external_call_arguments(
+                                op.id,
+                                external_imports.entries[ext_idx],
+                                locals,
+                                records,
+                                op.record_arguments,
+                                in_entry_chain,
+                                @arguments[arg_start..arg_start + op.argument_count],
+                                @mutable out_input.operations[..],
+                                @mutable call_at,
+                                @mutable out_input.arguments.values[start..end]
+                            ),
+                        false ->
+                            pack_call_arguments(
+                                op.id,
+                                locals,
+                                records,
+                                op.record_arguments,
+                                in_entry_chain,
+                                @arguments[arg_start..arg_start + op.argument_count],
+                                @mutable out_input.operations[..],
+                                @mutable call_at,
+                                @mutable out_input.arguments.values[start..end]
+                            )
+                    };
+                    let emit_at: u64 = call_at;
+                    transition packed && emit_at < out_input.operations.length {
                         false -> failed_scalar_op(dest_cursor),
                         true -> {
                             out_input.arguments.count = end;
@@ -430,17 +516,23 @@ machine lower_one_scalar_op(
                                 true -> mapped_result_type,
                                 false -> |abstract_ir|::SCALAR_TYPE_UNIT
                             };
-                            out_input.operations[call_at] = |abstract_ir|::AdmittedOpInput {
-                                operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+                            out_input.operations[emit_at] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: match is_external {
+                                    true -> |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
+                                    false -> |abstract_ir|::ADMIT_OP_CALL_MACHINE
+                                },
                                 result_value_id: res_id,
                                 result_field_count: op.record_result.count,
                                 result_scalar_type: res_ty,
                                 register_class: |abstract_ir|::REG_CLASS_GPR64,
-                                call_target_id: op.callee,
+                                call_target_id: match is_external {
+                                    true -> ext_idx,
+                                    false -> op.callee
+                                },
                                 arguments: |abstract_ir|::CallArgumentSpan { start: start, count: arg_count },
                                 ..
                             };
-                            mutable next: u64 = call_at + 1;
+                            mutable next: u64 = emit_at + 1u64;
                             let bound: bool = |record_fields|::bind_result(locals, op.record_result, res_id, @mutable out_input.operations[..], @mutable next);
                             ScalarOpEmitOutcome { ok: bound, next_dest: next }
                         }
@@ -488,6 +580,7 @@ machine translate_scalar_ops(
     ops: @[|scalar_body|::ScalarOperation],
     records: @|inputs|::Table,
     literals: @[u8],
+    external_imports: @|publication|::ExternalImportTable,
     arguments: @[u64],
     op_start: u64,
     dest_cursor: u64,
@@ -503,7 +596,18 @@ machine translate_scalar_ops(
         false -> ScalarOpEmitOutcome { ok: true, next_dest: dest_cursor },
         true -> {
             let op: |scalar_body|::ScalarOperation = ops[op_start + offset];
-            let step: ScalarOpEmitOutcome = lower_one_scalar_op(types, records, literals, arguments, op, dest_cursor, locals, in_entry_chain, out_input);
+            let step: ScalarOpEmitOutcome = lower_one_scalar_op(
+                types,
+                records,
+                literals,
+                external_imports,
+                arguments,
+                op,
+                dest_cursor,
+                locals,
+                in_entry_chain,
+                out_input
+            );
             transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= OP_CAPACITY && (op.obligation == 0 || bind_checked_integer(
                     machine_id,
                     op,
@@ -518,6 +622,7 @@ machine translate_scalar_ops(
                         ops,
                         records,
                         literals,
+                        external_imports,
                         arguments,
                         op_start,
                         step.next_dest,
@@ -793,6 +898,7 @@ machine lower_block_exit(
     arguments: @[u64],
     exit: |scalar_body|::ScalarExit,
     transfers: |inputs|::BlockInputs,
+    external_imports: @|publication|::ExternalImportTable,
     locals: @mutable |record_fields|::LocalFields,
     bindings: @mutable |abstract_ir|::ScalarBindings,
     operands: @mutable |abstract_ir|::CallArguments,
@@ -808,7 +914,29 @@ machine lower_block_exit(
         |scalar_body|::ScalarExit::ReturnStructural { source,.. } -> |record_fields|::return_fields(locals, source, operands, operations, cursor),
         |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. },
         |scalar_body|::ScalarExit::Crash { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. },
-        |scalar_body|::ScalarExit::ExternalCompletion { .. } -> refused,
+        |scalar_body|::ScalarExit::ExternalCompletion { edge as _, boundary as _, value } -> {
+            let at: u64 = $cursor;
+            let arg_slot: u64 = operands.count;
+            transition external_imports.has_process_exit && external_imports.process_exit_import_index < external_imports.count && at < operations.length
+                    && arg_slot < operands.values.length && value != 0u64 {
+                false -> refused,
+                true -> {
+                    operands.values[arg_slot] = value;
+                    operands.count = arg_slot + 1u64;
+                    operations[at] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_CALL_EXTERNAL,
+                        result_value_id: 0u64,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_UNIT,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        call_target_id: external_imports.process_exit_import_index,
+                        arguments: |abstract_ir|::CallArgumentSpan { start: arg_slot, count: 1u64 },
+                        ..
+                    };
+                    $cursor = at + 1u64;
+                    |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. }
+                }
+            }
+        },
         |scalar_body|::ScalarExit::Jump { successor } ->
             match append_bindings(table, first, count, arguments, successor, transfers.taken, locals, operations, cursor, bindings) {
                 false -> refused,
@@ -868,6 +996,7 @@ machine next_entry_block(
 machine translate_blocks(
     types: @|value_types|::ValueTypeTable,
     blocks_table: @|scalar_body|::ScalarBlocks,
+    external_imports: @|publication|::ExternalImportTable,
     machine_id: u64,
     ops: @[|scalar_body|::ScalarOperation],
     arguments: @[u64],
@@ -921,6 +1050,7 @@ machine translate_blocks(
                         ops,
                         @blocks_table.records,
                         @blocks_table.literals[..literal_limit],
+                        external_imports,
                         arguments,
                         op_start,
                         op_cursor,
@@ -976,6 +1106,7 @@ machine translate_blocks(
                                         arguments,
                                         blk.exit,
                                         transfers,
+                                        external_imports,
                                         locals,
                                         @mutable out_input.bindings,
                                         @mutable out_input.arguments,
@@ -1010,6 +1141,7 @@ machine translate_blocks(
                                     translate_blocks(
                                         types,
                                         blocks_table,
+                                        external_imports,
                                         machine_id,
                                         ops,
                                         arguments,
@@ -1071,6 +1203,7 @@ machine result_types(
 
 machine translate_machines(
     summary: @mutable |scalar_inspection|::ScalarProgram,
+    external_imports: @|publication|::ExternalImportTable,
     params: @mutable [|scalar_body|::ScalarValue],
     ops: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
@@ -1191,6 +1324,7 @@ machine translate_machines(
                             let translated: BlockTranslationStatus = translate_blocks(
                                 @types,
                                 @summary.blocks,
+                                external_imports,
                                 machine_summary.id,
                                 @ops[machine_op_base..machine_op_base + machine_op_count],
                                 arguments,
@@ -1233,6 +1367,7 @@ machine translate_machines(
                                     };
                                     translate_machines(
                                         summary,
+                                        external_imports,
                                         params,
                                         ops,
                                         arguments,
@@ -1271,6 +1406,19 @@ machine profile_has_register_abi(
 public machine lower_input(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> BlockTranslationStatus {
+    mutable empty_imports: |publication|::ExternalImportTable;
+    lower_input_with_externals(selected_profile, program, @empty_imports, parameters, operations, arguments, input_program)
+}
+
+public machine lower_input_with_externals(
+    selected_profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    external_imports: @|publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
@@ -1317,6 +1465,7 @@ public machine lower_input(
                             };
                             let translated: BlockTranslationStatus = translate_machines(
                                 program,
+                                external_imports,
                                 parameters,
                                 operations,
                                 arguments,
@@ -1344,6 +1493,25 @@ public machine lower_input(
     }
 }
 
+machine fill_external_boundary_ids(
+    external_imports: @|publication|::ExternalImportTable,
+    out: @mutable [u64],
+    index: u64
+)
+    requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS
+    terminates by out.length - index {
+    transition index < out.length {
+        true -> {
+            out[index] = match external_imports.entries[index].is_process_exit {
+                true -> 0u64,
+                false -> external_imports.entries[index].boundary_id
+            };
+            fill_external_boundary_ids(external_imports, out, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
 public machine inspect_and_lower_to_admitted(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
@@ -1355,7 +1523,40 @@ public machine inspect_and_lower_to_admitted(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> BlockTranslationStatus {
+    mutable empty_imports: |publication|::ExternalImportTable;
+    inspect_and_lower_to_admitted_with_externals(
+        artifact_bytes,
+        load_limits,
+        selected_profile,
+        @empty_imports,
+        parameters,
+        operations,
+        arguments,
+        input_program,
+        ids,
+        scratch
+    )
+}
+
+public machine inspect_and_lower_to_admitted_with_externals(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    external_imports: @|publication|::ExternalImportTable,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> BlockTranslationStatus {
     let stack_target: bool = |target_profile_mod|::profile_is_wasm(selected_profile);
+    let ext_count: u64 = match external_imports.count <= |publication|::MAX_EXTERNAL_IMPORTS {
+        true -> external_imports.count,
+        false -> 0u64
+    };
+    mutable ext_ids: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
+    fill_external_boundary_ids(external_imports, @mutable ext_ids[..ext_count], 0u64);
     transition {
         arch_for_profile(selected_profile) == 255 ->
             BlockTranslationStatus {
@@ -1364,10 +1565,11 @@ public machine inspect_and_lower_to_admitted(
                 ..
             },
         _ ->
-            match |scalar_inspection|::inspect_program(
+            match |scalar_inspection|::inspect_program_with_externals(
                     artifact_bytes,
                     load_limits,
                     |target_profile_mod|::profile_target_name(selected_profile),
+                    @ext_ids[..ext_count],
                     parameters,
                     operations,
                     arguments,
@@ -1376,7 +1578,7 @@ public machine inspect_and_lower_to_admitted(
                     scratch
                 ) {
                 |scalar_inspection|::InspectionStatus::Program ->
-                    lower_input(selected_profile, @mutable scratch.summary, parameters, operations, arguments, input_program),
+                    lower_input_with_externals(selected_profile, @mutable scratch.summary, external_imports, parameters, operations, arguments, input_program),
                 |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
                     BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: 0, .. },
                 |scalar_inspection|::InspectionStatus::UnsupportedShape -> {

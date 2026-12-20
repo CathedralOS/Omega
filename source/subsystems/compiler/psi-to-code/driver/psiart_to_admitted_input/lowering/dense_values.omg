@@ -569,6 +569,11 @@ machine exits(
                     blocks.rows[i].exit = |body|::ScalarExit::Conditional { condition: reg, when_true: when_true, when_false: when_false };
                     reg != 0
                 },
+                |body|::ScalarExit::ExternalCompletion { edge, boundary, value } -> {
+                    let reg: u64 = lookup(map, value);
+                    blocks.rows[i].exit = |body|::ScalarExit::ExternalCompletion { edge: edge, boundary: boundary, value: reg };
+                    reg != 0
+                },
                 _ -> true
             };
             transition ok {
