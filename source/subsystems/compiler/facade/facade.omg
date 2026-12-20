@@ -115,76 +115,6 @@ public machine plan_manifest_request(
     |facade|::plan_build_request(manifest, manifest_relative_path, requested_target_name, request, validated_plan)
 }
 
-public machine review_package_providers_csr(
-    checked: |facade|::CheckedPackageSourceHeader,
-    direct_suppliers: @[|consent|::Digest32],
-    root_package: |consent|::Digest32,
-    descriptions: @[|facade|::ExportedComponentDescriptionSlice],
-    supplier_pool: @[|consent|::Digest32],
-    assumption_pool: @[|consent|::ComponentAssumptionInput],
-    provider_selection_id: u64,
-    pending_scratch: @mutable [|consent|::Digest32],
-    imported_scratch: @mutable [|facade|::ImportedPackageEntry],
-    gathered_assumptions_scratch: @mutable [|consent|::ComponentAssumptionInput],
-    direct_imported_out: @mutable [|facade|::ImportedPackageEntry],
-    component_assumptions_out: @mutable [|consent|::PackagePolicyComponentAssumption]
-) -> |facade|::ReviewedPackageProvidersSummary
-    reaches none
-    ensures result.direct_imported_count <= direct_imported_out.length
-    ensures result.component_assumption_count <= component_assumptions_out.length {
-    |facade|::review_package_providers_csr(
-        checked,
-        direct_suppliers,
-        root_package,
-        descriptions,
-        supplier_pool,
-        assumption_pool,
-        provider_selection_id,
-        pending_scratch,
-        imported_scratch,
-        gathered_assumptions_scratch,
-        direct_imported_out,
-        component_assumptions_out
-    )
-}
-
-public machine review_package_providers_via_side_tables_csr(
-    checked: |facade|::CheckedPackageSourceHeader,
-    provider_selections: @[|facade|::SideTableProviderSelectionRow],
-    target_profile_id: u64,
-    root_package: |consent|::Digest32,
-    descriptions: @[|facade|::ExportedComponentDescriptionSlice],
-    supplier_pool: @[|consent|::Digest32],
-    assumption_pool: @[|consent|::ComponentAssumptionInput],
-    provider_selection_id: u64,
-    direct_suppliers_scratch: @mutable [|consent|::Digest32],
-    pending_scratch: @mutable [|consent|::Digest32],
-    imported_scratch: @mutable [|facade|::ImportedPackageEntry],
-    gathered_assumptions_scratch: @mutable [|consent|::ComponentAssumptionInput],
-    direct_imported_out: @mutable [|facade|::ImportedPackageEntry],
-    component_assumptions_out: @mutable [|consent|::PackagePolicyComponentAssumption]
-) -> |facade|::ReviewedPackageProvidersSummary
-    reaches none
-    ensures result.direct_imported_count <= direct_imported_out.length
-    ensures result.component_assumption_count <= component_assumptions_out.length {
-    |facade|::review_package_providers_via_side_tables_csr(
-        checked,
-        provider_selections,
-        target_profile_id,
-        root_package,
-        descriptions,
-        supplier_pool,
-        assumption_pool,
-        provider_selection_id,
-        direct_suppliers_scratch,
-        pending_scratch,
-        imported_scratch,
-        gathered_assumptions_scratch,
-        direct_imported_out,
-        component_assumptions_out
-    )
-}
-
 public machine verify_runtime_consent_slices(
     accepted_expected_package: |consent|::Digest32,
     accepted_expected_target_profile_id: u64,
@@ -238,17 +168,6 @@ public machine verify_runtime_consent_slices(
         realized_scratch,
         collected_permissions_scratch
     )
-}
-
-public machine search_imported_package_slice(
-    entries: @[|facade|::ImportedPackageEntry],
-    entry_count: u64,
-    target: |consent|::Digest32
-) -> |facade|::PackageSearchResult
-    requires entry_count <= entries.length
-    reaches none
-    ensures result.slot_index <= entry_count {
-    |facade|::search_imported_package_slice(entries, entry_count, target)
 }
 
 public machine realized_service_permissions_new_slice(

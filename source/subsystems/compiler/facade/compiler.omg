@@ -21,18 +21,9 @@ use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 
 public const COMPONENT_DESCRIPTION_SCHEMA_V3: u32 = 3u32;
 
-public const MAX_IMPORTED_PACKAGES: u64 = 16u64;
-public const MAX_PENDING_PACKAGES: u64 = 32u64;
-public const MAX_DIRECT_SUPPLIERS: u64 = 16u64;
-public const MAX_SIDE_TABLE_PROVIDER_WORK: u64 = 8u64;
-public const MAX_SIDE_TABLE_PROVIDER_SELECTIONS: u64 = 16u64;
-
 public const COMPILE_REQUEST_PSI: u8 = 0u8;
 public const COMPILE_REQUEST_RUNTIME: u8 = 1u8;
 public const COMPILE_REQUEST_NATIVE: u8 = 2u8;
-
-public const SIDE_TABLE_PROVIDER_WORK_READY: u8 = 0u8;
-public const SIDE_TABLE_PROVIDER_WORK_PREPARE_LAYOUTS: u8 = 1u8;
 
 public const COMPILER_OK: u32 = 0u32;
 public const COMPILER_ERROR_SUBJECT_MISMATCH: u32 = 201u32;
@@ -44,7 +35,6 @@ public const COMPILER_ERROR_PRODUCER_AUTHORIZATION_FAILED: u32 = 206u32;
 public const COMPILER_ERROR_CONTAINED_NATIVE_REFUSED: u32 = 207u32;
 public const COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION: u32 = 210u32;
 public const COMPILER_ERROR_NATIVE_EMISSION_FAILED: u32 = 213u32;
-public const COMPILER_ERROR_SIDE_TABLE_SOURCE_INELIGIBLE: u32 = 216u32;
 public const COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER: u32 = 217u32;
 
 public data PackageSearchResult [copy] {
@@ -57,50 +47,6 @@ public data ImportedPackageEntry [copy] {
     description_index: u64;
 }
 
-public data ImportedPackageTable {
-    entries: [ImportedPackageEntry; 16];
-    entry_count: u64;
-}
-
-public data PendingPackageStack {
-    packages: [|consent|::Digest32; 32];
-    package_count: u64;
-}
-
-data GatheredAssumptionInputs {
-    rows: [|consent|::ComponentAssumptionInput; 32];
-    row_count: u64;
-}
-
-public data ExportedComponentDescription [copy] {
-    package_identity: |consent|::Digest32;
-    expected_subject: |consent|::Digest32;
-    actual_subject: |consent|::Digest32;
-    schema_version: u32;
-    verification_valid: bool;
-    independent_supplier_count: u64;
-    independent_suppliers: [|consent|::Digest32; 16];
-    assumption_offset: u64;
-    assumption_count: u64;
-}
-
-public data CheckedPackageSource [copy] {
-    has_subject: bool;
-    subject: |consent|::Digest32;
-    declarations_id: u64;
-    published_artifact_id: u64;
-    artifact_producer_trusted: bool;
-    independent_packages_valid: bool;
-    direct_supplier_count: u64;
-    direct_suppliers: [|consent|::Digest32; 16];
-    emits_component_description: bool;
-}
-
-public data SideTableProviderWorkRow [copy] {
-    target_profile_id: u64;
-    work_kind: u8;
-}
-
 public data SideTableProviderSelectionRow [copy] {
     target_profile_id: u64;
     is_independent_composition: bool;
@@ -108,167 +54,11 @@ public data SideTableProviderSelectionRow [copy] {
     provider_package: |consent|::Digest32;
 }
 
-public data SideTableStageSourceSummary [copy] {
-    has_subject: bool;
-    subject: |consent|::Digest32;
-    product_stage_eligible: bool;
-    compile_ok: bool;
-    compile_error: |outcome|::DiagnosticRecord;
-    accepted_summary_id: u64;
-    published_artifact_id: u64;
-    runtime_declarations_id: u64;
-    artifact_producer_trusted: bool;
-    external_provider_count: u64;
-    unsafe_service_count: u64;
-    has_reach_policy_edges: bool;
-    emits_component_description: bool;
-    provider_work_count: u64;
-    provider_work: [SideTableProviderWorkRow; 8];
-    provider_selection_count: u64;
-    provider_selections: [SideTableProviderSelectionRow; 16];
-}
-
-// Source-free package review output produced directly by the zero-`TypedTrees`
-// additive side-table pipeline (`review_package_source_via_side_tables`).
-public data SideTableCheckedPackageSource [copy] {
-    ok: bool;
-    subject: |consent|::Digest32;
-    accepted_summary_id: u64;
-    published_artifact_id: u64;
-    runtime_declarations_id: u64;
-    artifact_producer_trusted: bool;
-    external_provider_count: u64;
-    unsafe_service_count: u64;
-    emits_component_description: bool;
-    provider_work_count: u64;
-    provider_work: [SideTableProviderWorkRow; 8];
-    provider_selection_count: u64;
-    provider_selections: [SideTableProviderSelectionRow; 16];
-    diagnostic: |outcome|::DiagnosticRecord;
-}
-
-public data ReviewedPackageProviders {
-    ok: bool;
-    provider_selection_id: u64;
-    direct_imported_count: u64;
-    direct_imported: [ImportedPackageEntry; 16];
-    has_component_description: bool;
-    component_root: |consent|::Digest32;
-    component_subject: |consent|::Digest32;
-    component_assumptions: |consent|::ComponentAssumptionList;
-    diagnostic: |outcome|::DiagnosticRecord;
-}
-
-public data ReviewedPackage {
-    ok: bool;
-    declarations_id: u64;
-    provider_selection_id: u64;
-    direct_imported_count: u64;
-    has_component_description: bool;
-    component_assumptions: |consent|::ComponentAssumptionList;
-    diagnostic: |outcome|::DiagnosticRecord;
-}
-
-// End-to-end zero-`TypedTrees` package review output combining
-// `SideTableCheckedPackageSource` with native provider selection and
-// portable component assumptions.
-public data SideTableReviewedPackage {
-    ok: bool;
-    checked: SideTableCheckedPackageSource;
-    provider_selection_id: u64;
-    direct_imported_count: u64;
-    direct_imported: [ImportedPackageEntry; 16];
-    has_component_description: bool;
-    component_assumptions: |consent|::ComponentAssumptionList;
-    diagnostic: |outcome|::DiagnosticRecord;
-}
-
 machine orchestration_error(
     message_code: u32
 ) -> |outcome|::DiagnosticRecord
     reaches none {
     |outcome|::diagnostic_with_refusal_kind(|outcome|::diagnostic_error(message_code), |outcome|::REFUSAL_KIND_DRIVER_COMPILER_ORCHESTRATION_FAILED)
-}
-
-// 1:1 port of `search_imported_package`: checks first, last, then binary
-// searches the interior slice, returning either the existing index or insertion slot.
-public machine search_imported_package(
-    imported: @ImportedPackageTable,
-    target_package: |consent|::Digest32
-) -> PackageSearchResult
-    reaches none {
-    let count: u64 = imported.entry_count;
-    match count == 0u64 || count > MAX_IMPORTED_PACKAGES {
-        true -> PackageSearchResult { found: false, slot_index: 0u64 },
-        false -> {
-            let first_order: u8 = |consent|::compare_digest32(target_package, imported.entries[0u64].package_identity);
-            match first_order == |consent|::ORDERING_LESS {
-                true -> PackageSearchResult { found: false, slot_index: 0u64 },
-                false ->
-                    match first_order == |consent|::ORDERING_EQUAL {
-                        true -> PackageSearchResult { found: true, slot_index: 0u64 },
-                        false ->
-                            match count == 1u64 {
-                                true -> PackageSearchResult { found: false, slot_index: 1u64 },
-                                false -> {
-                                    let last_index: u64 = count - 1u64;
-                                    let last_order: u8 = |consent|::compare_digest32(target_package, imported.entries[last_index].package_identity);
-                                    match last_order == |consent|::ORDERING_GREATER {
-                                        true -> PackageSearchResult { found: false, slot_index: count },
-                                        false ->
-                                            match last_order == |consent|::ORDERING_EQUAL {
-                                                true -> PackageSearchResult { found: true, slot_index: last_index },
-                                                false -> binary_search_interior(imported, target_package, 1u64, last_index)
-                                            }
-                                    }
-                                }
-                            }
-                    }
-            }
-        }
-    }
-
-    machine binary_search_interior(
-        table: @ImportedPackageTable,
-        key: |consent|::Digest32,
-        lower_bound: u64,
-        upper_bound: u64
-    ) -> PackageSearchResult
-        reaches none
-        requires lower_bound <= upper_bound && upper_bound < MAX_IMPORTED_PACKAGES
-        terminates by upper_bound - lower_bound {
-        transition lower_bound < upper_bound {
-            false -> PackageSearchResult { found: false, slot_index: lower_bound },
-            true -> {
-                let middle_index: u64 = lower_bound + ((upper_bound - lower_bound) / 2u64);
-                transition middle_index >= lower_bound && middle_index < upper_bound {
-                    false -> PackageSearchResult { found: false, slot_index: lower_bound },
-                    true -> {
-                        let middle_order: u8 = |consent|::compare_digest32(key, table.entries[middle_index].package_identity);
-                        match middle_order == |consent|::ORDERING_EQUAL {
-                            true -> PackageSearchResult { found: true, slot_index: middle_index },
-                            false ->
-                                match middle_order == |consent|::ORDERING_GREATER {
-                                    true -> {
-                                        let next_lower: u64 = middle_index + 1u64;
-                                        transition next_lower <= upper_bound && upper_bound - next_lower < upper_bound - lower_bound {
-                                            true -> binary_search_interior(table, key, next_lower, upper_bound),
-                                            false -> PackageSearchResult { found: false, slot_index: lower_bound }
-                                        }
-                                    },
-                                    false -> {
-                                        transition middle_index - lower_bound < upper_bound - lower_bound {
-                                            true -> binary_search_interior(table, key, lower_bound, middle_index),
-                                            false -> PackageSearchResult { found: false, slot_index: lower_bound }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 // 1:1 port of `authorize_current_compilation`.
@@ -279,521 +69,6 @@ public machine authorize_current_compilation(
     match producer_trusted {
         true -> |outcome|::diagnostic_note(COMPILER_OK),
         false -> orchestration_error(COMPILER_ERROR_PRODUCER_AUTHORIZATION_FAILED)
-    }
-}
-
-// 1:1 port of `review_package_source`: verifies the publication subject matches
-// the deployment root before returning CheckedPackageSource.
-public machine review_package_source(
-    publication: CheckedPackageSource,
-    root_package: |consent|::Digest32
-) -> |outcome|::DiagnosticRecord
-    reaches none {
-    match publication.has_subject && |consent|::digest32_equals(publication.subject, root_package) {
-        true -> |outcome|::diagnostic_note(COMPILER_OK),
-        false -> orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH)
-    }
-}
-
-// 1:1 port of `review_publication_providers` / `review_package_providers`:
-// walks transitive suppliers via a reverse-sorted worklist, verifies V3 schemas
-// and expected subjects, projects component assumptions across the full closure,
-// then retains only immediate direct suppliers for native provider review.
-public machine review_package_providers(
-    checked: CheckedPackageSource,
-    root_package: |consent|::Digest32,
-    descriptions: @[ExportedComponentDescription],
-    assumption_pool: @[|consent|::ComponentAssumptionInput],
-    provider_selection_id: u64,
-    output: @mutable ReviewedPackageProviders
-)
-    reaches none {
-    output.ok = false;
-    output.provider_selection_id = 0u64;
-    output.direct_imported_count = 0u64;
-    output.has_component_description = false;
-    output.component_root = |consent|::digest32_zero();
-    output.component_subject = |consent|::digest32_zero();
-    output.component_assumptions.row_count = 0u64;
-    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
-
-    let subject_check: |outcome|::DiagnosticRecord = review_package_source(checked, root_package);
-    match |outcome|::diagnostic_is_error(subject_check) {
-        true -> {
-            output.diagnostic = subject_check;
-        },
-        false ->
-            match checked.independent_packages_valid && checked.direct_supplier_count <= MAX_DIRECT_SUPPLIERS {
-                false -> {
-                    output.diagnostic = orchestration_error(COMPILER_ERROR_INDEPENDENT_PACKAGES_INVALID);
-                },
-                true -> {
-                    mutable pending: PendingPackageStack;
-                    pending.package_count = 0u64;
-                    seed_reverse_pending(checked, checked.direct_supplier_count, @mutable pending);
-
-                    mutable imported: ImportedPackageTable;
-                    imported.entry_count = 0u64;
-
-                    let closure_status: u32 = expand_closure(descriptions, @mutable pending, @mutable imported, MAX_PENDING_PACKAGES * 2u64);
-                    match closure_status == COMPILER_OK {
-                        false -> {
-                            output.diagnostic = orchestration_error(closure_status);
-                        },
-                        true -> {
-                            let assumption_diag: |outcome|::DiagnosticRecord = collect_closure_assumptions(
-                                @imported,
-                                descriptions,
-                                assumption_pool,
-                                @mutable output.component_assumptions
-                            );
-                            match |outcome|::diagnostic_is_error(assumption_diag) {
-                                true -> {
-                                    output.diagnostic = assumption_diag;
-                                },
-                                false -> {
-                                    let auth_diag: |outcome|::DiagnosticRecord = authorize_current_compilation(checked.artifact_producer_trusted);
-                                    match |outcome|::diagnostic_is_error(auth_diag) {
-                                        true -> {
-                                            output.diagnostic = auth_diag;
-                                        },
-                                        false -> {
-                                            let imported_count: u64 = imported.entry_count;
-                                            let direct_count: u64 = checked.direct_supplier_count;
-                                            match imported_count <= MAX_IMPORTED_PACKAGES && direct_count <= MAX_DIRECT_SUPPLIERS {
-                                                true ->
-                                                    retain_direct_suppliers(
-                                                        @imported,
-                                                        checked,
-                                                        imported_count,
-                                                        direct_count,
-                                                        0u64,
-                                                        0u64,
-                                                        imported_count + direct_count,
-                                                        output
-                                                    ),
-                                                false -> {}
-                                            };
-                                            output.ok = true;
-                                            output.provider_selection_id = provider_selection_id;
-                                            output.has_component_description = checked.emits_component_description;
-                                            output.component_root = root_package;
-                                            output.component_subject = checked.subject;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-
-    machine seed_reverse_pending(
-        source_checked: CheckedPackageSource,
-        remaining: u64,
-        stack: @mutable PendingPackageStack
-    )
-        reaches none
-        requires remaining <= source_checked.direct_supplier_count && source_checked.direct_supplier_count <= MAX_DIRECT_SUPPLIERS
-        requires stack.package_count <= MAX_PENDING_PACKAGES
-        terminates by remaining {
-        match remaining > 0u64 {
-            false -> {},
-            true -> {
-                let supplier_index: u64 = remaining - 1u64;
-                let write_slot: u64 = stack.package_count;
-                match write_slot < MAX_PENDING_PACKAGES {
-                    true -> {
-                        stack.packages[write_slot] = source_checked.direct_suppliers[supplier_index];
-                        stack.package_count = write_slot + 1u64;
-                        seed_reverse_pending(source_checked, supplier_index, stack)
-                    },
-                    false -> {}
-                }
-            }
-        }
-    }
-
-    machine find_description(
-        catalog: @[ExportedComponentDescription],
-        target_package: |consent|::Digest32,
-        description_index: u64
-    ) -> u64
-        reaches none
-        requires description_index <= catalog.length
-        terminates by catalog.length - description_index {
-        match description_index < catalog.length {
-            false -> catalog.length,
-            true ->
-                match |consent|::digest32_equals(catalog[description_index].package_identity, target_package) {
-                    true -> description_index,
-                    false -> find_description(catalog, target_package, description_index + 1u64)
-                }
-        }
-    }
-
-    machine insert_imported_entry(
-        table: @mutable ImportedPackageTable,
-        insert_slot: u64,
-        entry: ImportedPackageEntry
-    ) -> bool
-        reaches none {
-        let current_count: u64 = table.entry_count;
-        match current_count < MAX_IMPORTED_PACKAGES && insert_slot <= current_count {
-            false -> false,
-            true -> {
-                shift_right(table, current_count, insert_slot);
-                table.entries[insert_slot] = entry;
-                table.entry_count = current_count + 1u64;
-                true
-            }
-        }
-
-        machine shift_right(
-            target_table: @mutable ImportedPackageTable,
-            cursor: u64,
-            stop_index: u64
-        )
-            reaches none
-            requires stop_index <= cursor && cursor < MAX_IMPORTED_PACKAGES
-            terminates by cursor - stop_index {
-            match cursor > stop_index {
-                false -> {},
-                true -> {
-                    let previous: u64 = cursor - 1u64;
-                    target_table.entries[cursor] = target_table.entries[previous];
-                    shift_right(target_table, previous, stop_index)
-                }
-            }
-        }
-    }
-
-    machine dedup_sorted_pending(
-        stack: @mutable PendingPackageStack,
-        read_index: u64,
-        write_index: u64,
-        total_count: u64
-    )
-        reaches none
-        requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= MAX_PENDING_PACKAGES
-        terminates by total_count - read_index {
-        match read_index < total_count {
-            false -> {
-                stack.package_count = write_index;
-            },
-            true -> {
-                let previous_written: |consent|::Digest32 = stack.packages[write_index - 1u64];
-                let candidate: |consent|::Digest32 = stack.packages[read_index];
-                match |consent|::digest32_equals(previous_written, candidate) {
-                    true -> dedup_sorted_pending(stack, read_index + 1u64, write_index, total_count),
-                    false -> {
-                        stack.packages[write_index] = candidate;
-                        dedup_sorted_pending(stack, read_index + 1u64, write_index + 1u64, total_count)
-                    }
-                }
-            }
-        }
-    }
-
-    machine enqueue_suppliers(
-        description: ExportedComponentDescription,
-        supplier_count: u64,
-        imported_table: @ImportedPackageTable,
-        stack: @mutable PendingPackageStack,
-        supplier_index: u64,
-        added_any: bool
-    ) -> u32
-        reaches none
-        requires supplier_count <= MAX_DIRECT_SUPPLIERS
-        requires supplier_index <= supplier_count
-        terminates by supplier_count - supplier_index {
-        match supplier_index < supplier_count {
-            false -> {
-                match added_any && stack.package_count > 1u64 && stack.package_count <= MAX_PENDING_PACKAGES {
-                    true -> {
-                        let stack_len: u64 = stack.package_count;
-                        sort_digests_heapsort(@mutable stack.packages[..], stack_len, true);
-                        dedup_sorted_pending(stack, 1u64, 1u64, stack_len);
-                    },
-                    false -> {}
-                };
-                COMPILER_OK
-            },
-            true -> {
-                let supplier: |consent|::Digest32 = description.independent_suppliers[supplier_index];
-                let lookup: PackageSearchResult = search_imported_package(imported_table, supplier);
-                match lookup.found {
-                    true -> enqueue_suppliers(description, supplier_count, imported_table, stack, supplier_index + 1u64, added_any),
-                    false -> {
-                        let write_slot: u64 = stack.package_count;
-                        match write_slot < MAX_PENDING_PACKAGES {
-                            false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
-                            true -> {
-                                stack.packages[write_slot] = supplier;
-                                stack.package_count = write_slot + 1u64;
-                                enqueue_suppliers(description, supplier_count, imported_table, stack, supplier_index + 1u64, true)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine expand_closure(
-        catalog: @[ExportedComponentDescription],
-        stack: @mutable PendingPackageStack,
-        imported_table: @mutable ImportedPackageTable,
-        step_budget: u64
-    ) -> u32
-        reaches none
-        terminates by step_budget {
-        match stack.package_count == 0u64 {
-            true -> COMPILER_OK,
-            false ->
-                match step_budget == 0u64 || stack.package_count > MAX_PENDING_PACKAGES {
-                    true -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
-                    false -> {
-                        let pop_index: u64 = stack.package_count - 1u64;
-                        let package_id: |consent|::Digest32 = stack.packages[pop_index];
-                        stack.package_count = pop_index;
-
-                        let search: PackageSearchResult = search_imported_package(imported_table, package_id);
-                        match search.found {
-                            true -> expand_closure(catalog, stack, imported_table, step_budget - 1u64),
-                            false -> {
-                                let desc_slot: u64 = find_description(catalog, package_id, 0u64);
-                                match desc_slot < catalog.length {
-                                    false -> COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION,
-                                    true -> {
-                                        let description: ExportedComponentDescription = catalog[desc_slot];
-                                        let supplier_count: u64 = description.independent_supplier_count;
-                                        let verified_ok: bool = description.schema_version == COMPONENT_DESCRIPTION_SCHEMA_V3 && description.verification_valid
-                                            && |consent|::digest32_equals(description.expected_subject, description.actual_subject) && supplier_count <= MAX_DIRECT_SUPPLIERS;
-                                        match verified_ok {
-                                            false -> COMPILER_ERROR_COMPONENT_VERIFICATION_FAILED,
-                                            true -> {
-                                                let enqueue_status: u32 = enqueue_suppliers(description, supplier_count, imported_table, stack, 0u64, false);
-                                                match enqueue_status == COMPILER_OK {
-                                                    false -> enqueue_status,
-                                                    true -> {
-                                                        let inserted: bool = insert_imported_entry(
-                                                            imported_table,
-                                                            search.slot_index,
-                                                            ImportedPackageEntry { package_identity: package_id, description_index: desc_slot }
-                                                        );
-                                                        match inserted {
-                                                            false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
-                                                            true -> expand_closure(catalog, stack, imported_table, step_budget - 1u64)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-        }
-    }
-
-    machine collect_closure_assumptions(
-        imported_table: @ImportedPackageTable,
-        catalog: @[ExportedComponentDescription],
-        pool: @[|consent|::ComponentAssumptionInput],
-        destination: @mutable |consent|::ComponentAssumptionList
-    ) -> |outcome|::DiagnosticRecord
-        reaches none {
-        mutable gathered: GatheredAssumptionInputs;
-        gathered.row_count = 0u64;
-        let gather_ok: bool = match imported_table.entry_count <= MAX_IMPORTED_PACKAGES {
-            false -> false,
-            true -> gather_from_imported(imported_table, catalog, pool, 0u64, imported_table.entry_count, @mutable gathered)
-        };
-        let count: u64 = gathered.row_count;
-        match gather_ok && count <= |consent|::MAX_COMPONENT_ASSUMPTIONS {
-            false -> orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED),
-            true -> |consent|::collect_component_assumptions(gathered.rows[0u64..count], destination)
-        }
-    }
-
-    machine gather_from_imported(
-        imported_table: @ImportedPackageTable,
-        catalog: @[ExportedComponentDescription],
-        pool: @[|consent|::ComponentAssumptionInput],
-        entry_index: u64,
-        entry_count: u64,
-        gathered: @mutable GatheredAssumptionInputs
-    ) -> bool
-        reaches none
-        requires entry_index <= entry_count && entry_count <= MAX_IMPORTED_PACKAGES
-        terminates by entry_count - entry_index {
-        match entry_index < entry_count {
-            false -> true,
-            true -> {
-                let entry: ImportedPackageEntry = imported_table.entries[entry_index];
-                match entry.description_index < catalog.length {
-                    false -> false,
-                    true -> {
-                        let description: ExportedComponentDescription = catalog[entry.description_index];
-                        let copied: bool = copy_component_slice(pool, description.assumption_offset, description.assumption_count, 0u64, gathered);
-                        match copied {
-                            false -> false,
-                            true -> gather_from_imported(imported_table, catalog, pool, entry_index + 1u64, entry_count, gathered)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine copy_component_slice(
-        pool: @[|consent|::ComponentAssumptionInput],
-        base_offset: u64,
-        slice_count: u64,
-        row_offset: u64,
-        gathered: @mutable GatheredAssumptionInputs
-    ) -> bool
-        reaches none
-        requires row_offset <= slice_count
-        terminates by slice_count - row_offset {
-        match row_offset < slice_count {
-            false -> true,
-            true ->
-                match base_offset <= pool.length && row_offset < pool.length - base_offset {
-                    false -> false,
-                    true -> {
-                        let write_slot: u64 = gathered.row_count;
-                        match write_slot < |consent|::MAX_COMPONENT_ASSUMPTIONS {
-                            false -> false,
-                            true -> {
-                                gathered.rows[write_slot] = pool[base_offset + row_offset];
-                                gathered.row_count = write_slot + 1u64;
-                                copy_component_slice(pool, base_offset, slice_count, row_offset + 1u64, gathered)
-                            }
-                        }
-                    }
-                }
-        }
-    }
-
-    // Two-pointer sorted merge filter matching Rust lines 245-251:
-    // keep only immediate direct suppliers for this Product's provider slots.
-    machine retain_direct_suppliers(
-        imported_table: @ImportedPackageTable,
-        source_checked: CheckedPackageSource,
-        imported_count: u64,
-        direct_count: u64,
-        imported_index: u64,
-        direct_index: u64,
-        remaining_steps: u64,
-        destination: @mutable ReviewedPackageProviders
-    )
-        reaches none
-        requires imported_count <= MAX_IMPORTED_PACKAGES
-        requires direct_count <= MAX_DIRECT_SUPPLIERS
-        requires imported_index <= imported_count
-        requires direct_index <= direct_count
-        terminates by remaining_steps {
-        match imported_index < imported_count && remaining_steps > 0u64 {
-            false -> {},
-            true -> {
-                let entry: ImportedPackageEntry = imported_table.entries[imported_index];
-                match direct_index < direct_count {
-                    false -> {},
-                    true -> {
-                        let order: u8 = |consent|::compare_digest32(source_checked.direct_suppliers[direct_index], entry.package_identity);
-                        match order == |consent|::ORDERING_LESS {
-                            true ->
-                                retain_direct_suppliers(
-                                    imported_table,
-                                    source_checked,
-                                    imported_count,
-                                    direct_count,
-                                    imported_index,
-                                    direct_index + 1u64,
-                                    remaining_steps - 1u64,
-                                    destination
-                                ),
-                            false -> {
-                                match order == |consent|::ORDERING_EQUAL {
-                                    true -> {
-                                        let write_slot: u64 = destination.direct_imported_count;
-                                        match write_slot < MAX_IMPORTED_PACKAGES {
-                                            true -> {
-                                                destination.direct_imported[write_slot] = entry;
-                                                destination.direct_imported_count = write_slot + 1u64;
-                                            },
-                                            false -> {}
-                                        };
-                                    },
-                                    false -> {}
-                                };
-                                retain_direct_suppliers(
-                                    imported_table,
-                                    source_checked,
-                                    imported_count,
-                                    direct_count,
-                                    imported_index + 1u64,
-                                    direct_index,
-                                    remaining_steps - 1u64,
-                                    destination
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// 1:1 port of `review_checked_package`.
-public machine review_checked_package(
-    checked: CheckedPackageSource,
-    root_package: |consent|::Digest32,
-    descriptions: @[ExportedComponentDescription],
-    assumption_pool: @[|consent|::ComponentAssumptionInput],
-    provider_selection_id: u64,
-    output: @mutable ReviewedPackage
-)
-    reaches none {
-    mutable reviewed_providers: ReviewedPackageProviders;
-    review_package_providers(checked, root_package, descriptions, assumption_pool, provider_selection_id, @mutable reviewed_providers);
-    output.ok = reviewed_providers.ok;
-    output.declarations_id = checked.declarations_id;
-    output.provider_selection_id = reviewed_providers.provider_selection_id;
-    output.direct_imported_count = reviewed_providers.direct_imported_count;
-    output.has_component_description = reviewed_providers.has_component_description;
-    output.component_assumptions.row_count = 0u64;
-    let total_assumptions: u64 = reviewed_providers.component_assumptions.row_count;
-    match total_assumptions <= |consent|::MAX_COMPONENT_ASSUMPTIONS {
-        true -> copy_assumption_rows(@reviewed_providers.component_assumptions, @mutable output.component_assumptions, 0u64, total_assumptions),
-        false -> {}
-    };
-    output.diagnostic = reviewed_providers.diagnostic;
-
-    machine copy_assumption_rows(
-        source: @|consent|::ComponentAssumptionList,
-        destination: @mutable |consent|::ComponentAssumptionList,
-        row_index: u64,
-        row_count: u64
-    )
-        reaches none
-        requires row_index <= row_count && row_count <= |consent|::MAX_COMPONENT_ASSUMPTIONS
-        terminates by row_count - row_index {
-        match row_index < row_count {
-            false -> {
-                destination.row_count = row_count;
-            },
-            true -> {
-                destination.rows[row_index] = source.rows[row_index];
-                copy_assumption_rows(source, destination, row_index + 1u64, row_count)
-            }
-        }
     }
 }
 
@@ -848,318 +123,6 @@ public machine verify_runtime_consent(
                 service_declarations,
                 declaration_text_pool
             )
-    }
-}
-
-// 1:1 port of `side_table_psi_has_no_external_providers`.
-public machine side_table_psi_has_no_external_providers(
-    checked: @SideTableCheckedPackageSource
-) -> bool
-    reaches none {
-    checked.external_provider_count == 0u64
-}
-
-// 1:1 port of `side_table_provider_work_ready`: returns false when the target
-// still has pending `PrepareLayouts` work in the side-table compilation output.
-public machine side_table_provider_work_ready(
-    checked: @SideTableCheckedPackageSource,
-    target_profile_id: u64
-) -> bool
-    reaches none {
-    let work_count: u64 = checked.provider_work_count;
-    match work_count <= MAX_SIDE_TABLE_PROVIDER_WORK {
-        false -> false,
-        true -> scan_provider_work(checked, target_profile_id, 0u64, work_count)
-    }
-
-    machine scan_provider_work(
-        source_checked: @SideTableCheckedPackageSource,
-        requested_target: u64,
-        work_index: u64,
-        total_work: u64
-    ) -> bool
-        reaches none
-        requires work_index <= total_work && total_work <= MAX_SIDE_TABLE_PROVIDER_WORK
-        terminates by total_work - work_index {
-        match work_index < total_work {
-            false -> true,
-            true -> {
-                let row: SideTableProviderWorkRow = source_checked.provider_work[work_index];
-                match row.target_profile_id == requested_target && row.work_kind == SIDE_TABLE_PROVIDER_WORK_PREPARE_LAYOUTS {
-                    true -> false,
-                    false -> scan_provider_work(source_checked, requested_target, work_index + 1u64, total_work)
-                }
-            }
-        }
-    }
-}
-
-// 1:1 port of `review_package_source_via_side_tables`: checks subject match,
-// side-table eligibility, and compilation status without constructing `TypedTrees`.
-public machine review_package_source_via_side_tables(
-    source: @SideTableStageSourceSummary,
-    root_package: |consent|::Digest32,
-    output: @mutable SideTableCheckedPackageSource
-)
-    reaches none {
-    output.ok = false;
-    output.subject = |consent|::digest32_zero();
-    output.accepted_summary_id = 0u64;
-    output.published_artifact_id = 0u64;
-    output.runtime_declarations_id = 0u64;
-    output.artifact_producer_trusted = false;
-    output.external_provider_count = 0u64;
-    output.unsafe_service_count = 0u64;
-    output.emits_component_description = false;
-    output.provider_work_count = 0u64;
-    output.provider_selection_count = 0u64;
-    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
-
-    match source.has_subject && |consent|::digest32_equals(source.subject, root_package) {
-        false -> {
-            output.diagnostic = orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH);
-        },
-        true ->
-            match source.product_stage_eligible {
-                false -> {
-                    output.diagnostic = orchestration_error(COMPILER_ERROR_SIDE_TABLE_SOURCE_INELIGIBLE);
-                },
-                true -> {
-                    match source.compile_ok {
-                        false -> {
-                            output.diagnostic = source.compile_error;
-                        },
-                        true ->
-                            match source.provider_work_count <= MAX_SIDE_TABLE_PROVIDER_WORK && source.provider_selection_count <= MAX_SIDE_TABLE_PROVIDER_SELECTIONS {
-                                false -> {
-                                    output.diagnostic = orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED);
-                                },
-                                true -> {
-                                    output.ok = true;
-                                    output.subject = root_package;
-                                    output.accepted_summary_id = source.accepted_summary_id;
-                                    output.published_artifact_id = source.published_artifact_id;
-                                    output.runtime_declarations_id = source.runtime_declarations_id;
-                                    output.artifact_producer_trusted = source.artifact_producer_trusted;
-                                    output.external_provider_count = source.external_provider_count;
-                                    output.unsafe_service_count = source.unsafe_service_count;
-                                    output.emits_component_description = source.emits_component_description;
-                                    output.provider_work_count = source.provider_work_count;
-                                    output.provider_work = source.provider_work;
-                                    output.provider_selection_count = source.provider_selection_count;
-                                    output.provider_selections = source.provider_selections;
-                                    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
-                                }
-                            }
-                    }
-                }
-            }
-    }
-}
-
-// 1:1 port of `review_package_providers_via_side_tables`: filters direct
-// independent provider selections for `target_profile_id`, fails closed if any
-// independent supplier lacks a package owner, sorts and deduplicates direct
-// suppliers, then runs canonical transitive closure & direct retention review.
-public machine review_package_providers_via_side_tables(
-    checked: @SideTableCheckedPackageSource,
-    target_profile_id: u64,
-    root_package: |consent|::Digest32,
-    descriptions: @[ExportedComponentDescription],
-    assumption_pool: @[|consent|::ComponentAssumptionInput],
-    provider_selection_id: u64,
-    output: @mutable ReviewedPackageProviders
-)
-    reaches none {
-    output.ok = false;
-    output.provider_selection_id = 0u64;
-    output.direct_imported_count = 0u64;
-    output.has_component_description = false;
-    output.component_root = |consent|::digest32_zero();
-    output.component_subject = |consent|::digest32_zero();
-    output.component_assumptions.row_count = 0u64;
-    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
-
-    match checked.ok && |consent|::digest32_equals(checked.subject, root_package) {
-        false -> {
-            output.diagnostic = orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH);
-        },
-        true ->
-            match checked.provider_selection_count <= MAX_SIDE_TABLE_PROVIDER_SELECTIONS {
-                false -> {
-                    output.diagnostic = orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED);
-                },
-                true -> {
-                    mutable lowered_checked: CheckedPackageSource;
-                    lowered_checked.has_subject = true;
-                    lowered_checked.subject = checked.subject;
-                    lowered_checked.declarations_id = checked.accepted_summary_id;
-                    lowered_checked.published_artifact_id = checked.published_artifact_id;
-                    lowered_checked.artifact_producer_trusted = checked.artifact_producer_trusted;
-                    lowered_checked.independent_packages_valid = true;
-                    lowered_checked.direct_supplier_count = 0u64;
-                    lowered_checked.emits_component_description = checked.emits_component_description;
-
-                    let extract_status: u32 = collect_direct_suppliers(
-                        checked,
-                        target_profile_id,
-                        0u64,
-                        checked.provider_selection_count,
-                        @mutable lowered_checked
-                    );
-                    match extract_status == COMPILER_OK {
-                        false -> {
-                            output.diagnostic = orchestration_error(extract_status);
-                        },
-                        true -> {
-                            let collected_count: u64 = lowered_checked.direct_supplier_count;
-                            match collected_count > 1u64 && collected_count <= MAX_DIRECT_SUPPLIERS {
-                                true -> {
-                                    sort_digests_heapsort(@mutable lowered_checked.direct_suppliers[..], collected_count, false);
-                                    dedup_direct_suppliers(@mutable lowered_checked, 1u64, 1u64, collected_count);
-                                },
-                                false -> {}
-                            };
-                            review_package_providers(lowered_checked, root_package, descriptions, assumption_pool, provider_selection_id, output);
-                        }
-                    }
-                }
-            }
-    }
-
-    machine collect_direct_suppliers(
-        source_checked: @SideTableCheckedPackageSource,
-        requested_target: u64,
-        selection_index: u64,
-        selection_count: u64,
-        destination: @mutable CheckedPackageSource
-    ) -> u32
-        reaches none
-        requires selection_index <= selection_count && selection_count <= MAX_SIDE_TABLE_PROVIDER_SELECTIONS
-        terminates by selection_count - selection_index {
-        match selection_index < selection_count {
-            false -> COMPILER_OK,
-            true -> {
-                let selection: SideTableProviderSelectionRow = source_checked.provider_selections[selection_index];
-                match selection.target_profile_id == requested_target && selection.is_independent_composition {
-                    false -> collect_direct_suppliers(source_checked, requested_target, selection_index + 1u64, selection_count, destination),
-                    true ->
-                        match selection.has_provider_package {
-                            false -> COMPILER_ERROR_SUPPLIER_REQUIRES_PACKAGE_OWNER,
-                            true -> {
-                                let write_slot: u64 = destination.direct_supplier_count;
-                                match write_slot < MAX_DIRECT_SUPPLIERS {
-                                    false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
-                                    true -> {
-                                        destination.direct_suppliers[write_slot] = selection.provider_package;
-                                        destination.direct_supplier_count = write_slot + 1u64;
-                                        collect_direct_suppliers(source_checked, requested_target, selection_index + 1u64, selection_count, destination)
-                                    }
-                                }
-                            }
-                        }
-                }
-            }
-        }
-    }
-
-    machine dedup_direct_suppliers(
-        target_checked: @mutable CheckedPackageSource,
-        read_index: u64,
-        write_index: u64,
-        total_count: u64
-    )
-        reaches none
-        requires write_index >= 1u64 && write_index <= read_index && read_index <= total_count && total_count <= MAX_DIRECT_SUPPLIERS
-        terminates by total_count - read_index {
-        match read_index < total_count {
-            false -> {
-                target_checked.direct_supplier_count = write_index;
-            },
-            true -> {
-                let previous_written: |consent|::Digest32 = target_checked.direct_suppliers[write_index - 1u64];
-                let candidate: |consent|::Digest32 = target_checked.direct_suppliers[read_index];
-                match |consent|::digest32_equals(previous_written, candidate) {
-                    true -> dedup_direct_suppliers(target_checked, read_index + 1u64, write_index, total_count),
-                    false -> {
-                        target_checked.direct_suppliers[write_index] = candidate;
-                        dedup_direct_suppliers(target_checked, read_index + 1u64, write_index + 1u64, total_count)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// 1:1 port of `review_package_via_side_tables`: reviews package source
-// declarations, target providers, and component assumptions end-to-end without
-// constructing legacy `TypedTrees`.
-public machine review_package_via_side_tables(
-    source: @SideTableStageSourceSummary,
-    target_profile_id: u64,
-    root_package: |consent|::Digest32,
-    descriptions: @[ExportedComponentDescription],
-    assumption_pool: @[|consent|::ComponentAssumptionInput],
-    provider_selection_id: u64,
-    output: @mutable SideTableReviewedPackage
-)
-    reaches none {
-    output.ok = false;
-    output.provider_selection_id = 0u64;
-    output.direct_imported_count = 0u64;
-    output.has_component_description = false;
-    output.component_assumptions.row_count = 0u64;
-    output.diagnostic = |outcome|::diagnostic_note(COMPILER_OK);
-
-    review_package_source_via_side_tables(source, root_package, @mutable output.checked);
-    match output.checked.ok {
-        false -> {
-            output.diagnostic = output.checked.diagnostic;
-        },
-        true -> {
-            mutable reviewed_providers: ReviewedPackageProviders;
-            review_package_providers_via_side_tables(
-                @output.checked,
-                target_profile_id,
-                root_package,
-                descriptions,
-                assumption_pool,
-                provider_selection_id,
-                @mutable reviewed_providers
-            );
-            output.ok = reviewed_providers.ok;
-            output.provider_selection_id = reviewed_providers.provider_selection_id;
-            output.direct_imported_count = reviewed_providers.direct_imported_count;
-            output.direct_imported = reviewed_providers.direct_imported;
-            output.has_component_description = reviewed_providers.has_component_description;
-            output.component_assumptions.row_count = 0u64;
-            let total_assumptions: u64 = reviewed_providers.component_assumptions.row_count;
-            match total_assumptions <= |consent|::MAX_COMPONENT_ASSUMPTIONS {
-                true -> copy_side_table_assumptions(@reviewed_providers.component_assumptions, @mutable output.component_assumptions, 0u64, total_assumptions),
-                false -> {}
-            };
-            output.diagnostic = reviewed_providers.diagnostic;
-        }
-    }
-
-    machine copy_side_table_assumptions(
-        source_list: @|consent|::ComponentAssumptionList,
-        destination: @mutable |consent|::ComponentAssumptionList,
-        row_index: u64,
-        row_count: u64
-    )
-        reaches none
-        requires row_index <= row_count && row_count <= |consent|::MAX_COMPONENT_ASSUMPTIONS
-        terminates by row_count - row_index {
-        match row_index < row_count {
-            false -> {
-                destination.row_count = row_count;
-            },
-            true -> {
-                destination.rows[row_index] = source_list.rows[row_index];
-                copy_side_table_assumptions(source_list, destination, row_index + 1u64, row_count)
-            }
-        }
     }
 }
 
@@ -2180,14 +1143,8 @@ public machine admit_checked_publication_target(
     target_admission.ok && !|outcome|::diagnostic_is_error(producer_check)
 }
 
-// ============================================================================
-// Unbounded caller-scratch / flat-CSR review and consent paths
-// (lifting MAX_IMPORTED_PACKAGES=16, MAX_PENDING_PACKAGES=32,
-// MAX_DIRECT_SUPPLIERS=16, MAX_COMPONENT_ASSUMPTIONS=32, and
-// MAX_SIDE_TABLE_PROVIDER_SELECTIONS=16 caps)
-// ============================================================================
-
-public data ExportedComponentDescriptionSlice [copy] {
+// Supplier and assumption spans refer to the pools supplied for this review.
+public data ExportedComponentDescription [copy] {
     package_identity: |consent|::Digest32;
     expected_subject: |consent|::Digest32;
     actual_subject: |consent|::Digest32;
@@ -2199,17 +1156,15 @@ public data ExportedComponentDescriptionSlice [copy] {
     assumption_count: u64;
 }
 
-public data CheckedPackageSourceHeader [copy] {
+public data CheckedPackageSource [copy] {
     has_subject: bool;
     subject: |consent|::Digest32;
-    declarations_id: u64;
-    published_artifact_id: u64;
     artifact_producer_trusted: bool;
     independent_packages_valid: bool;
     emits_component_description: bool;
 }
 
-public data ReviewedPackageProvidersSummary [copy] {
+public data ReviewedPackageProviders [copy] {
     ok: bool;
     provider_selection_id: u64;
     direct_imported_count: u64;
@@ -2220,15 +1175,13 @@ public data ReviewedPackageProvidersSummary [copy] {
     diagnostic: |outcome|::DiagnosticRecord;
 }
 
-public machine search_imported_package_slice(
+public machine search_imported_package(
     entries: @[ImportedPackageEntry],
-    entry_count: u64,
     target: |consent|::Digest32
 ) -> PackageSearchResult
-    requires entry_count <= entries.length
     reaches none
-    ensures result.slot_index <= entry_count {
-    bsearch(entries, entry_count, target, 0u64, entry_count)
+    ensures result.slot_index <= entries.length {
+    bsearch(entries, entries.length, target, 0u64, entries.length)
 
     machine bsearch(
         table: @[ImportedPackageEntry],
@@ -2435,10 +1388,10 @@ machine dedup_sorted_digests_slice(
 
 machine failed_reviewed_providers_summary(
     diag: |outcome|::DiagnosticRecord
-) -> ReviewedPackageProvidersSummary
+) -> ReviewedPackageProviders
     reaches none
     ensures result.direct_imported_count == 0u64 && result.component_assumption_count == 0u64 {
-    ReviewedPackageProvidersSummary {
+    ReviewedPackageProviders {
         ok: false,
         provider_selection_id: 0u64,
         direct_imported_count: 0u64,
@@ -2450,11 +1403,11 @@ machine failed_reviewed_providers_summary(
     }
 }
 
-public machine review_package_providers_csr(
-    checked: CheckedPackageSourceHeader,
+public machine review_package_providers(
+    checked: CheckedPackageSource,
     direct_suppliers: @[|consent|::Digest32],
     root_package: |consent|::Digest32,
-    descriptions: @[ExportedComponentDescriptionSlice],
+    descriptions: @[ExportedComponentDescription],
     supplier_pool: @[|consent|::Digest32],
     assumption_pool: @[|consent|::ComponentAssumptionInput],
     provider_selection_id: u64,
@@ -2463,7 +1416,7 @@ public machine review_package_providers_csr(
     gathered_assumptions_scratch: @mutable [|consent|::ComponentAssumptionInput],
     direct_imported_out: @mutable [ImportedPackageEntry],
     component_assumptions_out: @mutable [|consent|::PackagePolicyComponentAssumption]
-) -> ReviewedPackageProvidersSummary
+) -> ReviewedPackageProviders
     reaches none
     ensures result.direct_imported_count <= direct_imported_out.length
     ensures result.component_assumption_count <= component_assumptions_out.length {
@@ -2473,7 +1426,7 @@ public machine review_package_providers_csr(
             match checked.independent_packages_valid {
                 false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_INDEPENDENT_PACKAGES_INVALID)),
                 true ->
-                    match direct_suppliers.length <= pending_scratch.length && pending_scratch.length <= 1073741824u64 && imported_scratch.length <= 1073741824u64 {
+                    match direct_suppliers.length <= pending_scratch.length {
                         false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED)),
                         true -> {
                             mutable pending_count: u64 = 0u64;
@@ -2487,33 +1440,16 @@ public machine review_package_providers_csr(
                             );
                             let catalog_sorted: bool = catalog_is_strictly_ascending_csr(descriptions);
                             mutable imported_count: u64 = 0u64;
-                            let budget_cap: u64 = 1073741824u64;
-                            let s1: u64 = match direct_suppliers.length < budget_cap {
-                                true -> direct_suppliers.length,
-                                false -> budget_cap
-                            };
-                            let s2: u64 = match supplier_pool.length < budget_cap - s1 {
-                                true -> s1 + supplier_pool.length,
-                                false -> budget_cap
-                            };
-                            let s3: u64 = match descriptions.length < budget_cap - s2 {
-                                true -> s2 + descriptions.length,
-                                false -> budget_cap
-                            };
-                            let step_budget: u64 = match s3 < budget_cap {
-                                true -> s3 + 1u64,
-                                false -> budget_cap
-                            };
                             let closure_status: u32 = expand_closure_csr(
                                 descriptions,
                                 catalog_sorted,
                                 supplier_pool,
                                 pending_scratch,
-                                @mutable pending_count,
                                 @mutable pending_strictly_desc,
                                 imported_scratch,
                                 @mutable imported_count,
-                                step_budget
+                                imported_scratch.length,
+                                pending_count
                             );
                             match closure_status == COMPILER_OK {
                                 false -> failed_reviewed_providers_summary(orchestration_error(closure_status)),
@@ -2549,22 +1485,22 @@ public machine review_package_providers_csr(
                                                         true -> failed_reviewed_providers_summary(auth_diag),
                                                         false -> {
                                                             mutable direct_imported_count: u64 = 0u64;
-                                                            let retain_ok: bool = retain_direct_suppliers_csr(
-                                                                @imported_scratch[..],
-                                                                direct_suppliers,
-                                                                imported_count,
-                                                                direct_suppliers.length,
-                                                                0u64,
-                                                                0u64,
-                                                                imported_count + direct_suppliers.length,
-                                                                direct_imported_out,
-                                                                @mutable direct_imported_count
-                                                            );
+                                                            let retain_ok: bool = match imported_count <= imported_scratch.length {
+                                                                true ->
+                                                                    retain_direct_suppliers_csr(
+                                                                        @imported_scratch[..imported_count],
+                                                                        direct_suppliers,
+                                                                        0u64,
+                                                                        direct_imported_out,
+                                                                        @mutable direct_imported_count
+                                                                    ),
+                                                                false -> false
+                                                            };
                                                             match retain_ok && direct_imported_count <= direct_imported_out.length && collected_assumption_count <= component_assumptions_out.length {
                                                                 false ->
                                                                     failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED)),
                                                                 true ->
-                                                                    ReviewedPackageProvidersSummary {
+                                                                    ReviewedPackageProviders {
                                                                         ok: true,
                                                                         provider_selection_id: provider_selection_id,
                                                                         direct_imported_count: direct_imported_count,
@@ -2628,7 +1564,7 @@ public machine review_package_providers_csr(
     }
 
     machine catalog_is_strictly_ascending_csr(
-        catalog: @[ExportedComponentDescriptionSlice]
+        catalog: @[ExportedComponentDescription]
     ) -> bool
         reaches none {
         match catalog.length <= 1u64 {
@@ -2637,7 +1573,7 @@ public machine review_package_providers_csr(
         }
 
         machine scan_sorted(
-            entries: @[ExportedComponentDescriptionSlice],
+            entries: @[ExportedComponentDescription],
             idx: u64
         ) -> bool
             requires idx >= 1u64 && idx <= entries.length
@@ -2655,7 +1591,7 @@ public machine review_package_providers_csr(
     }
 
     machine bsearch_description_csr(
-        catalog: @[ExportedComponentDescriptionSlice],
+        catalog: @[ExportedComponentDescription],
         target_package: |consent|::Digest32
     ) -> u64
         reaches none
@@ -2663,7 +1599,7 @@ public machine review_package_providers_csr(
         bsearch_loop(catalog, target_package, 0u64, catalog.length)
 
         machine bsearch_loop(
-            entries: @[ExportedComponentDescriptionSlice],
+            entries: @[ExportedComponentDescription],
             key: |consent|::Digest32,
             low_index: u64,
             high_index: u64
@@ -2707,7 +1643,7 @@ public machine review_package_providers_csr(
     }
 
     machine find_description_csr(
-        catalog: @[ExportedComponentDescriptionSlice],
+        catalog: @[ExportedComponentDescription],
         target_package: |consent|::Digest32,
         desc_idx: u64
     ) -> u64
@@ -2774,7 +1710,7 @@ public machine review_package_providers_csr(
         added_any: bool
     ) -> u32
         requires sup_start <= sup_pool.length && sup_count <= sup_pool.length - sup_start
-        requires sup_idx <= sup_count && imported_len <= imported_table.length && stack.length <= 1073741824u64
+        requires sup_idx <= sup_count && imported_len <= imported_table.length
         reaches none
         terminates by sup_count - sup_idx {
         match sup_idx < sup_count {
@@ -2792,7 +1728,7 @@ public machine review_package_providers_csr(
             },
             true -> {
                 let supplier: |consent|::Digest32 = sup_pool[sup_start + sup_idx];
-                let lookup: PackageSearchResult = search_imported_package_slice(imported_table, imported_len, supplier);
+                let lookup: PackageSearchResult = search_imported_package(@imported_table[..imported_len], supplier);
                 match lookup.found {
                     true ->
                         enqueue_suppliers_csr(
@@ -2851,110 +1787,84 @@ public machine review_package_providers_csr(
         }
     }
 
+    // Each step consumes a new import slot or discards one pending duplicate.
+    // Record the import before following its edges, including self-edges.
     machine expand_closure_csr(
-        catalog: @[ExportedComponentDescriptionSlice],
+        catalog: @[ExportedComponentDescription],
         catalog_sorted: bool,
-        sup_pool: @[|consent|::Digest32],
-        stack: @mutable [|consent|::Digest32],
-        stack_count: @mutable u64,
-        stack_strictly_desc: @mutable bool,
-        imported_table: @mutable [ImportedPackageEntry],
-        imported_len: @mutable u64,
-        step_budget: u64
+        supplier_pool: @[|consent|::Digest32],
+        pending: @mutable [|consent|::Digest32],
+        sorted: @mutable bool,
+        imported: @mutable [ImportedPackageEntry],
+        imported_count: @mutable u64,
+        remaining_imports: u64,
+        pending_count: u64
     ) -> u32
-        requires stack.length <= 1073741824u64
         reaches none
-        terminates by step_budget {
-        let sc: u64 = $stack_count;
-        match sc == 0u64 {
-            true -> COMPILER_OK,
-            false ->
-                match step_budget == 0u64 || sc > stack.length {
-                    true -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
-                    false -> {
-                        let pop_idx: u64 = sc - 1u64;
-                        let pkg_id: |consent|::Digest32 = stack[pop_idx];
-                        $stack_count = pop_idx;
-                        match pop_idx <= 1u64 {
-                            true -> {
-                                $stack_strictly_desc = true;
-                            },
-                            false -> {}
+        terminates by (remaining_imports, pending_count) {
+        let count: u64 = $imported_count;
+        transition {
+            pending_count == 0 -> COMPILER_OK,
+            pending_count > pending.length || count > imported.length -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
+            _ -> {
+                let next: u64 = pending_count - 1;
+                let package_identity: |consent|::Digest32 = pending[next];
+                let lookup: PackageSearchResult = search_imported_package(@imported[..count], package_identity);
+                transition {
+                    lookup.found ->
+                        expand_closure_csr(catalog, catalog_sorted, supplier_pool, pending, sorted, imported, imported_count, remaining_imports, next),
+                    remaining_imports == 0 -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
+                    _ -> {
+                        let slot: u64 = match catalog_sorted {
+                            true -> bsearch_description_csr(catalog, package_identity),
+                            false -> find_description_csr(catalog, package_identity, 0u64)
                         };
-
-                        let cur_imp: u64 = $imported_len;
-                        match cur_imp <= imported_table.length {
-                            false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
+                        transition slot < catalog.length {
+                            false -> COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION,
                             true -> {
-                                let search: PackageSearchResult = search_imported_package_slice(@imported_table[..], cur_imp, pkg_id);
-                                match search.found {
-                                    true ->
-                                        expand_closure_csr(
-                                            catalog,
-                                            catalog_sorted,
-                                            sup_pool,
-                                            stack,
-                                            stack_count,
-                                            stack_strictly_desc,
-                                            imported_table,
-                                            imported_len,
-                                            step_budget - 1u64
-                                        ),
-                                    false -> {
-                                        let desc_slot: u64 = match catalog_sorted {
-                                            true -> bsearch_description_csr(catalog, pkg_id),
-                                            false -> find_description_csr(catalog, pkg_id, 0u64)
+                                let description: ExportedComponentDescription = catalog[slot];
+                                let start: u64 = description.independent_supplier_start;
+                                let length: u64 = description.independent_supplier_count;
+                                let entry: ImportedPackageEntry = ImportedPackageEntry { package_identity: package_identity, description_index: slot };
+                                transition {
+                                    description.schema_version != COMPONENT_DESCRIPTION_SCHEMA_V3 || !description.verification_valid || !|consent|::digest32_equals(description.expected_subject, description.actual_subject) ->
+                                        COMPILER_ERROR_COMPONENT_VERIFICATION_FAILED,
+                                    start > supplier_pool.length || length > supplier_pool.length - start -> COMPILER_ERROR_COMPONENT_VERIFICATION_FAILED,
+                                    !insert_imported_entry_slice(imported, imported_count, lookup.slot_index, entry) ->
+                                        COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
+                                    _ -> {
+                                        mutable queued: u64 = next;
+                                        let used: u64 = $imported_count;
+                                        let status: u32 = match used <= imported.length {
+                                            true ->
+                                                enqueue_suppliers_csr(
+                                                    supplier_pool,
+                                                    start,
+                                                    length,
+                                                    @imported[..],
+                                                    used,
+                                                    pending,
+                                                    @mutable queued,
+                                                    sorted,
+                                                    0u64,
+                                                    false
+                                                ),
+                                            false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED
                                         };
-                                        match desc_slot < catalog.length {
-                                            false -> COMPILER_ERROR_MISSING_EXPORTED_DESCRIPTION,
-                                            true -> {
-                                                let description: ExportedComponentDescriptionSlice = catalog[desc_slot];
-                                                let verified_meta_ok: bool = description.schema_version == COMPONENT_DESCRIPTION_SCHEMA_V3 && description.verification_valid
-                                                    && |consent|::digest32_equals(description.expected_subject, description.actual_subject);
-                                                match verified_meta_ok && description.independent_supplier_start <= sup_pool.length && description.independent_supplier_count <= sup_pool.length - description.independent_supplier_start {
-                                                    false -> COMPILER_ERROR_COMPONENT_VERIFICATION_FAILED,
-                                                    true -> {
-                                                        let enqueue_status: u32 = enqueue_suppliers_csr(
-                                                            sup_pool,
-                                                            description.independent_supplier_start,
-                                                            description.independent_supplier_count,
-                                                            @imported_table[..],
-                                                            cur_imp,
-                                                            stack,
-                                                            stack_count,
-                                                            stack_strictly_desc,
-                                                            0u64,
-                                                            false
-                                                        );
-                                                        match enqueue_status == COMPILER_OK {
-                                                            false -> enqueue_status,
-                                                            true -> {
-                                                                let inserted: bool = insert_imported_entry_slice(
-                                                                    imported_table,
-                                                                    imported_len,
-                                                                    search.slot_index,
-                                                                    ImportedPackageEntry { package_identity: pkg_id, description_index: desc_slot }
-                                                                );
-                                                                match inserted {
-                                                                    false -> COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED,
-                                                                    true ->
-                                                                        expand_closure_csr(
-                                                                            catalog,
-                                                                            catalog_sorted,
-                                                                            sup_pool,
-                                                                            stack,
-                                                                            stack_count,
-                                                                            stack_strictly_desc,
-                                                                            imported_table,
-                                                                            imported_len,
-                                                                            step_budget - 1u64
-                                                                        )
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                        transition status == COMPILER_OK {
+                                            false -> status,
+                                            true ->
+                                                expand_closure_csr(
+                                                    catalog,
+                                                    catalog_sorted,
+                                                    supplier_pool,
+                                                    pending,
+                                                    sorted,
+                                                    imported,
+                                                    imported_count,
+                                                    remaining_imports - 1,
+                                                    queued
+                                                )
                                         }
                                     }
                                 }
@@ -2962,12 +1872,13 @@ public machine review_package_providers_csr(
                         }
                     }
                 }
+            }
         }
     }
 
     machine gather_from_imported_csr(
         imported_table: @[ImportedPackageEntry],
-        catalog: @[ExportedComponentDescriptionSlice],
+        catalog: @[ExportedComponentDescription],
         pool: @[|consent|::ComponentAssumptionInput],
         entry_idx: u64,
         entry_count: u64,
@@ -2984,7 +1895,7 @@ public machine review_package_providers_csr(
                 match entry.description_index < catalog.length {
                     false -> false,
                     true -> {
-                        let description: ExportedComponentDescriptionSlice = catalog[entry.description_index];
+                        let description: ExportedComponentDescription = catalog[entry.description_index];
                         let copied: bool = copy_component_slice_csr(
                             pool,
                             description.assumption_offset,
@@ -3034,92 +1945,42 @@ public machine review_package_providers_csr(
         }
     }
 
+    // Direct inputs may repeat or arrive out of catalog order. Retain exactly
+    // the selected roots, independently of the transitive traversal order.
     machine retain_direct_suppliers_csr(
-        imported_table: @[ImportedPackageEntry],
-        direct_list: @[|consent|::Digest32],
-        imported_len: u64,
-        direct_len: u64,
-        imported_idx: u64,
-        direct_idx: u64,
-        remaining_steps: u64,
-        out_entries: @mutable [ImportedPackageEntry],
-        out_count: @mutable u64
+        imported: @[ImportedPackageEntry],
+        roots: @[|consent|::Digest32],
+        index: u64,
+        output: @mutable [ImportedPackageEntry],
+        written: @mutable u64
     ) -> bool
-        requires imported_len <= imported_table.length && direct_len <= direct_list.length
-        requires imported_idx <= imported_len && direct_idx <= direct_len
+        requires index <= roots.length
         reaches none
-        terminates by remaining_steps {
-        match imported_idx < imported_len && remaining_steps > 0u64 {
-            false -> true,
-            true -> {
-                let entry: ImportedPackageEntry = imported_table[imported_idx];
-                match direct_idx < direct_len {
-                    false -> true,
-                    true -> {
-                        let ord: u8 = |consent|::compare_digest32(direct_list[direct_idx], entry.package_identity);
-                        match ord == |consent|::ORDERING_LESS {
-                            true ->
-                                retain_direct_suppliers_csr(
-                                    imported_table,
-                                    direct_list,
-                                    imported_len,
-                                    direct_len,
-                                    imported_idx,
-                                    direct_idx + 1u64,
-                                    remaining_steps - 1u64,
-                                    out_entries,
-                                    out_count
-                                ),
-                            false ->
-                                match ord == |consent|::ORDERING_EQUAL {
-                                    true -> {
-                                        let write_slot: u64 = $out_count;
-                                        match write_slot < out_entries.length {
-                                            false -> false,
-                                            true -> {
-                                                out_entries[write_slot] = entry;
-                                                $out_count = write_slot + 1u64;
-                                                retain_direct_suppliers_csr(
-                                                    imported_table,
-                                                    direct_list,
-                                                    imported_len,
-                                                    direct_len,
-                                                    imported_idx + 1u64,
-                                                    direct_idx,
-                                                    remaining_steps - 1u64,
-                                                    out_entries,
-                                                    out_count
-                                                )
-                                            }
-                                        }
-                                    },
-                                    false ->
-                                        retain_direct_suppliers_csr(
-                                            imported_table,
-                                            direct_list,
-                                            imported_len,
-                                            direct_len,
-                                            imported_idx + 1u64,
-                                            direct_idx,
-                                            remaining_steps - 1u64,
-                                            out_entries,
-                                            out_count
-                                        )
-                                }
-                        }
-                    }
+        terminates by roots.length - index {
+        let count: u64 = $written;
+        transition {
+            index == roots.length -> true,
+            count > output.length -> false,
+            _ -> {
+                let key: |consent|::Digest32 = roots[index];
+                let slot: PackageSearchResult = search_imported_package(@output[..count], key);
+                let source: PackageSearchResult = search_imported_package(imported, key);
+                transition {
+                    !source.found || source.slot_index >= imported.length -> false,
+                    !slot.found && !insert_imported_entry_slice(output, written, slot.slot_index, imported[source.slot_index]) -> false,
+                    _ -> retain_direct_suppliers_csr(imported, roots, index + 1, output, written)
                 }
             }
         }
     }
 }
 
-public machine review_package_providers_via_side_tables_csr(
-    checked: CheckedPackageSourceHeader,
+public machine review_package_providers_via_side_tables(
+    checked: CheckedPackageSource,
     provider_selections: @[SideTableProviderSelectionRow],
     target_profile_id: u64,
     root_package: |consent|::Digest32,
-    descriptions: @[ExportedComponentDescriptionSlice],
+    descriptions: @[ExportedComponentDescription],
     supplier_pool: @[|consent|::Digest32],
     assumption_pool: @[|consent|::ComponentAssumptionInput],
     provider_selection_id: u64,
@@ -3129,60 +1990,56 @@ public machine review_package_providers_via_side_tables_csr(
     gathered_assumptions_scratch: @mutable [|consent|::ComponentAssumptionInput],
     direct_imported_out: @mutable [ImportedPackageEntry],
     component_assumptions_out: @mutable [|consent|::PackagePolicyComponentAssumption]
-) -> ReviewedPackageProvidersSummary
+) -> ReviewedPackageProviders
     reaches none
     ensures result.direct_imported_count <= direct_imported_out.length
     ensures result.component_assumption_count <= component_assumptions_out.length {
     match checked.has_subject && |consent|::digest32_equals(checked.subject, root_package) {
         false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_SUBJECT_MISMATCH)),
-        true ->
-            match direct_suppliers_scratch.length <= 1073741824u64 {
-                false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED)),
+        true -> {
+            mutable direct_count: u64 = 0u64;
+            let extract_status: u32 = collect_direct_suppliers_slice(
+                provider_selections,
+                target_profile_id,
+                0u64,
+                direct_suppliers_scratch,
+                @mutable direct_count
+            );
+            match extract_status == COMPILER_OK {
+                false -> failed_reviewed_providers_summary(orchestration_error(extract_status)),
                 true -> {
-                    mutable direct_count: u64 = 0u64;
-                    let extract_status: u32 = collect_direct_suppliers_slice(
-                        provider_selections,
-                        target_profile_id,
-                        0u64,
-                        direct_suppliers_scratch,
-                        @mutable direct_count
-                    );
-                    match extract_status == COMPILER_OK {
-                        false -> failed_reviewed_providers_summary(orchestration_error(extract_status)),
-                        true -> {
-                            let unique_direct: u64 = match direct_count <= direct_suppliers_scratch.length {
-                                false -> 0u64,
-                                true ->
-                                    match direct_count <= 1u64 {
-                                        true -> direct_count,
-                                        false -> {
-                                            sort_digests_heapsort(direct_suppliers_scratch, direct_count, false);
-                                            dedup_sorted_digests_slice(direct_suppliers_scratch, direct_count)
-                                        }
-                                    }
-                            };
-                            match direct_count <= direct_suppliers_scratch.length && unique_direct <= direct_suppliers_scratch.length {
-                                false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED)),
-                                true ->
-                                    review_package_providers_csr(
-                                        checked,
-                                        @direct_suppliers_scratch[0u64..unique_direct],
-                                        root_package,
-                                        descriptions,
-                                        supplier_pool,
-                                        assumption_pool,
-                                        provider_selection_id,
-                                        pending_scratch,
-                                        imported_scratch,
-                                        gathered_assumptions_scratch,
-                                        direct_imported_out,
-                                        component_assumptions_out
-                                    )
+                    let unique_direct: u64 = match direct_count <= direct_suppliers_scratch.length {
+                        false -> 0u64,
+                        true ->
+                            match direct_count <= 1u64 {
+                                true -> direct_count,
+                                false -> {
+                                    sort_digests_heapsort(direct_suppliers_scratch, direct_count, false);
+                                    dedup_sorted_digests_slice(direct_suppliers_scratch, direct_count)
+                                }
                             }
-                        }
+                    };
+                    match direct_count <= direct_suppliers_scratch.length && unique_direct <= direct_suppliers_scratch.length {
+                        false -> failed_reviewed_providers_summary(orchestration_error(COMPILER_ERROR_WORKLIST_CAPACITY_EXCEEDED)),
+                        true ->
+                            review_package_providers(
+                                checked,
+                                @direct_suppliers_scratch[0u64..unique_direct],
+                                root_package,
+                                descriptions,
+                                supplier_pool,
+                                assumption_pool,
+                                provider_selection_id,
+                                pending_scratch,
+                                imported_scratch,
+                                gathered_assumptions_scratch,
+                                direct_imported_out,
+                                component_assumptions_out
+                            )
                     }
                 }
             }
+        }
     }
 
     machine collect_direct_suppliers_slice(
