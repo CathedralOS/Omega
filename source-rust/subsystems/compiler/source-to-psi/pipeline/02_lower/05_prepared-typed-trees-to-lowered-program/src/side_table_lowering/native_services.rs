@@ -1966,9 +1966,17 @@ pub(super) fn ensure_default_calling_abi(
         .ok_or("default calling convention lost its requirement identity")?
         .to_owned();
     let boundary_snapshot = boundary_row.clone();
+    // Target-qualified physical entry boundaries (`targets::<target>::<Owner>::<method>`)
+    // must keep the same target prefix on `declaring_application` so physical adapter
+    // admission matches `BoundaryCallingApplication::abi`.
+    let declaring_owner = requirement_text
+        .rsplit_once("::")
+        .map(|(prefix, _)| prefix)
+        .filter(|prefix| prefix.starts_with("targets::") && prefix.ends_with(owner_name))
+        .unwrap_or(owner_name);
     let abi_id = semantic_vocabulary::CallingSignatureId::for_application(
         &requirement_text,
-        owner_name,
+        declaring_owner,
         std::iter::empty::<(u32, semantic_vocabulary::CallingOperandKind, &str)>(),
     );
     if !module
@@ -1980,7 +1988,7 @@ pub(super) fn ensure_default_calling_abi(
         let storage =
             build_calling_abi_storage_from_boundary(module, identities, &boundary_snapshot)?;
         let requirement_identity = identities.intern(&requirement_text);
-        let declaring_application = identities.intern(owner_name);
+        let declaring_application = identities.intern(declaring_owner);
         module
             .interfaces
             .calling_abi_signatures
