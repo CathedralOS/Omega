@@ -1866,3 +1866,7 @@ pr235_bool_transition_positive_imm_across_call_ok	exit	42
 pr235_bool_transition_positive_imm_ge_bad	refuse	2	0	- 1
 pr235_bool_transition_positive_imm_mut_lhs_bad	refuse	2	0	- 1
 pr235_bool_transition_positive_imm_false_arm_bad	refuse	2	0	- 1
+pr236_short_circuit_mut_local_readonly_call_ok	exit	42
+pr236_short_circuit_mut_local_mut_call_bad	refuse	2	0	..row.end
+pr236_short_circuit_mut_local_missing_order_bad	refuse	2	0	..row.end
+pr236_short_circuit_mut_local_or_bad	refuse	2	0	..row.end
