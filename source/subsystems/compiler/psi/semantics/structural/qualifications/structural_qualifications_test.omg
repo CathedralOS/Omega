@@ -118,6 +118,12 @@ public machine test_memberships_and_formal_coverage()
 public machine test_default_requirements_and_operations()
     satisfies PsiSemanticsStructuralQualificationsTests::run
     crashes? Trap {
+    // Prepare the descriptor graph only for default writes with a borrowed destination.
+    assert_true(!|dr|::needs_borrowed_storage(false, true, true));
+    assert_true(!|dr|::needs_borrowed_storage(true, false, false));
+    assert_true(|dr|::needs_borrowed_storage(true, true, false));
+    assert_true(|dr|::needs_borrowed_storage(true, false, true));
+
     let domains: [|dr|::DomainDeclRow; 3] = [
         |dr|::DomainDeclRow {
             id: 1u64,
