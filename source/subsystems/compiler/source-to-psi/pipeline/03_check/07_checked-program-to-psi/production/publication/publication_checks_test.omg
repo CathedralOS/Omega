@@ -6,6 +6,8 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use publish_canonical_psiart.omg as publisher;
 use publish_canonical_psiart_test.omg as fixtures;
+use production/storage_types.omg as storage;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 trait PublicationChecks {
     machine run()
@@ -57,4 +59,29 @@ machine test_join_tracks_the_last_owned_place()
     workspace.input.struct_args[0].place_id = limit;
     |fixtures|::require_ok(|joins|::receive(@mutable workspace.input, 0, 1, place, @mutable roots, @mutable workspace.join_moved));
     |fixtures|::require_ok(roots.inherited.count == 1 && workspace.join_moved[limit - 1]);
+}
+
+machine test_policy_integer_storage_and_cast()
+    satisfies PublicationChecks::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let interned_u64: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 0u32, 64u32, 0u32);
+    let interned_i32: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_INT, 1u32, 32u32, 0u32);
+    let wrapped_u64: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, interned_u64, 7u32, 0u32);
+    let wrapped_i32: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, interned_i32, 8u32, 0u32);
+    let wrapped_builtin: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 7u32, 0u32);
+    let nested: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, wrapped_u64, 9u32, 0u32);
+    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@typed, wrapped_u64), |scalar|::unsigned_type(64u16)));
+    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@typed, wrapped_i32), |scalar|::signed_type(32u16)));
+    |fixtures|::require_ok(|scalar|::same_type(|storage|::scalar_type_for_type_id(@typed, wrapped_builtin), |scalar|::unsigned_type(64u16)));
+    |fixtures|::require_ok(|storage|::fixed_integer(@typed, wrapped_u64));
+    |fixtures|::require_ok(|storage|::fixed_integer(@typed, wrapped_i32));
+    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@typed, wrapped_u64) == |types|::TYPE_U64);
+    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@typed, wrapped_i32) == |types|::TYPE_I32);
+    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@typed, wrapped_builtin) == |types|::TYPE_U64);
+    // Negative twin: nested policy integer wrapper must fail closed without recursing.
+    |fixtures|::require_ok(|storage|::scalar_type_for_type_id(@typed, nested).tag == |scalar|::unknown_type().tag);
+    |fixtures|::require_ok(!|storage|::fixed_integer(@typed, nested));
+    |fixtures|::require_ok(|storage|::fixed_cast_scalar(@typed, nested) == |types|::TYPE_NONE);
 }

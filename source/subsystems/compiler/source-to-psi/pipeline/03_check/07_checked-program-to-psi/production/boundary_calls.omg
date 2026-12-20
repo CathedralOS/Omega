@@ -104,7 +104,7 @@ machine independent_result(
     input: @|codec|::CanonicalPublishInput
 ) -> bool {
     let id: u64 = shape.storage;
-    let kind: u8 = |types|::type_kind(@typed.pool, shape.source);
+    let kind: u8 = |types|::type_kind(@typed.pool, |storage|::unwrap_policy_integer(typed, shape.source));
     transition {
         id == 0 -> kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_INT,
         _ -> |storage|::scalar_record(input, id)
