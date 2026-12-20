@@ -1,3 +1,4 @@
+use input.omg;
 use {system}/window/platforms/darwin/gui.omg as cocoa;
 use platforms/linux/imports.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
@@ -9,6 +10,7 @@ use {omega}/language/core/authority/time_authority.omg as time;
 use {omega}/language/core/memory/unsafe.omg as trust;
 
 public data Window {
+    input: |input|::State;
     width: u32;
     height: u32;
     backend: u32;
@@ -30,6 +32,7 @@ public data Window {
 }
 
 public data Event {
+    input: |input|::Details;
     kind: u32;
     width: u32;
     height: u32;
@@ -68,4 +71,36 @@ public boundary trait WindowHost {
     )
         reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
         terminates?;
+}
+
+// A key may produce text. Deliver the text on the next poll, before reading
+// another native event. Text is never reconstructed from physical key codes.
+public machine pending_text(
+    window: @mutable Window,
+    event: @mutable Event
+) -> bool {
+    let scalar: u32 = window.input.pending;
+    window.input.pending = 0;
+    event.kind = 0;
+    transition |input|::printable(scalar) {
+        true -> {
+            event.input.scalar = scalar;
+            event.kind = |input|::TEXT;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine focus(
+    window: @mutable Window,
+    event: @mutable Event,
+    focused: bool
+) -> bool {
+    window.input.focused = focused;
+    window.input.high_surrogate = 0;
+    window.input.modifiers = 0;
+    event.input.focused = focused;
+    event.kind = |input|::FOCUS;
+    true
 }
