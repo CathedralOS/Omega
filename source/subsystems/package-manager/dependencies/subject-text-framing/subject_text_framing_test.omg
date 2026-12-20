@@ -1749,3 +1749,121 @@ public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
         }
     }
 }
+
+public machine test_git_request_selection_and_validation_hardening()
+    satisfies SubjectTextFramingTests::run
+    crashes? Trap {
+    // 1. Named Git selection round-trips with canonical "selection named" framing and alias.
+    let named_git_req: |sr|::DepRequestRecord = |sr|::DepRequestRecord {
+        kind: |sr|::REQ_GIT,
+        field_a: b32_4(114u8, 101u8, 112u8, 111u8),
+        field_b: b32_4(109u8, 97u8, 105u8, 110u8),
+        selection_kind: |sr|::SEL_NAMED,
+        selection_name: b32_6(109u8, 101u8, 109u8, 98u8, 101u8, 114u8),
+        has_alias: true,
+        alias_name: b32_4(99u8, 111u8, 114u8, 101u8)
+    };
+    mutable w_named: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    |sr|::write_request(@mutable w_named, named_git_req);
+    assert_true(|fr|::writer_finish(@mutable w_named) == |fr|::ERR_OK);
+    let expected_named: @[u8] = "request git \"repo\" \"main\"\nselection named \"member\"\nalias named \"core\"\n";
+    assert_true(w_named.position == expected_named.length);
+    assert_true(slices_equal(@w_named.buf[0u64..expected_named.length], expected_named));
+
+    mutable r_named: |fr|::ReaderState = |fr|::reader_new(w_named.buf, w_named.position, 160u64, 512u64);
+    let dec_named: |sr|::ReadDepRequestResult = |sr|::read_request(@mutable r_named, 32u64);
+    assert_true(dec_named.err == |fr|::ERR_OK);
+    assert_true(dec_named.record.kind == |sr|::REQ_GIT);
+    assert_true(dec_named.record.selection_kind == |sr|::SEL_NAMED);
+    assert_true(|fr|::bytes32_eq(dec_named.record.selection_name, named_git_req.selection_name));
+    assert_true(dec_named.record.has_alias && |fr|::bytes32_eq(dec_named.record.alias_name, named_git_req.alias_name));
+    assert_true(|fr|::reader_finish(@mutable r_named) == |fr|::ERR_OK);
+
+    // 2. Root Git selection emits canonical "selection root" row and round-trips.
+    let root_git_req: |sr|::DepRequestRecord = |sr|::DepRequestRecord {
+        kind: |sr|::REQ_GIT,
+        field_a: b32_4(114u8, 101u8, 112u8, 111u8),
+        field_b: b32_4(109u8, 97u8, 105u8, 110u8),
+        selection_kind: |sr|::SEL_ROOT,
+        selection_name: |fr|::empty_bytes32(),
+        has_alias: false,
+        alias_name: |fr|::empty_bytes32()
+    };
+    mutable w_root: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    |sr|::write_request(@mutable w_root, root_git_req);
+    assert_true(|fr|::writer_finish(@mutable w_root) == |fr|::ERR_OK);
+    let expected_root: @[u8] = "request git \"repo\" \"main\"\nselection root\nalias none\n";
+    assert_true(w_root.position == expected_root.length);
+    assert_true(slices_equal(@w_root.buf[0u64..expected_root.length], expected_root));
+
+    // 3. Malformed/invalid Git selection and empty fields fail closed BEFORE mutating writer state.
+    mutable w_bad_sel: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    let bad_sel_req: |sr|::DepRequestRecord = |sr|::DepRequestRecord {
+        kind: |sr|::REQ_GIT,
+        field_a: b32_4(114u8, 101u8, 112u8, 111u8),
+        field_b: b32_4(109u8, 97u8, 105u8, 110u8),
+        selection_kind: 99u64,
+        selection_name: |fr|::empty_bytes32(),
+        has_alias: false,
+        alias_name: |fr|::empty_bytes32()
+    };
+    |sr|::write_request(@mutable w_bad_sel, bad_sel_req);
+    assert_true(w_bad_sel.err == |fr|::ERR_UNEXPECTED_FIELD && w_bad_sel.position == 0u64);
+
+    mutable w_empty_named: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    let empty_named_req: |sr|::DepRequestRecord = |sr|::DepRequestRecord {
+        kind: |sr|::REQ_GIT,
+        field_a: b32_4(114u8, 101u8, 112u8, 111u8),
+        field_b: b32_4(109u8, 97u8, 105u8, 110u8),
+        selection_kind: |sr|::SEL_NAMED,
+        selection_name: |fr|::empty_bytes32(),
+        has_alias: false,
+        alias_name: |fr|::empty_bytes32()
+    };
+    |sr|::write_request(@mutable w_empty_named, empty_named_req);
+    assert_true(w_empty_named.err == |fr|::ERR_UNEXPECTED_FIELD && w_empty_named.position == 0u64);
+
+    mutable w_empty_alias: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
+    let empty_alias_req: |sr|::DepRequestRecord = |sr|::DepRequestRecord {
+        kind: |sr|::REQ_PATH,
+        field_a: b32_4(108u8, 105u8, 98u8, 49u8),
+        field_b: |fr|::empty_bytes32(),
+        selection_kind: |sr|::SEL_ROOT,
+        selection_name: |fr|::empty_bytes32(),
+        has_alias: true,
+        alias_name: |fr|::empty_bytes32()
+    };
+    |sr|::write_request(@mutable w_empty_alias, empty_alias_req);
+    assert_true(w_empty_alias.err == |fr|::ERR_UNEXPECTED_FIELD && w_empty_alias.position == 0u64);
+
+    // 4. Reader rejects Git request missing selection row or with empty/unknown selection.
+    mutable buf_no_sel: [u8; 160] = |fr|::zero160();
+    let no_sel_wire: @[u8] = "request git \"repo\" \"main\"\nalias none\n";
+    copy_bytes_loop(@mutable buf_no_sel[..], 0u64, no_sel_wire, 0u64);
+    mutable r_no_sel: |fr|::ReaderState = |fr|::reader_new(buf_no_sel, no_sel_wire.length, 160u64, 512u64);
+    assert_true(|sr|::read_request(@mutable r_no_sel, 32u64).err == |fr|::ERR_UNEXPECTED_FIELD);
+
+    mutable buf_empty_sel: [u8; 160] = |fr|::zero160();
+    let empty_sel_wire: @[u8] = "request git \"repo\" \"main\"\nselection named \"\"\nalias none\n";
+    copy_bytes_loop(@mutable buf_empty_sel[..], 0u64, empty_sel_wire, 0u64);
+    mutable r_empty_sel: |fr|::ReaderState = |fr|::reader_new(buf_empty_sel, empty_sel_wire.length, 160u64, 512u64);
+    assert_true(|sr|::read_request(@mutable r_empty_sel, 32u64).err == |fr|::ERR_UNEXPECTED_FIELD);
+
+    // 5. write_resolution rejects invalid kind before charging budget; read_resolution zeroes kind on bad hex.
+    mutable w_zero_budget: |fr|::WriterState = |fr|::writer_new(160u64, 0u64);
+    let bad_kind_res: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
+        kind: 99u64,
+        commit: [0u8, 0u8, 0u8, 0u8],
+        tree: [0u8, 0u8, 0u8, 0u8],
+        content: [1u8, 2u8, 3u8, 4u8]
+    };
+    |sr|::write_resolution(@mutable w_zero_budget, bad_kind_res);
+    assert_true(w_zero_budget.err == |fr|::ERR_UNEXPECTED_FIELD && w_zero_budget.budget_used == 0u64);
+
+    mutable buf_bad_res_hex: [u8; 160] = |fr|::zero160();
+    let bad_res_wire: @[u8] = "resolution workspace \"ZZZZZZZZ\"\n";
+    copy_bytes_loop(@mutable buf_bad_res_hex[..], 0u64, bad_res_wire, 0u64);
+    mutable r_bad_res_hex: |fr|::ReaderState = |fr|::reader_new(buf_bad_res_hex, bad_res_wire.length, 160u64, 512u64);
+    let bad_res_out: |sr|::ReadResolutionResult = |sr|::read_resolution(@mutable r_bad_res_hex);
+    assert_true(bad_res_out.err == |fr|::ERR_INVALID_HEX && bad_res_out.kind == 0u64);
+}

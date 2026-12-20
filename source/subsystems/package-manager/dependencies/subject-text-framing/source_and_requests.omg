@@ -834,6 +834,170 @@ machine label_req_git(
     }
 }
 
+machine word_selection(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            115u8,
+            101u8,
+            108u8,
+            101u8,
+            99u8,
+            116u8,
+            105u8,
+            111u8,
+            110u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 9u64
+    }
+}
+
+machine word_root(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            114u8,
+            111u8,
+            111u8,
+            116u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 4u64
+    }
+}
+
+machine label_selection_root(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            115u8,
+            101u8,
+            108u8,
+            101u8,
+            99u8,
+            116u8,
+            105u8,
+            111u8,
+            110u8,
+            32u8,
+            114u8,
+            111u8,
+            111u8,
+            116u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 14u64
+    }
+}
+
+machine label_selection_named(
+) -> |fr|::Bytes32 {
+    |fr|::Bytes32 {
+        bytes: [
+            115u8,
+            101u8,
+            108u8,
+            101u8,
+            99u8,
+            116u8,
+            105u8,
+            111u8,
+            110u8,
+            32u8,
+            110u8,
+            97u8,
+            109u8,
+            101u8,
+            100u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 15u64
+    }
+}
+
 machine is_lower_hex_byte(
     b: u8
 ) -> bool {
@@ -870,25 +1034,34 @@ public machine write_resolution(
     w: @mutable |fr|::WriterState,
     res: ResolutionRecord
 ) {
-    |fr|::writer_charge(w, 64u64);
-    let content_hex: |fr|::Bytes32 = |fr|::encode_hex4(res.content);
-    transition (res.kind == RES_BUNDLED) {
+    let valid_kind: bool = res.kind == RES_BUNDLED || res.kind == RES_WORKSPACE || res.kind == RES_EXTERNAL_LOCAL || res.kind == RES_GIT;
+    transition (!valid_kind) {
         true -> {
-            |fr|::writer_row1(w, label_res_bundled(), content_hex);
+            transition (w.err == |fr|::ERR_OK) {
+                true -> {
+                    w.err = |fr|::ERR_UNEXPECTED_FIELD;
+                },
+                false -> {}
+            }
         },
         false -> {
-            transition (res.kind == RES_WORKSPACE) {
+            |fr|::writer_charge(w, 64u64);
+            let content_hex: |fr|::Bytes32 = |fr|::encode_hex4(res.content);
+            transition (res.kind == RES_BUNDLED) {
                 true -> {
-                    |fr|::writer_row1(w, label_res_workspace(), content_hex);
+                    |fr|::writer_row1(w, label_res_bundled(), content_hex);
                 },
                 false -> {
-                    transition (res.kind == RES_EXTERNAL_LOCAL) {
+                    transition (res.kind == RES_WORKSPACE) {
                         true -> {
-                            |fr|::writer_row1(w, label_res_local(), content_hex);
+                            |fr|::writer_row1(w, label_res_workspace(), content_hex);
                         },
                         false -> {
-                            transition (res.kind == RES_GIT) {
+                            transition (res.kind == RES_EXTERNAL_LOCAL) {
                                 true -> {
+                                    |fr|::writer_row1(w, label_res_local(), content_hex);
+                                },
+                                false -> {
                                     let commit_hex: |fr|::Bytes32 = |fr|::encode_hex4(res.commit);
                                     let tree_hex: |fr|::Bytes32 = |fr|::encode_hex4(res.tree);
                                     |fr|::writer_append_b32(w, label_res_git());
@@ -896,14 +1069,6 @@ public machine write_resolution(
                                     |fr|::writer_quoted_field(w, tree_hex);
                                     |fr|::writer_quoted_field(w, content_hex);
                                     |fr|::writer_append_byte(w, 10u8);
-                                },
-                                false -> {
-                                    transition (w.err == |fr|::ERR_OK) {
-                                        true -> {
-                                            w.err = |fr|::ERR_UNEXPECTED_FIELD;
-                                        },
-                                        false -> {}
-                                    }
                                 }
                             }
                         }
@@ -973,7 +1138,14 @@ public machine read_resolution(
                                                     },
                                                 false -> {
                                                     let hex_field: |fr|::BytesResult = read_checked_hex8(r);
-                                                    ReadResolutionResult { kind: kind, content_hex: hex_field.bytes, err: hex_field.err }
+                                                    transition (hex_field.err != |fr|::ERR_OK) {
+                                                        true -> ReadResolutionResult {
+                                                                kind: 0u64,
+                                                                content_hex: |fr|::empty_bytes32(),
+                                                                err: hex_field.err
+                                                            },
+                                                        false -> ReadResolutionResult { kind: kind, content_hex: hex_field.bytes, err: |fr|::ERR_OK }
+                                                    }
                                                 }
                                             }
                                         }
@@ -981,7 +1153,14 @@ public machine read_resolution(
                                 },
                                 false -> {
                                     let hex_field: |fr|::BytesResult = read_checked_hex8(r);
-                                    ReadResolutionResult { kind: kind, content_hex: hex_field.bytes, err: hex_field.err }
+                                    transition (hex_field.err != |fr|::ERR_OK) {
+                                        true -> ReadResolutionResult {
+                                                kind: 0u64,
+                                                content_hex: |fr|::empty_bytes32(),
+                                                err: hex_field.err
+                                            },
+                                        false -> ReadResolutionResult { kind: kind, content_hex: hex_field.bytes, err: |fr|::ERR_OK }
+                                    }
                                 }
                             }
                         }
@@ -1016,6 +1195,25 @@ machine classify_resolution_tag(
     }
 }
 
+machine is_valid_dep_request(
+    req: DepRequestRecord
+) -> bool {
+    let alias_ok: bool = !req.has_alias || (req.alias_name.len > 0u64 && req.alias_name.len <= 32u64);
+    let body_ok: bool = match (req.kind == REQ_BUNDLED || req.kind == REQ_PATH) {
+        true -> req.field_a.len > 0u64 && req.field_a.len <= 32u64,
+        false ->
+            match (req.kind == REQ_GIT) {
+                true -> {
+                    let fields_ok: bool = req.field_a.len > 0u64 && req.field_a.len <= 32u64 && req.field_b.len > 0u64 && req.field_b.len <= 32u64;
+                    let sel_ok: bool = req.selection_kind == SEL_ROOT || (req.selection_kind == SEL_NAMED && req.selection_name.len > 0u64 && req.selection_name.len <= 32u64);
+                    fields_ok && sel_ok
+                },
+                false -> false
+            }
+    };
+    alias_ok && body_ok
+}
+
 machine write_request_body(
     w: @mutable |fr|::WriterState,
     req: DepRequestRecord
@@ -1033,6 +1231,14 @@ machine write_request_body(
                     transition (req.kind == REQ_GIT) {
                         true -> {
                             |fr|::writer_row2(w, label_req_git(), req.field_a, req.field_b);
+                            transition (req.selection_kind == SEL_ROOT) {
+                                true -> {
+                                    |fr|::writer_row0(w, label_selection_root());
+                                },
+                                false -> {
+                                    |fr|::writer_row1(w, label_selection_named(), req.selection_name);
+                                }
+                            }
                         },
                         false -> {
                             transition (w.err == |fr|::ERR_OK) {
@@ -1053,16 +1259,28 @@ public machine write_request(
     w: @mutable |fr|::WriterState,
     req: DepRequestRecord
 ) {
-    write_request_body(w, req);
-    transition (w.err != |fr|::ERR_OK) {
-        true -> {},
-        false -> {
-            transition (req.has_alias) {
+    transition (!is_valid_dep_request(req)) {
+        true -> {
+            transition (w.err == |fr|::ERR_OK) {
                 true -> {
-                    |fr|::writer_row1(w, label_alias_named(), req.alias_name);
+                    w.err = |fr|::ERR_UNEXPECTED_FIELD;
                 },
+                false -> {}
+            }
+        },
+        false -> {
+            write_request_body(w, req);
+            transition (w.err != |fr|::ERR_OK) {
+                true -> {},
                 false -> {
-                    |fr|::writer_row0(w, label_alias_none());
+                    transition (req.has_alias) {
+                        true -> {
+                            |fr|::writer_row1(w, label_alias_named(), req.alias_name);
+                        },
+                        false -> {
+                            |fr|::writer_row0(w, label_alias_none());
+                        }
+                    }
                 }
             }
         }
@@ -1082,11 +1300,79 @@ machine empty_dep_request(
     }
 }
 
+data ReadSelectionResult [copy] {
+    kind: u64;
+    name: |fr|::Bytes32;
+    err: u64;
+}
+
+machine read_selection(
+    r: @mutable |fr|::ReaderState,
+    max_id: u64
+) -> ReadSelectionResult {
+    let es: u64 = |fr|::reader_expect(r, word_selection());
+    transition (es != |fr|::ERR_OK) {
+        true -> ReadSelectionResult { kind: SEL_ROOT, name: |fr|::empty_bytes32(), err: es },
+        false -> {
+            let opt: |fr|::BytesResult = |fr|::reader_atom(r);
+            transition (opt.err != |fr|::ERR_OK) {
+                true -> ReadSelectionResult { kind: SEL_ROOT, name: |fr|::empty_bytes32(), err: opt.err },
+                false -> {
+                    transition (|fr|::bytes32_eq(opt.bytes, word_root())) {
+                        true -> ReadSelectionResult {
+                                kind: SEL_ROOT,
+                                name: |fr|::empty_bytes32(),
+                                err: |fr|::ERR_OK
+                            },
+                        false -> {
+                            transition (|fr|::bytes32_eq(opt.bytes, word_named())) {
+                                true -> {
+                                    let pkg_res: |fr|::BytesResult = |fr|::reader_bytes(r, max_id);
+                                    transition (pkg_res.err != |fr|::ERR_OK) {
+                                        true -> ReadSelectionResult {
+                                                kind: SEL_ROOT,
+                                                name: |fr|::empty_bytes32(),
+                                                err: pkg_res.err
+                                            },
+                                        false -> {
+                                            transition (pkg_res.bytes.len == 0u64) {
+                                                true -> {
+                                                    r.err = |fr|::ERR_UNEXPECTED_FIELD;
+                                                    ReadSelectionResult {
+                                                        kind: SEL_ROOT,
+                                                        name: |fr|::empty_bytes32(),
+                                                        err: |fr|::ERR_UNEXPECTED_FIELD
+                                                    }
+                                                },
+                                                false -> ReadSelectionResult { kind: SEL_NAMED, name: pkg_res.bytes, err: |fr|::ERR_OK }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    r.err = |fr|::ERR_UNEXPECTED_FIELD;
+                                    ReadSelectionResult {
+                                        kind: SEL_ROOT,
+                                        name: |fr|::empty_bytes32(),
+                                        err: |fr|::ERR_UNEXPECTED_FIELD
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine read_alias_tail(
     r: @mutable |fr|::ReaderState,
     kind: u64,
     field_a: |fr|::Bytes32,
     field_b: |fr|::Bytes32,
+    selection_kind: u64,
+    selection_name: |fr|::Bytes32,
     max_id: u64
 ) -> ReadDepRequestResult {
     let ea: u64 = |fr|::reader_expect(r, word_alias());
@@ -1104,8 +1390,8 @@ machine read_alias_tail(
                                     kind: kind,
                                     field_a: field_a,
                                     field_b: field_b,
-                                    selection_kind: SEL_ROOT,
-                                    selection_name: |fr|::empty_bytes32(),
+                                    selection_kind: selection_kind,
+                                    selection_name: selection_name,
                                     has_alias: false,
                                     alias_name: |fr|::empty_bytes32()
                                 },
@@ -1129,8 +1415,8 @@ machine read_alias_tail(
                                                             kind: kind,
                                                             field_a: field_a,
                                                             field_b: field_b,
-                                                            selection_kind: SEL_ROOT,
-                                                            selection_name: |fr|::empty_bytes32(),
+                                                            selection_kind: selection_kind,
+                                                            selection_name: selection_name,
                                                             has_alias: true,
                                                             alias_name: alias_res.bytes
                                                         },
@@ -1176,7 +1462,7 @@ public machine read_request(
                                             r.err = |fr|::ERR_UNEXPECTED_FIELD;
                                             ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
                                         },
-                                        false -> read_alias_tail(r, REQ_BUNDLED, val.bytes, |fr|::empty_bytes32(), max_id)
+                                        false -> read_alias_tail(r, REQ_BUNDLED, val.bytes, |fr|::empty_bytes32(), SEL_ROOT, |fr|::empty_bytes32(), max_id)
                                     }
                                 }
                             }
@@ -1193,7 +1479,7 @@ public machine read_request(
                                                     r.err = |fr|::ERR_UNEXPECTED_FIELD;
                                                     ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
                                                 },
-                                                false -> read_alias_tail(r, REQ_PATH, val.bytes, |fr|::empty_bytes32(), max_id)
+                                                false -> read_alias_tail(r, REQ_PATH, val.bytes, |fr|::empty_bytes32(), SEL_ROOT, |fr|::empty_bytes32(), max_id)
                                             }
                                         }
                                     }
@@ -1214,7 +1500,13 @@ public machine read_request(
                                                                     r.err = |fr|::ERR_UNEXPECTED_FIELD;
                                                                     ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
                                                                 },
-                                                                false -> read_alias_tail(r, REQ_GIT, loc.bytes, rev.bytes, max_id)
+                                                                false -> {
+                                                                    let sel: ReadSelectionResult = read_selection(r, max_id);
+                                                                    transition (sel.err != |fr|::ERR_OK) {
+                                                                        true -> ReadDepRequestResult { record: empty_dep_request(), err: sel.err },
+                                                                        false -> read_alias_tail(r, REQ_GIT, loc.bytes, rev.bytes, sel.kind, sel.name, max_id)
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
