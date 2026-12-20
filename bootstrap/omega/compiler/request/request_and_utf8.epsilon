@@ -537,7 +537,7 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     }
 
     machine build_kind(index: i32) {
-        self.build_offset = self.cursor;
+        self.owners[index].build_offset = self.cursor;
         self.has_build = 0;
         let build: i32 = self.take_tag(request, 1, 2);
         transition build >= 0 {
@@ -696,9 +696,9 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     }
 
     machine verify_build(index: i32) {
-        transition omega_request_u32(request, self.build_offset) + self.has_build == 2 {
+        transition omega_request_u32(request, self.owners[index].build_offset) + self.has_build == 2 {
             true -> package_row(index + 1)
-            _ -> invalid(self.build_offset)
+            _ -> invalid(self.owners[index].build_offset)
         }
     }
 

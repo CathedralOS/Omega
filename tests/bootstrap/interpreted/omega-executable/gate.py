@@ -5,8 +5,8 @@
 ENTRY_IDENTITIES = {
     "main.epsilon": (1769,
                      "bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f"),
-    "main_ocreq.epsilon": (12389,
-                           "ca8b0208fc5ef71c3369dc44af06e1e734d5468d6d00652156413db9d4c62141"),
+    "main_ocreq.epsilon": (15223,
+                           "b681bc638baa77a8f6570f48bfb6de84e9d6e6dcbb30b970cab701fc5f77d360"),
     "matrix/controls.epsilon": (3561,
                            "34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8"),
     "matrix/controls_b.epsilon": (3415,
@@ -48,7 +48,34 @@ from gate_lib import (env_seconds, evaluate, require_identity,  # noqa: E402
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "conformance"))
-from vectors import OCREQ_SUBJECT_LIMIT, OCREQ_INVOCATION_LIMIT, alpha_invocation, ocreq_request
+from vectors import OCREQ_SUBJECT_LIMIT, OCREQ_INVOCATION_LIMIT, alpha_invocation, ocreq_request, ocreq_snapshot
+
+
+def core_deployment(entry, root):
+    """Bind installed sources independently of the submitted compiler request."""
+    original = sys.path.copy()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    try:
+        from independent import construct
+        from independent.services.process_domain import epsilon_literal
+    finally:
+        sys.path[:] = original
+
+    rows = {}
+    for path, contents in construct.installed_core(construct.installed_library(root, None), b"core"):
+        construct.add_snapshot_file(rows, path, contents)
+    default = rows.get(b"defaults/build.omg")
+    if default is None or b"build.omg" in rows:
+        raise SystemExit("Expected installed core with defaults/build.omg and no local Build")
+    name = b"omega_language_core"
+    image = (construct.snapshot_identity(rows) + hashlib.sha256(default[1]).digest()
+             + struct.pack("<I", len(name)) + name + struct.pack("<I", 1)
+             + ocreq_snapshot(construct.snapshot_entries(rows)))
+    hook = b'self.run(self.console.remaining_input, "");'
+    if entry.count(hook) != 1:
+        raise SystemExit("OCREQ core deployment hook changed")
+    call = b"self.run(self.console.remaining_input, " + epsilon_literal(image) + b");"
+    return entry.replace(hook, call), image
 
 
 def fixed_point_request(path, expected_digest):
@@ -114,7 +141,7 @@ def evaluate_deployment(directory, receipt, payload, limit):
         return output
 
 
-def verify_fixed_point(directory, request, omega0, customer, limit, evaluator="interpreted"):
+def verify_fixed_point(directory, request, omega0, customer, limit, evaluator="interpreted", core=b""):
     """Publish both generations together only after omega reproduces itself."""
     destination = directory / "fixed-point"
     if not omega0 or omega0.startswith(b"\xffOCOUT"):
@@ -151,7 +178,8 @@ def verify_fixed_point(directory, request, omega0, customer, limit, evaluator="i
         manifest = {
             "profile": "OCREQ V1 alpha_bootstrap construction fixed point",
             "alpha_seed": os.environ["ALPHA_SEED"], "alpha_seed_sha256": os.environ["ALPHA_SEED_SHA256"],
-            "evaluator": evaluator, "customer": record(customer), "rebuild_timeout_seconds": limit,
+            "evaluator": evaluator, "customer": record(customer), "core_image": record(core),
+            "rebuild_timeout_seconds": limit,
             "artifacts": {name: record(data) for name, data in artifacts.items()},
             "omega_rebuild": record(rebuilt),
             "assumptions": "Caller selects the compiler subject. execute.sh stamps the audited host Alpha seed.",
@@ -245,6 +273,10 @@ def main():
     entry_size, entry_sha256 = ENTRY_IDENTITIES[entry_name]
     require_identity(f"{entry_name} customer entry", entry,
                      entry_size, entry_sha256)
+    image = b""
+    if fixed:
+        entry, image = core_deployment(entry, Path(__file__).resolve().parents[4])
+        print(f"Core image: {len(image)} bytes, sha256 {hashlib.sha256(image).hexdigest()}", flush=True)
     customer = compiler + entry
     print(f"Compiler customer: {len(customer)} bytes, sha256 {hashlib.sha256(customer).hexdigest()}", flush=True)
     # By default the gate assembles an OCREQ V1 frame
@@ -277,7 +309,7 @@ def main():
               f"{len(customer)}-byte customer, {len(sealed_input)}-byte sealed "
               f"input)", flush=True)
         return
-    evaluator = fixed_point_evaluator(4 + len(customer) + len(sealed_input)) if fixed else "interpreted"
+    evaluator = fixed_point_evaluator(4 + len(customer) + len(sealed_input) + len(image)) if fixed else "interpreted"
     receipt_limit = env_seconds("OMEGA_EXECUTABLE_RECEIPT_SECONDS", "1800")
     # The receipt depends only on the pinned delta compiler and request, so the
     # controls matrix may share one reconstruction through an optional cache;
@@ -294,7 +326,7 @@ def main():
     require_receipt_identity(receipt)
     if receipt_cache and not Path(receipt_cache).exists():
         Path(receipt_cache).write_bytes(receipt)
-    payload = struct.pack("<I", len(customer)) + customer + sealed_input
+    payload = struct.pack("<I", len(customer)) + customer + sealed_input + image
     if evaluator == "linux-live":
         observation = evaluate_deployment(directory, receipt, payload, limit)
     else:
@@ -330,7 +362,7 @@ def main():
     if not tape:
         raise SystemExit("Successful compilation emitted no tape")
     if fixed:
-        verify_fixed_point(directory, sealed_input, tape, customer, limit, evaluator)
+        verify_fixed_point(directory, sealed_input, tape, customer, limit, evaluator, image)
         return
     temporary = directory / "program.tape.pending"
     temporary.write_bytes(tape)

@@ -31,22 +31,32 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
-    self.run(self.console.remaining_input);
+    self.run(self.console.remaining_input, "");
 }
 
 // This view retains request-relative offsets without copying the input.
 // Match the streaming Alpha reader's first excess byte on overflow.
-machine Main::run(@mutable self, request: @[u8]) {
+// Only a compiler deployment can supply an immutable core image. Its exact
+// copy follows the request in the source arena so both use ordinary spans.
+// The bare entry has no image and checks the entire input as a single frame.
+machine Main::run(@mutable self, request: @[u8], core: @[u8]) {
     let limit: i32 = omega_compiler_resource_limit(26);
-    transition request.len > limit {
-        true -> incomplete(limit)
-        _ -> check_request()
+    let end: i32 = request.len - core.len;
+    transition end >= 0 {
+        true -> extent(end, limit)
+        _ -> internal()
+    }
+    machine extent(size: i32, maximum: i32) {
+        transition size > maximum {
+            true -> incomplete(maximum)
+            _ -> check_request()
+        }
     }
 
     // The envelope and field/tag shape passes are D's own; a refusal already
     // carries the canonical malformed_request tuple.
     machine check_request() {
-        self.structure.check(request);
+        self.structure.check(request[0..request.len - core.len]);
         transition self.structure.complete {
             1 -> extract()
             _ -> refuse(self.structure.outcome_coordinate)
@@ -67,8 +77,29 @@ machine Main::run(@mutable self, request: @[u8]) {
 
     machine load_package(pkg: i32) {
         transition pkg < self.structure.package_count {
-            true -> load_package_snapshot(pkg)
-            _ -> finish_sources()
+            true -> check_revision(pkg, self.structure.owners[pkg].build_offset)
+            _ -> toolchain()
+        }
+    }
+
+    // Local Builds bind the core revision. Default Builds also bind the
+    // default source revision. Check every owner before executing any Build.
+    machine check_revision(pkg: i32, build: i32) {
+        transition core.len {
+            0 -> load_package_snapshot(pkg)
+            _ -> revision(pkg, build + 4, omega_request_u32(request, build) * 32, 0)
+        }
+    }
+    machine revision(pkg: i32, start: i32, length: i32, index: i32) {
+        transition index < length {
+            true -> compare(pkg, start, length, index)
+            _ -> load_package_snapshot(pkg)
+        }
+    }
+    machine compare(pkg: i32, start: i32, length: i32, index: i32) {
+        transition request[start + index] == core[index] {
+            true -> revision(pkg, start, length, index + 1)
+            _ -> refuse(start + index)
         }
     }
 
@@ -95,6 +126,36 @@ machine Main::run(@mutable self, request: @[u8]) {
         transition ok {
             1 -> load_package(pkg + 1)
             _ -> refuse(self.compiler.outcome_coordinate)
+        }
+    }
+
+    // The compiler image contains both revisions, a framed package name
+    // and a regular snapshot. No request name, role or edge grants trust.
+    machine toolchain() {
+        transition core.len {
+            0 -> finish_sources()
+            _ -> authenticate(self.structure.package_count)
+        }
+    }
+    machine authenticate(pkg: i32) {
+        transition self.compiler.span_equals(request, request.len - core.len, request.len, core) {
+            1 -> capacity(pkg, request.len - core.len + 68)
+            _ -> internal()
+        }
+    }
+    machine capacity(pkg: i32, name: i32) {
+        transition pkg < 2048 {
+            true -> install(pkg, name, name + omega_request_u32(core, 64))
+            _ -> build_incomplete()
+        }
+    }
+    machine install(pkg: i32, name: i32, role: i32) {
+        self.compiler.set_ocreq_package(pkg, name, role);
+        self.compiler.parser.sources.package_count = pkg + 1;
+        self.compiler.parser.sources.packages[pkg].role = 1;
+        transition self.compiler.load_ocreq_snapshot(request, pkg, role, 0) {
+            1 -> finish_sources()
+            _ -> build_incomplete()
         }
     }
 
@@ -236,15 +297,22 @@ machine Main::run(@mutable self, request: @[u8]) {
     machine publish_source_outcome(tag: i32, coord: i32) {
         let unit: i32 = self.compiler.parser.sources.unit_at(coord);
         transition unit >= 0 {
+            true -> source_owner(tag, coord, unit)
+            _ -> publish_anchored_outcome(
+                tag, coord,
+                self.compiler.outcome_package_ordinal,
+                self.compiler.outcome_unit_ordinal)
+        }
+    }
+    machine source_owner(tag: i32, coord: i32, unit: i32) {
+        // Private toolchain sources have no public request ordinal.
+        transition self.compiler.parser.sources.units[unit].package < self.structure.package_count {
             true -> publish_anchored_outcome(
                 tag,
                 coord - self.compiler.parser.sources.units[unit].start,
                 self.compiler.parser.sources.units[unit].package,
                 unit)
-            _ -> publish_anchored_outcome(
-                tag, coord,
-                self.compiler.outcome_package_ordinal,
-                self.compiler.outcome_unit_ordinal)
+            _ -> build_incomplete()
         }
     }
 

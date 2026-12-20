@@ -115,7 +115,10 @@ machine OmegaSourceSet::valid(@mutable self, source: @[u8]) -> i32 {
     }
     machine package_name(index: i32, name: OmegaRelativeSpan) {
         transition (self.package_name_valid(source, name) == 1) ||
-            ((index == self.package_count - 1) && (name.start == 0) && (name.end == 0)) {
+            ((name.start == 0) && (name.end == 0) && (self.packages[index].role == 0) &&
+                ((index == self.package_count - 1) ||
+                    // An implicit core may follow the last request owner.
+                    ((index == self.package_count - 2) && (self.packages[index + 1].role == 1)))) {
             true -> package_role(index)
             _ -> 0
         }
