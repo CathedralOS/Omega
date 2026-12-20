@@ -1,0 +1,46 @@
+public data Span [copy] {
+    start: u32;
+    count: u32;
+}
+
+public data Table [copy] {
+    handle_count: u32;
+}
+
+public machine appended_span(used: u32, generation: u32, count: u64) -> Span
+    requires count <= 4294967295u64 - (used as u64) {
+    match used < 4294967295u32 && count > 0u64 {
+        false -> Span { start: 0u32, count: 0u32 },
+        true -> Span { start: used + 1u32, count: count as u32 }
+    }
+}
+
+public machine bump(table: @mutable Table) -> bool {
+    transition table.handle_count < 100u32 {
+        true -> {
+            table.handle_count = table.handle_count + 1u32;
+            true
+        },
+        _ -> false
+    }
+}
+
+public machine run_test(table: @mutable Table, generation: u32) -> u32 {
+    let base: u32 = table.handle_count;
+    transition {
+        !bump(table) -> 0u32,
+        table.handle_count < base || (table.handle_count - base) as u64 > 4294967295u64 - (base as u64) -> 0u32,
+        _ -> {
+            let sp: Span = appended_span(base, generation, (table.handle_count - base) as u64);
+            sp.count
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable t: Table = Table { handle_count: 10u32 };
+    match run_test(@mutable t, 7u32) == 1u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

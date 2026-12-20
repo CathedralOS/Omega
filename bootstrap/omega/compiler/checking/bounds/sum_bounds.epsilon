@@ -2707,22 +2707,44 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
     transition true { true -> try_pair(left, right, 1) }
     machine try_pair(add_expr: i32, sub_expr: i32, retry: i32) {
         let a: i32 = self.immutable_value_source(add_expr);
-        let b: i32 = self.immutable_value_source(sub_expr);
-        transition (omega_unsigned_width(self.cell_types[98304 + a]) > 0) &&
-            (omega_unsigned_width(self.cell_types[98304 + b]) > 0) {
-            true -> check_sub(add_expr, sub_expr, a, b, retry)
+        transition (add_expr >= 0) && (sub_expr >= 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + a]) > 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + sub_expr]) > 0) {
+            true -> check_sub(add_expr, sub_expr, a, sub_expr, 1, 4, retry)
             _ -> fallback(retry)
         }
     }
-    machine check_sub(add_expr: i32, sub_expr: i32, a: i32, b: i32, retry: i32) {
+    machine check_sub(add_expr: i32, sub_expr: i32, a: i32, b: i32, direct: i32, depth: i32, retry: i32) {
+        transition (b >= 0) && (depth >= 0) && (omega_unsigned_width(self.cell_types[98304 + b]) > 0) {
+            true -> check_sub_node(add_expr, sub_expr, a, b, direct, depth, retry)
+            _ -> fallback(retry)
+        }
+    }
+    machine check_sub_node(add_expr: i32, sub_expr: i32, a: i32, b: i32, direct: i32, depth: i32, retry: i32) {
         transition self.value_kinds[b] {
-            OmegaCheckedValueKind::ExactSubtraction -> check_sub_stable(add_expr, sub_expr, a, b,
+            OmegaCheckedValueKind::Place -> check_sub_place(add_expr, sub_expr, a, b, depth, self.immutable_value_source(b), retry)
+            OmegaCheckedValueKind::RepresentationCast -> check_sub_cast(add_expr, sub_expr, a, b, direct, depth, self.value_payloads[b], retry)
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub_stable(add_expr, sub_expr, a, b, direct,
                 self.parser.binary_expressions[self.value_payloads[b]], retry)
-            OmegaCheckedValueKind::ExactWordArithmetic -> check_sub_word(add_expr, sub_expr, a, b,
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_sub_word(add_expr, sub_expr, a, b, direct,
                 self.parser.binary_expressions[self.parser.expressions[b].payload0], retry)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> check_sub_word(add_expr, sub_expr, a, b,
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_sub_word(add_expr, sub_expr, a, b, direct,
                 self.parser.binary_expressions[self.parser.expressions[b].payload0], retry)
             OmegaCheckedValueKind::Call -> check_subrange_call(add_expr, sub_expr, b, retry)
+            _ -> fallback(retry)
+        }
+    }
+    machine check_sub_place(add_expr: i32, sub_expr: i32, a: i32, b: i32, depth: i32, origin: i32, retry: i32) {
+        transition (origin >= 0) && (origin != b) {
+            true -> check_sub(add_expr, sub_expr, a, origin, 0, depth - 1, retry)
+            _ -> fallback(retry)
+        }
+    }
+    machine check_sub_cast(add_expr: i32, sub_expr: i32, a: i32, b: i32, direct: i32, depth: i32, inner: i32, retry: i32) {
+        let outer_w: i32 = omega_unsigned_width(self.cell_types[98304 + b]);
+        let inner_w: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        transition (inner >= 0) && (outer_w > 0) && (inner_w > 0) && (outer_w >= inner_w) {
+            true -> check_sub(add_expr, sub_expr, a, inner, direct, depth - 1, retry)
             _ -> fallback(retry)
         }
     }
@@ -2769,17 +2791,26 @@ machine OmegaScalarCompiler::prove_sum_split_conservation(
             _ -> check_subrange_scan(add_expr, sub_expr, call_expr, callee, offset + 1, retry)
         }
     }
-    machine check_sub_word(add_expr: i32, sub_expr: i32, a: i32, b: i32,
+    machine check_sub_word(add_expr: i32, sub_expr: i32, a: i32, b: i32, direct: i32,
         b_row: OmegaBinaryExpressionSyntax, retry: i32) {
         transition b_row.operator {
-            OmegaBinaryOperatorKind::Subtract -> check_sub_stable(add_expr, sub_expr, a, b, b_row, retry)
+            OmegaBinaryOperatorKind::Subtract -> check_sub_stable(add_expr, sub_expr, a, b, direct, b_row, retry)
             _ -> fallback(retry)
         }
     }
-    machine check_sub_stable(add_expr: i32, sub_expr: i32, a: i32, b: i32, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+    machine check_sub_stable(add_expr: i32, sub_expr: i32, a: i32, b: i32, direct: i32, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
         transition (b == sub_expr) ||
             ((self.stable_predicate(state, b_row.left) == 1) && (self.stable_predicate(state, b_row.right) == 1)) {
             true -> check_add(add_expr, a, b_row, retry)
+            _ -> check_sub_direct_cast(add_expr, a, direct, b_row, retry)
+        }
+    }
+    machine check_sub_direct_cast(add_expr: i32, a: i32, direct: i32, b_row: OmegaBinaryExpressionSyntax, retry: i32) {
+        transition (direct == 1) &&
+            (self.stable_predicate(state, b_row.right) == 1) &&
+            (omega_carrier_fits_ceiling(omega_unsigned_width(self.cell_types[98304 + b_row.left]), maximum, cap_high) == 1) &&
+            (self.same_split_delta(state, add_expr, b_row.right) == 1) {
+            true -> 1
             _ -> fallback(retry)
         }
     }
