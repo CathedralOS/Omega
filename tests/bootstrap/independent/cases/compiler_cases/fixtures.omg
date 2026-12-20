@@ -1188,7 +1188,6 @@ public machine load_fixture_suite(
             c_names: @[u8],
             count: u64
         )
-            terminates?
             reaches none {
             outer_loop(entries, c_names, count, 0u64);
 
