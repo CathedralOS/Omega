@@ -1,29 +1,5 @@
-// Target-lowering top-level driver, diagnostic models, provider execution
-// binding, whole-plan coordination, emission facts projection, replay sealing,
-// and legalized function-roster derivation.
-//
-// 1:1 port of:
-//   - target-lowering/src/lower_abstract_body.rs
-//   - target-lowering/src/emission_facts.rs
-//   - target-lowering/src/target_replay.rs
-//   - target-lowering/src/target_lowering/model.rs
-//   - target-lowering/src/target_lowering/target_lowering.rs
-//   - target-lowering/src/target_lowering/coordination/coordination.rs
-//   - target-lowering/src/target_lowering/function/function.rs
-//   - target-lowering/src/target_lowering/boundaries/provider_evidence.rs
-//   - target-lowering/src/preparation/legalization/model.rs
-//   - target-lowering/src/preparation/legalization/source/source.rs
-//   - target-lowering/src/preparation/legalization/source/scalar_graph.rs
-
-use target_lowering.omg as tl;
-
-public const MAX_RULES: u64 = 8u64;
-public const MAX_SETTLEMENTS: u64 = 16u64;
-public const MAX_FUNCS: u64 = 16u64;
-public const MAX_OPS: u64 = 32u64;
-public const MAX_PRIV_REFS: u64 = 16u64;
-public const MAX_ROSTER_PARAMS: u64 = 16u64;
-
+// Project and validate caller-owned target lowering plans. The instruction
+// selector uses the scalar input predicates in target_lowering.omg.
 // Architecture tags (matching target::Architecture)
 public const ARCH_X86_64: u8 = 0u8;
 public const ARCH_AARCH64: u8 = 1u8;
@@ -183,42 +159,17 @@ machine bind_provider_executions_slice_loop(
     }
 }
 
-public machine bind_provider_executions_from(
+public machine bind_provider_executions(
     settlements: @[AdmittedSettlementSpec]
 ) -> ProviderBindingOut {
     bind_provider_executions_slice_loop(settlements, 0u64)
-}
-
-public machine bind_provider_executions(
-    settlements: @[AdmittedSettlementSpec; 16],
-    count: u64
-) -> ProviderBindingOut {
-    match count <= MAX_SETTLEMENTS {
-        false -> ProviderBindingOut {
-                err: LERR_PROVIDER_EXECUTION_BINDING,
-                failing_boundary: 0u64,
-                bound_count: 0u64
-            },
-        true -> bind_provider_executions_from(@settlements[0u64..count])
-    }
 }
 
 // =========================================================================
 // 3. target_lowering.rs (`require_lowering_context`, `retained_private_references`)
 // =========================================================================
 
-public data LoweringContextSpec [copy] {
-    target_arch: u8;
-    rule_count: u64;
-    rules: [u8; 8];
-    facts_context_ok: bool;
-    runtime_evidence_ok: bool;
-    plan_psi: u64;
-    native_callbacks_psi: u64;
-    installed_interrupts_psi: u64;
-}
-
-public data FlatLoweringContextHeader [copy] {
+public data LoweringContext [copy] {
     plan_psi: u64;
     native_callbacks_psi: u64;
     installed_interrupts_psi: u64;
@@ -254,8 +205,8 @@ machine check_target_opt_rules_slice_loop(
     }
 }
 
-public machine require_lowering_context_with_rules(
-    header: @FlatLoweringContextHeader,
+public machine require_lowering_context(
+    header: @LoweringContext,
     rules: @[u8]
 ) -> u16 {
     let rule_err: u16 = check_target_opt_rules_slice_loop(header.target_arch, rules, 0u64);
@@ -275,30 +226,6 @@ public machine require_lowering_context_with_rules(
                     }
             }
     }
-}
-
-public machine require_lowering_context(
-    spec: @LoweringContextSpec
-) -> u16 {
-    match spec.rule_count <= MAX_RULES {
-        false -> LERR_UNCONSUMED_OPT_PHASE,
-        true -> {
-            let hdr: FlatLoweringContextHeader = FlatLoweringContextHeader {
-                plan_psi: spec.plan_psi,
-                native_callbacks_psi: spec.native_callbacks_psi,
-                installed_interrupts_psi: spec.installed_interrupts_psi,
-                target_arch: spec.target_arch,
-                facts_context_ok: spec.facts_context_ok,
-                runtime_evidence_ok: spec.runtime_evidence_ok
-            };
-            require_lowering_context_with_rules(@hdr, @spec.rules[0u64..spec.rule_count])
-        }
-    }
-}
-
-public data PrivateRefSet [copy] {
-    ids: [u64; 16];
-    count: u64;
 }
 
 public data PrivateRefWriteOut [copy] {
@@ -562,30 +489,6 @@ public machine collect_retained_private_references_into(
     PrivateRefWriteOut { count: final_count, overflowed: after_all.overflowed }
 }
 
-public machine collect_retained_private_references(
-    foreign_callbacks: @[u64; 16],
-    foreign_count: u64,
-    installed_interrupt_callbacks: @[u64; 16],
-    interrupt_count: u64
-) -> PrivateRefSet {
-    mutable out: PrivateRefSet;
-    let fc: u64 = match foreign_count <= MAX_PRIV_REFS {
-        true -> foreign_count,
-        false -> MAX_PRIV_REFS
-    };
-    let ic: u64 = match interrupt_count <= MAX_PRIV_REFS {
-        true -> interrupt_count,
-        false -> MAX_PRIV_REFS
-    };
-    let written: PrivateRefWriteOut = collect_retained_private_references_into(
-        @foreign_callbacks[0u64..fc],
-        @installed_interrupt_callbacks[0u64..ic],
-        @mutable out.ids[..]
-    );
-    out.count = written.count;
-    out
-}
-
 // =========================================================================
 // 4. coordination/coordination.rs & function/function.rs
 // =========================================================================
@@ -601,23 +504,7 @@ public data CoordinationFuncSpec [copy] {
     lower_ok: bool;
 }
 
-public data CoordinationPlanSpec [copy] {
-    has_profile: bool;
-    profile_known: bool;
-    profile_matches_target: bool;
-    entry_machine: u64;
-    plan_func_count: u64;
-    unit_func_count: u64;
-    funcs: [CoordinationFuncSpec; 16];
-    borrowed_layouts_ok: bool;
-    structural_types_dense: bool;
-    settlement_roster_ok: bool;
-    publication_ok: bool;
-    contract_retain_ok: bool;
-    call_origins_retain_ok: bool;
-}
-
-public data FlatCoordinationPlanHeader [copy] {
+public data CoordinationPlan [copy] {
     entry_machine: u64;
     unit_func_count: u64;
     has_profile: bool;
@@ -734,8 +621,8 @@ machine lower_functions_slice_loop(
     }
 }
 
-public machine coordinate_target_lowering_from(
-    header: @FlatCoordinationPlanHeader,
+public machine coordinate_target_lowering(
+    header: @CoordinationPlan,
     funcs: @[CoordinationFuncSpec]
 ) -> CoordinationOut {
     match header.has_profile && (!header.profile_known || !header.profile_matches_target) {
@@ -837,45 +724,6 @@ public machine coordinate_target_lowering_from(
     }
 }
 
-public machine coordinate_target_lowering(
-    spec: @CoordinationPlanSpec
-) -> CoordinationOut {
-    match spec.has_profile && (!spec.profile_known || !spec.profile_matches_target) {
-        true -> CoordinationOut {
-                err: LERR_FOREIGN_LOWERING_FACTS,
-                failing_machine: spec.entry_machine,
-                failing_op_id: 0u64,
-                lowered_func_count: 0u64
-            },
-        false ->
-            match spec.plan_func_count <= MAX_FUNCS {
-                false ->
-                    CoordinationOut {
-                        err: LERR_ENTRY_FUNCTION_MISSING,
-                        failing_machine: spec.entry_machine,
-                        failing_op_id: 0u64,
-                        lowered_func_count: 0u64
-                    },
-                true -> {
-                    let hdr: FlatCoordinationPlanHeader = FlatCoordinationPlanHeader {
-                        entry_machine: spec.entry_machine,
-                        unit_func_count: spec.unit_func_count,
-                        has_profile: spec.has_profile,
-                        profile_known: spec.profile_known,
-                        profile_matches_target: spec.profile_matches_target,
-                        borrowed_layouts_ok: spec.borrowed_layouts_ok,
-                        structural_types_dense: spec.structural_types_dense,
-                        settlement_roster_ok: spec.settlement_roster_ok,
-                        publication_ok: spec.publication_ok,
-                        contract_retain_ok: spec.contract_retain_ok,
-                        call_origins_retain_ok: spec.call_origins_retain_ok
-                    };
-                    coordinate_target_lowering_from(@hdr, @spec.funcs[0u64..spec.plan_func_count])
-                }
-            }
-    }
-}
-
 // =========================================================================
 // 5. emission_facts.rs
 // =========================================================================
@@ -951,7 +799,7 @@ machine project_emission_ops_slice_loop(
     }
 }
 
-public machine project_emission_function_facts_from(
+public machine project_emission_function_facts(
     ops: @[EmissionOpSpec]
 ) -> EmissionFactsSummary {
     let init: EmissionFactsSummary = EmissionFactsSummary {
@@ -963,17 +811,6 @@ public machine project_emission_function_facts_from(
         ram_obligation_count: 0u64
     };
     project_emission_ops_slice_loop(ops, init, 0u64)
-}
-
-public machine project_emission_function_facts(
-    ops: @[EmissionOpSpec; 32],
-    count: u64
-) -> EmissionFactsSummary {
-    let eff: u64 = match count <= MAX_OPS {
-        true -> count,
-        false -> MAX_OPS
-    };
-    project_emission_function_facts_from(@ops[0u64..eff])
 }
 
 // =========================================================================
@@ -1024,20 +861,9 @@ public machine validate_retain_target_operations(
     }
 }
 
-public data AbstractBodyPipelineSpec [copy] {
-    admit_abstract_body_ok: bool;
-    context_spec: LoweringContextSpec;
-    settlement_count: u64;
-    settlements: [AdmittedSettlementSpec; 16];
-    coord_spec: CoordinationPlanSpec;
-    prepare_plan_ok: bool;
-    retain_original: bool;
-    replay_spec: ReplaySealSpec;
-}
-
-public data FlatAbstractBodyPipelineHeader [copy] {
-    context_header: FlatLoweringContextHeader;
-    coord_header: FlatCoordinationPlanHeader;
+public data AbstractBodyPlan [copy] {
+    context_header: LoweringContext;
+    coord_header: CoordinationPlan;
     replay_spec: ReplaySealSpec;
     admit_abstract_body_ok: bool;
     prepare_plan_ok: bool;
@@ -1050,8 +876,8 @@ public data AbstractBodyPipelineOut [copy] {
     lowered_func_count: u64;
 }
 
-public machine lower_abstract_body_pipeline_from(
-    header: @FlatAbstractBodyPipelineHeader,
+public machine lower_abstract_body_pipeline(
+    header: @AbstractBodyPlan,
     rules: @[u8],
     settlements: @[AdmittedSettlementSpec],
     funcs: @[CoordinationFuncSpec]
@@ -1063,7 +889,7 @@ public machine lower_abstract_body_pipeline_from(
                 lowered_func_count: 0u64
             },
         false -> {
-            let ctx_err: u16 = require_lowering_context_with_rules(@header.context_header, rules);
+            let ctx_err: u16 = require_lowering_context(@header.context_header, rules);
             match ctx_err != LERR_OK {
                 true -> AbstractBodyPipelineOut {
                         err: ctx_err,
@@ -1071,7 +897,7 @@ public machine lower_abstract_body_pipeline_from(
                         lowered_func_count: 0u64
                     },
                 false -> {
-                    let bind_out: ProviderBindingOut = bind_provider_executions_from(settlements);
+                    let bind_out: ProviderBindingOut = bind_provider_executions(settlements);
                     match bind_out.err != LERR_OK {
                         true -> AbstractBodyPipelineOut {
                                 err: bind_out.err,
@@ -1079,7 +905,7 @@ public machine lower_abstract_body_pipeline_from(
                                 lowered_func_count: 0u64
                             },
                         false -> {
-                            let coord_out: CoordinationOut = coordinate_target_lowering_from(@header.coord_header, funcs);
+                            let coord_out: CoordinationOut = coordinate_target_lowering(@header.coord_header, funcs);
                             match coord_out.err != LERR_OK {
                                 true -> AbstractBodyPipelineOut {
                                         err: coord_out.err,
@@ -1127,77 +953,6 @@ public machine lower_abstract_body_pipeline_from(
                 }
             }
         }
-    }
-}
-
-public machine lower_abstract_body_pipeline(
-    spec: @AbstractBodyPipelineSpec
-) -> AbstractBodyPipelineOut {
-    match !spec.admit_abstract_body_ok {
-        true -> AbstractBodyPipelineOut {
-                err: LERR_ABSTRACT_INPUT,
-                retained_replay: false,
-                lowered_func_count: 0u64
-            },
-        false ->
-            match spec.context_spec.rule_count <= MAX_RULES {
-                false -> AbstractBodyPipelineOut {
-                        err: LERR_UNCONSUMED_OPT_PHASE,
-                        retained_replay: false,
-                        lowered_func_count: 0u64
-                    },
-                true ->
-                    match spec.settlement_count <= MAX_SETTLEMENTS {
-                        false -> AbstractBodyPipelineOut {
-                                err: LERR_PROVIDER_EXECUTION_BINDING,
-                                retained_replay: false,
-                                lowered_func_count: 0u64
-                            },
-                        true ->
-                            match spec.coord_spec.plan_func_count <= MAX_FUNCS {
-                                false -> AbstractBodyPipelineOut {
-                                        err: LERR_ENTRY_FUNCTION_MISSING,
-                                        retained_replay: false,
-                                        lowered_func_count: 0u64
-                                    },
-                                true -> {
-                                    let hdr: FlatAbstractBodyPipelineHeader = FlatAbstractBodyPipelineHeader {
-                                        context_header: FlatLoweringContextHeader {
-                                            plan_psi: spec.context_spec.plan_psi,
-                                            native_callbacks_psi: spec.context_spec.native_callbacks_psi,
-                                            installed_interrupts_psi: spec.context_spec.installed_interrupts_psi,
-                                            target_arch: spec.context_spec.target_arch,
-                                            facts_context_ok: spec.context_spec.facts_context_ok,
-                                            runtime_evidence_ok: spec.context_spec.runtime_evidence_ok
-                                        },
-                                        coord_header: FlatCoordinationPlanHeader {
-                                            entry_machine: spec.coord_spec.entry_machine,
-                                            unit_func_count: spec.coord_spec.unit_func_count,
-                                            has_profile: spec.coord_spec.has_profile,
-                                            profile_known: spec.coord_spec.profile_known,
-                                            profile_matches_target: spec.coord_spec.profile_matches_target,
-                                            borrowed_layouts_ok: spec.coord_spec.borrowed_layouts_ok,
-                                            structural_types_dense: spec.coord_spec.structural_types_dense,
-                                            settlement_roster_ok: spec.coord_spec.settlement_roster_ok,
-                                            publication_ok: spec.coord_spec.publication_ok,
-                                            contract_retain_ok: spec.coord_spec.contract_retain_ok,
-                                            call_origins_retain_ok: spec.coord_spec.call_origins_retain_ok
-                                        },
-                                        replay_spec: spec.replay_spec,
-                                        admit_abstract_body_ok: spec.admit_abstract_body_ok,
-                                        prepare_plan_ok: spec.prepare_plan_ok,
-                                        retain_original: spec.retain_original
-                                    };
-                                    lower_abstract_body_pipeline_from(
-                                        @hdr,
-                                        @spec.context_spec.rules[0u64..spec.context_spec.rule_count],
-                                        @spec.settlements[0u64..spec.settlement_count],
-                                        @spec.coord_spec.funcs[0u64..spec.coord_spec.plan_func_count]
-                                    )
-                                }
-                            }
-                    }
-            }
     }
 }
 
@@ -1284,7 +1039,7 @@ machine check_scalar_params_slice_loop(
     }
 }
 
-public machine derive_function_roster_projection_from(
+public machine derive_function_roster_projection(
     machine_id: u64,
     geometry_found: bool,
     rows: @[RosterRowSpec],
@@ -1292,8 +1047,7 @@ public machine derive_function_roster_projection_from(
     terminator_ok: bool,
     structural_contract_ok: bool
 ) -> LegalizedRosterOut {
-    let env_spec: |tl|::Stage01TargetLoweringSpec = |tl|::default_stage01_target_lowering_spec(rows.length);
-    match !geometry_found || env_spec.op_count != rows.length {
+    match !geometry_found {
         true ->
             LegalizedRosterOut {
                 diag: LegalizationDiagnostic {
@@ -1339,40 +1093,5 @@ public machine derive_function_roster_projection_from(
                     }
             }
         }
-    }
-}
-
-public machine derive_function_roster_projection(
-    machine_id: u64,
-    geometry_found: bool,
-    rows: @[RosterRowSpec; 32],
-    row_count: u64,
-    param_types_valid: @[bool; 16],
-    param_count: u64,
-    terminator_ok: bool,
-    structural_contract_ok: bool
-) -> LegalizedRosterOut {
-    match row_count <= MAX_OPS && param_count <= MAX_ROSTER_PARAMS {
-        false ->
-            LegalizedRosterOut {
-                diag: LegalizationDiagnostic {
-                    kind: LEG_ERR_SOURCE_CUSTODY_MISMATCH,
-                    has_machine: true,
-                    machine: machine_id,
-                    has_operation: false,
-                    operation: 0u64
-                },
-                projected_instruction_count: 0u64,
-                projected_param_count: 0u64
-            },
-        true ->
-            derive_function_roster_projection_from(
-                machine_id,
-                geometry_found,
-                @rows[0u64..row_count],
-                @param_types_valid[0u64..param_count],
-                terminator_ok,
-                structural_contract_ok
-            )
     }
 }
