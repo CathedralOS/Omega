@@ -517,6 +517,20 @@ public machine test_type_pool_find_type_and_generic_instance_o1_and_fallback()
     }
 }
 
+public machine test_boolean_geometry_preserves_explicit_widths()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+    let flag: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_BOOL, 0, 24, 0);
+    let size: |side|::LayoutQueryResult = |side|::primitive_layout_query(@typed.pool, flag, false);
+    let alignment: |side|::LayoutQueryResult = |side|::primitive_layout_query(@typed.pool, flag, true);
+    require_true(size.known && size.bytes == 3 && alignment.known && alignment.bytes == 4);
+    let wide: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_BOOL, 0, 8, 1);
+    require_true(!|side|::primitive_layout_query(@typed.pool, wide, false).known);
+}
+
 public machine test_primitive_layout_uses_standalone_integer_geometry()
     satisfies TypeSystemIndicesTests::run
     crashes? Trap

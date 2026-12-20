@@ -2069,6 +2069,10 @@ fn preparation_requires_a_layout_route_and_one_type_operand() {
 fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands() {
     for (name, bits, size, alignment) in [
         ("Unit", 0, 0, 1),
+        ("bool1", 1, 1, 1),
+        ("bool24", 24, 3, 4),
+        ("bool128", 128, 16, 8),
+        ("bool4096", 4096, 512, 8),
         ("u1", 1, 1, 1),
         ("u24", 24, 3, 4),
         ("i33", 33, 5, 8),
@@ -2112,6 +2116,8 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
             let mut typed = build_typed_side_table(&syntax, 3);
             let ty = if bits == 0 {
                 TypeId::UNIT
+            } else if name.starts_with("bool") {
+                typed.type_pool.intern(TypeKind::Bool, 0, bits, 0)
             } else {
                 typed.type_pool.intern(
                     TypeKind::Int,
