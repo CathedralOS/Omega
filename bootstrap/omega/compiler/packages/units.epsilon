@@ -416,7 +416,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         self.construction.carrier_families[slot] = self.carrier_family(source, index);
         self.construction.marker_carriers[slot] = self.marker_carrier(row);
         transition (self.construction.no_nul_domains[slot] == 1) || (self.construction.carrier_families[slot] == 1) ||
-            (self.extent_domain_candidate(row) == 1) ||
+            (self.record_domain_candidate(row) == 1) ||
             (self.core_policy_domain(source, index) == 1) || (self.is_subject_unit(unit) == 0) {
             true -> domain_item(unit, index + 1)
             _ -> mark_ineligible(unit, row.keyword_start)

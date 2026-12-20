@@ -35,3 +35,8 @@ space-scope	exit	42
 alternate	exit	42
 wrong-declaration	refuse	2	0	Key = Token
 attached-lexer	exit	42
+subject-forward	exit	42
+subject-missing	refuse	2	0	domain Missing
+subject-private	refuse	2	0	domain Slot
+subject-scalar	refuse	2	0	domain u8
+subject-duplicate	refuse	2	0	domain Slot
