@@ -262,8 +262,27 @@ fn canonical_field_identity_label(identity: &CanonicalFieldIdentity<'_>) -> Stri
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AccessFieldsId(pub(crate) u64);
+
+impl record_storage::Record for AccessFieldsId {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.0, output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let value = u64::read(input)?;
+        if value == 0 {
+            return Err(input.error("access fields compatibility fingerprint cannot be zero"));
+        }
+        Ok(Self(value))
+    }
+}
 
 impl AccessFieldsId {
     pub const fn compatibility_fingerprint(self) -> u64 {
@@ -356,7 +375,7 @@ impl<const ABSOLUTE: bool> ByteFootprint<ABSOLUTE> {
     }
 
     pub const fn end(self) -> u64 {
-        self.start + self.length_bytes
+        self.start.saturating_add(self.length_bytes)
     }
 
     pub const fn overlaps(self, other: Self) -> bool {
@@ -382,9 +401,14 @@ impl record_storage::Record for RelativeEffectFootprint {
     fn read<Context>(
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
+        let start: u64 = record_storage::Record::read(input)?;
+        let length_bytes: u64 = record_storage::Record::read(input)?;
+        start
+            .checked_add(length_bytes)
+            .ok_or_else(|| input.error("relative effect footprint byte range overflows"))?;
         Ok(Self {
-            start: record_storage::Record::read(input)?,
-            length_bytes: record_storage::Record::read(input)?,
+            start,
+            length_bytes,
         })
     }
 }
@@ -433,7 +457,7 @@ impl FieldAccessDescriptor {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedAccessFields {
     pub(crate) identity: AccessFieldsId,
     pub(crate) layout_report_fingerprint: u64,
@@ -442,6 +466,45 @@ pub struct ValidatedAccessFields {
     pub(crate) fields: Vec<FieldAccessDescriptor>,
     pub(crate) field_regions: Vec<FieldRegion>,
     pub(crate) layout_size_bytes: u64,
+}
+
+// Re-validate restored `ValidatedAccessFields` against its carried layout and field plan so
+// deserializing untrusted bytes cannot forge sealed descriptors, footprints, or fingerprints.
+impl record_storage::Record for ValidatedAccessFields {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        record_storage::Record::write(&self.identity, output)?;
+        record_storage::Record::write(&self.layout_report_fingerprint, output)?;
+        record_storage::Record::write(&self.layout_commitment, output)?;
+        record_storage::Record::write(&self.plan, output)?;
+        record_storage::Record::write(&self.fields, output)?;
+        record_storage::Record::write(&self.field_regions, output)?;
+        record_storage::Record::write(&self.layout_size_bytes, output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        let decoded = Self {
+            identity: record_storage::Record::read(input)?,
+            layout_report_fingerprint: record_storage::Record::read(input)?,
+            layout_commitment: record_storage::Record::read(input)?,
+            plan: record_storage::Record::read(input)?,
+            fields: record_storage::Record::read(input)?,
+            field_regions: record_storage::Record::read(input)?,
+            layout_size_bytes: record_storage::Record::read(input)?,
+        };
+        let layout = decoded.plan.retained_layout.clone();
+        let revalidated = crate::validate_access_fields(decoded.plan.clone(), &layout)
+            .map_err(|reason| input.error(reason.to_string()))?;
+        if revalidated != decoded {
+            return Err(input
+                .error("deserialized validated access fields differ from canonical revalidation"));
+        }
+        Ok(revalidated)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

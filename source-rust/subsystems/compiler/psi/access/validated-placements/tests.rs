@@ -337,3 +337,158 @@ fn multi_region_partition_point_supply_restrict_and_congruence_conflict() {
         err.0
     );
 }
+
+#[test]
+fn fragmented_bits_reject_zero_width_container_overflow_and_bit_overlaps() {
+    let check = |placements: Vec<LayoutPlacementReport>| {
+        let layout = layout_report(
+            placements
+                .into_iter()
+                .map(|placement| layout_field_entry("flags", placement))
+                .collect(),
+            None,
+            Some(8),
+            4,
+        );
+        validate_access_fields(
+            access_plan(
+                &layout,
+                &[("flags", stable_word32_read(AccessExposure::Exported))],
+            ),
+            &layout,
+        )
+    };
+
+    // Positive case: two disjoint non-empty fragments inside the 32-bit container pass.
+    check(vec![
+        LayoutPlacementReport::Bits {
+            container: 0,
+            container_width: 32,
+            destination_lsb: 0,
+            source_lsb: 0,
+            width: 8,
+        },
+        LayoutPlacementReport::Bits {
+            container: 0,
+            container_width: 32,
+            destination_lsb: 16,
+            source_lsb: 8,
+            width: 8,
+        },
+    ])
+    .expect("disjoint in-bounds bit fragments should pass");
+
+    // Negative 1: zero-width fragment must be rejected.
+    let err = check(vec![LayoutPlacementReport::Bits {
+        container: 0,
+        container_width: 32,
+        destination_lsb: 0,
+        source_lsb: 0,
+        width: 0,
+    }])
+    .unwrap_err();
+    assert!(err.0.contains("zero-width"), "{}", err.0);
+
+    // Negative 2: destination bits extending past container_width must be rejected.
+    let err = check(vec![LayoutPlacementReport::Bits {
+        container: 0,
+        container_width: 32,
+        destination_lsb: 28,
+        source_lsb: 0,
+        width: 8,
+    }])
+    .unwrap_err();
+    assert!(
+        err.0.contains("extends past its 32-bit container"),
+        "{}",
+        err.0
+    );
+
+    // Negative 3: overlapping source bit positions must be rejected.
+    let err = check(vec![
+        LayoutPlacementReport::Bits {
+            container: 0,
+            container_width: 32,
+            destination_lsb: 0,
+            source_lsb: 0,
+            width: 8,
+        },
+        LayoutPlacementReport::Bits {
+            container: 0,
+            container_width: 32,
+            destination_lsb: 16,
+            source_lsb: 4,
+            width: 8,
+        },
+    ])
+    .unwrap_err();
+    assert!(err.0.contains("overlap in source"), "{}", err.0);
+
+    // Negative 4: overlapping destination bit positions must be rejected.
+    let err = check(vec![
+        LayoutPlacementReport::Bits {
+            container: 0,
+            container_width: 32,
+            destination_lsb: 4,
+            source_lsb: 0,
+            width: 8,
+        },
+        LayoutPlacementReport::Bits {
+            container: 0,
+            container_width: 32,
+            destination_lsb: 8,
+            source_lsb: 8,
+            width: 8,
+        },
+    ])
+    .unwrap_err();
+    assert!(err.0.contains("overlap in destination"), "{}", err.0);
+}
+
+#[test]
+fn record_deserialization_revalidates_sealed_placements_and_footprints() {
+    use record_storage::{Record, RecordLimits, RecordReader, RecordWriter};
+
+    let placement = uart_access_plan();
+    let mut writer = RecordWriter::new(RecordLimits::default());
+    placement.write(&mut writer).unwrap();
+    let bytes = writer.finish();
+    let mut reader = RecordReader::<()>::new(&bytes, RecordLimits::default()).unwrap();
+    let restored = ValidatedPlacement::read(&mut reader).unwrap();
+    reader.finish().unwrap();
+    assert_eq!(restored, placement);
+
+    // Forged placement with mutated SHA-256 commitment must be rejected on Record::read.
+    let mut forged = placement.clone();
+    let mut bad_commitment = forged.content_interpretation.commitment();
+    bad_commitment[0] ^= 0xff;
+    forged.content_interpretation =
+        access_vocabulary::extent_contracts::ExtentContentInterpretation::from_sha256_commitment(
+            forged.content_interpretation.compatibility_fingerprint(),
+            bad_commitment,
+        );
+    let mut forged_writer = RecordWriter::new(RecordLimits::default());
+    forged.write(&mut forged_writer).unwrap();
+    let forged_bytes = forged_writer.finish();
+    let mut forged_reader =
+        RecordReader::<()>::new(&forged_bytes, RecordLimits::default()).unwrap();
+    assert!(ValidatedPlacement::read(&mut forged_reader).is_err());
+
+    // Zero PlacementId and AccessFieldsId must be rejected on Record::read.
+    let mut zero_writer = RecordWriter::new(RecordLimits::default());
+    0u64.write(&mut zero_writer).unwrap();
+    let zero_bytes = zero_writer.finish();
+    let mut zero_p = RecordReader::<()>::new(&zero_bytes, RecordLimits::default()).unwrap();
+    assert!(PlacementId::read(&mut zero_p).is_err());
+    let mut zero_a = RecordReader::<()>::new(&zero_bytes, RecordLimits::default()).unwrap();
+    assert!(AccessFieldsId::read(&mut zero_a).is_err());
+
+    // Overflowing RelativeEffectFootprint must be rejected on Record::read.
+    let mut overflow_writer = RecordWriter::new(RecordLimits::default());
+    u64::MAX.write(&mut overflow_writer).unwrap();
+    1u64.write(&mut overflow_writer).unwrap();
+    let overflow_bytes = overflow_writer.finish();
+    let mut overflow_reader =
+        RecordReader::<()>::new(&overflow_bytes, RecordLimits::default()).unwrap();
+    assert!(RelativeEffectFootprint::read(&mut overflow_reader).is_err());
+}
