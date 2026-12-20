@@ -500,6 +500,7 @@ impl TerminalExecution<'_> {
             else {
                 return Err(malformed());
             };
+            let mut cursor = self.local_structural_identities.cursor();
             let captured = match backing.extent {
                 terminal_semantics::CollectionExtent::StoredLength => {
                     let selected =
@@ -515,19 +516,16 @@ impl TerminalExecution<'_> {
                     let collection = match collection {
                         Some(collection) => collection,
                         None => {
-                            let mut cursor = self.local_structural_identities.cursor();
                             let (root, _) = self.array_storage_root_staged(
                                 source.place,
                                 &mut cursor,
                                 &mut RuntimeRows::new(self.account.as_ref()),
                             )?;
-                            let selected = crate::engine::custody::project_structural_value(
+                            crate::engine::custody::project_structural_value(
                                 &self.structural_types(),
                                 &root,
                                 &source.path,
-                            )?;
-                            self.local_structural_identities.commit_cursor(cursor);
-                            selected
+                            )?
                         }
                     };
                     ElementView::structural(
@@ -551,7 +549,9 @@ impl TerminalExecution<'_> {
                 self.whole_representation_view(captured, source_layout, target_layout)?;
             let length = representation.length;
             let value = TerminalStructuralValue {
-                opaque_identity: self.local_structural_identities.allocate()?,
+                opaque_identity: self
+                    .local_structural_identities
+                    .allocate_staged(&mut cursor)?,
                 structural_type: result.structural_type,
                 qualifications: Vec::new(),
                 projected_qualifications: result.projected_qualifications.clone(),
@@ -565,19 +565,48 @@ impl TerminalExecution<'_> {
                 descriptor_home: Some(value.clone()),
                 access,
             };
-            if descriptor.is_borrowed_byte_view() {
-                self.byte_sequence_values.insert(
-                    result.place,
-                    crate::storage::byte_sequences::binding::ByteSequenceBinding::Representation(
-                        Arc::new(view),
-                    ),
-                )?;
+            let (byte_row, view_row) = if descriptor.is_borrowed_byte_view() {
+                (
+                    Some(RuntimeRows::from_rows(
+                        self.account.as_ref(),
+                        [(
+                            result.place,
+                            crate::storage::byte_sequences::binding::ByteSequenceBinding::Representation(
+                                Arc::new(view),
+                            ),
+                        )],
+                    )?),
+                    None,
+                )
             } else if matches!(descriptor, StructuralTypeShape::ElementView { .. }) {
-                self.element_view_values.insert(result.place, view)?;
+                (
+                    None,
+                    Some(RuntimeRows::from_rows(
+                        self.account.as_ref(),
+                        [(result.place, view)],
+                    )?),
+                )
             } else {
                 return Err(malformed());
+            };
+            let mut value_row =
+                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+            if let Some(byte_row) = &byte_row {
+                self.byte_sequence_values.validate_append(byte_row)?;
             }
-            self.structural_values.insert(result.place, value)?;
+            if let Some(view_row) = &view_row {
+                self.element_view_values.validate_append(view_row)?;
+            }
+            self.structural_values.validate_append(&value_row)?;
+            if let Some(mut byte_row) = byte_row {
+                self.byte_sequence_values.append(&mut byte_row)?;
+            }
+            if let Some(mut view_row) = view_row {
+                self.element_view_values.append(&mut view_row)?;
+            }
+            self.structural_values.append(&mut value_row)?;
+            self.local_structural_identities.commit_cursor(cursor);
+            self.track_affine_result(result);
             return Ok(OperationFlow::Advance);
         }
         let collection = terminal_semantics::element_view_shape_region_geometry(
@@ -624,14 +653,17 @@ impl TerminalExecution<'_> {
         if let ElementViewRegion::RepresentationBytes { start, end, .. } = region {
             let start = count(&start, &self.values)?;
             let end = count(&end, &self.values)?;
+            let mut cursor = self.local_structural_identities.cursor();
             let mut descriptor_value = TerminalStructuralValue {
-                opaque_identity: self.local_structural_identities.allocate()?,
+                opaque_identity: self
+                    .local_structural_identities
+                    .allocate_staged(&mut cursor)?,
                 structural_type: result.structural_type,
                 qualifications: Vec::new(),
                 projected_qualifications: result.projected_qualifications.clone(),
                 path: Vec::new(),
             };
-            if descriptor.is_borrowed_byte_view() {
+            let (byte_row, view_row) = if descriptor.is_borrowed_byte_view() {
                 let collection = collection.ok_or(malformed())?;
                 let bound = match collection.extent {
                     terminal_semantics::CollectionExtent::Fixed(length) => length,
@@ -645,7 +677,6 @@ impl TerminalExecution<'_> {
                 if start > end || u64::try_from(end).map_err(|_| malformed())? > bound {
                     return Err(malformed());
                 }
-                let mut cursor = self.local_structural_identities.cursor();
                 let (source_value, binding) = self.establish_byte_array_binding(
                     source,
                     &descriptor_value,
@@ -660,8 +691,13 @@ impl TerminalExecution<'_> {
                     descriptor_value,
                 )?;
                 descriptor_value = value;
-                self.local_structural_identities.commit_cursor(cursor);
-                self.byte_sequence_values.insert(result.place, binding)?;
+                (
+                    Some(RuntimeRows::from_rows(
+                        self.account.as_ref(),
+                        [(result.place, binding)],
+                    )?),
+                    None,
+                )
             } else {
                 if !matches!(descriptor, StructuralTypeShape::ElementView { .. }) {
                     return Err(malformed());
@@ -674,20 +710,41 @@ impl TerminalExecution<'_> {
                 let view =
                     self.representation_view(source, collection_type, element, start, end)?;
                 let extent = view.length;
-                self.element_view_values.insert(
-                    result.place,
-                    ElementView {
-                        diagnostic_source: source.place,
-                        backing: ElementViewBacking::Representation(Arc::new(view)),
-                        window: 0..extent,
-                        home: None,
-                        descriptor_home: None,
-                        access,
-                    },
-                )?;
+                (
+                    None,
+                    Some(RuntimeRows::from_rows(
+                        self.account.as_ref(),
+                        [(
+                            result.place,
+                            ElementView {
+                                diagnostic_source: source.place,
+                                backing: ElementViewBacking::Representation(Arc::new(view)),
+                                window: 0..extent,
+                                home: None,
+                                descriptor_home: None,
+                                access,
+                            },
+                        )],
+                    )?),
+                )
+            };
+            let mut value_row =
+                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, descriptor_value)])?;
+            if let Some(byte_row) = &byte_row {
+                self.byte_sequence_values.validate_append(byte_row)?;
             }
-            self.structural_values
-                .insert(result.place, descriptor_value)?;
+            if let Some(view_row) = &view_row {
+                self.element_view_values.validate_append(view_row)?;
+            }
+            self.structural_values.validate_append(&value_row)?;
+            if let Some(mut byte_row) = byte_row {
+                self.byte_sequence_values.append(&mut byte_row)?;
+            }
+            if let Some(mut view_row) = view_row {
+                self.element_view_values.append(&mut view_row)?;
+            }
+            self.structural_values.append(&mut value_row)?;
+            self.local_structural_identities.commit_cursor(cursor);
             self.track_affine_result(result);
             return Ok(OperationFlow::Advance);
         }
@@ -702,27 +759,37 @@ impl TerminalExecution<'_> {
             }
             let typed = self.typed_element_view(source, source_element, element)?;
             let extent = usize::try_from(length).map_err(|_| malformed())?;
-            self.element_view_values.insert(
-                result.place,
-                ElementView {
-                    diagnostic_source: source.place,
-                    backing: ElementViewBacking::Typed(Arc::new(typed)),
-                    window: 0..extent,
-                    home: None,
-                    descriptor_home: None,
-                    access,
-                },
+            let mut cursor = self.local_structural_identities.cursor();
+            let descriptor_value = TerminalStructuralValue {
+                opaque_identity: self
+                    .local_structural_identities
+                    .allocate_staged(&mut cursor)?,
+                structural_type: result.structural_type,
+                qualifications: Vec::new(),
+                projected_qualifications: result.projected_qualifications.clone(),
+                path: Vec::new(),
+            };
+            let mut view_row = RuntimeRows::from_rows(
+                self.account.as_ref(),
+                [(
+                    result.place,
+                    ElementView {
+                        diagnostic_source: source.place,
+                        backing: ElementViewBacking::Typed(Arc::new(typed)),
+                        window: 0..extent,
+                        home: None,
+                        descriptor_home: None,
+                        access,
+                    },
+                )],
             )?;
-            self.structural_values.insert(
-                result.place,
-                TerminalStructuralValue {
-                    opaque_identity: self.local_structural_identities.allocate()?,
-                    structural_type: result.structural_type,
-                    qualifications: Vec::new(),
-                    projected_qualifications: result.projected_qualifications.clone(),
-                    path: Vec::new(),
-                },
-            )?;
+            let mut value_row =
+                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, descriptor_value)])?;
+            self.element_view_values.validate_append(&view_row)?;
+            self.structural_values.validate_append(&value_row)?;
+            self.element_view_values.append(&mut view_row)?;
+            self.structural_values.append(&mut value_row)?;
+            self.local_structural_identities.commit_cursor(cursor);
             self.track_affine_result(result);
             return Ok(OperationFlow::Advance);
         }
@@ -1077,11 +1144,13 @@ impl TerminalExecution<'_> {
                 if stored_type != scalar.scalar_type() {
                     return Err(malformed());
                 }
+                self.require_guest_storage_mutation(&field.parent)?;
                 let stored = self.scalar_field_cell_mut(&field)?.ok_or(malformed())?;
                 if stored.scalar_type() != scalar.scalar_type() {
                     return Err(malformed());
                 }
                 stored.write(scalar)?;
+                self.invalidate_stored_provenance(&field.parent);
                 return Ok(());
             }
             let mut projection = Vec::with_capacity(1 + path.len());
@@ -1104,11 +1173,13 @@ impl TerminalExecution<'_> {
             if stored_type != scalar.scalar_type() {
                 return Err(malformed());
             }
+            self.require_guest_storage_mutation(&field.parent)?;
             let stored = self.scalar_field_cell_mut(&field)?.ok_or(malformed())?;
             if stored.scalar_type() != scalar.scalar_type() {
                 return Err(malformed());
             }
             stored.write(scalar)?;
+            self.invalidate_stored_provenance(&field.parent);
             Ok(())
         } else {
             if let Some(home) = &view.home {
@@ -1178,7 +1249,10 @@ impl TerminalExecution<'_> {
         path: &[StructuralPathSegment],
         element: TerminalScalarValue,
     ) -> Result<(), TerminalInterpretError> {
-        if view.access != StructuralAccess::MutableBorrow || index >= view.len() {
+        if view.access != StructuralAccess::MutableBorrow
+            || index >= view.len()
+            || !terminal_scalar_belongs_to_type(&element)
+        {
             return Err(malformed());
         }
         match &view.backing {
@@ -1550,5 +1624,185 @@ impl TerminalExecution<'_> {
             .commit_cursor(identity_cursor);
         self.track_affine_result(result);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod element_view_hardening_tests {
+    use super::*;
+    use crate::boundary::values::{StructuralRuntimePlace, StructuralScalarRuntimeField};
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::storage::structural_storage::HostStructuralPayload;
+    use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralRecordStorage, TerminalIdentityIndex,
+    };
+
+    #[test]
+    fn write_element_view_scalar_enforces_domain_guest_storage_and_provenance_invalidation() {
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let u8_scalar = ScalarType::Integer(u8_type);
+        let record_ty = StructuralTypeId::new(1).unwrap();
+        let array_ty = StructuralTypeId::new(2).unwrap();
+        let field_id = StructuralFieldId::new(1).unwrap();
+        let field_name = TerminalIdentityIndex(1);
+
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        let mut ids = terminal_psi::TerminalIdentityTableBuilder::default();
+        let _ = ids.intern("x");
+        module.identities = ids.build();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: record_ty,
+                identity: Default::default(),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields: vec![StructuralFieldDeclaration {
+                        declaration_identity: Default::default(),
+                        inline_carrier: None,
+                        id: field_id,
+                        identity: field_name,
+                        relevance: BindingRelevance::Relevant,
+                        field_type: StructuralFieldType::Scalar(u8_scalar),
+                        storage: None,
+                    }],
+                    storage: StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: array_ty,
+                identity: Default::default(),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: record_ty,
+                    length: ArrayExtent::Literal(1),
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let collection = TerminalStructuralValue::minted(10, array_ty, Vec::new());
+        let element_parent = StructuralRuntimePlace {
+            opaque_identity: 10,
+            path: vec![StructuralPathSegment::FixedIndex(0)],
+        };
+        let field_cell = StructuralScalarRuntimeField::member(element_parent.clone(), field_id);
+        execution
+            .structural_scalar_fields
+            .insert(
+                field_cell.clone(),
+                TerminalScalarValue::Integer {
+                    scalar_type: u8_type,
+                    value: IntegerValue::Unsigned(5),
+                },
+            )
+            .unwrap();
+        let view = ElementView::structural(
+            collection,
+            1,
+            StructuralAccess::MutableBorrow,
+            None,
+            PlaceId::new(1).unwrap(),
+        );
+        let field_path = [StructuralPathSegment::Field(field_name)];
+
+        // Negative 1: out-of-domain scalar value (256 for u8) is rejected before storage mutation.
+        assert!(matches!(
+            execution.write_element_view_scalar(
+                &view,
+                0,
+                &field_path,
+                TerminalScalarValue::Integer {
+                    scalar_type: u8_type,
+                    value: IntegerValue::Unsigned(256),
+                },
+            ),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+
+        // Negative 2: opaque host-lent storage refuses guest mutation via structural element view.
+        execution
+            .component_lent_host_atoms
+            .insert(element_parent.clone(), ())
+            .unwrap();
+        assert!(matches!(
+            execution.write_element_view_scalar(
+                &view,
+                0,
+                &field_path,
+                TerminalScalarValue::Integer {
+                    scalar_type: u8_type,
+                    value: IntegerValue::Unsigned(42),
+                },
+            ),
+            Err(TerminalInterpretError::StructuralArgumentPreparation { .. })
+        ));
+        assert_eq!(
+            execution.scalar_field_contents(&field_cell).unwrap(),
+            Some(TerminalScalarValue::Integer {
+                scalar_type: u8_type,
+                value: IntegerValue::Unsigned(5),
+            })
+        );
+
+        // Positive: guest-owned structural element write updates the scalar and invalidates provenance.
+        execution.component_lent_host_atoms.remove(&element_parent);
+        execution
+            .structural_host_atoms
+            .insert(element_parent.clone(), HostStructuralPayload::Opaque(1))
+            .unwrap();
+        execution
+            .write_element_view_scalar(
+                &view,
+                0,
+                &field_path,
+                TerminalScalarValue::Integer {
+                    scalar_type: u8_type,
+                    value: IntegerValue::Unsigned(42),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            execution.scalar_field_contents(&field_cell).unwrap(),
+            Some(TerminalScalarValue::Integer {
+                scalar_type: u8_type,
+                value: IntegerValue::Unsigned(42),
+            })
+        );
+        assert!(matches!(
+            execution.structural_host_atoms.get(&element_parent),
+            Some(HostStructuralPayload::Modified)
+        ));
     }
 }

@@ -5,6 +5,7 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::StructuralRuntimePlace;
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::record::storage::ConstructorStorage;
+use crate::storage::runtime_rows::RuntimeRows;
 use terminal_psi::{
     Operation, OperationKind, StructuralAccess, StructuralAffineDiscard, StructuralPathSegment,
     TerminalAccessLifecyclePlan,
@@ -135,8 +136,10 @@ impl TerminalExecution<'_> {
             },
         )?;
         let storage = storage.into_detached()?;
+        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+        self.structural_values.validate_append(&value_row)?;
         storage.install(self)?;
-        self.structural_values.insert(result.place, value)?;
+        self.structural_values.append(&mut value_row)?;
         self.live_affine_frontier = frontier;
         self.local_structural_identities
             .commit_cursor(identity_cursor);

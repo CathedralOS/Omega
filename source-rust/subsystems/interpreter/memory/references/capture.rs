@@ -1505,7 +1505,7 @@ impl TerminalExecution<'_> {
         destination
             .projected_qualifications
             .clone_from(&result.projected_qualifications);
-        if input.is_borrowed_byte_carrier() {
+        let (byte_row, view_row) = if input.is_borrowed_byte_carrier() {
             let binding = self.byte_descriptor_binding(source, descriptor)?;
             let length = self.byte_descriptor_length(&binding, descriptor)?;
             if let StructuralTypeShape::ByteSequence(
@@ -1516,16 +1516,43 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
             let exclusive = binding.exclusive_view_descriptor(self, &destination)?;
-            self.byte_sequence_values.insert(result.place, exclusive)?;
+            (
+                Some(RuntimeRows::from_rows(
+                    self.account.as_ref(),
+                    [(result.place, exclusive)],
+                )?),
+                None,
+            )
         } else {
             let exclusive = self
                 .element_view_argument(source, descriptor)?
                 .exclusive_reborrow()?
                 .with_descriptor_home(destination.clone());
-            self.element_view_values.insert(result.place, exclusive)?;
+            (
+                None,
+                Some(RuntimeRows::from_rows(
+                    self.account.as_ref(),
+                    [(result.place, exclusive)],
+                )?),
+            )
+        };
+        let mut value_row =
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, destination)])?;
+        if let Some(byte_row) = &byte_row {
+            self.byte_sequence_values.validate_append(byte_row)?;
         }
+        if let Some(view_row) = &view_row {
+            self.element_view_values.validate_append(view_row)?;
+        }
+        self.structural_values.validate_append(&value_row)?;
+        if let Some(mut byte_row) = byte_row {
+            self.byte_sequence_values.append(&mut byte_row)?;
+        }
+        if let Some(mut view_row) = view_row {
+            self.element_view_values.append(&mut view_row)?;
+        }
+        self.structural_values.append(&mut value_row)?;
         self.local_structural_identities.commit_cursor(cursor);
-        self.structural_values.insert(result.place, destination)?;
         self.track_affine_result(result);
         Ok(())
     }
@@ -1534,7 +1561,7 @@ impl TerminalExecution<'_> {
         &mut self,
         operation: &Operation,
         prepared: PreparedReference,
-        identity_cursor: Option<u64>,
+        mut identity_cursor: Option<u64>,
     ) -> Result<(), TerminalInterpretError> {
         let result = operation.result.structural().ok_or(malformed())?;
         // Formation owns the new permission's lifecycle. Shared type copy
@@ -1554,17 +1581,25 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        self.local_structural_identities
-            .commit_cursor(identity_cursor);
         let mut carrier = TerminalStructuralValue::minted(
-            self.local_structural_identities.allocate()?,
+            self.local_structural_identities
+                .allocate_staged(&mut identity_cursor)?,
             result.structural_type,
             Vec::new(),
         );
         carrier.projected_qualifications = prepared.projected_qualifications;
-        self.reference_referents
-            .insert(StructuralRuntimePlace::from(&carrier), prepared.referent)?;
-        self.structural_values.insert(result.place, carrier)?;
+        let mut ref_row = RuntimeRows::from_rows(
+            self.account.as_ref(),
+            [(StructuralRuntimePlace::from(&carrier), prepared.referent)],
+        )?;
+        let mut value_row =
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, carrier)])?;
+        self.reference_referents.validate_append(&ref_row)?;
+        self.structural_values.validate_append(&value_row)?;
+        self.reference_referents.append(&mut ref_row)?;
+        self.structural_values.append(&mut value_row)?;
+        self.local_structural_identities
+            .commit_cursor(identity_cursor);
         // Only an affine carrier is a value a later operation must end.
         if declared == StructuralMultiplicity::Affine {
             self.live_affine_frontier
@@ -1798,4 +1833,192 @@ fn resident_array_cell_requires_the_exact_selected_byte_and_loan() {
     assert!(!resident_array_cell_matches(&backing, 4, &cell, &sibling));
     let parent = StructuralRuntimePlace::from(&backing);
     assert!(!resident_array_cell_matches(&backing, 4, &parent, &backing));
+}
+
+#[test]
+fn install_formed_reference_requires_declared_result_and_rolls_back_on_storage_budget() {
+    use crate::boundary::values::TerminalStructuralValue;
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::engine::execution::TerminalExecution;
+    use build_model::accounting::BuildEvaluationSponsor;
+    use build_model::contracts::{
+        BuildEvaluationSponsorLimits, EvaluationMeasurementIdentity,
+        TerminalStorageScheduleIdentity,
+    };
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, OperationId, PlaceId, ScalarType, StructuralPlaceKind,
+        StructuralTypeId,
+    };
+    use std::sync::Arc;
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, StructuralAccess, StructuralMultiplicity,
+        StructuralOperationResult, StructuralPlaceDeclaration, StructuralTypeDeclaration,
+        StructuralTypeShape,
+    };
+
+    let measurement = EvaluationMeasurementIdentity::TerminalPsi {
+        work_schedule: terminal_work::WorkSchedule::CURRENT.identity(),
+        storage_schedule: TerminalStorageScheduleIdentity::CURRENT,
+    };
+    let scalar_ty = StructuralTypeId::new(1).unwrap();
+    let ref_ty = StructuralTypeId::new(2).unwrap();
+    let src_place = PlaceId::new(1).unwrap();
+    let dst_place = PlaceId::new(2).unwrap();
+    let op_id = OperationId::new(1).unwrap();
+
+    let build = |cell_limit: u64| {
+        let sponsor = BuildEvaluationSponsor::new_with_measurement(
+            BuildEvaluationSponsorLimits::new(100, 8, 2, 2, cell_limit, 100, 100, 100).unwrap(),
+            measurement,
+        )
+        .unwrap();
+        let account = sponsor.begin_invocation(measurement, 100).unwrap();
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: scalar_ty,
+                identity: Default::default(),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 8).unwrap(),
+                )),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                id: ref_ty,
+                identity: Default::default(),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: true,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Reference {
+                    referent: scalar_ty,
+                    access: StructuralAccess::SharedBorrow,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        module.machines[0]
+            .structural_places
+            .push(StructuralPlaceDeclaration {
+                id: dst_place,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: op_id,
+                    structural_type: ref_ty,
+                },
+            });
+        let execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            Some(account),
+        )
+        .unwrap();
+        (sponsor, execution)
+    };
+
+    let make_op = |multiplicity: StructuralMultiplicity| {
+        Operation::unsuspended(
+            op_id,
+            OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: dst_place,
+                structural_type: ref_ty,
+                multiplicity,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })),
+            OperationKind::EstablishReference {
+                source: StructuralArgument::whole(src_place, StructuralAccess::SharedBorrow),
+                storage: None,
+            },
+        )
+    };
+    let make_prepared = || PreparedReference {
+        projected_qualifications: Vec::new(),
+        referent: ReferenceReferent::from_view(TerminalStructuralValue::minted(
+            77,
+            scalar_ty,
+            Vec::new(),
+        )),
+    };
+
+    // Negative 1: wrong result multiplicity is rejected cleanly without mutating tables or cursor.
+    let (sponsor, mut execution) = build(16);
+    let baseline = sponsor.live_storage_cells();
+    let cursor_before = execution.local_structural_identities.cursor();
+    assert!(matches!(
+        execution.install_formed_reference(
+            &make_op(StructuralMultiplicity::Unrestricted),
+            make_prepared(),
+            cursor_before,
+        ),
+        Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+    ));
+    assert!(execution.reference_referents.is_empty());
+    assert!(execution.structural_values.is_empty());
+    assert!(execution.live_affine_frontier.is_empty());
+    assert_eq!(
+        execution.local_structural_identities.cursor(),
+        cursor_before
+    );
+    assert_eq!(sponsor.live_storage_cells(), baseline);
+
+    // Negative 2: storage budget exhausted on the second row rolls back reference_referents,
+    // identity cursor, and live_affine_frontier.
+    let (sponsor, mut execution) = build(baseline + 1);
+    let cursor_before = execution.local_structural_identities.cursor();
+    assert!(
+        execution
+            .install_formed_reference(
+                &make_op(StructuralMultiplicity::Affine),
+                make_prepared(),
+                cursor_before,
+            )
+            .is_err()
+    );
+    assert!(execution.reference_referents.is_empty());
+    assert!(execution.structural_values.is_empty());
+    assert!(execution.live_affine_frontier.is_empty());
+    assert_eq!(
+        execution.local_structural_identities.cursor(),
+        cursor_before
+    );
+    assert_eq!(sponsor.live_storage_cells(), baseline);
+
+    // Positive: sufficient budget installs both reference_referents, structural_values, and frontier.
+    let (sponsor, mut execution) = build(baseline + 2);
+    let cursor_before = execution.local_structural_identities.cursor();
+    execution
+        .install_formed_reference(
+            &make_op(StructuralMultiplicity::Affine),
+            make_prepared(),
+            cursor_before,
+        )
+        .unwrap();
+    assert_eq!(execution.reference_referents.len(), 1);
+    assert!(execution.structural_values.contains_key(&dst_place));
+    assert!(execution.live_affine_discard_at(dst_place).is_some());
+    assert_eq!(sponsor.live_storage_cells(), baseline + 2);
 }
