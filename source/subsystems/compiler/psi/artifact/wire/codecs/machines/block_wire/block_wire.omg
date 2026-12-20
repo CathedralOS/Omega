@@ -223,146 +223,69 @@ public machine is_assigned_operation_tag(
     }
 }
 
+// OperationRow starts with the operation identity, optional static reach
+// binding, optional required contract and result tag. A present binding may
+// be zero. A present contract must be a nonzero identity.
 public machine encode_operation_prefix(
     buf: @mutable [u8],
     offset: u64,
     pref: OperationPrefix
 ) -> WireCursor {
-    match pref.operation_id == 0u64 || (pref.has_required_contract && pref.required_contract == 0u64) {
-        true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
-        false ->
-            match pref.result_tag > TAG_OP_RESULT_STRUCTURAL {
-                true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
-                false -> {
-                    let r0: WireCursor = write_u64_le(buf, offset, pref.operation_id);
-                    match r0.code == OK {
-                        false -> r0,
-                        true -> {
-                            let r1: WireCursor = match pref.has_static_reach_binding {
-                                false -> write_u8(buf, r0.offset, 0u8),
-                                true -> {
-                                    let rt: WireCursor = write_u8(buf, r0.offset, 1u8);
-                                    match rt.code == OK {
-                                        false -> rt,
-                                        true -> write_u32_le(buf, rt.offset, pref.static_reach_binding)
-                                    }
-                                }
-                            };
-                            match r1.code == OK {
-                                false -> r1,
-                                true -> {
-                                    let r2: WireCursor = match pref.has_required_contract {
-                                        false -> write_u8(buf, r1.offset, 0u8),
-                                        true -> {
-                                            let rt: WireCursor = write_u8(buf, r1.offset, 1u8);
-                                            match rt.code == OK {
-                                                false -> rt,
-                                                true -> write_u64_le(buf, rt.offset, pref.required_contract)
-                                            }
-                                        }
-                                    };
-                                    match r2.code == OK {
-                                        false -> r2,
-                                        true -> write_u8(buf, r2.offset, pref.result_tag)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-    }
+    mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: |decl_wire|::ROLE_CLOSED_PUBLICATION };
+    let code: u32 = match {
+        pref.operation_id == 0 || (pref.has_required_contract && pref.required_contract == 0) -> ERR_ZERO_IDENTITY,
+        pref.result_tag > TAG_OP_RESULT_STRUCTURAL -> ERR_INVALID_TAG,
+        |decl_wire|::write_id(@mutable writer, buf, pref.operation_id) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
+        |decl_wire|::write_bool(@mutable writer, buf, pref.has_static_reach_binding) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
+        pref.has_static_reach_binding && |decl_wire|::write_u32(@mutable writer, buf, pref.static_reach_binding) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
+        |decl_wire|::write_optional_id(@mutable writer, buf, pref.has_required_contract, pref.required_contract) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
+        |decl_wire|::write_u8(@mutable writer, buf, pref.result_tag) != |codec|::CODEC_OK -> ERR_BUFFER_TOO_SMALL,
+        _ -> OK
+    };
+    WireCursor { code: code, offset: writer.offset }
 }
 
+// Only publish the new offset and fields once the complete prefix is valid.
 public machine decode_operation_prefix(
     buf: @[u8],
     offset: u64
 ) -> DecodeOperationPrefix {
-    let fallback: OperationPrefix = OperationPrefix {
-        operation_id: 0u64,
-        has_static_reach_binding: false,
-        static_reach_binding: 0u32,
-        has_required_contract: false,
-        required_contract: 0u64,
-        result_tag: 0u8
+    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: offset };
+    let identity: |decl_wire|::ReadU64Result = |decl_wire|::read_id(@mutable reader, buf);
+    let reach: |decl_wire|::ReadBoolResult = match identity.status == |codec|::CODEC_OK {
+        true -> |decl_wire|::read_bool(@mutable reader, buf),
+        false -> |decl_wire|::ReadBoolResult { status: identity.status, .. }
     };
-    let r_id: ReadU64 = read_u64_le(buf, offset);
-    match r_id.code == OK {
-        false -> DecodeOperationPrefix { code: r_id.code, offset: offset, value: fallback },
-        true ->
-            match r_id.value == 0u64 {
-                true -> DecodeOperationPrefix { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                false -> {
-                    let r_sb_flag: ReadU8 = read_u8(buf, r_id.offset);
-                    match r_sb_flag.code == OK {
-                        false -> DecodeOperationPrefix { code: r_sb_flag.code, offset: offset, value: fallback },
-                        true ->
-                            match r_sb_flag.value > 1u8 {
-                                true -> DecodeOperationPrefix { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
-                                false -> {
-                                    let r_sb: ReadU32 = match r_sb_flag.value == 1u8 {
-                                        true -> read_u32_le(buf, r_sb_flag.offset),
-                                        false -> ReadU32 { code: OK, offset: r_sb_flag.offset, value: 0u32 }
-                                    };
-                                    match r_sb.code == OK {
-                                        false -> DecodeOperationPrefix { code: r_sb.code, offset: offset, value: fallback },
-                                        true -> {
-                                            let r_rc_flag: ReadU8 = read_u8(buf, r_sb.offset);
-                                            match r_rc_flag.code == OK {
-                                                false -> DecodeOperationPrefix { code: r_rc_flag.code, offset: offset, value: fallback },
-                                                true ->
-                                                    match r_rc_flag.value > 1u8 {
-                                                        true -> DecodeOperationPrefix { code: ERR_INVALID_BOOLEAN, offset: offset, value: fallback },
-                                                        false -> {
-                                                            let r_rc: ReadU64 = match r_rc_flag.value == 1u8 {
-                                                                true -> read_u64_le(buf, r_rc_flag.offset),
-                                                                false -> ReadU64 { code: OK, offset: r_rc_flag.offset, value: 0u64 }
-                                                            };
-                                                            match r_rc.code == OK {
-                                                                false -> DecodeOperationPrefix { code: r_rc.code, offset: offset, value: fallback },
-                                                                true ->
-                                                                    match r_rc_flag.value == 1u8 && r_rc.value == 0u64 {
-                                                                        true ->
-                                                                            DecodeOperationPrefix { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                                                        false -> {
-                                                                            let r_res: ReadU8 = read_u8(buf, r_rc.offset);
-                                                                            match r_res.code == OK {
-                                                                                false ->
-                                                                                    DecodeOperationPrefix { code: r_res.code, offset: offset, value: fallback },
-                                                                                true ->
-                                                                                    match r_res.value > TAG_OP_RESULT_STRUCTURAL {
-                                                                                        true ->
-                                                                                            DecodeOperationPrefix {
-                                                                                                code: ERR_INVALID_TAG,
-                                                                                                offset: offset,
-                                                                                                value: fallback
-                                                                                            },
-                                                                                        false ->
-                                                                                            DecodeOperationPrefix {
-                                                                                                code: OK,
-                                                                                                offset: r_res.offset,
-                                                                                                value: OperationPrefix {
-                                                                                                    operation_id: r_id.value,
-                                                                                                    has_static_reach_binding: r_sb_flag.value == 1u8,
-                                                                                                    static_reach_binding: r_sb.value,
-                                                                                                    has_required_contract: r_rc_flag.value == 1u8,
-                                                                                                    required_contract: r_rc.value,
-                                                                                                    result_tag: r_res.value
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
+    let binding: |decl_wire|::ReadU32Result = match reach.value {
+        true -> |decl_wire|::read_u32(@mutable reader, buf),
+        false -> |decl_wire|::ReadU32Result { status: reach.status, .. }
+    };
+    let contract: |decl_wire|::ReadOptIdResult = match binding.status == |codec|::CODEC_OK {
+        true -> |decl_wire|::read_optional_id(@mutable reader, buf),
+        false -> |decl_wire|::ReadOptIdResult { status: binding.status, .. }
+    };
+    let result: |decl_wire|::ReadU8Result = match contract.status == |codec|::CODEC_OK {
+        true -> |decl_wire|::read_u8(@mutable reader, buf),
+        false -> |decl_wire|::ReadU8Result { status: contract.status, .. }
+    };
+    transition {
+        result.status == |codec|::CODEC_ERR_ZERO_IDENTITY -> DecodeOperationPrefix { code: ERR_ZERO_IDENTITY, offset: offset, .. },
+        // read_optional_id reports a non-Boolean presence byte as an invalid tag.
+        result.status == |codec|::CODEC_ERR_INVALID_BOOLEAN || result.status == |codec|::CODEC_ERR_INVALID_TAG ->
+            DecodeOperationPrefix { code: ERR_INVALID_BOOLEAN, offset: offset, .. },
+        result.status != |codec|::CODEC_OK -> DecodeOperationPrefix { code: ERR_UNEXPECTED_END, offset: offset, .. },
+        result.value > TAG_OP_RESULT_STRUCTURAL -> DecodeOperationPrefix { code: ERR_INVALID_TAG, offset: offset, .. },
+        _ ->
+            DecodeOperationPrefix {
+                code: OK,
+                offset: reader.offset,
+                value: OperationPrefix {
+                    operation_id: identity.value,
+                    has_static_reach_binding: reach.value,
+                    static_reach_binding: binding.value,
+                    has_required_contract: contract.present,
+                    required_contract: contract.value,
+                    result_tag: result.value
                 }
             }
     }

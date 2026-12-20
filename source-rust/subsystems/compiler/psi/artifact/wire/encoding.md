@@ -1196,13 +1196,19 @@ authenticated derivations, and update producer and receiving verifier together.
 
 A block row is a block id, counted parameter value declarations, counted erased
 scalar formal declarations, counted erased proof formals, counted structural
-parameters, counted operation rows, and one terminator row.
+parameters, counted operation rows, one terminator row, and an optional
+assembly exit constraint.
 
-An operation row is an operation id, a `u8` static-reach flag (1 adds a `u32`
-argument binding; 0 records none), a `u8` result tag (0 unit; 1 + value
-declaration; 2 + structural operation result), the `u8` operation tag, that
-tag's fields, and a trailing `u8` possibly-suspending crossing flag (1 adds a
-crossing id binding the call-side suspension demand; 0 records none).
+An operation row stores these fields in order. Each optional field begins
+with a Boolean byte. Zero omits the payload and one includes it.
+
+1. Operation id.
+2. Optional static-reach argument binding (`u32`). Zero is a valid binding.
+3. Optional required contract id. A present id must be nonzero.
+4. Result tag (`u8`). Tag 0 means unit, 1 adds a value declaration and 2
+   adds a structural operation result.
+5. Operation tag (`u8`) and the fields listed below for that tag.
+6. Optional crossing id binding the call-side suspension demand.
 
 For goal-free scalar leaves, each operand value ID must resolve to a unique
 scalar declaration in the machine. The operand and result types must satisfy
