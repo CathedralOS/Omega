@@ -1,10 +1,26 @@
-# Stage 03 body typing
+# Stage 03 · Symbol-resolved trees to typed trees
 
 The [batch driver](../../../driver/source_batch/type_source_batch.omg) calls
 [type_syntax.omg](type_syntax.omg) to check bodies against declaration signatures.
 The [package entrypoints](type_syntax_entrypoints.omg) also use this interface.
 All helpers below belong to the [same package](build.omg). They read frozen
 syntax and record results and refusals in the shared typed side table.
+
+## Follow a field
+
+1. The [batch driver](../../../driver/source_batch/type_source_batch.omg) passes
+   parsed roots and the resolved symbol table to `type_resolved_file`. It seeds
+   aliases before checking data members, machine signatures and bodies.
+2. [`type_data_definition`](types/type_declarations.omg) lowers each field type
+   and binds its symbol. [`compute_type_storage_usage`](types/type_packages_and_borrows.omg)
+   reads the interned type chain. [Storage rules](declarations/package_fields/package_fields.omg)
+   distinguish inline layout, unsized elements and owned state.
+3. `validate_and_merge_package_field_storage` records a refusal at the field or
+   updates the owner's storage class. [Preparation](../../../driver/source_batch/prepare_source_batch.omg)
+   reads the resulting typed table alongside the original roots and resolved symbols.
+
+See the [Rust stage](../../../../../../../source-rust/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/README.md)
+for the corresponding declaration and body checks.
 
 ## Follow a body
 

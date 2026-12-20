@@ -2194,7 +2194,7 @@ public machine type_data_definition(
                             },
                             false -> {}
                         };
-                        let field_storage: u8 = |pkg_bor|::compute_type_storage_usage(typed, field_ty, 8u64);
+                        let field_storage: u8 = |pkg_bor|::compute_type_storage_usage(typed, field_ty);
                         _ = |pkg_bor|::validate_and_merge_package_field_storage(
                             data_sym,
                             field_storage,

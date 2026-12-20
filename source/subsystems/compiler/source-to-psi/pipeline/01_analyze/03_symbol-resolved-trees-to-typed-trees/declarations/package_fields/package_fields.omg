@@ -1,5 +1,7 @@
-// Stage 03 package-field storage uniformity lattice and flat-pool memoization table.
-// Mirrors `03_symbol-resolved-trees-to-typed-trees/src/declarations/package_fields.rs`.
+// Stage 03 storage rules for fields that can depend on a hidden witness.
+// types/type_packages_and_borrows.omg walks the typed pool and applies
+// these projections. The completed table keys results by symbol and the
+// ordered storage classes of its arguments.
 
 public const STORAGE_INDEPENDENT: u8 = 0u8;
 public const STORAGE_UNIFORM: u8 = 1u8;
@@ -67,7 +69,7 @@ public machine storage_max(
     }
 }
 
-// Mirrors `descriptor` in `package_fields.rs`.
+// Callable descriptors require a uniform representation for each argument.
 public machine descriptor_storage(
     argument_storage: u8
 ) -> u8 {
@@ -78,7 +80,7 @@ public machine descriptor_storage(
     }
 }
 
-// Mirrors `TypeReferenceNode::Reference` storage projection.
+// A reference hides inline layout but still requires a sized referent.
 public machine reference_storage(
     referee_storage: u8
 ) -> u8 {
@@ -89,7 +91,7 @@ public machine reference_storage(
     }
 }
 
-// Mirrors `TypeReferenceNode::Slice` storage projection.
+// A slice exposes its element stride.
 public machine slice_storage(
     element_storage: u8
 ) -> u8 {
@@ -99,7 +101,7 @@ public machine slice_storage(
     }
 }
 
-// Mirrors `TypeReferenceNode::FixedArray` storage projection.
+// A witness-dependent length affects the inline size of the entire array.
 public machine fixed_array_storage(
     length_storage: u8,
     element_storage: u8
@@ -110,7 +112,7 @@ public machine fixed_array_storage(
     }
 }
 
-// Mirrors `validate_in_cohort` refusal classification for a package field.
+// Only a linear package can take custody of hidden state.
 public machine classify_package_field_violation(
     field_storage: u8,
     is_linear_package: bool
@@ -141,7 +143,7 @@ machine lookup_bound_storage_loop(
     }
 }
 
-// Mirrors `binding(symbol, bound)`.
+// Find the storage class assigned to a bound symbol.
 public machine lookup_bound_storage(
     bindings: @[StorageBinding],
     target_symbol: SymbolKey
@@ -168,7 +170,7 @@ machine merge_callable_storage_loop(
     }
 }
 
-// Mirrors `TypeReferenceNode::Callable` with early exit on `STORAGE_INVALID`.
+// Reject an invalid parameter before processing the result descriptor.
 public machine merge_callable_storage(
     parameter_storages: @[u8],
     return_storage: u8
@@ -211,7 +213,7 @@ machine merge_constrained_storage_loop(
     }
 }
 
-// Mirrors `TypeReferenceNode::Constrained` with `STORAGE_OWNED` ceiling short-circuiting.
+// Domain arguments can raise the storage class as far as owned custody.
 public machine merge_constrained_storage(
     base_storage: u8,
     constraint_arguments: @[DomainConstraintArgument]
@@ -238,7 +240,7 @@ machine hash_arguments_loop(
     }
 }
 
-// Mirrors `CompletedTable::hash_key` bit-for-bit.
+// Mix the symbol generation into the key before folding the arguments.
 public machine hash_completed_key(
     symbol: SymbolKey,
     argument_storages: @[u8]
@@ -330,7 +332,7 @@ machine lookup_completed_loop(
     }
 }
 
-// Mirrors `CompletedTable::get`: linear-probing lookup over flat pool storage.
+// Probe for a symbol and its argument sequence in the shared pool.
 public machine lookup_completed_storage(
     buckets: @[u32],
     entries: @[CompletedEntry],
@@ -465,7 +467,7 @@ machine insert_completed_loop(
     }
 }
 
-// Mirrors `CompletedTable::insert` into caller-owned flat pool and bucket buffers.
+// Existing entries update in place. A new key appends its arguments once.
 public machine insert_completed_storage(
     buckets: @mutable [u32],
     entries: @mutable [CompletedEntry],

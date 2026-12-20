@@ -80,13 +80,11 @@ public machine closed_extent_into(
     |type_decl|::closed_extent_into(page, handle, pending)
 }
 
-public machine compute_type_storage_usage_into(
+public machine compute_type_storage_usage(
     typed: @|tside|::TypedSyntaxSideTable,
-    type_id: u32,
-    depth_limit: u64,
-    wrappers: @mutable [u8]
+    type_id: u32
 ) -> u8 {
-    |pkg_bor|::compute_type_storage_usage_into(typed, type_id, depth_limit, wrappers)
+    |pkg_bor|::compute_type_storage_usage(typed, type_id)
 }
 
 public machine validate_witness_bindings_and_escapes_into(
