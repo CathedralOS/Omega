@@ -181,13 +181,13 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         // double-parsing and eager body parsing of unreached dependencies.
         transition (self.parser.sources.unit_count > 1) && (source.len >= 32768) {
             true -> validate_probe(preflight)
-            _ -> pooled(preflight)
+            _ -> pooled(self.parser, preflight, 0)
         }
     }
     machine validate_probe(preflight: OmegaUnitPreflight) {
         transition self.parser.sources.valid(source) {
             1 -> probe(self.parser, self.selected_machine, preflight)
-            _ -> pooled(OmegaUnitPreflight::Required)
+            _ -> pooled(self.parser, OmegaUnitPreflight::Required, 0)
         }
     }
     machine probe(original: OmegaParser, selected: i32, preflight: OmegaUnitPreflight) {
@@ -205,14 +205,28 @@ machine OmegaScalarCompiler::prepare_construction(@mutable self, source: @[u8], 
         }
     }
     machine restore(original: OmegaParser, selected: i32, preflight: OmegaUnitPreflight) {
-        self.parser = original;
         self.selected_machine = selected;
         self.reset_construction_directory();
-        transition true { true -> pooled(preflight) }
+        transition true { true -> pooled(original, preflight, 1) }
     }
-    machine pooled(preflight: OmegaUnitPreflight) {
-        let parser: OmegaParser = self.parser;
+    // Try the pooled grammar on the original input. Until it has a verdict
+    // keep the indexed refusal and its source span in self.parser. Running
+    // out of pooled rows cannot change what indexing the same files found.
+    machine pooled(original: OmegaParser, preflight: OmegaUnitPreflight, indexed: i32) {
+        let parser: OmegaParser = original;
         parser.parse_unit_set(source, 0, preflight);
+        transition parser.status {
+            OmegaParserStatus::ResourceFailure -> exhausted(parser, indexed)
+            _ -> install(parser)
+        }
+    }
+    machine exhausted(parser: OmegaParser, indexed: i32) {
+        transition indexed {
+            1 -> {}
+            _ -> install(parser)
+        }
+    }
+    machine install(parser: OmegaParser) {
         self.parser = parser;
         transition self.parser.status {
             OmegaParserStatus::Complete -> members()
