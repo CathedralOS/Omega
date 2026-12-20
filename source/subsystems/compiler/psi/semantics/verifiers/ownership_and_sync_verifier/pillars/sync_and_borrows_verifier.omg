@@ -12,6 +12,7 @@ use {synchronization}/kernel.omg as sync_kernel;
 use {synchronization}/masked_cycles.omg as sync_masked;
 use {synchronization}/predicates.omg as sync_predicates;
 use {sync_model}/sync_model.omg;
+use {sync_model}/token_wait.omg;
 use {psi_semantics_sync_progress_and_reachability}/spin_reachability_and_boundaries.omg as sync_reach;
 use {psi_semantics_sync_facts_and_async_workers}/async_worker_mutations.omg as async_mutations;
 use {psi_semantics_sync_component_and_owned_steps}/selected_forwarding_and_owned_steps.omg as sync_forwarding;
@@ -98,6 +99,12 @@ public data SyncBorrowsAndSharedMutScalarConfig [copy] {
 }
 
 public data SyncAndBorrowsVerificationInput [copy] {
+    live_token_count: u64;
+    live_tokens: [|token_wait|::LiveToken; 8];
+    projection_count: u64;
+    projections: [|token_wait|::Projection; 16];
+    interrupt_lock_count: u64;
+    interrupt_locks: [|token_wait|::PlacePath; 8];
     // 1. Synchronization kernel, masked subgraph & predicate implication (`synchronization`).
     kernel_node_count: u64;
     kernel_conflict_masks: [u64; 8];
@@ -1134,12 +1141,37 @@ public machine verify_sync_suspension_and_borrows(
     returned_sources: @mutable |returned_addresses|::ReturnSources,
     returned_catalog: @|returned_addresses|::BodyCatalog
 ) -> |refusals|::PillarVerifyOutcome {
-    match legacy_verify_stage1(input) {
-        |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
-        |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
-            match verified_subpackages <= 16u64 {
-                true -> continue_legacy_stage2_3(input, returned_sources, returned_catalog, verified_subpackages),
-                false -> continue_legacy_stage2_3(input, returned_sources, returned_catalog, 0u64)
+    let token_status: u32 = check_token_waits(input);
+    match token_status != |token_wait|::PROVED {
+        true -> |refusals|::PillarVerifyOutcome::Refused {
+                reason: |refusals|::SemanticVerifyRefusal::SyncKernelCheckFailed { code: token_status }
+            },
+        false ->
+            match legacy_verify_stage1(input) {
+                |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
+                |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
+                    match verified_subpackages <= 16u64 {
+                        true -> continue_legacy_stage2_3(input, returned_sources, returned_catalog, verified_subpackages),
+                        false -> continue_legacy_stage2_3(input, returned_sources, returned_catalog, 0u64)
+                    }
             }
+    }
+}
+
+machine check_token_waits(
+    input: @SyncAndBorrowsVerificationInput
+) -> u32 {
+    match input.live_token_count <= 8u64 && input.projection_count <= 16u64 && input.interrupt_lock_count <= 8u64 {
+        false -> |token_wait|::UNPROVED,
+        true -> {
+            // Each live guard contributes one wait and up to eight preemptions.
+            mutable edges: [|token_wait|::WaitEdge; 72];
+            |token_wait|::verify_linear_tokens(
+                @input.live_tokens[0u64..input.live_token_count],
+                @input.projections[0u64..input.projection_count],
+                @input.interrupt_locks[0u64..input.interrupt_lock_count],
+                @mutable edges[..]
+            )
+        }
     }
 }
