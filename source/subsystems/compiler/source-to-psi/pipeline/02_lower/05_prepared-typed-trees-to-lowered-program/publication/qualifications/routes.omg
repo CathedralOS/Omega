@@ -1000,3 +1000,45 @@ public machine select_nested_arg_parameter_scope(
         false -> inner_scope_id
     }
 }
+
+// --- #24560 Authored data requires clause origin preservation ---
+
+public data DataRequiresOriginRow [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    canonical_clause: u32;
+    authored_clause: u32;
+}
+
+// Mirrors `#24560` `default_obligations::install` + `reports/describe.rs`:
+// maps a canonical `DataDomain` clause index back to its authored `requires`
+// clause number when the sparse origin table records a remapping.
+public machine resolve_authored_data_requires_clause(
+    origins: @[DataRequiresOriginRow],
+    machine_id: u64,
+    operation_id: u64,
+    canonical_clause: u32
+) -> u32 {
+    scan_origins(origins, 0u64, machine_id, operation_id, canonical_clause)
+
+    machine scan_origins(
+        origins: @[DataRequiresOriginRow],
+        origin_index: u64,
+        machine_id: u64,
+        operation_id: u64,
+        canonical_clause: u32
+    ) -> u32
+        requires origin_index <= origins.length
+        terminates by origins.length - origin_index {
+        match origin_index == origins.length {
+            true -> canonical_clause,
+            false -> {
+                let row: DataRequiresOriginRow = origins[origin_index];
+                match row.machine_id == machine_id && row.operation_id == operation_id && row.canonical_clause == canonical_clause {
+                    true -> row.authored_clause,
+                    false -> scan_origins(origins, origin_index + 1u64, machine_id, operation_id, canonical_clause)
+                }
+            }
+        }
+    }
+}

@@ -3938,3 +3938,196 @@ public machine pure_callback_contract_admitted(
         0u64
     )
 }
+
+// --- #24563 Acyclic transitive synchronous closure & callback target resolution ---
+
+public data SyncRequirementNode [copy] {
+    boundary_id: u64;
+    is_local_provider: bool;
+    entry_service_start: u64;
+    entry_service_count: u64;
+}
+
+public data SyncServiceEdge [copy] {
+    service_id: u64;
+    service_exists: bool;
+    child_requirement_index: u64;
+}
+
+public const SYNC_CLOSURE_UNVISITED: u8 = 0u8;
+public const SYNC_CLOSURE_VISITING: u8 = 1u8;
+public const SYNC_CLOSURE_VISITED: u8 = 2u8;
+
+public const CALLBACK_TARGET_CALLABLE: u8 = 0u8;
+public const CALLBACK_TARGET_DECLARATION: u8 = 1u8;
+public const CALLBACK_TARGET_OPAQUE: u8 = 2u8;
+
+machine clear_u8_states(
+    states: @mutable [u8],
+    count: u64,
+    index: u64
+)
+    requires count <= states.length && index <= count
+    terminates by count - index {
+    match index == count {
+        true -> {},
+        false -> {
+            states[index] = SYNC_CLOSURE_UNVISITED;
+            clear_u8_states(states, count, index + 1u64)
+        }
+    }
+}
+
+machine max_dfs_budget(
+    node_count: u64,
+    edge_count: u64
+) -> u64 {
+    let cap: u64 = 18446744073709551615u64;
+    let nodes_and_edges: u64 = match edge_count <= cap - node_count {
+        true -> node_count + edge_count,
+        false -> cap
+    };
+    match nodes_and_edges < cap {
+        true -> nodes_and_edges + 1u64,
+        false -> cap
+    }
+}
+
+machine dfs_closure_loop(
+    requirements: @[SyncRequirementNode],
+    service_edges: @[SyncServiceEdge],
+    visit_state: @mutable [u8],
+    frame_nodes: @mutable [u64],
+    frame_edges: @mutable [u64],
+    depth: u64,
+    remaining_steps: u64
+) -> bool
+    requires requirements.length <= visit_state.length
+    requires requirements.length <= frame_nodes.length
+    requires requirements.length <= frame_edges.length
+    requires depth <= requirements.length
+    terminates by remaining_steps {
+    match depth == 0u64 {
+        true -> true,
+        false ->
+            match remaining_steps == 0u64 {
+                true -> false,
+                false -> {
+                    let top: u64 = depth - 1u64;
+                    let node_idx: u64 = frame_nodes[top];
+                    let edge_offset: u64 = frame_edges[top];
+                    match node_idx >= requirements.length {
+                        true -> false,
+                        false -> {
+                            let node: SyncRequirementNode = requirements[node_idx];
+                            match node.entry_service_start > service_edges.length || node.entry_service_count > service_edges.length - node.entry_service_start {
+                                true -> false,
+                                false ->
+                                    match edge_offset >= node.entry_service_count {
+                                        true -> {
+                                            visit_state[node_idx] = SYNC_CLOSURE_VISITED;
+                                            dfs_closure_loop(requirements, service_edges, visit_state, frame_nodes, frame_edges, top, remaining_steps - 1u64)
+                                        },
+                                        false -> {
+                                            let edge_index: u64 = node.entry_service_start + edge_offset;
+                                            let edge: SyncServiceEdge = service_edges[edge_index];
+                                            frame_edges[top] = edge_offset + 1u64;
+                                            match !edge.service_exists || edge.child_requirement_index >= requirements.length {
+                                                true -> false,
+                                                false -> {
+                                                    let child_idx: u64 = edge.child_requirement_index;
+                                                    let child_state: u8 = visit_state[child_idx];
+                                                    match child_state == 2u8 {
+                                                        true ->
+                                                            dfs_closure_loop(
+                                                                requirements,
+                                                                service_edges,
+                                                                visit_state,
+                                                                frame_nodes,
+                                                                frame_edges,
+                                                                depth,
+                                                                remaining_steps - 1u64
+                                                            ),
+                                                        false ->
+                                                            match child_state == 1u8 || !requirements[child_idx].is_local_provider || depth >= requirements.length {
+                                                                true -> false,
+                                                                false -> {
+                                                                    visit_state[child_idx] = SYNC_CLOSURE_VISITING;
+                                                                    frame_nodes[depth] = child_idx;
+                                                                    frame_edges[depth] = 0u64;
+                                                                    dfs_closure_loop(
+                                                                        requirements,
+                                                                        service_edges,
+                                                                        visit_state,
+                                                                        frame_nodes,
+                                                                        frame_edges,
+                                                                        depth + 1u64,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `#24563` `synchronization.rs::local_provider_choice`:
+// walks transitive `published_synchronous_entries` with 3-color cycle detection,
+// failing closed if any reachable requirement is non-local, any service is
+// missing, any child index is out of bounds, or a cycle exists.
+public machine local_provider_choice_acyclic_closure(
+    requirements: @[SyncRequirementNode],
+    service_edges: @[SyncServiceEdge],
+    root_index: u64,
+    visit_state_scratch: @mutable [u8],
+    frame_node_scratch: @mutable [u64],
+    frame_edge_scratch: @mutable [u64]
+) -> bool
+    requires requirements.length <= visit_state_scratch.length
+    requires requirements.length <= frame_node_scratch.length
+    requires requirements.length <= frame_edge_scratch.length {
+    match root_index >= requirements.length || !requirements[root_index].is_local_provider {
+        true -> false,
+        false -> {
+            clear_u8_states(visit_state_scratch, requirements.length, 0u64);
+            let root: SyncRequirementNode = requirements[root_index];
+            match root.entry_service_start > service_edges.length || root.entry_service_count > service_edges.length - root.entry_service_start {
+                true -> false,
+                false -> {
+                    visit_state_scratch[root_index] = SYNC_CLOSURE_VISITING;
+                    frame_node_scratch[0u64] = root_index;
+                    frame_edge_scratch[0u64] = 0u64;
+                    dfs_closure_loop(
+                        requirements,
+                        service_edges,
+                        visit_state_scratch,
+                        frame_node_scratch,
+                        frame_edge_scratch,
+                        1u64,
+                        max_dfs_budget(requirements.length, service_edges.length)
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#24563` `linear/flow.rs` fallback to `reachable_callable_invocations`:
+// accepts closed descriptors directly, or accepts a reachable invocation strictly
+// when `targets_are_resolved` is true and target kind is `CALLBACK_TARGET_CALLABLE`.
+public machine callback_target_descriptors_admitted(
+    has_closed_descriptors: bool,
+    has_reachable_operation: bool,
+    targets_are_resolved: bool,
+    target_kind: u8
+) -> bool {
+    has_closed_descriptors || (has_reachable_operation && targets_are_resolved && target_kind == CALLBACK_TARGET_CALLABLE)
+}
