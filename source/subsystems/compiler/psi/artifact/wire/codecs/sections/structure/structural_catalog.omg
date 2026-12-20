@@ -808,6 +808,33 @@ machine valid_fragments(
     }
 }
 
+// The target layout list contains only live fields. Its entries carry
+// the same storage descriptors as an authored record.
+public machine valid_target_storage(
+    bytes: @[u8],
+    field: @|fields|::FieldDeclaration,
+    storage: @|types|::FieldStorageDecoded,
+    size: u64
+) -> bool {
+    valid_storage(bytes, storage, field_footprint(field), size)
+}
+
+machine valid_storage(
+    bytes: @[u8],
+    storage: @|types|::FieldStorageDecoded,
+    footprint: u64,
+    size: u64
+) -> bool {
+    mutable field: |foundation|::FieldDeclSpec;
+    field.is_erased_relevance = footprint == ERASED_FIELD;
+    field.has_storage = storage.tag != |types|::FIELD_STORAGE_NONE;
+    field.has_byte_offset = field.has_storage && storage.tag != |types|::FIELD_STORAGE_FRAGMENTED;
+    field.byte_offset = storage.byte_offset;
+    field.has_element_stride = storage.tag == |types|::FIELD_STORAGE_REPEATED;
+    field.element_stride = storage.element_stride;
+    |foundation|::authored_field_status(@field, size) == |foundation|::ERR_OK && valid_extent(bytes, storage, footprint, size)
+}
+
 machine valid_extent(
     bytes: @[u8],
     storage: @|types|::FieldStorageDecoded,
@@ -868,14 +895,7 @@ machine storage_list(
             tag == |types|::TAG_RECORD_ACCESS_VIEW -> true,
             tag == |types|::TAG_RECORD_ACCESSOR -> (storage.tag == |types|::FIELD_STORAGE_NONE),
             _ -> {
-                mutable field: |foundation|::FieldDeclSpec;
-                field.is_erased_relevance = footprint == ERASED_FIELD;
-                field.has_storage = storage.tag != |types|::FIELD_STORAGE_NONE;
-                field.has_byte_offset = field.has_storage && storage.tag != |types|::FIELD_STORAGE_FRAGMENTED;
-                field.byte_offset = storage.byte_offset;
-                field.has_element_stride = storage.tag == |types|::FIELD_STORAGE_REPEATED;
-                field.element_stride = storage.element_stride;
-                |foundation|::authored_field_status(@field, row.byte_size) == |foundation|::ERR_OK && valid_extent(bytes, storage, footprint, row.byte_size)
+                valid_storage(bytes, storage, footprint, row.byte_size)
             }
         }
     }
