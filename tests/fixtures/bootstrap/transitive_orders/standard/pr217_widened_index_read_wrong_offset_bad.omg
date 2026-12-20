@@ -1,0 +1,21 @@
+data TypeRef [copy] {
+    tag: u8;
+    symbol: u32;
+}
+
+machine bad_offset(arg_pool: @[u32], type_refs: @[TypeRef], pos_u32: u32) -> u32 {
+    let pos: u64 = pos_u32 as u64;
+    match pos + 1u64 < arg_pool.length && (arg_pool[pos + 1u64] as u64) < type_refs.length {
+        true -> type_refs[arg_pool[pos] as u64].symbol,
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    let pool: [u32; 2] = [0u32, 1u32];
+    let refs: [TypeRef; 2] = [
+        TypeRef { tag: 0u8, symbol: 10u32 },
+        TypeRef { tag: 1u8, symbol: 42u32 }
+    ];
+    match bad_offset(@pool[..], @refs[..], 0u32) == 10u32 { true -> 42u8, false -> 1u8 }
+}

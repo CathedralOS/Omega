@@ -1738,3 +1738,9 @@ pr217_result_field_guard_diff_sum_plus_one_bad	refuse	2	0	ensures result.found =
 pr217_field_var_sum_ceiling_index_i_le_len_bad	refuse	2	0	machine bad_le
 pr217_field_var_sum_ceiling_index_missing_cap_bad	refuse	2	0	machine bad_cap
 pr217_field_var_sum_ceiling_index_missing_diff_bad	refuse	2	0	+ i
+pr217_widened_index_read_ok	exit	42
+pr217_widened_index_read_wrong_offset_bad	refuse	2	0	type_refs[arg_pool[pos] as u64]
+pr217_widened_index_read_wrong_slice_bad	refuse	2	0	type_refs[arg_pool[pos + 1u64] as u64]
+pr217_widened_index_read_weak_le_bad	refuse	2	0	type_refs[arg_pool[pos + 1u64] as u64]
+pr217_widened_index_read_mut_slice_bad	refuse	2	0	type_refs[arg_pool[pos + 1u64] as u64]
+pr217_widened_index_read_wrong_match_arm_bad	refuse	2	0	type_refs[arg_pool[pos + 1u64] as u64]

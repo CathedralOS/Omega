@@ -1,0 +1,31 @@
+data TypeRef [copy] {
+    tag: u8;
+    symbol: u32;
+}
+
+machine bad_arm(arg_pool: @[u32], type_refs: @[TypeRef], pos_u32: u32, arg_len: u32) -> u32 {
+    let pos: u64 = pos_u32 as u64;
+    let ok1: bool = match arg_len == 1u32 {
+        true -> true,
+        _ ->
+            pos + 1u64 < arg_pool.length
+                && (arg_pool[pos + 1u64] as u64) < type_refs.length
+    };
+    match !ok1 {
+        true -> 0u32,
+        _ ->
+            match arg_len == 1u32 && pos + 1u64 < arg_pool.length {
+                true -> type_refs[arg_pool[pos + 1u64] as u64].symbol,
+                _ -> 0u32
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let pool: [u32; 2] = [0u32, 1u32];
+    let refs: [TypeRef; 2] = [
+        TypeRef { tag: 0u8, symbol: 10u32 },
+        TypeRef { tag: 1u8, symbol: 42u32 }
+    ];
+    match bad_arm(@pool[..], @refs[..], 0u32, 1u32) == 42u32 { true -> 42u8, false -> 1u8 }
+}
