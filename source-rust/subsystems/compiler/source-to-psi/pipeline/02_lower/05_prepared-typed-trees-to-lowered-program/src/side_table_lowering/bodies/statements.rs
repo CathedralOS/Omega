@@ -658,36 +658,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             value: init_expr,
                             home: None,
                         });
-                    } else if needs_home
-                        && let ValueType::Scalar(scalar, qualification) = value_type
-                    {
-                        self.scope.mark_homed(slot);
-                        if qualification.policy.is_some() {
-                            self.context
-                                .intern_scalar_element_record(scalar, qualification);
-                        }
-                        let home = Some(self.context.scalar_home_identity(scalar, qualification));
-                        let source = SourceOrigin::of(local.name.source_span());
-                        out.push(Statement::Declare {
-                            slot,
-                            home: home.clone(),
-                            source,
-                        });
-                        out.push(Statement::Store {
-                            slot_home: home,
-                            destination: Expression {
-                                call_context: None,
-                                kind: ExpressionKind::Slot(slot),
-                                result: Some(value_type),
-                                source,
-                            },
-                            value: init_expr,
-                            source,
-                        });
                     } else {
-                        if needs_home && matches!(value_type, ValueType::Record(..)) {
+                        if needs_home {
                             self.scope.mark_homed(slot);
+                            if let ValueType::Scalar(scalar, qualification) = value_type
+                                && qualification.policy.is_some()
+                            {
+                                self.context
+                                    .intern_scalar_element_record(scalar, qualification);
+                            }
                         }
+                        // The borrow or store supplies the slot's home during
+                        // place planning. Bind establishes that home with the
+                        // actual initializer, preserving its exact SSA value.
                         out.push(Statement::Bind {
                             slot,
                             value: init_expr,

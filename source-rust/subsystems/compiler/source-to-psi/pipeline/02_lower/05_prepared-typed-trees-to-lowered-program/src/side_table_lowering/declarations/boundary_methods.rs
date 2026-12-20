@@ -437,25 +437,11 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         // A host request and a component export must commit the same authored types.
         if description.is_none() {
             let signature = context.syntax.items.state_signature(sig_handle);
-            let parameters = context
-                .syntax
-                .items
-                .state_parameters(signature.parameters)
-                .iter()
-                .map(|&handle| context.syntax.items.state_parameter(handle))
-                .filter(|parameter| parameter.relevance != language_core::BindingRelevance::Erased)
-                .map(|parameter| {
-                    super::super::native_services::declared_type(
-                        context.syntax,
-                        parameter.type_reference,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>();
-            let result = ret_ref
-                .is_valid()
-                .then(|| super::super::native_services::declared_type(context.syntax, ret_ref))
-                .transpose();
-            if let (Ok(parameters), Ok(result)) = (parameters, result) {
+            if let Ok((parameters, result)) = super::super::native_services::declared_types(
+                context.syntax,
+                signature.parameters,
+                ret_ref,
+            ) {
                 boundary
                     .declaration
                     .set_declared_types(parameters, result.unwrap_or_else(|| "unit".to_owned()));

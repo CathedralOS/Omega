@@ -43,9 +43,15 @@ pub(super) fn side_table_test_product_ready(
                 source_compiler::compile_product::SideTableProviderWork::PrepareLayouts(_)
             )
     });
+    let external_providers_ready = module.interfaces.external_providers.iter().all(|row| {
+        matches!(
+            row.sealed_intrinsic,
+            Some(terminal_psi::TerminalSealedNativeIntrinsic::Wasm(_))
+        )
+    });
     module.entry.is_some()
         && module.program_entry_contract(target_name).is_ok()
-        && module.interfaces.external_providers.is_empty()
+        && external_providers_ready
         && provider_work_ready
 }
 

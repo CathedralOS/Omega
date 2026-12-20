@@ -428,12 +428,45 @@ fn direct_leaves(
             let [(_, required)] = &requirements[begin..end] else {
                 return Err("native conformance has no unique exact required boundary".into());
             };
-            let owner = required.owner.identity();
+            // Sealed Core members have a revision-bound source owner and
+            // a separate service schema. Resolve the latter only through
+            // the exact provider selected for this target and application.
+            let selected_schema = if row.sealed_intrinsic.is_some()
+                && let Some(provider) = &row.provider
+            {
+                let application = required
+                    .owning_service
+                    .and_then(|id| module.service(id))
+                    .ok_or("sealed native requirement lost its service application")?
+                    .identity;
+                let mut choices = module
+                    .interfaces
+                    .provider_selections
+                    .iter()
+                    .filter(|choice| {
+                        choice.target == target
+                            && choice.schema_application == application
+                            && choice.provider_declaration == provider.declaration.identity()
+                            && choice.provider_identity == provider.identity
+                            && choice.provider_package == provider.package
+                    });
+                let (Some(choice), None) = (choices.next(), choices.next()) else {
+                    return Err(
+                        "sealed native member needs a unique selected service application".into(),
+                    );
+                };
+                Some((choice.schema_declaration, application))
+            } else {
+                None
+            };
+            let owner =
+                selected_schema.map_or(required.owner.identity(), |(declaration, _)| declaration);
             let begin = schemas.partition_point(|schema| schema.declaration < owner);
             let end =
                 begin + schemas[begin..].partition_point(|schema| schema.declaration == owner);
             let mut matching_schemas = schemas[begin..end].iter().copied().filter(|schema| {
-                schema.surface.trait_package_identity == row.requirement_package
+                selected_schema.is_none_or(|(_, application)| application == schema.application)
+                    && schema.surface.trait_package_identity == row.requirement_package
                     && schema.surface.methods.iter().any(|method| {
                         schema.surface.identity_text(method.requirement_identity) == requirement
                     })
