@@ -595,3 +595,116 @@ public machine test_zeroed_structural_unbounded_slices()
         }
     }
 }
+
+public machine test_target_sum_zeroed_graph_and_summary()
+    satisfies ZeroedStructuralTests::run
+    crashes? Trap {
+    // 1: TargetSum with zero case, 1 valid direct scalar field + 1 valid zero-case scalar field
+    // 2: TargetSum without zero case (must fail both graph and summary)
+    // 3: Sum without zero case (must fail both graph and summary)
+    // 4: TargetSum with zero case, 1 invalid direct scalar field (must fail graph)
+    let types: [|zs|::ZeroedTypeDesc; 4] = [
+        |zs|::ZeroedTypeDesc {
+            id: 1u64,
+            shape: |zs|::SHAPE_TARGET_SUM,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            has_zero_case: true,
+            zero_case_fields_start: 1u64,
+            zero_case_fields_len: 1u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 2u64,
+            shape: |zs|::SHAPE_TARGET_SUM,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 1u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 3u64,
+            shape: |zs|::SHAPE_SUM,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 0u64,
+            fields_len: 0u64,
+            has_zero_case: false,
+            zero_case_fields_start: 0u64,
+            zero_case_fields_len: 0u64
+        },
+        |zs|::ZeroedTypeDesc {
+            id: 4u64,
+            shape: |zs|::SHAPE_TARGET_SUM,
+            scalar_restriction_rejects_zero: false,
+            atomic_supported_zero: false,
+            is_byte_scalar: false,
+            view_access: |zs|::ACCESS_NONE,
+            element_type: 0u64,
+            has_literal_length: false,
+            array_length: 0u64,
+            fields_start: 2u64,
+            fields_len: 1u64,
+            has_zero_case: true,
+            zero_case_fields_start: 1u64,
+            zero_case_fields_len: 1u64
+        }
+    ];
+    let fields: [|zs|::ZeroedFieldDesc; 3] = [
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_SCALAR,
+            structural_target: 0u64,
+            scalar_accepts_zero: true,
+            byte_zero_valid: false
+        },
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_SCALAR,
+            structural_target: 0u64,
+            scalar_accepts_zero: true,
+            byte_zero_valid: false
+        },
+        |zs|::ZeroedFieldDesc {
+            erased: false,
+            kind: |zs|::FIELD_SCALAR,
+            structural_target: 0u64,
+            scalar_accepts_zero: false,
+            byte_zero_valid: false
+        }
+    ];
+
+    require_true(|zs|::zeroed_declaration_graph(@types[..], @fields[..], 1u64, false, false, false));
+    let s1: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 1u64);
+    require_true(s1.valid && s1.has_selection && s1.leaves == 3u64);
+
+    // Negative: missing zero case fails both zeroed_declaration_graph and zeroed_sum_summary.
+    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 2u64, false, false, false));
+    let s2: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 2u64);
+    require_true(!s2.valid);
+
+    let s3: |zs|::ZeroedSumSummary = |zs|::zeroed_sum_summary(@types[..], @fields[..], 3u64);
+    require_true(!s3.valid);
+
+    // Negative: non-zero-valid direct field fails zeroed_declaration_graph on TargetSum.
+    require_true(!|zs|::zeroed_declaration_graph(@types[..], @fields[..], 4u64, false, false, false));
+}
