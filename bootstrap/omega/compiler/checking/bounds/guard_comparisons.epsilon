@@ -301,7 +301,7 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     machine unfold_scoped(origin: i32) {
         transition scope < 0 {
             true -> self.predicate_implies_in_scope(goal, origin, truth, -1, 0, depth, use_active, 1)
-            _ -> self.predicate_implies_in_scope(goal, origin, truth, origin, truth, depth, use_active, 1)
+            _ -> self.predicate_implies_in_scope(goal, origin, truth, scope, scope_truth, depth, use_active, 1)
         }
     }
     machine unfold_record_field() {
@@ -3713,7 +3713,10 @@ machine OmegaScalarCompiler::guard_slice_term_monotone(
             arg_slot, 8, self.place_roots[subject], self.place_offsets[subject], 0);
         transition (self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) == 1) ||
             ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
-            (self.statement_arm_direct_stable_goal(state, self.value_befores[subject], sub) == 1) {
+            (self.statement_arm_direct_stable_goal(state, self.value_befores[subject], sub) == 1) ||
+            ((self.arm_query_state == state) && (self.arm_query_before >= 0) &&
+             (self.arm_query_before != self.value_befores[subject]) &&
+             (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, sub) == 1)) {
             true -> 1
             _ -> fallback(bound_term, match_term, second, retry)
         }
@@ -3737,7 +3740,10 @@ machine OmegaScalarCompiler::guard_slice_term_monotone(
             ((headroom == 1) && (self.exact_successor_of(arg, subject) == 1)) ||
             (self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) == 1) ||
             ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
-            (self.statement_arm_direct_stable_goal(state, self.value_befores[subject], sub) == 1) {
+            (self.statement_arm_direct_stable_goal(state, self.value_befores[subject], sub) == 1) ||
+            ((self.arm_query_state == state) && (self.arm_query_before >= 0) &&
+             (self.arm_query_before != self.value_befores[subject]) &&
+             (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, sub) == 1)) {
             true -> 1
             _ -> check_slack_add(arg, bound_term, match_term, second, retry, slack)
         }

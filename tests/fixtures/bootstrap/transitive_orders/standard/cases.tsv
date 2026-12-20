@@ -1671,3 +1671,15 @@ pr199_entry_order_ne_inverted_polarity_bad	refuse	2	0	pack_one(sig, out_params, 
 pr199_entry_order_ne_loose_cap_bad	refuse	2	0	pack_one(@signatures[idx], out_params, idx * 4u64)
 pr199_entry_order_ne_short_slice_bad	refuse	2	0	pack_one(@signatures[idx], out_params, idx * 4u64)
 pr199_entry_order_guard_rhs_loose_bad	refuse	2	0	pack_one(@signatures[idx], out_params, idx * 4u64)
+pr213_slice_cond_order_ok	exit	42
+pr213_mut_record_field_zero_slice_ok	exit	42
+pr213_nested_bool_local_slice_monotone_ok	exit	42
+pr213_slice_cond_order_wrong_limit_bad	refuse	2	0	collect_le(count, head)
+pr213_slice_cond_order_strict_from_weak_bad	refuse	2	0	collect_lt(idx, head)
+pr213_slice_cond_order_wrong_polarity_bad	refuse	2	0	collect_le(count, head)
+pr213_mut_record_field_zero_slice_nonzero_bad	refuse	2	0	collect(counts, out)
+pr213_mut_record_field_zero_slice_strict_bad	refuse	2	0	collect_strict(counts, out)
+pr213_mut_record_field_zero_slice_clobbered_bad	refuse	2	0	collect(counts, out)
+pr213_nested_bool_local_slice_monotone_no_eq_bad	refuse	2	0	scan_span(pool, rec.start, input, input.length)
+pr213_nested_bool_local_slice_monotone_disjunct_bad	refuse	2	0	scan_span(pool, rec.start, input, input.length)
+pr213_nested_bool_local_slice_monotone_mutable_bad	refuse	2	0	scan_span(pool, rec.start, input, n)

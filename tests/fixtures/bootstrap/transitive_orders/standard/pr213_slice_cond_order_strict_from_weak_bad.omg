@@ -1,0 +1,15 @@
+machine collect_lt(idx: u64, head: @[u32]) -> u32
+    requires head.length == 0u64 || idx < head.length {
+    0u32
+}
+machine bad_strict(idx: u64, head: @[u32]) -> u32 {
+    match (head.length == 0u64 || idx <= head.length) {
+        false -> 0u32,
+        true -> collect_lt(idx, head)
+    }
+}
+public machine main() -> u8 {
+    mutable h: [u32; 2] = [1u32, 2u32];
+    let _r: u32 = bad_strict(2u64, @h[..]);
+    42u8
+}
