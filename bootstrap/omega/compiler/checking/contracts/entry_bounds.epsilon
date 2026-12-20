@@ -9088,13 +9088,32 @@ machine OmegaScalarCompiler::prove_correlated_match_scalar_order(
         }
     }
     machine check_rows(lrow: OmegaExpressionSyntax, rrow: OmegaExpressionSyntax) {
-        transition (lrow.payload0 >= 0) && (rrow.payload0 >= 0) &&
-            (lrow.payload2 >= 0) && (rrow.payload2 >= 0) &&
-            (self.pure_value(lrow.payload2) == 1) &&
-            (self.stable_predicate(state_index, lrow.payload2) == 1) &&
-            (self.stable_predicate(state_index, rrow.payload2) == 1) &&
-            (self.same_bool_comparison(lrow.payload2, rrow.payload2) == 1) {
-            true -> extract_vals(lrow.payload2,
+        transition (lrow.payload0 >= 0) && (rrow.payload0 >= 0) {
+            true -> resolve_left(lrow, rrow, self.resolve_match_arm_guard(lrow, self.parser.match_arms[lrow.payload0]))
+            _ -> 0
+        }
+    }
+    machine resolve_left(lrow: OmegaExpressionSyntax, rrow: OmegaExpressionSyntax, lg: OmegaMatchArmGuard) {
+        transition lg {
+            OmegaMatchArmGuard::Guard{ag, at, neg} ->
+                resolve_right(lrow, rrow, ag, self.resolve_match_arm_guard(rrow, self.parser.match_arms[rrow.payload0]))
+            _ -> 0
+        }
+    }
+    machine resolve_right(lrow: OmegaExpressionSyntax, rrow: OmegaExpressionSyntax, lcond: i32, rg: OmegaMatchArmGuard) {
+        transition rg {
+            OmegaMatchArmGuard::Guard{ag, at, neg} -> check_conds(lrow, rrow, lcond, ag)
+            _ -> 0
+        }
+    }
+    machine check_conds(lrow: OmegaExpressionSyntax, rrow: OmegaExpressionSyntax, lcond: i32, rcond: i32) {
+        transition (lcond >= 0) && (rcond >= 0) &&
+            (self.pure_value(lcond) == 1) &&
+            (self.stable_predicate(state_index, lcond) == 1) &&
+            (self.stable_predicate(state_index, rcond) == 1) &&
+            ((self.same_bool_comparison(lcond, rcond) == 1) ||
+             (self.same_bool_predicate(lcond, rcond, 0, 8) == 1)) {
+            true -> extract_vals(lcond,
                 self.bool_match_branch_value(lrow, 1), self.bool_match_branch_value(lrow, 0),
                 self.bool_match_branch_value(rrow, 1), self.bool_match_branch_value(rrow, 0))
             _ -> 0
@@ -10448,27 +10467,38 @@ machine OmegaScalarCompiler::bool_match_branch_value(
         _ -> -1
     }
     machine check_first(a0: OmegaValueMatchArm) {
-        transition self.is_bool_guard_kind(a0.pattern.kind) {
-            1 -> check_layout(a0)
+        transition self.resolve_match_arm_guard(row, a0) {
+            OmegaMatchArmGuard::Guard{condition, truth, neg_truth} -> check_layout(a0, truth)
             _ -> -1
         }
     }
-    machine check_layout(a0: OmegaValueMatchArm) {
+    machine check_layout(a0: OmegaValueMatchArm, b0: i32) {
         transition a0.next_arm < 0 {
-            true -> check_one_fb(a0)
-            _ -> check_two(a0, self.parser.match_arms[a0.next_arm])
+            true -> check_one_fb(a0, b0)
+            _ -> check_two(a0, b0, self.parser.match_arms[a0.next_arm])
         }
     }
-    machine check_one_fb(a0: OmegaValueMatchArm) {
+    machine check_one_fb(a0: OmegaValueMatchArm, b0: i32) {
         transition row.payload1 >= 0 {
-            true -> ((a0.pattern.boolean == want) * a0.value) + ((a0.pattern.boolean != want) * row.payload1)
+            true -> ((b0 == want) * a0.value) + ((b0 != want) * row.payload1)
             _ -> -1
         }
     }
-    machine check_two(a0: OmegaValueMatchArm, a1: OmegaValueMatchArm) {
-        transition (row.payload1 < 0) && (self.is_bool_guard_kind(a1.pattern.kind) == 1) &&
-            (a1.next_arm < 0) && (a0.pattern.boolean != a1.pattern.boolean) {
-            true -> ((a0.pattern.boolean == want) * a0.value) + ((a1.pattern.boolean == want) * a1.value)
+    machine check_two(a0: OmegaValueMatchArm, b0: i32, a1: OmegaValueMatchArm) {
+        transition (row.payload1 < 0) && (a1.next_arm < 0) {
+            true -> check_two_guard(a0, b0, a1)
+            _ -> -1
+        }
+    }
+    machine check_two_guard(a0: OmegaValueMatchArm, b0: i32, a1: OmegaValueMatchArm) {
+        transition self.resolve_match_arm_guard(row, a1) {
+            OmegaMatchArmGuard::Guard{condition, truth, neg_truth} -> check_two_pick(a0, b0, a1, truth)
+            _ -> -1
+        }
+    }
+    machine check_two_pick(a0: OmegaValueMatchArm, b0: i32, a1: OmegaValueMatchArm, b1: i32) {
+        transition b0 != b1 {
+            true -> ((b0 == want) * a0.value) + ((b1 == want) * a1.value)
             _ -> -1
         }
     }
