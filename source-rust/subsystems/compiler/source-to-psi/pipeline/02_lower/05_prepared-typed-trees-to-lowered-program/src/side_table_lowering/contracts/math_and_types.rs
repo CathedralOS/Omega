@@ -176,6 +176,495 @@ pub(super) fn lower_integer_math_comparison(
     }
 }
 
+#[derive(Clone)]
+pub(super) struct RationalMathTerm {
+    numerator: IntegerMathTerm,
+    denominator: IntegerMathTerm,
+    is_rational: bool, // True when formed via `/` or decimal literal; never implicitly narrows to Int/Nat.
+    nonzero_obligations: Vec<IntegerMathTerm>, // Every divisor formed inside this term.
+}
+
+impl RationalMathTerm {
+    fn from_integer(term: IntegerMathTerm) -> Self {
+        Self {
+            numerator: term,
+            denominator: IntegerMathTerm::literal(IntegerValue::Unsigned(1)),
+            is_rational: false,
+            nonzero_obligations: Vec::new(),
+        }
+    }
+}
+
+fn unlanded_decimal_rational(
+    context: &SideTableContext<'_>,
+    spelling: &syntax_trees::FloatSpelling,
+) -> Option<bignum::BigRational> {
+    let raw = spelling.as_str(context.syntax).trim();
+    if raw.is_empty()
+        || raw.ends_with("f32")
+        || raw.ends_with("f64")
+        || raw.eq_ignore_ascii_case("nan")
+        || raw.eq_ignore_ascii_case("inf")
+        || raw.eq_ignore_ascii_case("infinity")
+    {
+        return None;
+    }
+    bignum::BigRational::from_decimal_str(raw)
+}
+
+fn big_int_to_math_term(value: &bignum::BigInt) -> Option<IntegerMathTerm> {
+    let magnitude = value.abs().to_u128()?;
+    let negative = value.is_negative() && magnitude != 0;
+    let literal = IntegerMathLiteral::new(negative, magnitude).ok()?;
+    Some(IntegerMathTerm::IntegerLiteral(literal))
+}
+
+fn eval_closed_math_int(term: &IntegerMathTerm) -> Option<bignum::BigInt> {
+    proof_admission::ClosedIntegerEvaluator::default()
+        .evaluate_closed(term)
+        .ok()
+        .flatten()
+}
+
+fn math_term_is_literal_one(term: &IntegerMathTerm) -> bool {
+    matches!(
+        term,
+        IntegerMathTerm::IntegerLiteral(literal)
+            if !literal.negative() && literal.magnitude() == 1
+    )
+}
+
+fn negate_math_term(term: IntegerMathTerm) -> IntegerMathTerm {
+    if let IntegerMathTerm::IntegerLiteral(literal) = &term {
+        if literal.magnitude() == 0 {
+            return term;
+        }
+        if let Ok(negated) = IntegerMathLiteral::new(!literal.negative(), literal.magnitude()) {
+            return IntegerMathTerm::IntegerLiteral(negated);
+        }
+    }
+    IntegerMathTerm::Subtract(
+        Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(0))),
+        Box::new(term),
+    )
+}
+
+fn multiply_math_terms(left: IntegerMathTerm, right: IntegerMathTerm) -> IntegerMathTerm {
+    if math_term_is_literal_one(&left) {
+        return right;
+    }
+    if math_term_is_literal_one(&right) {
+        return left;
+    }
+    if let (Some(left_val), Some(right_val)) =
+        (eval_closed_math_int(&left), eval_closed_math_int(&right))
+        && let Some(product) = big_int_to_math_term(&left_val.mul(&right_val))
+    {
+        return product;
+    }
+    IntegerMathTerm::Multiply(Box::new(left), Box::new(right))
+}
+
+fn reduce_constant_rational(
+    mut numerator: IntegerMathTerm,
+    mut denominator: IntegerMathTerm,
+) -> (IntegerMathTerm, IntegerMathTerm) {
+    if let Some(den_val) = eval_closed_math_int(&denominator)
+        && !den_val.is_zero()
+    {
+        if let Some(num_val) = eval_closed_math_int(&numerator) {
+            let common = num_val.gcd(&den_val);
+            if let (Some((reduced_num, _)), Some((reduced_den, _))) =
+                (num_val.div_rem(&common), den_val.div_rem(&common))
+            {
+                let (signed_num, signed_den) = if reduced_den.is_negative() {
+                    (reduced_num.negate(), reduced_den.negate())
+                } else {
+                    (reduced_num, reduced_den)
+                };
+                if let (Some(num_term), Some(den_term)) = (
+                    big_int_to_math_term(&signed_num),
+                    big_int_to_math_term(&signed_den),
+                ) {
+                    return (num_term, den_term);
+                }
+            }
+        }
+        if den_val.is_negative() {
+            numerator = negate_math_term(numerator);
+            denominator = negate_math_term(denominator);
+        }
+    }
+    (numerator, denominator)
+}
+
+/// Returns `Some(true)` if `expr_handle` is a pure anonymous expression containing
+/// mathematical `/` or an unlanded decimal literal, `Some(false)` if it is purely
+/// anonymous integer arithmetic, or `None` if it contains typed/runtime subexpressions.
+pub(super) fn pure_anonymous_rational_marker(
+    context: &SideTableContext<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<bool> {
+    if !expr_handle.is_valid() {
+        return None;
+    }
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Integer(literal) => literal.landing().is_none().then_some(false),
+        ExpressionNode::Float(spelling) => {
+            unlanded_decimal_rational(context, spelling).map(|_| true)
+        }
+        ExpressionNode::Binary(bin) => match bin.operator {
+            BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply => {
+                let left = pure_anonymous_rational_marker(context, bin.left)?;
+                let right = pure_anonymous_rational_marker(context, bin.right)?;
+                Some(left || right)
+            }
+            BinaryOperator::Divide => {
+                pure_anonymous_rational_marker(context, bin.left)?;
+                pure_anonymous_rational_marker(context, bin.right)?;
+                Some(true)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(super) fn should_lower_as_rational_comparison(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    left: ExpressionHandle,
+    right: ExpressionHandle,
+) -> bool {
+    if is_integer_math_expr(context, scope, left) || is_integer_math_expr(context, scope, right) {
+        return true;
+    }
+    matches!(
+        (
+            pure_anonymous_rational_marker(context, left),
+            pure_anonymous_rational_marker(context, right),
+        ),
+        (Some(left_rat), Some(right_rat)) if left_rat || right_rat
+    )
+}
+
+pub(super) fn lower_rational_math_term(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Checked<RationalMathTerm> {
+    let node = context.syntax.expressions.expression(expr_handle).clone();
+    match node {
+        ExpressionNode::Float(spelling) => {
+            let rational = unlanded_decimal_rational(context, &spelling).ok_or_else(|| {
+                refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unsupported float literal in mathematical rational term"),
+                )
+            })?;
+            let numerator = big_int_to_math_term(rational.numerator()).ok_or_else(|| {
+                refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("mathematical rational numerator exceeds 128 bits"),
+                )
+            })?;
+            let denominator = big_int_to_math_term(rational.denominator()).ok_or_else(|| {
+                refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("mathematical rational denominator exceeds 128 bits"),
+                )
+            })?;
+            Ok(RationalMathTerm {
+                numerator,
+                denominator,
+                is_rational: true,
+                nonzero_obligations: Vec::new(),
+            })
+        }
+        ExpressionNode::Binary(bin) => {
+            let mut left = lower_rational_math_term(context, scope, bin.left)?;
+            let right = lower_rational_math_term(context, scope, bin.right)?;
+            left.nonzero_obligations.extend(right.nonzero_obligations);
+            match bin.operator {
+                BinaryOperator::Add | BinaryOperator::Subtract => {
+                    let is_rational = left.is_rational || right.is_rational;
+                    let (numerator, denominator) = if left.denominator == right.denominator {
+                        let combined = if bin.operator == BinaryOperator::Add {
+                            IntegerMathTerm::Add(
+                                Box::new(left.numerator),
+                                Box::new(right.numerator),
+                            )
+                        } else {
+                            IntegerMathTerm::Subtract(
+                                Box::new(left.numerator),
+                                Box::new(right.numerator),
+                            )
+                        };
+                        (combined, left.denominator)
+                    } else {
+                        let scaled_left =
+                            multiply_math_terms(left.numerator, right.denominator.clone());
+                        let scaled_right =
+                            multiply_math_terms(right.numerator, left.denominator.clone());
+                        let combined = if bin.operator == BinaryOperator::Add {
+                            IntegerMathTerm::Add(Box::new(scaled_left), Box::new(scaled_right))
+                        } else {
+                            IntegerMathTerm::Subtract(Box::new(scaled_left), Box::new(scaled_right))
+                        };
+                        let common_den = multiply_math_terms(left.denominator, right.denominator);
+                        (combined, common_den)
+                    };
+                    let (numerator, denominator) = reduce_constant_rational(numerator, denominator);
+                    Ok(RationalMathTerm {
+                        numerator,
+                        denominator,
+                        is_rational,
+                        nonzero_obligations: left.nonzero_obligations,
+                    })
+                }
+                BinaryOperator::Multiply => {
+                    let is_rational = left.is_rational || right.is_rational;
+                    let numerator = multiply_math_terms(left.numerator, right.numerator);
+                    let denominator = multiply_math_terms(left.denominator, right.denominator);
+                    let (numerator, denominator) = reduce_constant_rational(numerator, denominator);
+                    Ok(RationalMathTerm {
+                        numerator,
+                        denominator,
+                        is_rational,
+                        nonzero_obligations: left.nonzero_obligations,
+                    })
+                }
+                BinaryOperator::Divide => {
+                    if let Some(divisor_value) = eval_closed_math_int(&right.numerator)
+                        && divisor_value.is_zero()
+                    {
+                        return Err(refuse(
+                            scope.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression("division by zero in mathematical division"),
+                        ));
+                    }
+                    left.nonzero_obligations.push(right.numerator.clone());
+                    let numerator = multiply_math_terms(left.numerator, right.denominator);
+                    let denominator = multiply_math_terms(left.denominator, right.numerator);
+                    let (numerator, denominator) = reduce_constant_rational(numerator, denominator);
+                    Ok(RationalMathTerm {
+                        numerator,
+                        denominator,
+                        is_rational: true,
+                        nonzero_obligations: left.nonzero_obligations,
+                    })
+                }
+                BinaryOperator::Modulo => {
+                    if left.is_rational || right.is_rational {
+                        return Err(refuse(
+                            scope.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression(
+                                "mathematical rational cannot implicitly narrow to an integer",
+                            ),
+                        ));
+                    }
+                    Ok(RationalMathTerm {
+                        numerator: IntegerMathTerm::Remainder(
+                            Box::new(left.numerator),
+                            Box::new(right.numerator),
+                        ),
+                        denominator: IntegerMathTerm::literal(IntegerValue::Unsigned(1)),
+                        is_rational: false,
+                        nonzero_obligations: left.nonzero_obligations,
+                    })
+                }
+                _ => Err(refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unsupported operator in mathematical rational term"),
+                )),
+            }
+        }
+        ExpressionNode::Call(call) => {
+            let selected = intrinsic_expression(context, expr_handle);
+            let args = context
+                .syntax
+                .expressions
+                .expression_handles(call.arguments);
+            if matches!(
+                selected,
+                Some(
+                    IntrinsicDeclaration::IntegerQuotient | IntrinsicDeclaration::IntegerRemainder
+                )
+            ) && args.len() == 2
+            {
+                let mut dividend = lower_rational_math_term(context, scope, args[0])?;
+                let divisor = lower_rational_math_term(context, scope, args[1])?;
+                if dividend.is_rational || divisor.is_rational {
+                    return Err(refuse(
+                        scope.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression(
+                            "mathematical rational cannot implicitly narrow to an integer",
+                        ),
+                    ));
+                }
+                dividend
+                    .nonzero_obligations
+                    .extend(divisor.nonzero_obligations);
+                let numerator = if selected == Some(IntrinsicDeclaration::IntegerQuotient) {
+                    IntegerMathTerm::Quotient(
+                        Box::new(dividend.numerator),
+                        Box::new(divisor.numerator),
+                    )
+                } else {
+                    IntegerMathTerm::Remainder(
+                        Box::new(dividend.numerator),
+                        Box::new(divisor.numerator),
+                    )
+                };
+                return Ok(RationalMathTerm {
+                    numerator,
+                    denominator: IntegerMathTerm::literal(IntegerValue::Unsigned(1)),
+                    is_rational: false,
+                    nonzero_obligations: dividend.nonzero_obligations,
+                });
+            }
+            if let Some(InlineBody {
+                parameters: params,
+                expression: body_expr,
+                generics,
+            }) = resolve_inline_callable_body(context, scope, expr_handle, &call)
+                && params.len() == args.len()
+            {
+                let bindings: Vec<(String, ExpressionHandle)> =
+                    params.into_iter().zip(args.iter().copied()).collect();
+                if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
+                    bind_definition_constants(context, scope, &mut inlined_scope, generics, &call)?;
+                    return lower_rational_math_term(context, &inlined_scope, body_expr);
+                }
+            }
+            lower_integer_math_term(context, scope, expr_handle).map(RationalMathTerm::from_integer)
+        }
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(members);
+            if idents.len() == 1
+                && let Some((substituted, caller_scope)) =
+                    scope.resolve_arg_substitution(idents[0].as_str(context.syntax))
+            {
+                return lower_rational_math_term(context, &caller_scope, substituted);
+            }
+            lower_integer_math_term(context, scope, expr_handle).map(RationalMathTerm::from_integer)
+        }
+        _ => {
+            lower_integer_math_term(context, scope, expr_handle).map(RationalMathTerm::from_integer)
+        }
+    }
+}
+
+fn flip_comparison_operator(operator: BinaryOperator) -> BinaryOperator {
+    match operator {
+        BinaryOperator::Less => BinaryOperator::Greater,
+        BinaryOperator::LessOrEqual => BinaryOperator::GreaterOrEqual,
+        BinaryOperator::Greater => BinaryOperator::Less,
+        BinaryOperator::GreaterOrEqual => BinaryOperator::LessOrEqual,
+        other => other,
+    }
+}
+
+pub(super) fn lower_rational_math_comparison(
+    machine_id: MachineId,
+    operator: BinaryOperator,
+    left: RationalMathTerm,
+    right: RationalMathTerm,
+) -> Checked<Proposition> {
+    let mut parts = Vec::new();
+    let mut seen_nonzero: Vec<IntegerMathTerm> = Vec::new();
+    let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+    for divisor in left
+        .nonzero_obligations
+        .into_iter()
+        .chain(right.nonzero_obligations)
+    {
+        if let Some(value) = eval_closed_math_int(&divisor) {
+            if value.is_zero() {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("division by zero in mathematical division"),
+                ));
+            }
+            continue;
+        }
+        if !seen_nonzero.contains(&divisor) {
+            parts.push(lower_integer_math_comparison(
+                machine_id,
+                BinaryOperator::NotEqual,
+                divisor.clone(),
+                zero.clone(),
+            )?);
+            seen_nonzero.push(divisor);
+        }
+    }
+    let (left_num, left_den) = reduce_constant_rational(left.numerator, left.denominator);
+    let (right_num, right_den) = reduce_constant_rational(right.numerator, right.denominator);
+    let comparison = if let (Some(left_den_val), Some(right_den_val)) = (
+        eval_closed_math_int(&left_den),
+        eval_closed_math_int(&right_den),
+    ) && !left_den_val.is_negative()
+        && !right_den_val.is_negative()
+        && !left_den_val.is_zero()
+        && !right_den_val.is_zero()
+    {
+        let common = left_den_val.gcd(&right_den_val);
+        let scale_left = right_den_val
+            .div_rem(&common)
+            .and_then(|(q, _)| big_int_to_math_term(&q))
+            .unwrap_or(right_den);
+        let scale_right = left_den_val
+            .div_rem(&common)
+            .and_then(|(q, _)| big_int_to_math_term(&q))
+            .unwrap_or(left_den);
+        let lhs = multiply_math_terms(left_num, scale_left);
+        let rhs = multiply_math_terms(right_num, scale_right);
+        lower_integer_math_comparison(machine_id, operator, lhs, rhs)?
+    } else if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
+        let lhs = multiply_math_terms(left_num, right_den);
+        let rhs = multiply_math_terms(right_num, left_den);
+        lower_integer_math_comparison(machine_id, operator, lhs, rhs)?
+    } else {
+        let lhs = multiply_math_terms(left_num, right_den.clone());
+        let rhs = multiply_math_terms(right_num, left_den.clone());
+        let sign_product = multiply_math_terms(left_den, right_den);
+        let pos_branch = crate::canonical::conjunction(
+            vec![
+                Proposition::IntegerMathLessThan(zero.clone(), sign_product.clone()),
+                lower_integer_math_comparison(machine_id, operator, lhs.clone(), rhs.clone())?,
+            ],
+            machine_id,
+        )?;
+        let neg_branch = crate::canonical::conjunction(
+            vec![
+                Proposition::IntegerMathLessThan(sign_product, zero),
+                lower_integer_math_comparison(
+                    machine_id,
+                    flip_comparison_operator(operator),
+                    lhs,
+                    rhs,
+                )?,
+            ],
+            machine_id,
+        )?;
+        crate::canonical::disjunction(vec![pos_branch, neg_branch], machine_id)?
+    };
+    if parts.is_empty() {
+        Ok(comparison)
+    } else {
+        parts.push(comparison);
+        crate::canonical::conjunction(parts, machine_id)
+    }
+}
+
 pub(super) fn lower_integer_math_term(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,

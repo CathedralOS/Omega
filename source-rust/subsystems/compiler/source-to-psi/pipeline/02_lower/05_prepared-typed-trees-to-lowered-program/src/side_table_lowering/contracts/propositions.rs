@@ -85,12 +85,10 @@ pub(super) fn lower_proposition(
             | BinaryOperator::LessOrEqual
             | BinaryOperator::Greater
             | BinaryOperator::GreaterOrEqual => {
-                if is_integer_math_expr(context, scope, bin.left)
-                    || is_integer_math_expr(context, scope, bin.right)
-                {
-                    let left_math = lower_integer_math_term(context, scope, bin.left)?;
-                    let right_math = lower_integer_math_term(context, scope, bin.right)?;
-                    return lower_integer_math_comparison(
+                if should_lower_as_rational_comparison(context, scope, bin.left, bin.right) {
+                    let left_math = lower_rational_math_term(context, scope, bin.left)?;
+                    let right_math = lower_rational_math_term(context, scope, bin.right)?;
+                    return lower_rational_math_comparison(
                         scope.machine_id,
                         bin.operator,
                         left_math,
