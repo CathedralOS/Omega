@@ -21,6 +21,11 @@ public trait DisjointParamFieldTests {
         crashes? Trap;
 }
 
+public trait LiteralWindowQualificationTests {
+    machine run()
+        crashes? Trap;
+}
+
 public machine test_refused_lowering_clears_the_previous_verdict()
     satisfies CheckLoweredTests::run
     crashes? Trap {
@@ -9121,4 +9126,52 @@ public machine test_disjoint_param_field_write_preserves_and_invalidates_bounds(
     program.records[9] = |lpir|::SourceRecord::Cases { first: 0u32, count: 1u32 };
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!|checker|::is_admitted(@verdict));
+}
+
+public machine test_literal_window_qualification_twins()
+    satisfies LiteralWindowQualificationTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let shared: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |tside|::REF_ACCESS_SHARED, 0u32);
+    let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 1u64 });
+    let shared_arr: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, array, |tside|::REF_ACCESS_SHARED, 0u32);
+    typed.sym_types[2] = slice;
+    typed.domain_predicates[2].byte_mask = 1u8;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let bound: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 1u64);
+    let raw: u32 = |lpir|::append_bytes(@mutable program, block, shared, "A");
+    let window: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_COLLECTION_WINDOW, shared, raw, 0u32, 0u64);
+    let result: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CAST, shared, window, 0u32, 3u64);
+    require_ok(bound == 1u32 && raw == 2u32 && window == 3u32 && result == 4u32);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, result, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: shared,
+        entry_block: block,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Positive twin: full-range `[..]` window over a valid ASCII literal qualifies.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[3] == 3u32);
+
+    // Negative twin 1: non-ASCII byte fails closed.
+    program.literal_bytes[0] = 255u8;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[3] == 0u32);
+
+    // Negative twin 2: subrange window (`imm_u64 != 0`) fails closed.
+    program.literal_bytes[0] = 65u8;
+    program.insts[2].imm_u64 = bound as u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[3] == 0u32);
 }
