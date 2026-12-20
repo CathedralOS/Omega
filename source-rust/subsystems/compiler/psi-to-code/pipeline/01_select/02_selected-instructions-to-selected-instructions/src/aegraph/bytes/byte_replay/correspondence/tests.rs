@@ -88,7 +88,7 @@ fn a_unique_mask_producer_bounds_the_carrier_across_regions() {
             "DAGPASS2 1 X86_64 7 b0,p1,t2, {registers}!{producer}~0,~1,~;BitwiseAndI64Mask{{width:8}}~1,~2,~;~~~;!u2,{edges}"
         ));
         coverage.read(
-            "DAGBYTES4 X86_64 1 0 1 1 3![]!!1~BitwiseAndI64Mask{width:8}~1.3.Use,2.3.Def,~1~5~[]~[]~[]~;!1,!= keep 5 5 0/,0 0 input~0@0",
+            "DAGBYTES5 X86_64 1 0 1 1 - 3![]!!1~BitwiseAndI64Mask{width:8}~1.3.Use,2.3.Def,~1~5~[]~[]~[]~;!1,!= keep 5 5 0/,0 0 input~0@0",
         );
         assert_eq!(coverage.correspondence, [1, 0]);
     };
@@ -117,7 +117,7 @@ fn an_explicit_mask_needs_no_bound_on_its_parent() {
             "DAGPASS2 1 X86_64 7 b0,b1,p2,t3,b4,t5, {registers}!{producer}~0,~1,~;{combine}~{sources}~2,~;BitwiseAndI64Mask{{width:8}}~2,~3,~;~~~;CopyI64~4,~0,~;~~~;!u3,{edges}"
         ));
         coverage.read(
-            "DAGBYTES4 X86_64 1 0 2 1 3![]!!2~BitwiseAndI64Mask{width:8}~2.3.Use,3.3.Def,~1~5~[]~[]~[]~;!2,!= keep 5 5 0/,0 0 input~0@0",
+            "DAGBYTES5 X86_64 1 0 2 1 - 3![]!!2~BitwiseAndI64Mask{width:8}~2.3.Use,3.3.Def,~1~5~[]~[]~[]~;!2,!= keep 5 5 0/,0 0 input~0@0",
         );
         assert_eq!(coverage.correspondence, [1, 0]);
     };
@@ -224,7 +224,7 @@ fn logical_shift_clears_high_bits_but_preserves_the_low_sign_bit() {
 #[test]
 fn kept_zero_union_requires_original_identity_order_and_cutoffs() {
     let literal = "MaterializeI64{value:Unsigned(0)}";
-    let observation = "DAGBYTES4 X86_64 1 0 2 2 0![]!0=0,1=0,!2~CopyI64~0.0.Use,2.0.Def,~1~3~[]~[]~[]~;3~CopyI64~1.0.Use,3.0.Def,~1~3~[]~[]~[]~;!0,1,!= keep 6 6 1/,0,1 0,0 Const(0)~1@5;input~0@0;input~0@0";
+    let observation = "DAGBYTES5 X86_64 1 0 2 2 - 0![]!0=0,1=0,!2~CopyI64~0.0.Use,2.0.Def,~1~3~[]~[]~[]~;3~CopyI64~1.0.Use,3.0.Def,~1~3~[]~[]~[]~;!0,1,!= keep 6 6 1/,0,1 0,0 Const(0)~1@5;input~0@0;input~0@0";
     let run = |second: &str, edges: &str, observed: &str| {
         let mut coverage = Coverage::default();
         let registers = (0..4)
@@ -353,7 +353,7 @@ fn copies_need_a_common_unique_literal_producer() {
             "DAGPASS2 1 X86_64 7 b0,b1,b2,b3,p4,t5, {registers}!{literal}~~0,~;{literal}~~3,~;CopyI64~0,~1,~;CopyI64~{parent},~2,~;WrappingSubtractI64~1,2,~7,~;~~~;!u7,{edges}"
         ));
         coverage.read(&format!(
-            "DAGBYTES4 X86_64 1 0 4 1 {witness} keep 6 6 0,0/,0,0 0 Sub(_,_)~1@6,1,1|Const(7)~1@5;input~0@0;input~0@0"
+            "DAGBYTES5 X86_64 1 0 4 1 - {witness} keep 6 6 0,0/,0,0 0 Sub(_,_)~1@6,1,1|Const(7)~1@5;input~0@0;input~0@0"
         ));
         assert_eq!(coverage.correspondence, [1, 0]);
     };
@@ -382,7 +382,7 @@ fn singleton_extensions_need_the_same_independent_operation() {
         ));
         let witness = SUBTRACT.replacen("0~", "6~", 1);
         coverage.read(&format!(
-            "DAGBYTES4 X86_64 1 0 6 1 {witness} keep 6 6 0,0/,0,0 0 Sub(_,_)~1@6,1,1|Const({expected})~1@5;input~0@0;input~0@0"
+            "DAGBYTES5 X86_64 1 0 6 1 - {witness} keep 6 6 0,0/,0,0 0 Sub(_,_)~1@6,1,1|Const({expected})~1@5;input~0@0;input~0@0"
         ));
         assert_eq!(coverage.correspondence, [1, 0]);
     };
@@ -501,10 +501,19 @@ fn erased_exact_identities_require_a_universal_no_overflow_proof() {
         );
         let fact = || super::facts::decode(&name, vec![left.clone(), right.clone()]).unwrap();
         assert_eq!(
-            super::facts::compare(vec![fact(), fact()], vec![fact()]),
+            super::facts::compare_indexed(vec![fact(), fact()], vec![fact()], &[0], &algebra, &[]),
             Ok([2, 1, 0, discharged])
         );
-        assert!(super::facts::compare(vec![fact()], vec![fact(), fact()]).is_err());
+        assert!(
+            super::facts::compare_indexed(
+                vec![fact()],
+                vec![fact(), fact()],
+                &[0, 0],
+                &algebra,
+                &[]
+            )
+            .is_err()
+        );
     };
     check("Add", &zero, &input, 1);
     check("Add", &input, &zero, 1);
@@ -543,8 +552,22 @@ fn exact_proofs_require_the_same_token_and_subjects() {
     );
     let row = format!("0~{name}~1.3.Use,2.3.Use,7.3.Def,~1~6~[]~[]~[]~o1,;");
     let graph = GRAPH.replace("keep", "rewrite").replace("Sub", "Add");
-    let verify =
-        |retained: &str| super::check_evidence(&format!("3![]!!{row}!1,2,!{retained}"), 1, &graph);
+    let verify = |retained: &str| {
+        super::verify(
+            &format!("3![]!!{row}!1,2,!{retained}"),
+            1,
+            &graph,
+            &super::Premises {
+                exact_origins: if retained.contains("Exact") {
+                    vec![0]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            },
+            false,
+        )
+    };
     assert_eq!(verify(&row), Ok([1, 1, 0, 0]));
     assert_eq!(
         verify(&row.replace("1.3.Use,2.3.Use", "2.3.Use,1.3.Use")),
@@ -556,7 +579,7 @@ fn exact_proofs_require_the_same_token_and_subjects() {
     ] {
         assert_eq!(
             verify(&altered),
-            Err(Invalid("proof token or subjects differ"))
+            Err(Invalid("proof origin or subjects differ"))
         );
     }
     assert_eq!(
@@ -594,54 +617,38 @@ fn equal_addends_do_not_authorize_discarding_a_second_proof() {
         let sum = addition(0, &first, left);
         let pair = format!("{sum}{}", addition(1, &second, right));
         let copied_sum = format!("{sum}1~CopyI64~{left}.0.Use,{right}.0.Def,~0~3~[]~[]~[]~;");
-        let verify = |rows: &str, graph, bits| {
-            let premises = super::Premises {
-                literals: vec![(copied, bits, producer)],
-                ..Default::default()
-            };
-            super::verify(
-                &format!("0![]!!{original}!{base},{copied},!{rows}"),
-                2,
-                graph,
-                &premises,
-                false,
-            )
-        };
-        assert_eq!(verify(&pair, separate, 65536), Ok([2, 2, 1, 0]));
-        let indexed = |rows: &str, graph, origins: &[usize]| {
+        let indexed = |rows: &str, graph, bits, origins: &[usize]| {
             super::verify(
                 &format!("0![]!!{original}!{base},{copied},!{rows}"),
                 2,
                 graph,
                 &super::Premises {
-                    literals: vec![(copied, 65536, producer)],
-                    exact_origins: Some(origins.to_vec()),
+                    literals: vec![(copied, bits, producer)],
+                    exact_origins: origins.to_vec(),
                     ..Default::default()
                 },
                 false,
             )
         };
-        assert_eq!(indexed(&pair, separate, &[0, 1]), Ok([2, 2, 1, 0]));
-        assert_eq!(indexed(&copied_sum, shared, &[0]), Ok([2, 1, 0, 0]));
+        assert_eq!(indexed(&pair, separate, 65536, &[0, 1]), Ok([2, 2, 1, 0]));
+        assert_eq!(indexed(&copied_sum, shared, 65536, &[0]), Ok([2, 1, 0, 0]));
         for invalid in [&[0, 0][..], &[1, 0], &[0, 2], &[0], &[], &[0, 1, 2]] {
-            assert!(indexed(&pair, separate, invalid).is_err());
+            assert!(indexed(&pair, separate, 65536, invalid).is_err());
         }
-        assert!(indexed(&pair.replace(&second, &first), separate, &[0, 0]).is_err());
-        assert!(indexed(&pair.replace(&second, &first), separate, &[0, 1]).is_err());
-        // Both outputs still agree, but the copy has no second accepted fact.
-        assert_eq!(verify(&copied_sum, shared, 65536), Ok([2, 1, 0, 0]));
+        assert!(indexed(&pair.replace(&second, &first), separate, 65536, &[0, 0]).is_err());
+        assert!(indexed(&pair.replace(&second, &first), separate, 65536, &[0, 1]).is_err());
         for changed in [
             pair.replace(&second, &first),
             pair.replace(&second, &evidence(2, 53)),
             pair.replace(&second, &evidence(1, 110)),
             pair.replace(&format!("{right}.0.Def"), &format!("{left}.0.Def")),
         ] {
-            assert!(verify(&changed, separate, 65536).is_err());
+            assert!(indexed(&changed, separate, 65536, &[0, 1]).is_err());
         }
-        assert!(verify(&pair, separate, 65535).is_err());
-        assert!(verify(&copied_sum, shared, 65535).is_err());
+        assert!(indexed(&pair, separate, 65535, &[0, 1]).is_err());
+        assert!(indexed(&copied_sum, shared, 65535, &[0]).is_err());
         let wrong_copy = copied_sum.replace(&format!("{left}.0.Use"), &format!("{base}.0.Use"));
-        assert!(verify(&wrong_copy, shared, 65536).is_err());
+        assert!(indexed(&wrong_copy, shared, 65536, &[0]).is_err());
     }
 }
 
@@ -657,7 +664,20 @@ fn equally_priced_negative_add_loses_the_subtraction_evidence() {
     let row = |kind: &str| format!("0~{kind}~1.0.Use,2.0.Def,~1~7~[]~[]~[]~;");
     let graph = "rewrite 7 7 0,0/,0 0 AddImm(_,-1023)~1@7,1;SubImm(_,1023)~1@7,1|input~0@0";
     let verify = |kind: &str| {
-        super::check_evidence(&format!("0![]!!{}!1,!{}", row(&exact), row(kind)), 1, graph)
+        super::verify(
+            &format!("0![]!!{}!1,!{}", row(&exact), row(kind)),
+            1,
+            graph,
+            &super::Premises {
+                exact_origins: if kind.starts_with("Exact") {
+                    vec![0]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            },
+            false,
+        )
     };
     assert_eq!(verify(&exact), Ok([1, 1, 0, 0]));
     assert_eq!(
@@ -669,7 +689,7 @@ fn equally_priced_negative_add_loses_the_subtraction_evidence() {
     let forged = format!("ExactAddI64Immediate{{immediate:Signed(-1023),{token}}}");
     assert_eq!(
         verify(&forged),
-        Err(Invalid("proof token or subjects differ"))
+        Err(Invalid("proof origin or subjects differ"))
     );
 }
 
@@ -683,7 +703,7 @@ fn inventory_rejects_a_wrong_operand_operation_use_or_scratch_destination() {
             "DAGPASS2 1 X86_64 7 p1.9,t2, {registers}!CopyI64~0,~1,~;~~~;!u1,"
         ));
         coverage.read(&format!(
-            "DAGBYTES4 X86_64 1 0 0 1 {witness} rewrite 3 3 0/,0 0 input~0@0"
+            "DAGBYTES5 X86_64 1 0 0 1 - {witness} rewrite 3 3 0/,0 0 input~0@0"
         ));
         assert_eq!(coverage.correspondence, [1, 0]);
     };
@@ -731,7 +751,7 @@ fn second_occurrence_of_same_graph_has_wrong_input() {
             .replace("7.3.Def", "0.3.Def")
             .replace("Unsigned(0)", &format!("Unsigned({bits})"));
         coverage.read(&format!(
-            "DAGBYTES4 X86_64 {serial} 2 0 1 {original} {KEEP}"
+            "DAGBYTES5 X86_64 {serial} 2 0 1 - {original} {KEEP}"
         ));
     }
 }
@@ -818,7 +838,7 @@ fn rewritten_wrapping_product_matches_shift_for_every_word() {
 
 #[test]
 fn packed_inputs_require_vector_types_order_and_independent_operations() {
-    let observation = "DAGBYTES4 X86_64 1 0 0 1 0![]!!0~PackedBitXorU64x2Reg~0.5.Use,1.5.Use,2.5.Def,~1~4~[]~[]~[]~;!0,1,!= keep 4 4 0,0,0/,0,0 0 VecXorU64x2(_,_)~2@4,1,2|vector~0@0|vector~0@0";
+    let observation = "DAGBYTES5 X86_64 1 0 0 1 - 0![]!!0~PackedBitXorU64x2Reg~0.5.Use,1.5.Use,2.5.Def,~1~4~[]~[]~[]~;!0,1,!= keep 4 4 0,0,0/,0,0 0 VecXorU64x2(_,_)~2@4,1,2|vector~0@0|vector~0@0";
     let replay = |bits: u32, observation: &str| {
         let mut coverage = Coverage::default();
         let registers = (0..3).map(|index|format!("{index}~5~Integer(IntegerType{{kind:Fixed(Bits({bits})),sign:Unsigned}})~Scratch~None~None~;")).collect::<String>();
@@ -922,7 +942,7 @@ fn replay_tracks_unique_extension_and_shift_producers() {
         coverage.read(&format!(
             "DAGPASS2 1 X86_64 7 b0,b1,p2,t3, {registers}!{producer}~0,~1,~;{shift}~1,~2,~;SignExtendI32~2,~3,~;~~~;!u3,{edges}"
         ));
-        coverage.read("DAGBYTES4 X86_64 1 0 2 1 0![]!!2~SignExtendI32~2.0.Use,3.0.Def,~1~3~[]~[]~[]~;!2,!2~CopyI64~2.0.Use,3.0.Def,~0~3~[]~[]~[]~; rewrite 3 3 0/,0 0 input~0@0");
+        coverage.read("DAGBYTES5 X86_64 1 0 2 1 - 0![]!!2~SignExtendI32~2.0.Use,3.0.Def,~1~3~[]~[]~[]~;!2,!2~CopyI64~2.0.Use,3.0.Def,~0~3~[]~[]~[]~; rewrite 3 3 0/,0 0 input~0@0");
         assert_eq!(coverage.correspondence, [1, 0]);
     };
     read("SignExtendI32", "CopyI64", "");
@@ -1022,7 +1042,7 @@ fn carries_do_not_propagate_downward() {
 fn cost_payload_survives_a_failed_witness_without_passing_it() {
     let mut coverage = Coverage::default();
     coverage.read("DAGPASS2 1 X86_64 7 p0,t1, 0~0~u64~Scratch~None~None~;!MaterializeI64{value:Unsigned(0)}~~0,~;~~~;!u0,");
-    let bad = "DAGBYTES4 X86_64 1 0 0 1 0![]!!0~MaterializeI64{value:Unsigned(0)}~0.0.Def,~1~5~[]~[]~[]~;!!= keep 5 5 0/ 0 Const(1)~1@5";
+    let bad = "DAGBYTES5 X86_64 1 0 0 1 - 0![]!!0~MaterializeI64{value:Unsigned(0)}~0.0.Def,~1~5~[]~[]~[]~;!!= keep 5 5 0/ 0 Const(1)~1@5";
     let (arch, payload, verdict) = coverage.audit(bad).unwrap();
     assert_eq!(arch, "X86_64");
     assert_eq!(payload, "keep 5 5 0/ 0 Const(1)~1@5");
@@ -1121,7 +1141,7 @@ fn a_copied_zero_proves_and_only_with_an_intact_path() {
     let input = format!(
         "DAGPASS2 1 X86_64 7 b0,b1,b2,b3,p4,t5, {registers}!MaterializeI64{{value:Unsigned(0)}}~~0,~;CopyI64~0,~5,~;BitwiseAndI64Mask{{width:23}}~5,~1,~;BitwiseAndI64~5,3,~2,~;SelectI64{{condition:Equal}}~2,1,~4,~;~~~;!u4,"
     );
-    let result = "DAGBYTES4 X86_64 1 0 4 1 0![RegisterUnitId(96)]!!4~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!2,1,!4~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0";
+    let result = "DAGBYTES5 X86_64 1 0 4 1 - 0![RegisterUnitId(96)]!!4~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!2,1,!4~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0";
     let check = |prefix: &str, region: &str| {
         let mut coverage = Coverage::default();
         coverage.read(prefix);
@@ -1191,7 +1211,7 @@ fn a_zero_operand_bounds_and_but_not_or() {
     let run = |bits: u64, kind: &str, edges: &str| {
         let mut coverage = Coverage::default();
         coverage.read(&format!("DAGPASS2 1 X86_64 7 b0,b1,b2,p3,t4, {registers}!MaterializeI64{{value:Unsigned({bits})}}~~0,~;BitwiseAndI64Mask{{width:23}}~0,~1,~;{kind}~0,3,~2,~;SelectI64{{condition:Equal}}~2,1,~4,~;~~~;!u4,{edges}"));
-        coverage.read("DAGBYTES4 X86_64 1 0 3 1 0![RegisterUnitId(96)]!!3~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!2,1,!3~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0");
+        coverage.read("DAGBYTES5 X86_64 1 0 3 1 - 0![RegisterUnitId(96)]!!3~SelectI64{condition:Equal}~2.0.Use,1.0.Use,4.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!2,1,!3~CopyI64~2.0.Use,4.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(0)~1@5;input~0@0;input~0@0");
         assert_eq!(coverage.correspondence, [1, 0]);
     };
     run(0, "BitwiseAndI64", "");
@@ -1759,17 +1779,15 @@ fn binary_result_can_share_an_input_only_with_an_independent_identity() {
 }
 
 #[test]
-fn legacy_signed_literal_price_is_exclusive_to_the_old_model() {
+fn signed_literal_requires_the_sign_extended_immediate_price() {
     let flags = Some("RegisterUnitId(96)");
     let kind = "MaterializeI64{value:Signed(-3196)}";
-    for (legacy, price, wrong) in [(true, 10, 7), (false, 7, 10)] {
-        let witness = |bytes| format!("0~{kind}~1.0.Def,~1~{bytes}~[]~[]~[]~;");
-        assert!(super::priced_rows(&witness(price), "0", "[]", flags, legacy).is_ok());
-        assert!(matches!(
-            super::priced_rows(&witness(wrong), "0", "[]", flags, legacy),
-            Err(Invalid("literal instruction cost"))
-        ));
-    }
+    let witness = |bytes| format!("0~{kind}~1.0.Def,~1~{bytes}~[]~[]~[]~;");
+    assert!(super::rows(&witness(7), "0", "[]", flags).is_ok());
+    assert!(matches!(
+        super::rows(&witness(10), "0", "[]", flags),
+        Err(Invalid("literal instruction cost"))
+    ));
 }
 
 #[test]

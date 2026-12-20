@@ -183,7 +183,6 @@ mod tests {
         );
         let mut premises = Premises {
             flags: Some("RegisterUnitId(97)"),
-            exact_origins: Some(Vec::new()),
             ..Default::default()
         };
         let span = Span {

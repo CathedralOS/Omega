@@ -471,8 +471,7 @@ timeout 600 mbx test -p selected-instructions-to-selected-instructions --feature
 
 Without a path list the test reads the two compressed Linux captures in
 the [dot product fixture directory](../../../tests/fixtures/byte_oracle/positive/dot_product/).
-The uncompressed `selection.trace` remains a legacy `DAGBYTES4` input
-for compatibility experiments. The default pair requires `DAGBYTES5`
+Every trace requires a `DAGBYTES5` roster. The default pair also checks
 proof lineage, visit rosters, retained calls, sealed Psi and final operands.
 The test limits decompressed inputs to 16 MiB per fixture.
 

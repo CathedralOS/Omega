@@ -794,7 +794,6 @@ fn compare_production_traces() {
     let mut arm = Corpus::default();
     let mut correspondence = [0usize; 3];
     let mut proof_tokens = [0usize; 4];
-    let mut legacy_regions = 0;
     let mut indexed_transports = 0;
     let mut exact_inputs = 0;
     let mut conditional = 0usize;
@@ -934,7 +933,6 @@ fn compare_production_traces() {
             shifts.folded_zero += counts.folded_zero;
             shifts.failed += counts.failed;
         }
-        legacy_regions += coverage.legacy_regions;
         indexed_transports += coverage.indexed_transports;
         exact_inputs += coverage.exact_inputs;
         conditional += coverage.conditional;
@@ -969,8 +967,7 @@ fn compare_production_traces() {
     );
     let regions = checked + unsupported + missing + rejected;
     eprintln!(
-        "DAG lineage regions={regions} indexed_regions={} legacy_regions={legacy_regions} checked_transports={indexed_transports}",
-        regions - legacy_regions
+        "DAG lineage regions={regions} indexed_regions={regions} legacy_regions=0 checked_transports={indexed_transports}"
     );
     eprintln!("DAG exact_disposition discharged={discharged} unresolved={unresolved}");
     eprintln!(
@@ -1020,7 +1017,6 @@ fn compare_production_traces() {
     let require_lineage =
         fixture || std::env::var_os("OMEGA_DAG_REQUIRE_LINEAGE").is_some_and(|value| value == "1");
     if require_lineage {
-        assert_eq!(legacy_regions, 0, "missing producer proof lineage");
         assert!(indexed_transports > 0, "no checked exact transports");
     }
     if let Some(copies) = copies {
@@ -1208,61 +1204,47 @@ fn prism_placements() {
     let mut repaired =
         include_str!("../../../../tests/fixtures/byte_oracle/positive/prism/repaired.trace")
             .lines();
-    let mut cases = 0;
-    for line in
-        include_str!("../../../../tests/fixtures/byte_oracle/positive/prism/placement.trace")
-            .lines()
-    {
-        let fields = line.splitn(11, ' ').collect::<Vec<_>>();
-        let raw = graph(fields[10]);
+    // Pin the seven spans independently of the fixture and solver.
+    for (block, start, width, original, extraction, placed) in [
+        (18, 0, 15, 75, 39, 51),
+        (5, 0, 16, 78, 39, 51),
+        (3, 43, 97, 431, 371, 371),
+        (4, 44, 97, 431, 371, 371),
+        (0, 17, 97, 431, 371, 371),
+        (40, 0, 91, 394, 323, 323),
+        (32, 0, 91, 394, 323, 323),
+    ] {
+        let emitted = repaired.next().unwrap().splitn(9, ' ').collect::<Vec<_>>();
+        assert_eq!(emitted[0], "DAGBYTES5");
+        assert_eq!(emitted[1], "X86_64");
+        assert_eq!(
+            emitted[3..6],
+            [block, start, width].map(|value| value.to_string())
+        );
+        let payload = emitted[8].splitn(5, ' ').collect::<Vec<_>>();
+        assert_eq!(payload[0], "rewrite");
+        assert_eq!(payload[1], original.to_string());
+        assert_eq!(payload[2], placed.to_string());
+        let raw = graph(payload[4]);
         let mut region = raw.clone();
-        let original = fields[7].parse::<u64>().unwrap();
-        let cutoffs = fields[9].split_once('/').unwrap().1;
+        let cutoffs = payload[3].split_once('/').unwrap().1;
         let additive = solve(&region, 100_000).unwrap();
         let prices = charge_outputs(&mut region, 3, "x86_64");
         let relaxed = solve(&region, 100_000).unwrap();
         let result =
             super::byte_placement::minimum(&region, &relaxed, cutoffs, prices, original, 1_000_000);
         let (solution, proof) = result.unwrap().unwrap();
-        let (previous, extraction, placed) = match region.classes.len() {
-            15 => (53, 39, 51),
-            105 => (377, 371, 371),
-            98 => (335, 323, 323),
-            _ => panic!("unrecognized fixture"),
-        };
-        // Check the emitted operands, exact-operation facts and last reads
-        // against the incoming rows, independently of the cost proof above.
-        // Parallel captures can assign different visit serial numbers.
-        let emitted = repaired.next().unwrap().splitn(8, ' ').collect::<Vec<_>>();
-        assert_eq!(emitted[0], "DAGBYTES4");
-        assert_eq!(emitted[1], fields[1]);
-        assert_eq!(emitted[3..6], fields[3..6]);
-        assert_eq!(
-            emitted[7],
-            format!("rewrite {original} {placed} {} {}", fields[9], fields[10])
-        );
-        assert_eq!(emitted[1], "X86_64");
         let premises = correspondence::Premises {
-            legacy_movabs: true,
+            exact_origins: super::byte_site_replay::proof_origins(emitted[6]),
             flags: Some("RegisterUnitId(96)"),
             ..Default::default()
         };
-        correspondence::verify(
-            emitted[6],
-            fields[5].parse().unwrap(),
-            emitted[7],
-            &premises,
-            false,
-        )
-        .unwrap();
-        assert_eq!(fields[8].parse::<u64>().unwrap(), previous);
+        correspondence::verify(emitted[7], width, emitted[8], &premises, false).unwrap();
         assert_eq!(additive.bytes, extraction);
         assert_eq!(verify(&raw, &solution.plan), Ok(extraction));
         assert_eq!(solution.bytes, placed);
         assert!(proof.saved.is_empty());
-        cases += 1;
     }
-    assert_eq!(cases, 7);
     assert!(repaired.next().is_none());
 }
 

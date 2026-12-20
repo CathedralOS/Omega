@@ -12,7 +12,7 @@
 //   we merge consecutive admitted sites into maximal `Span`s, splitting on any
 //   excluded site, terminator, or flag read/write conflict (`(read && writes)
 //   || (write && reads)`).
-// - `DAGBYTES5` (and legacy `DAGBYTES4`) supply the observed cost/rewrite
+// - `DAGBYTES5` supplies the observed cost/rewrite
 //   verdicts for each span. We pop the matching pending `bindings::Input`,
 //   build `Premises` (including architecture flag unit and exact proof origins),
 //   verify correspondence (or transfer / conditional entry-bound fallback), and
@@ -26,11 +26,9 @@
 //
 // Scope boundary: this module is an offline trace-replay and census verifier,
 // not a compiler pass or a cryptographic authenticator of the compiler that
-// emitted the trace. Legacy `DAGBYTES4` (without an origin roster) is still
-// counted in `legacy_regions`, while retired `DAGBYTES1..3` and `DAGPASS1` are
-// rejected outright.
+// emitted the trace. Every observation must supply its exact-operation roster.
 //
-// Why reconstruct `expected` spans from `DAGPASS2` before reading `DAGBYTES4/5`?
+// Why reconstruct `expected` spans from `DAGPASS2` before reading `DAGBYTES5`?
 // Never infer the population of regions from the number of price observations:
 // if a pass silently drops a region or skips a visit, the observation stream
 // alone would still look self-consistent. Reconstructing spans up front lets
@@ -113,7 +111,6 @@ pub(super) struct Coverage {
     pending: Vec<bindings::Input>, // Unconsumed per-visit inventories awaiting `DAGBYTES*`
     pub(super) correspondence: [usize; 2], // [verified (scalar/packed/transfer), unverified (conditional/unsupported)]
     pub(super) proof_tokens: [usize; 4],   // Summed `[input, retained, commuted, discharged]`
-    pub(super) legacy_regions: usize,      // Count of `DAGBYTES4` rows lacking origin rosters
     pub(super) indexed_transports: usize,
     pub(super) exact_inputs: usize,
     pub(super) conditional: usize,
@@ -124,7 +121,7 @@ pub(super) struct Coverage {
     functions: Vec<Function>,
     passes: Vec<(usize, Visit)>, // `(target_index, visit)`
     expected: Vec<Span>,         // Reconstructed from `DAGPASS2` admission rosters
-    observed: Vec<Span>,         // Recorded from `DAGBYTES4` / `DAGBYTES5` rows
+    observed: Vec<Span>,         // Recorded from `DAGBYTES5` rows
     emptied: Vec<Span>,          // Observed spans rewritten to `0 empty/ empty`
     totals: [Totals; 2],         // Indexed by `TARGETS` (`X86_64`, `Aarch64`)
 }
@@ -294,6 +291,21 @@ fn instructions(sites: &str) -> impl Iterator<Item = (u8, impl Iterator<Item = u
     })
 }
 
+pub(super) fn proof_origins(encoded: &str) -> Vec<usize> {
+    if encoded == "-" {
+        Vec::new()
+    } else {
+        encoded
+            .split(',')
+            .map(|field| {
+                let index = field.parse::<usize>().expect("invalid proof origin");
+                assert_eq!(field, index.to_string(), "noncanonical proof origin");
+                index
+            })
+            .collect()
+    }
+}
+
 impl Coverage {
     pub(super) fn require_image(&mut self, path: std::path::PathBuf) {
         self.require_sealed_invocations();
@@ -456,8 +468,7 @@ impl Coverage {
             }
             return None;
         }
-        let indexed = line.strip_prefix("DAGBYTES5 ");
-        if let Some(row) = indexed.or_else(|| line.strip_prefix("DAGBYTES4 ")) {
+        if let Some(row) = line.strip_prefix("DAGBYTES5 ") {
             use super::byte_replay::correspondence::{Failure, Premises, transfers, verify};
             let mut fields = row.splitn(6, ' ');
             let arch = fields.next().unwrap();
@@ -469,26 +480,9 @@ impl Coverage {
                 width: fields.next().unwrap().parse().unwrap(),
             };
             let observation = fields.next().unwrap();
-            let (origins, observation) = if indexed.is_some() {
-                let (encoded, observation) =
-                    observation.split_once(' ').expect("missing origin roster");
-                let origins = if encoded == "-" {
-                    Vec::new()
-                } else {
-                    encoded
-                        .split(',')
-                        .map(|field| {
-                            let index = field.parse::<usize>().expect("invalid proof origin");
-                            assert_eq!(field, index.to_string(), "noncanonical proof origin");
-                            index
-                        })
-                        .collect()
-                };
-                (Some(origins), observation)
-            } else {
-                self.legacy_regions += 1;
-                (None, observation)
-            };
+            let (encoded, observation) =
+                observation.split_once(' ').expect("missing origin roster");
+            let origins = proof_origins(encoded);
             let (witness, region) = observation.split_once(' ').expect("missing witness");
             let index = self
                 .pending
@@ -530,8 +524,7 @@ impl Coverage {
                 }
                 Err(Failure::Invalid(reason)) => Err(format!("{span:?} {reason}: {observation}")),
             };
-            if indexed.is_some()
-                && region.starts_with("keep ")
+            if region.starts_with("keep ")
                 && witness.ends_with("!=")
                 && matches!(verdict, Ok(Evidence::Scalar([1, 1, 0, 0])))
             {
@@ -558,7 +551,8 @@ impl Coverage {
                     eprintln!("DAG Psi bounds {span:?} entries={:?}", premises.entries);
                 }
             }
-            if let Some(origins) = &premises.exact_origins {
+            {
+                let origins = &premises.exact_origins;
                 let expected = match &verdict {
                     Ok(Evidence::Scalar(counts) | Evidence::Packed(counts))
                         if region.starts_with("rewrite ") =>
@@ -578,8 +572,7 @@ impl Coverage {
             if arch == "X86_64"
                 && let Some(catalog) = &mut self.shift_catalog
             {
-                let checked =
-                    premises.exact_origins.is_some() && matches!(verdict, Ok(Evidence::Scalar(_)));
+                let checked = matches!(verdict, Ok(Evidence::Scalar(_)));
                 self.pending[index].shifts(
                     &span,
                     witness,
@@ -1031,6 +1024,12 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "bad trace record")]
+    fn rejects_unindexed_selection_records() {
+        Coverage::default().read("DAGBYTES4 X86_64 1 0 0 1 obsolete");
+    }
+
+    #[test]
     fn indexed_trace_binds_the_original_occurrence_before_credit() {
         let digest = [7u8; 32].map(|byte| byte.to_string()).join(",");
         let kind = format!(
@@ -1048,15 +1047,11 @@ mod tests {
             let (_, _, verdict) = coverage.audit(&line).unwrap();
             assert_eq!(coverage.exact_inputs, 1);
             assert_eq!(coverage.proof_tokens[0], usize::from(verdict.is_ok()));
-            (
-                verdict.is_ok(),
-                coverage.indexed_transports,
-                coverage.legacy_regions,
-            )
+            (verdict.is_ok(), coverage.indexed_transports)
         };
-        assert_eq!(inspect("0"), (true, 1, 0));
+        assert_eq!(inspect("0"), (true, 1));
         for origins in ["-", "1", "0,0"] {
-            assert_eq!(inspect(origins), (false, 0, 0));
+            assert_eq!(inspect(origins), (false, 0));
         }
     }
 
@@ -1068,7 +1063,7 @@ mod tests {
                 "DAGPASS2 1 X86_64 7 p0,t1, 0~0~u64~EntryParameter{{source_value:ValueId(1),parameter_index:0}}~Some(FunctionParameter(0))~None~{bound};1~0~u64~Scratch~None~None~;!ZeroExtendU32~0,~1,~;~~~;!u1,"
             ));
             let (_, _, verdict) = coverage.audit(&format!(
-                "DAGBYTES4 X86_64 1 0 0 1 0![]!!0~ZeroExtendU32~0.0.Use,1.0.Def,~1~2~[]~[]~[]~;!0,!= keep 2 2 {proposal}",
+                "DAGBYTES5 X86_64 1 0 0 1 - 0![]!!0~ZeroExtendU32~0.0.Use,1.0.Def,~1~2~[]~[]~[]~;!0,!= keep 2 2 {proposal}",
             )).unwrap();
             assert_eq!(coverage.correspondence[0], 0);
             assert_eq!(coverage.proof_tokens, [0; 4]);
@@ -1097,7 +1092,7 @@ mod tests {
                 "DAGPASS2 1 X86_64 7 b0,b1,p2,t3, {registers}!{literal}~~0,~;{literal}~~1,~;SelectI64{{condition:NotEqual}}~0,1,~2,~;~~~;!u2,"
             ));
             let (_, _, verdict) = coverage.audit(&format!(
-                "DAGBYTES4 X86_64 1 0 2 1 0![RegisterUnitId(96)]!0=1,1=1,!2~SelectI64{{condition:NotEqual}}~0.0.Use,1.0.Use,2.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!0,1,!2~CopyI64~{source}.0.Use,2.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(1)~1@5;input~0@0;input~0@0"
+                "DAGBYTES5 X86_64 1 0 2 1 - 0![RegisterUnitId(96)]!0=1,1=1,!2~SelectI64{{condition:NotEqual}}~0.0.Use,1.0.Use,2.0.Def,~1~7~[RegisterUnitId(96)]~[]~[]~;!0,1,!2~CopyI64~{source}.0.Use,2.0.Def,~0~3~[]~[]~[]~; rewrite 7 3 1/,0,0 0 Const(1)~1@5;input~0@0;input~0@0"
             )).unwrap();
             assert_eq!(coverage.proof_tokens, [0; 4]);
             (verdict, coverage.correspondence, coverage.transfers)
@@ -1129,7 +1124,7 @@ mod tests {
             _ => panic!("unexpected span {span}"),
         };
         (
-            format!("DAGBYTES4 X86_64 {visit} 0 {span} {witness} {payload}"),
+            format!("DAGBYTES5 X86_64 {visit} 0 {span} - {witness} {payload}"),
             payload,
         )
     }
@@ -1188,8 +1183,8 @@ mod tests {
             "DAGFUNC1 0 7 i0.1.2.3.4.5.6.7.8,t1,",
             "DAGPASS2 2 X86_64 7 p0.1.2.3.8,b1.3,p2.2.4,t3.5, 0~0~u64~Scratch~None~None~;1~0~u64~Scratch~None~None~;!MaterializeI64{value:Unsigned(0)}~~0,~;~~~;MaterializeI64{value:Unsigned(1)}~~1,~;~~~;!u1,",
             "DAGPASS2 1 X86_64 7 b0.1.6,t1, !!",
-            "DAGBYTES4 X86_64 2 0 2 1 0![]!!2~MaterializeI64{value:Unsigned(1)}~1.0.Def,~1~5~[]~[]~[]~2,4,;!!= keep 5 5 0/ 0 Const(1)~1@5",
-            "DAGBYTES4 X86_64 2 0 0 1 0![]!!0~MaterializeI64{value:Unsigned(0)}~0.0.Def,~0~5~[]~[]~[]~1,2,3,8,;!! rewrite 5 0 empty/ empty",
+            "DAGBYTES5 X86_64 2 0 2 1 - 0![]!!2~MaterializeI64{value:Unsigned(1)}~1.0.Def,~1~5~[]~[]~[]~2,4,;!!= keep 5 5 0/ 0 Const(1)~1@5",
+            "DAGBYTES5 X86_64 2 0 0 1 - 0![]!!0~MaterializeI64{value:Unsigned(0)}~0.0.Def,~0~5~[]~[]~[]~1,2,3,8,;!! rewrite 5 0 empty/ empty",
             "DAGSTAGE1 3 0 X86_64 1 1",
             "DAGFUNC1 3 7 t0.8.9,",
         ] {

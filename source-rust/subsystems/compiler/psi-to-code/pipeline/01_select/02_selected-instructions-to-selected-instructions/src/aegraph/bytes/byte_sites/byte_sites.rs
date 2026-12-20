@@ -371,7 +371,7 @@ fn excluded_producers_supply_evidence_without_joining_the_region() {
             "DAGPASS2 1 X86_64 7 b0,{site}1,t2,p3,t4, {registers}!MaterializeI64{{value:Signed(0)}}~~0,~;{producer}~0,~1,~;~~~;CopyI64~1,~2,~;~~~;!u2,"
         ));
         coverage.read(&format!(
-            "DAGBYTES4 X86_64 1 1 0 1 3![]!!3~CopyI64~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!1,!3~CopyI64~1.3.Use,2.3.Def,~0~3~[]~[]~[]~; rewrite 3 3 1/,0 0 Const({alternative})~1@5;input~0@0"
+            "DAGBYTES5 X86_64 1 1 0 1 - 3![]!!3~CopyI64~1.3.Use,2.3.Def,~1~3~[]~[]~[]~;!1,!3~CopyI64~1.3.Use,2.3.Def,~0~3~[]~[]~[]~; rewrite 3 3 1/,0 0 Const({alternative})~1@5;input~0@0"
         ));
         assert_eq!(coverage.correspondence, [1, 0]);
     };
