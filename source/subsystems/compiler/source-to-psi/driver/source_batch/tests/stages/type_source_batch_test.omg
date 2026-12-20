@@ -874,6 +874,49 @@ public machine test_float_carriers_follow_the_literal_spelling()
     }
 }
 
+public machine test_closed_boolean_types_preserve_width()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    accept("machine keep(flag: bool<1>) -> bool1 { flag }", 1, @mutable workspace);
+    accept("machine keep(bool8: bool<8>) -> bool8 { bool8 }", 8, @mutable workspace);
+    accept("machine keep(flag: bool<257>) -> bool257 { flag }", 257, @mutable workspace);
+    accept("machine keep(flag: bool<4294967296>) -> bool4294967296 { flag }", 4294967296u64, @mutable workspace);
+    accept("machine keep(flag: bool<18446744073709551615>) -> bool18446744073709551615 { flag }", 18446744073709551615u64, @mutable workspace);
+
+    refuse("machine keep(flag: bool1) -> bool<8> { flag }", @mutable workspace);
+    refuse("machine keep(flag: u8) -> bool<8> { flag }", @mutable workspace);
+    refuse("machine keep(flag: bool4294967304) -> bool<8> { flag }", @mutable workspace);
+
+    let field: @[u8] = "data Packet<T> { flag: T; } machine read(packet: Packet<bool<24>>) -> bool24 { packet.flag }";
+    check(|envelope|::parse_resolve_and_type_text(field, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    refuse("data Packet<T> { flag: T; } machine read(packet: Packet<bool<24>>) -> bool8 { packet.flag }", @mutable workspace);
+
+    machine accept(
+        source: @[u8],
+        width: u64,
+        work: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_resolve_and_type_text(source, work) in |envelope|::ParseResolveAndTypeResult::Complete);
+        let applied: u32 = work.typed.type_ref_types[1];
+        check(applied == work.typed.type_ref_types[2] && applied != |types|::TYPE_BOOL);
+        check(|types|::boolean_width(@work.typed.pool, applied) == width);
+    }
+
+    machine refuse(
+        source: @[u8],
+        work: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_resolve_and_type_text(source, work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+        check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    }
+}
+
 public machine test_fixed_integer_spellings_share_literal_types()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
