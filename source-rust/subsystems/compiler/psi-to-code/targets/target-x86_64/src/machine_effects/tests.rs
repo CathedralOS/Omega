@@ -425,6 +425,8 @@ fn wrapping_remainder_catalog_defines_scratch_and_clobbers_flags() {
 fn bit_count_sizes_account_for_optional_rex_prefix() {
     let catalog = x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints()).unwrap();
     for (semantic, size) in [
+        (Semantic::Bmi1TrailingZerosU64, Size::ExactBytes(5)),
+        (Semantic::Bmi1TrailingZerosU32, crate::encoder_resolved(4, Some(5))),
         (Semantic::TrailingZerosU64, crate::encoder_resolved(11, Some(12))),
         (Semantic::TrailingZerosU32, crate::encoder_resolved(10, Some(12))),
         (Semantic::LeadingZerosU64, crate::encoder_resolved(14, Some(16))),

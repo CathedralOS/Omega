@@ -1870,7 +1870,7 @@ impl<'a> BlockCtx<'a> {
             return Ok((Some(id), v));
         }
         if width == 16
-            && let Some(g_lo) = match_gpr_bytes(&slice[0..8])
+            && let Some(g_lo) = self.find_gpr_holding_lane(&slice[0..8])
         {
             if slice[8..16].iter().all(|b| matches!(b, SymByte::Const(0))) {
                 if let Some(&orig) = self.ext_load8_origin.get(&g_lo) {
@@ -1906,7 +1906,7 @@ impl<'a> BlockCtx<'a> {
                 self.vec_high8_zero.insert(v, true);
                 return Ok((Some(id), v));
             }
-            if let Some(g_hi) = match_gpr_bytes(&slice[8..16]) {
+            if let Some(g_hi) = self.find_gpr_holding_lane(&slice[8..16]) {
                 if let (Some(&orig_lo), Some(&orig_hi)) = (
                     self.ext_load8_origin.get(&g_lo),
                     self.ext_load8_origin.get(&g_hi),

@@ -23,6 +23,7 @@ pub enum X86TargetFeature {
     CompareExchange16Bytes,
     Avx512Vnni,
     Bmi2,
+    Bmi1,
 }
 
 impl X86TargetFeature {
@@ -47,11 +48,12 @@ impl X86TargetFeature {
             Self::ShaNi => "ShaNi",
             Self::CompareExchange16Bytes => "CompareExchange16Bytes",
             Self::Avx512Vnni => "Avx512Vnni",
+            Self::Bmi1 => "Bmi1",
             Self::Bmi2 => "Bmi2",
         }
     }
 
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Sse2,
         Self::Sse3,
         Self::Ssse3,
@@ -72,6 +74,7 @@ impl X86TargetFeature {
         Self::CompareExchange16Bytes,
         Self::Avx512Vnni,
         Self::Bmi2,
+        Self::Bmi1,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -95,6 +98,7 @@ impl X86TargetFeature {
             Self::AesNi => "aes_ni",
             Self::ShaNi => "sha_ni",
             Self::CompareExchange16Bytes => "cmpxchg16b",
+            Self::Bmi1 => "bmi1",
             Self::Bmi2 => "bmi2",
         }
     }
@@ -122,6 +126,7 @@ impl X86TargetFeature {
             Self::ShaNi => 17,
             Self::CompareExchange16Bytes => 18,
             Self::Avx512Vnni => 19,
+            Self::Bmi1 => 21,
             Self::Bmi2 => 20,
         }
     }

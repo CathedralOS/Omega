@@ -650,6 +650,27 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             &[0x49, 0xf7, 0xd4],
         ),
         (
+            Kind::Bmi1TrailingZerosU64,
+            Family::Bmi1TrailingZerosU64,
+            0,
+            &["r12", "r10"],
+            &[0xf3, 0x4d, 0x0f, 0xbc, 0xd4],
+        ),
+        (
+            Kind::Bmi1TrailingZerosU32,
+            Family::Bmi1TrailingZerosU32,
+            0,
+            &["rsi", "rax"],
+            &[0xf3, 0x0f, 0xbc, 0xc6],
+        ),
+        (
+            Kind::Bmi1TrailingZerosU32,
+            Family::Bmi1TrailingZerosU32,
+            0,
+            &["r9", "r9"],
+            &[0xf3, 0x45, 0x0f, 0xbc, 0xc9],
+        ),
+        (
             Kind::TrailingZerosU64,
             Family::TrailingZerosU64,
             0,
@@ -3369,6 +3390,7 @@ fn sse_integer_binary_forms_overwrite_only_the_left_xmm() {
     let untied = views(physical, &["xmm9", "xmm15", "xmm15"]);
     for (operation, opcode) in [
         (SseIntegerOp::AddBytes, &[0xfc][..]),
+        (SseIntegerOp::UnpackLowQuadwords, &[0x6c]),
         (SseIntegerOp::SubBytes, &[0xf8]),
         (SseIntegerOp::AddWords, &[0xfd]),
         (SseIntegerOp::SubWords, &[0xf9]),

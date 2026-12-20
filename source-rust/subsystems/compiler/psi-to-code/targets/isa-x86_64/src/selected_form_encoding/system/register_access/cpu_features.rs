@@ -49,6 +49,7 @@ pub(super) fn encode(feature: X86TargetFeature, destination: u8) -> Result<Vec<u
         Avx => (1, Ecx, 28),
         F16c => (1, Ecx, 29),
         Avx2 => (7, Ebx, 5),
+        Bmi1 => (7, Ebx, 3),
         Bmi2 => (7, Ebx, 8),
         Avx512f => (7, Ebx, 16),
         Avx512dq => (7, Ebx, 17),

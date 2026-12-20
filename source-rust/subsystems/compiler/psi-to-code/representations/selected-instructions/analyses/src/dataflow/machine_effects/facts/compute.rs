@@ -718,6 +718,8 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::BitwiseOrI64 => MachineSemanticKind::BitwiseOrI64,
         SelectedInstructionKind::BitwiseNotI64 => MachineSemanticKind::BitwiseNotI64,
+        SelectedInstructionKind::Bmi1TrailingZerosU64 => MachineSemanticKind::Bmi1TrailingZerosU64,
+        SelectedInstructionKind::Bmi1TrailingZerosU32 => MachineSemanticKind::Bmi1TrailingZerosU32,
         SelectedInstructionKind::TrailingZerosU64 => MachineSemanticKind::TrailingZerosU64,
         SelectedInstructionKind::TrailingZerosU32 => MachineSemanticKind::TrailingZerosU32,
         SelectedInstructionKind::LeadingZerosU64 => MachineSemanticKind::LeadingZerosU64,

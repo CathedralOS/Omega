@@ -40,6 +40,7 @@ fn capture_features() -> Option<CpuFeatureSet> {
                         is_x86_feature_detected!("cmpxchg16b")
                     }
                     X86TargetFeature::Avx512Vnni => is_x86_feature_detected!("avx512vnni"),
+                    X86TargetFeature::Bmi1 => is_x86_feature_detected!("bmi1"),
                     X86TargetFeature::Bmi2 => is_x86_feature_detected!("bmi2"),
                 };
                 if supported {

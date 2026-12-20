@@ -791,6 +791,12 @@ impl SelectedConstraintKeys {
                     None => None,
                 };
             }
+            MachineSemanticKind::Bmi1TrailingZerosU64 | MachineSemanticKind::Bmi1TrailingZerosU32 => {
+                return match self.rows.packed_copy_256_reg {
+                    Some(_) => Some(self.rows.extend_integer_word),
+                    None => None,
+                };
+            }
             MachineSemanticKind::Bmi2WrappingShiftI64 | MachineSemanticKind::Bmi2ExactShiftI64 => {
                 return match self.rows.packed_copy_256_reg {
                     Some(_) => Some(self.rows.add_i64),

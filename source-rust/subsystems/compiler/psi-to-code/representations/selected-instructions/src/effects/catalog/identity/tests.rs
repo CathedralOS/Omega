@@ -2016,6 +2016,8 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 667] = [
     (MachineAlternativeFamily::WrappingDivideI64, 92),
     (MachineAlternativeFamily::BitwiseOrI64, 93),
     (MachineAlternativeFamily::BitwiseNotI64, 94),
+    (MachineAlternativeFamily::Bmi1TrailingZerosU64, 1991),
+    (MachineAlternativeFamily::Bmi1TrailingZerosU32, 1992),
     (MachineAlternativeFamily::TrailingZerosU64, 469),
     (MachineAlternativeFamily::TrailingZerosU32, 470),
     (MachineAlternativeFamily::LeadingZerosU64, 471),

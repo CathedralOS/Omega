@@ -1,0 +1,293 @@
+use super::*;
+use selected_instruction_analyses::rewriting::instruction;
+use selected_instructions::instructions::SseIntegerOp;
+use selected_instructions::{
+    RegisterOperation, SelectedInstructionKind as Kind, SelectedSuccessor,
+};
+use target::{CpuFeature, X86FeatureSet, X86TargetFeature as Feature};
+
+#[test]
+fn shifted_gpr_pair_stays_in_registers_on_sse2_and_avx() {
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let general = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let vector = environment
+        .constraint(keys.packed_load_128.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let slot = LocalStorageSlotId::Inlined {
+        call_site: 0,
+        slot_index: 0,
+    };
+    let mut registers = (0..3)
+        .map(|index| VirtualRegister {
+            id: VirtualRegisterId(index),
+            scalar_type: i64_ty(),
+            class: general,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: index as usize,
+                source_value: ValueId::new(u64::from(index) + 1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        })
+        .collect::<Vec<_>>();
+    registers.push(make_vreg(
+        VirtualRegisterId(3),
+        general,
+        SelectedInstructionId(0),
+        1,
+    ));
+    registers.push(make_vreg(
+        VirtualRegisterId(4),
+        general,
+        SelectedInstructionId(1),
+        1,
+    ));
+    registers.push(make_vreg(
+        VirtualRegisterId(5),
+        general,
+        SelectedInstructionId(2),
+        0,
+    ));
+    registers.push(make_vreg(
+        VirtualRegisterId(6),
+        vector,
+        SelectedInstructionId(5),
+        1,
+    ));
+    let row = |id, kind, key, operands: &[u32]| {
+        instruction(
+            SelectedInstructionId(id),
+            kind,
+            environment.constraint(key).unwrap(),
+            &operands
+                .iter()
+                .copied()
+                .map(VirtualRegisterId)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let function = base_function(
+        vec![SelectedLocalStorageSlot {
+            id: slot,
+            byte_size: 16,
+            alignment: 16,
+        }],
+        registers,
+        vec![
+            row(
+                0,
+                Kind::ShiftRightU64Immediate { shift: 8 },
+                keys.extend_integer_word,
+                &[0, 3],
+            ),
+            row(
+                1,
+                Kind::ShiftLeftI64Immediate { shift: 8 },
+                keys.extend_integer_word,
+                &[1, 4],
+            ),
+            row(
+                2,
+                Kind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                keys.frame_address.unwrap(),
+                &[5],
+            ),
+            row(
+                3,
+                Kind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                keys.store.unwrap(),
+                &[5, 3],
+            ),
+            row(
+                4,
+                Kind::Store {
+                    byte_offset: 8,
+                    byte_size: 8,
+                },
+                keys.store.unwrap(),
+                &[5, 4],
+            ),
+            row(
+                5,
+                Kind::PackedLoad128 { byte_offset: 0 },
+                keys.packed_load_128.unwrap(),
+                &[5, 6],
+            ),
+            row(
+                6,
+                Kind::PackedStore128 { byte_offset: 0 },
+                keys.packed_store_128.unwrap(),
+                &[2, 6],
+            ),
+        ],
+        SelectedInstructionId(7),
+        keys.return_unit,
+    );
+    let promoted = validate_selected_program(&environment, target, function);
+    for avx in [false, true] {
+        let mut plan = selected_instructions::test_support::placeholder_plan(1);
+        let input = Arc::make_mut(&mut plan);
+        input.target = target;
+        input.functions = vec![promoted.clone()].into();
+        if avx {
+            input.contracts = Arc::new(
+                (*input.contracts)
+                    .clone()
+                    .with_x86_deployment_features(X86FeatureSet::from_feature(Feature::Avx)),
+            );
+        }
+        select_x86_forms(&mut plan, &environment).unwrap();
+        let rows = &plan.functions[0].blocks[0].instructions;
+        let kinds: Vec<_> = rows.iter().map(|row| row.kind).collect();
+        assert!(
+            !kinds.iter().any(|kind| matches!(
+                kind,
+                Kind::Store { .. } | Kind::PackedLoad128 { .. } | Kind::FrameAddress { .. }
+            )),
+            "{kinds:?}"
+        );
+        if avx {
+            assert!(kinds.contains(&Kind::PackedFromGpr64Pair), "{kinds:?}");
+        } else {
+            assert!(
+                kinds.windows(3).any(|window| window
+                    == [
+                        Kind::PackedFromGpr64ZeroExtend,
+                        Kind::PackedFromGpr64ZeroExtend,
+                        Kind::PackedSseBinary128Reg {
+                            operation: SseIntegerOp::UnpackLowQuadwords
+                        }
+                    ]),
+                "{kinds:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn bmi1_requires_a_guarantee_or_a_dominating_probe() {
+    let target = NativeTarget::linux_x64();
+    let environment = register_environment::baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let general = environment.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let probe = VirtualRegisterId(0);
+    let row = |id, kind, key, operands: &[VirtualRegisterId]| {
+        instruction(
+            SelectedInstructionId(id),
+            kind,
+            environment.constraint(key).unwrap(),
+            operands,
+        )
+    };
+    let successor = |index| SelectedSuccessor {
+        block: SelectedBlockId(index),
+        source_target: BlockId::new(u64::from(index) + 1).unwrap(),
+        psi_edge: Some(EdgeId::new(1).unwrap()),
+        role: SelectedSuccessorRole::Semantic,
+        bindings: vec![],
+        structural_bindings: vec![],
+        structural_case: None,
+        work: vec![],
+    };
+    let mut function = base_function(
+        vec![],
+        vec![make_vreg(probe, general, SelectedInstructionId(0), 0)],
+        vec![
+            row(
+                0,
+                Kind::RegisterAccess {
+                    operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(
+                        Feature::Bmi1,
+                    )),
+                },
+                keys.cpu_feature_probe.unwrap(),
+                &[probe],
+            ),
+            row(1, Kind::CompareI64Zero, keys.compare_i64_zero, &[probe]),
+        ],
+        SelectedInstructionId(8),
+        keys.return_unit,
+    );
+    let exit = std::mem::replace(
+        &mut function.blocks[0].terminator,
+        SelectedTerminator::ConditionalBranch {
+            instruction: row(
+                2,
+                Kind::ConditionalBranchNonZero,
+                keys.conditional_branch,
+                &[],
+            ),
+            when_nonzero: successor(1),
+            when_zero: successor(2),
+        },
+    );
+    // The true edge executes both counts. The false edge jumps straight to the join.
+    for (index, terminator) in [
+        (
+            1,
+            SelectedTerminator::Jump {
+                instruction: row(5, Kind::Jump, keys.jump, &[]),
+                successor: successor(2),
+            },
+        ),
+        (2, exit),
+    ] {
+        let mut instructions = Vec::new();
+        for kind in [Kind::TrailingZerosU32, Kind::TrailingZerosU64] {
+            let register = VirtualRegisterId(function.virtual_registers.len() as u32);
+            let id = index * 3 + instructions.len() as u32;
+            function.virtual_registers.push(make_vreg(
+                register,
+                general,
+                SelectedInstructionId(id),
+                1,
+            ));
+            instructions.push(row(id, kind, keys.extend_integer_word, &[probe, register]));
+        }
+        function.blocks.push(SelectedBlock {
+            id: SelectedBlockId(index),
+            origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(index) + 1).unwrap()),
+            instructions,
+            terminator,
+        });
+    }
+    for feature in [Feature::Sse2, Feature::Bmi2, Feature::Bmi1] {
+        let mut plan = selected_instructions::test_support::placeholder_plan(1);
+        let input = Arc::make_mut(&mut plan);
+        input.target = target;
+        input.functions = vec![function.clone()].into();
+        input.contracts = Arc::new(
+            (*input.contracts)
+                .clone()
+                .with_x86_deployment_features(X86FeatureSet::from_feature(feature)),
+        );
+        select_x86_forms(&mut plan, &environment).unwrap();
+        let kinds = |index: usize| {
+            plan.functions[0].blocks[index]
+                .instructions
+                .iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>()
+        };
+        let fast = [Kind::Bmi1TrailingZerosU32, Kind::Bmi1TrailingZerosU64];
+        assert_eq!(kinds(1), fast);
+        assert_eq!(
+            kinds(2),
+            if feature == Feature::Bmi1 {
+                fast
+            } else {
+                [Kind::TrailingZerosU32, Kind::TrailingZerosU64]
+            }
+        );
+    }
+}

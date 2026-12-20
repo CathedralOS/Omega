@@ -1088,6 +1088,8 @@ impl SelectedInstructionKind {
             Self::BitwiseAndI64
             | Self::BitwiseOrI64
             | Self::BitwiseXorI64
+            | Self::Bmi1TrailingZerosU64
+            | Self::Bmi1TrailingZerosU32
             | Self::TrailingZerosU64
             | Self::TrailingZerosU32
             | Self::LeadingZerosU64
@@ -1783,6 +1785,8 @@ impl SelectedInstructionKind {
             | Self::BitwiseOrI64
             | Self::BitwiseXorI64
             | Self::BitwiseNotI64
+            | Self::Bmi1TrailingZerosU64
+            | Self::Bmi1TrailingZerosU32
             | Self::TrailingZerosU64
             | Self::TrailingZerosU32
             | Self::LeadingZerosU64

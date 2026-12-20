@@ -119,6 +119,8 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::BitwiseOrI64 => (Family::BitwiseOrI64, 3, 0),
         Kind::BitwiseXorI64 => (Family::BitwiseXorI64, 3, 0),
         Kind::BitwiseNotI64 => (Family::BitwiseNotI64, 2, 0),
+        Kind::Bmi1TrailingZerosU64 => (Family::Bmi1TrailingZerosU64, 2, 0),
+        Kind::Bmi1TrailingZerosU32 => (Family::Bmi1TrailingZerosU32, 2, 0),
         Kind::TrailingZerosU64 => (Family::TrailingZerosU64, 2, 0),
         Kind::TrailingZerosU32 => (Family::TrailingZerosU32, 2, 0),
         Kind::LeadingZerosU64 => (Family::LeadingZerosU64, 2, 0),

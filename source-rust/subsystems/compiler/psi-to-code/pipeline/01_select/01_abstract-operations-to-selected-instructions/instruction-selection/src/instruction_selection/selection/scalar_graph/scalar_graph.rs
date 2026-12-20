@@ -96,6 +96,8 @@ impl ValueSequence<'_, '_> {
         let key = if matches!(
             kind,
             SelectedInstructionKind::ExtendIntegerWord(_)
+                | SelectedInstructionKind::Bmi1TrailingZerosU64
+                | SelectedInstructionKind::Bmi1TrailingZerosU32
                 | SelectedInstructionKind::TrailingZerosU64
                 | SelectedInstructionKind::TrailingZerosU32
                 | SelectedInstructionKind::LeadingZerosU64

@@ -199,6 +199,22 @@ enum BitScan {
     Trailing,
 }
 
+fn append_bit_scan_opcode(bytes: &mut Vec<u8>, scan: BitScan, is_64: bool, src: u8, dst: u8) {
+    let opcode = match scan {
+        BitScan::Trailing => 0xbc,
+        BitScan::Leading => 0xbd,
+    };
+    if is_64 {
+        bytes.push(rex64(dst, 0, src));
+    } else {
+        let rex = 0x40 | ((dst >> 3) << 2) | (src >> 3);
+        if rex != 0x40 {
+            bytes.push(rex);
+        }
+    }
+    bytes.extend([0x0f, opcode, modrm(3, dst, src)]);
+}
+
 /// Appends a count-zeros sequence that runs on every x86-64 CPU (no LZCNT/TZCNT).
 ///
 /// `BSF`/`BSR` leave the destination undefined and set ZF when the source is zero, and the
@@ -215,19 +231,7 @@ enum BitScan {
 /// only read after being written. Mirrors `encode_leading_zeros`/`encode_trailing_zeros` in
 /// `source/.../isa-x86_64/encoding/scalar_and_float_forms.omg`.
 fn append_baseline_bit_scan(bytes: &mut Vec<u8>, scan: BitScan, is_64: bool, src: u8, dst: u8) {
-    let opcode = match scan {
-        BitScan::Trailing => 0xbc,
-        BitScan::Leading => 0xbd,
-    };
-    if is_64 {
-        bytes.push(rex64(dst, 0, src));
-    } else {
-        let rex = 0x40 | ((dst >> 3) << 2) | (src >> 3);
-        if rex != 0x40 {
-            bytes.push(rex);
-        }
-    }
-    bytes.extend([0x0f, opcode, modrm(3, dst, src)]);
+    append_bit_scan_opcode(bytes, scan, is_64, src, dst);
     let width: u32 = if is_64 { 64 } else { 32 };
     let zero_value = match scan {
         BitScan::Trailing => width,
@@ -833,6 +837,16 @@ pub(crate) fn encode_unchecked(
             }
             bytes.extend([rex64(0, 0, regs[1]), 0xf7, modrm(3, 2, regs[1])]);
         }
+        Kind::Bmi1TrailingZerosU64 | Kind::Bmi1TrailingZerosU32 => {
+            bytes.push(0xf3);
+            append_bit_scan_opcode(
+                &mut bytes,
+                BitScan::Trailing,
+                matches!(kind, Kind::Bmi1TrailingZerosU64),
+                regs[0],
+                regs[1],
+            );
+        }
         Kind::TrailingZerosU64 | Kind::TrailingZerosU32 => {
             append_baseline_bit_scan(
                 &mut bytes,
@@ -1157,6 +1171,8 @@ pub(crate) fn footprint(
         | Kind::WrappingAddI64Immediate { .. }
         | Kind::WrappingSubtractI64Immediate { .. } => (vec![0], vec![1], false),
         Kind::ExtendIntegerWord(_)
+        | Kind::Bmi1TrailingZerosU64
+        | Kind::Bmi1TrailingZerosU32
         | Kind::TrailingZerosU64
         | Kind::TrailingZerosU32
         | Kind::LeadingZerosU64
