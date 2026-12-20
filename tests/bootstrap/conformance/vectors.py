@@ -899,16 +899,18 @@ def ocreq_multifile_cases():
     # executed Alpha binding while keeping the Linux binding fixed.
     alpha = b"Build::bind(builder,alpha_bootstrap::ProgramEntry,|one|::entry_start);"
     riscv = alpha.replace(b"alpha_bootstrap", b"linux_riscv64").replace(b"|one|", b"|two|")
-    for label, binding, expected in (
-        ("local-build-riscv-entry", riscv + alpha, 42),
-        ("refuse-local-build-riscv-entry-duplicate", riscv + alpha + riscv, None),
-        ("refuse-local-build-profile-entry", alpha + riscv.replace(b"linux_riscv64", b"cross_platform_cli"), None),
-        ("local-build-first", alpha, 42),
-        ("local-build-second", alpha.replace(b"|one|", b"|two|"), 43),
-        ("refuse-local-build-no-alpha", b"", None),
-        ("refuse-local-build-duplicate", alpha + alpha, None),
-        ("refuse-local-build-unknown", alpha.replace(b"entry_start", b"missing"), None),
-        ("refuse-local-build-unexecuted", b"", None),
+    for label, binding, expected, anonymous in (
+        ("local-build-riscv-entry", riscv + alpha, 42, False),
+        ("refuse-local-build-riscv-entry-duplicate", riscv + alpha + riscv, None, False),
+        ("refuse-local-build-profile-entry", alpha + riscv.replace(b"linux_riscv64", b"cross_platform_cli"), None, False),
+        ("local-build-first", alpha, 42, False),
+        ("local-build-second", alpha.replace(b"|one|", b"|two|"), 43, False),
+        ("refuse-local-build-no-alpha", b"", None, False),
+        ("refuse-local-build-duplicate", alpha + alpha, None, False),
+        ("refuse-local-build-unknown", alpha.replace(b"entry_start", b"missing"), None, False),
+        ("refuse-local-build-unexecuted", b"", None, False),
+        ("local-build-anonymous", alpha, 42, True),
+        ("refuse-local-build-anonymous-no-alpha", b"", None, True),
     ):
         build = (b"use a.omg as one; use other.omg as two;"
                  b"machine build(builder:@mutable BuildPlan){"
@@ -925,10 +927,9 @@ def ocreq_multifile_cases():
         # A usable default entry must never rescue a failed local Build.
         if expected is None:
             snapshots.insert(2, (2, b"main.omg", (0, b"machine main() -> u8 { 99 }")))
-        payload, _ = ocreq_multi_package_request([{
-            "name": b"app", "lineage_payload": ws_lineage(b"app"), "build": 1,
-            "snapshots": snapshots,
-        }])
+        owner = ({"owner": 2} if anonymous else
+                 {"name": b"app", "lineage_payload": ws_lineage(b"app")})
+        payload, _ = ocreq_multi_package_request([dict(owner, build=1, snapshots=snapshots)])
         yield label, payload, expected
 
     # The Build sees only its imports. Additional Product declarations can
