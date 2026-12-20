@@ -1,0 +1,100 @@
+// A streaming view of OperationRow for analysis and observation profiles.
+// The reader consumes the result, payload and optional suspension crossing.
+// Consumers can inspect the payload without moving the row cursor.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body;
+
+public data Operation [copy] {
+    // Zero identity means the read failed. Only the error is then meaningful.
+    identity: u64;
+    error: u8;
+    // A unit result has neither a scalar identity nor a structural place.
+    scalar: |contracts|::ScalarDeclaration;
+    place: u64;
+    structural_type: u64;
+    tag: u8;
+    payload_start: u64;
+    payload_end: u64;
+}
+
+public machine read_operation(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> Operation {
+    let header: |blocks|::DecodeOperationPrefix = |blocks|::decode_operation_prefix(semantic, reader.offset);
+    transition {
+        header.code == |blocks|::ERR_UNEXPECTED_END -> Operation { error: |codec|::CODEC_ERR_UNEXPECTED_END, .. },
+        header.code == |blocks|::ERR_ZERO_IDENTITY -> Operation { error: |codec|::CODEC_ERR_ZERO_IDENTITY, .. },
+        header.code == |blocks|::ERR_INVALID_BOOLEAN -> Operation { error: |codec|::CODEC_ERR_INVALID_BOOLEAN, .. },
+        header.code != |blocks|::OK -> Operation { error: |codec|::CODEC_ERR_INVALID_TAG, .. },
+        _ -> {
+            reader.offset = header.offset;
+            mutable operation: Operation;
+            let result_status: u8 = match header.value.result_tag {
+                |blocks|::TAG_OP_RESULT_UNIT -> |codec|::CODEC_OK,
+                |blocks|::TAG_OP_RESULT_SCALAR -> {
+                    operation.scalar = |contracts|::decode_value_declaration(reader, semantic);
+                    operation.scalar.status
+                },
+                |blocks|::TAG_OP_RESULT_STRUCTURAL -> {
+                    let result: |body|::StructuralResult = |body|::read_structural_result(reader, semantic);
+                    operation.place = result.place;
+                    operation.structural_type = result.structural_type;
+                    result.status
+                },
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            };
+            let status: u8 = match result_status == |codec|::CODEC_OK {
+                true -> read_payload(reader, semantic, @mutable operation),
+                false -> result_status
+            };
+            transition status == |codec|::CODEC_OK {
+                false -> Operation { error: status, .. },
+                true -> {
+                    operation.identity = header.value.operation_id;
+                    operation
+                }
+            }
+        }
+    }
+}
+
+machine read_payload(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    operation: @mutable Operation
+) -> u8 {
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    operation.tag = tag.value;
+    operation.payload_start = reader.offset;
+    let status: u8 = match tag.status == |codec|::CODEC_OK {
+        true -> |body|::skip_operation_kind_payload_pub(reader, semantic, tag.value),
+        false -> tag.status
+    };
+    operation.payload_end = reader.offset;
+    transition status == |codec|::CODEC_OK {
+        true -> |wire|::read_optional_id(reader, semantic).status,
+        false -> status
+    }
+}
+
+public machine skip_operations(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    remaining: u64
+) -> u8
+    terminates by remaining {
+    transition remaining == 0 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let operation: Operation = read_operation(reader, semantic);
+            transition operation.identity == 0 {
+                true -> operation.error,
+                false -> skip_operations(reader, semantic, remaining - 1)
+            }
+        }
+    }
+}

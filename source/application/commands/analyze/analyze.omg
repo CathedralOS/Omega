@@ -41,6 +41,8 @@ use {omega}/language/core/process/process_exit.omg;
 use {omega_package_manager}/driver/staged_entry.omg as entries;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/operation_reader.omg as rows;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operation_tags;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acatalog;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as mbody;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -1542,110 +1544,6 @@ machine populate_machine_names_loop(
     }
 }
 
-machine skip_opt_u32_flag(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> u8 {
-    let f: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    transition {
-        f.status != |codec|::CODEC_OK -> f.status,
-        f.value == 0u8 -> |codec|::CODEC_OK,
-        f.value == 1u8 -> |wire|::read_u32(reader, semantic).status,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
-}
-
-machine skip_opt_id_flag(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> u8 {
-    let f: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    transition {
-        f.status != |codec|::CODEC_OK -> f.status,
-        f.value == 0u8 -> |codec|::CODEC_OK,
-        f.value == 1u8 -> |wire|::read_id(reader, semantic).status,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
-}
-
-machine skip_one_value_decl(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> u8 {
-    let vid: u8 = |wire|::read_id(reader, semantic).status;
-    let ty: u8 = match vid == |codec|::CODEC_OK {
-        true -> |places|::decode_scalar_type_wire(reader, semantic).status,
-        false -> vid
-    };
-    match ty == |codec|::CODEC_OK {
-        true -> |wire|::read_u64(reader, semantic).status,
-        false -> ty
-    }
-}
-
-machine skip_op_result(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> u8 {
-    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    transition {
-        tag.status != |codec|::CODEC_OK -> tag.status,
-        tag.value == 0u8 -> |codec|::CODEC_OK,
-        tag.value == 1u8 -> skip_one_value_decl(reader, semantic),
-        tag.value == 2u8 -> |mbody|::skip_operation_structural_result_pub(reader, semantic),
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
-}
-
-machine skip_one_op(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> u8 {
-    let oid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let r1: u8 = match oid.status == |codec|::CODEC_OK {
-        true -> skip_opt_u32_flag(reader, semantic),
-        false -> oid.status
-    };
-    let r2: u8 = match r1 == |codec|::CODEC_OK {
-        true -> skip_opt_id_flag(reader, semantic),
-        false -> r1
-    };
-    let r3: u8 = match r2 == |codec|::CODEC_OK {
-        true -> skip_op_result(reader, semantic),
-        false -> r2
-    };
-    let otag: |wire|::ReadU8Result = match r3 == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(reader, semantic),
-        false -> |wire|::ReadU8Result { status: r3, value: 0u8 }
-    };
-    let r4: u8 = match otag.status == |codec|::CODEC_OK {
-        true -> |mbody|::skip_operation_kind_payload_pub(reader, semantic, otag.value),
-        false -> otag.status
-    };
-    match r4 == |codec|::CODEC_OK {
-        true -> skip_opt_id_flag(reader, semantic),
-        false -> r4
-    }
-}
-
-machine skip_n_ops(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8],
-    rem: u64
-) -> u8
-    terminates by rem {
-    match rem == 0u64 {
-        true -> |codec|::CODEC_OK,
-        false -> {
-            let st: u8 = skip_one_op(reader, semantic);
-            match st != |codec|::CODEC_OK {
-                true -> st,
-                false -> skip_n_ops(reader, semantic, rem - 1u64)
-            }
-        }
-    }
-}
-
 data EdgeTargetRead [copy] {
     status: u8;
     target_block: u64;
@@ -1880,46 +1778,46 @@ machine scan_machine_blocks_loop(
                         true -> |mbody|::skip_block_structural_params_pub(reader, semantic, is_entry),
                         false -> s2
                     };
-                    let op_cnt: |wire|::ReadU64Result = match s3 == |codec|::CODEC_OK {
+                    let operation_count: |wire|::ReadU64Result = match s3 == |codec|::CODEC_OK {
                         true -> |wire|::read_bounded_count(reader, semantic, 12u64),
                         false -> |wire|::ReadU64Result { status: s3, value: 0u64 }
                     };
-                    transition op_cnt.status != |codec|::CODEC_OK {
-                        true -> fail_machine_graph(op_cnt.status),
+                    transition operation_count.status != |codec|::CODEC_OK {
+                        true -> fail_machine_graph(operation_count.status),
                         false -> {
                             scratch.blk_ops_starts[idx] = reader.offset;
-                            scratch.blk_op_counts[idx] = op_cnt.value;
-                            let os: u8 = skip_n_ops(reader, semantic, op_cnt.value);
+                            scratch.blk_op_counts[idx] = operation_count.value;
+                            let operation_status: u8 = |rows|::skip_operations(reader, semantic, operation_count.value);
                             scratch.blk_term_offsets[idx] = reader.offset;
-                            let ttag: |wire|::ReadU8Result = match os == |codec|::CODEC_OK {
+                            let terminator_tag: |wire|::ReadU8Result = match operation_status == |codec|::CODEC_OK {
                                 true -> |wire|::read_u8(reader, semantic),
-                                false -> |wire|::ReadU8Result { status: os, value: 0u8 }
+                                false -> |wire|::ReadU8Result { status: operation_status, value: 0u8 }
                             };
-                            transition ttag.status != |codec|::CODEC_OK {
-                                true -> fail_machine_graph(ttag.status),
+                            transition terminator_tag.status != |codec|::CODEC_OK {
+                                true -> fail_machine_graph(terminator_tag.status),
                                 false -> {
-                                    let term_r: TermEdgeResult = decode_terminator_edges(
+                                    let terminator: TermEdgeResult = decode_terminator_edges(
                                         reader,
                                         semantic,
-                                        ttag.value,
+                                        terminator_tag.value,
                                         @mutable scratch.edge_targets[..],
                                         ecount
                                     );
-                                    let as_s: u8 = match term_r.status == |codec|::CODEC_OK {
+                                    let exit_status: u8 = match terminator.status == |codec|::CODEC_OK {
                                         true -> |mbody|::skip_optional_assembly_exit_pub(reader, semantic),
-                                        false -> term_r.status
+                                        false -> terminator.status
                                     };
-                                    let is_ej: bool = idx == 0u64 && is_entry && op_cnt.value == 0u64 && ttag.value == 14u8 && term_r.next_edge > ecount
-                                        && ecount < MAX_EDGES;
-                                    let next_ej_only: bool = match is_ej {
+                                    let is_entry_jump: bool = idx == 0u64 && is_entry && operation_count.value == 0u64 && terminator_tag.value == 14u8
+                                        && terminator.next_edge > ecount && ecount < MAX_EDGES;
+                                    let next_ej_only: bool = match is_entry_jump {
                                         true -> true,
                                         false -> ej_only
                                     };
-                                    let next_ej_target: u64 = match is_ej {
+                                    let next_ej_target: u64 = match is_entry_jump {
                                         true -> scratch.edge_targets[ecount],
                                         false -> ej_target
                                     };
-                                    match as_s == |codec|::CODEC_OK && term_r.next_edge <= MAX_EDGES {
+                                    match exit_status == |codec|::CODEC_OK && terminator.next_edge <= MAX_EDGES {
                                         true ->
                                             scan_machine_blocks_loop(
                                                 reader,
@@ -1927,14 +1825,14 @@ machine scan_machine_blocks_loop(
                                                 entry_block,
                                                 idx + 1u64,
                                                 bcount,
-                                                term_r.next_edge,
+                                                terminator.next_edge,
                                                 next_entry,
                                                 next_ej_only,
                                                 next_ej_target,
                                                 next_b1,
                                                 scratch
                                             ),
-                                        false -> fail_machine_graph(as_s)
+                                        false -> fail_machine_graph(exit_status)
                                     }
                                 }
                             }
@@ -2103,95 +2001,6 @@ machine find_param_ordinal_loop(
     }
 }
 
-data OpHeaderRead [copy] {
-    status: u8;
-    op_id: u64;
-    result_tag: u8;
-    result_scalar_id: u64;
-    result_place_id: u64;
-    result_struct_type_id: u64;
-    op_tag: u8;
-    payload_offset: u64;
-}
-
-machine decode_op_header_and_advance(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> OpHeaderRead {
-    let oid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let r1: u8 = match oid.status == |codec|::CODEC_OK {
-        true -> skip_opt_u32_flag(reader, semantic),
-        false -> oid.status
-    };
-    let r2: u8 = match r1 == |codec|::CODEC_OK {
-        true -> skip_opt_id_flag(reader, semantic),
-        false -> r1
-    };
-    let rtag: |wire|::ReadU8Result = match r2 == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(reader, semantic),
-        false -> |wire|::ReadU8Result { status: r2, value: 0u8 }
-    };
-    mutable res_scalar_id: u64 = 0u64;
-    mutable res_place_id: u64 = 0u64;
-    mutable res_struct_type_id: u64 = 0u64;
-    let r3: u8 = match {
-        rtag.status != |codec|::CODEC_OK -> rtag.status,
-        rtag.value == 0u8 -> |codec|::CODEC_OK,
-        rtag.value == 1u8 -> {
-            let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            res_scalar_id = vid.value;
-            let ty: u8 = match vid.status == |codec|::CODEC_OK {
-                true -> |places|::decode_scalar_type_wire(reader, semantic).status,
-                false -> vid.status
-            };
-            match ty == |codec|::CODEC_OK {
-                true -> |wire|::read_u64(reader, semantic).status,
-                false -> ty
-            }
-        },
-        rtag.value == 2u8 -> {
-            mutable pr: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
-            let pid: |wire|::ReadU64Result = |wire|::read_id(@mutable pr, semantic);
-            let tid: |wire|::ReadU64Result = match pid.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(@mutable pr, semantic),
-                false -> |wire|::ReadU64Result { status: pid.status, value: 0u64 }
-            };
-            match tid.status == |codec|::CODEC_OK {
-                true -> {
-                    res_place_id = pid.value;
-                    res_struct_type_id = tid.value;
-                },
-                false -> {}
-            };
-            |mbody|::skip_operation_structural_result_pub(reader, semantic)
-        },
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    };
-    let otag: |wire|::ReadU8Result = match r3 == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(reader, semantic),
-        false -> |wire|::ReadU8Result { status: r3, value: 0u8 }
-    };
-    let payload_off: u64 = reader.offset;
-    let r4: u8 = match otag.status == |codec|::CODEC_OK {
-        true -> |mbody|::skip_operation_kind_payload_pub(reader, semantic, otag.value),
-        false -> otag.status
-    };
-    let r5: u8 = match r4 == |codec|::CODEC_OK {
-        true -> skip_opt_id_flag(reader, semantic),
-        false -> r4
-    };
-    OpHeaderRead {
-        status: r5,
-        op_id: oid.value,
-        result_tag: rtag.value,
-        result_scalar_id: res_scalar_id,
-        result_place_id: res_place_id,
-        result_struct_type_id: res_struct_type_id,
-        op_tag: otag.value,
-        payload_offset: payload_off
-    }
-}
-
 data UnsignedLitRead [copy] {
     ok: bool;
     value: u64;
@@ -2265,16 +2074,19 @@ machine scan_block_literals_loop(
     transition rem == 0u64 {
         true -> lit_count,
         false -> {
-            let hdr: OpHeaderRead = decode_op_header_and_advance(reader, semantic);
-            transition hdr.status != |codec|::CODEC_OK {
+            let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
+            transition operation.identity == 0 {
                 true -> lit_count,
                 false -> {
-                    let next_l: u64 = match hdr.op_tag == 1u8 && hdr.result_tag == 1u8 && lit_count < lits.length {
+                    let next_literal_count: u64 = match operation.tag == 1u8 && operation.scalar.identity != 0 && lit_count < lits.length {
                         true -> {
-                            let ul: UnsignedLitRead = peek_unsigned_int_const(semantic, hdr.payload_offset);
-                            match ul.ok {
+                            let literal: UnsignedLitRead = peek_unsigned_int_const(semantic, operation.payload_start);
+                            match literal.ok {
                                 true -> {
-                                    lits[lit_count] = |alloc_vis|::ScalarLiteral { value_id: hdr.result_scalar_id, unsigned_value: ul.value };
+                                    lits[lit_count] = |alloc_vis|::ScalarLiteral {
+                                        value_id: operation.scalar.identity,
+                                        unsigned_value: literal.value
+                                    };
                                     lit_count + 1u64
                                 },
                                 false -> lit_count
@@ -2282,7 +2094,7 @@ machine scan_block_literals_loop(
                         },
                         false -> lit_count
                     };
-                    scan_block_literals_loop(reader, semantic, rem - 1u64, lits, next_l)
+                    scan_block_literals_loop(reader, semantic, rem - 1u64, lits, next_literal_count)
                 }
             }
         }
@@ -2303,8 +2115,8 @@ machine collect_machine_literals_blocks_loop(
         true -> lit_count,
         false -> {
             mutable r: |wire|::WireReader = |wire|::WireReader { offset: scratch.blk_ops_starts[bidx] };
-            let next_l: u64 = scan_block_literals_loop(@mutable r, semantic, scratch.blk_op_counts[bidx], @mutable scratch.literals[..], lit_count);
-            collect_machine_literals_blocks_loop(bidx + 1u64, bcount, semantic, next_l, scratch)
+            let next_literal_count: u64 = scan_block_literals_loop(@mutable r, semantic, scratch.blk_op_counts[bidx], @mutable scratch.literals[..], lit_count);
+            collect_machine_literals_blocks_loop(bidx + 1u64, bcount, semantic, next_literal_count, scratch)
         }
     }
 }
@@ -2327,25 +2139,30 @@ machine scan_block_claims_loop(
     transition rem == 0u64 {
         true -> claim_count,
         false -> {
-            let hdr: OpHeaderRead = decode_op_header_and_advance(reader, semantic);
-            transition hdr.status != |codec|::CODEC_OK {
+            let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
+            transition operation.identity == 0 {
                 true -> claim_count,
                 false -> {
-                    let next_c: u64 = match hdr.op_tag == 127u8 && claim_count < 512u64 {
+                    let next_claim_count: u64 = match operation.tag == 127u8 && claim_count < 512u64 {
                         true -> {
-                            let cp: ClaimPayloadRead = peek_establish_claim(semantic, hdr.payload_offset);
-                            match cp.ok {
+                            let claim: ClaimPayloadRead = peek_establish_claim(semantic, operation.payload_start);
+                            match claim.ok {
                                 true -> {
-                                    let req_lit: |alloc_vis|::OptU64 = |alloc_vis|::lookup_scalar_literal(@scratch.literals[..], 0u64, lit_count, cp.committed);
-                                    let plo: ParamLookup = find_param_ordinal_loop(param_ids, 0u64, param_count, cp.committed);
+                                    let requested: |alloc_vis|::OptU64 = |alloc_vis|::lookup_scalar_literal(
+                                        @scratch.literals[..],
+                                        0u64,
+                                        lit_count,
+                                        claim.committed
+                                    );
+                                    let parameter: ParamLookup = find_param_ordinal_loop(param_ids, 0u64, param_count, claim.committed);
                                     scratch.claims[claim_count] = |alloc_rule|::ActivationClaim {
                                         machine_id: machine_id,
-                                        operation_id: hdr.op_id,
-                                        bound: cp.bound,
-                                        has_requested: req_lit.present,
-                                        requested: req_lit.value,
-                                        has_parameter_ordinal: plo.found,
-                                        parameter_ordinal: plo.ordinal,
+                                        operation_id: operation.identity,
+                                        bound: claim.bound,
+                                        has_requested: requested.present,
+                                        requested: requested.value,
+                                        has_parameter_ordinal: parameter.found,
+                                        parameter_ordinal: parameter.ordinal,
                                         callee_name: callee_name
                                     };
                                     claim_count + 1u64
@@ -2355,7 +2172,7 @@ machine scan_block_claims_loop(
                         },
                         false -> claim_count
                     };
-                    scan_block_claims_loop(reader, semantic, rem - 1u64, machine_id, callee_name, param_ids, param_count, lit_count, next_c, scratch)
+                    scan_block_claims_loop(reader, semantic, rem - 1u64, machine_id, callee_name, param_ids, param_count, lit_count, next_claim_count, scratch)
                 }
             }
         }
@@ -2480,6 +2297,19 @@ data CallPeek [copy] {
     struct_count: u64;
 }
 
+machine local_call_has_structural_list(
+    tag: u8
+) -> bool {
+    tag == |operation_tags|::OP_CALL_UNIT || tag == |operation_tags|::OP_CALL_STRUCTURAL_SCALAR || tag == |operation_tags|::OP_CALL_STRUCTURAL
+        || tag == |operation_tags|::OP_CALL_STRUCTURAL_WITH_SCALARS
+}
+
+machine is_direct_call(
+    tag: u8
+) -> bool {
+    tag == |operation_tags|::OP_CALL_SCALAR || tag == |operation_tags|::OP_BOUNDARY_CALL || local_call_has_structural_list(tag)
+}
+
 machine peek_call_op(
     semantic: @[u8],
     op_tag: u8,
@@ -2504,7 +2334,7 @@ machine peek_call_op(
             },
         false -> {
             transition {
-                op_tag == 33u8 -> {
+                op_tag == |operation_tags|::OP_CALL_SCALAR -> {
                     let acnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 8u64);
                     transition acnt.status != |codec|::CODEC_OK {
                         true ->
@@ -2535,7 +2365,7 @@ machine peek_call_op(
                         }
                     }
                 },
-                op_tag == 34u8 || op_tag == 39u8 || op_tag == 50u8 -> {
+                local_call_has_structural_list(op_tag) && op_tag != |operation_tags|::OP_CALL_STRUCTURAL -> {
                     let acnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 8u64);
                     transition acnt.status != |codec|::CODEC_OK {
                         true ->
@@ -2575,7 +2405,7 @@ machine peek_call_op(
                         }
                     }
                 },
-                op_tag == 41u8 -> {
+                op_tag == |operation_tags|::OP_CALL_STRUCTURAL -> {
                     let scnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 13u64);
                     CallPeek {
                         ok: scnt.status == |codec|::CODEC_OK,
@@ -2587,7 +2417,7 @@ machine peek_call_op(
                         struct_count: scnt.value
                     }
                 },
-                op_tag == 35u8 -> {
+                op_tag == |operation_tags|::OP_BOUNDARY_CALL -> {
                     let acnt: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable r, semantic, 8u64);
                     transition acnt.status != |codec|::CODEC_OK {
                         true ->
@@ -2768,24 +2598,24 @@ machine extract_block_alloc_sites_loop(
     transition rem == 0u64 {
         true -> st,
         false -> {
-            let hdr: OpHeaderRead = decode_op_header_and_advance(reader, semantic);
-            transition hdr.status != |codec|::CODEC_OK {
+            let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
+            transition operation.identity == 0 {
                 true -> st,
                 false -> {
                     let next_st: SiteExtractState = match {
-                        hdr.op_tag == 127u8 && st.site_count < 512u64 -> {
-                            let cp: ClaimPayloadRead = peek_establish_claim(semantic, hdr.payload_offset);
-                            match cp.ok {
+                        operation.tag == 127u8 && st.site_count < 512u64 -> {
+                            let claim: ClaimPayloadRead = peek_establish_claim(semantic, operation.payload_start);
+                            match claim.ok {
                                 true -> {
                                     scratch.sites[st.site_count] = |alloc_rule|::AllocationSiteOp {
                                         block_id: blk_id,
                                         block_index: blk_slot,
-                                        operation_id: hdr.op_id,
+                                        operation_id: operation.identity,
                                         site_kind: |alloc_rule|::ALLOC_SITE_ESTABLISH_CLAIM,
-                                        claim_bound: cp.bound,
-                                        committed_value_id: cp.committed,
-                                        established_case_id: cp.established_case,
-                                        has_structural_result: hdr.result_tag == 2u8,
+                                        claim_bound: claim.bound,
+                                        committed_value_id: claim.committed,
+                                        established_case_id: claim.established_case,
+                                        has_structural_result: operation.place != 0,
                                         callee_machine_id: 0u64,
                                         declared_path: |model|::TextSlice { offset: 0u32, length: 0u32 },
                                         scalar_args_start: 0u64,
@@ -2804,17 +2634,23 @@ machine extract_block_alloc_sites_loop(
                                 false -> st
                             }
                         },
-                        (hdr.op_tag == 33u8 || hdr.op_tag == 34u8 || hdr.op_tag == 35u8 || hdr.op_tag == 39u8 || hdr.op_tag == 41u8 || hdr.op_tag == 50u8) && st.site_count < 512u64 -> {
-                            let pk: CallPeek = peek_call_op(semantic, hdr.op_tag, hdr.payload_offset, @mutable scratch.call_args[..], st.args_used);
-                            match pk.ok {
+                        is_direct_call(operation.tag) && st.site_count < 512u64 -> {
+                            let call_info: CallPeek = peek_call_op(
+                                semantic,
+                                operation.tag,
+                                operation.payload_start,
+                                @mutable scratch.call_args[..],
+                                st.args_used
+                            );
+                            match call_info.ok {
                                 false -> st,
                                 true -> {
-                                    let dpath: |model|::AppendTextOutcome = match hdr.result_tag == 2u8 {
+                                    let declared_path: |model|::AppendTextOutcome = match operation.place != 0 {
                                         true ->
                                             resolve_call_declared_path(
                                                 semantic,
-                                                pk.is_boundary,
-                                                pk.callee_id,
+                                                call_info.is_boundary,
+                                                call_info.callee_id,
                                                 mcount,
                                                 boundary_count,
                                                 id_count,
@@ -2828,51 +2664,51 @@ machine extract_block_alloc_sites_loop(
                                                 next_used: st.text_used
                                             }
                                     };
-                                    let next_tu: u32 = match dpath.ok {
-                                        true -> dpath.next_used,
+                                    let next_tu: u32 = match declared_path.ok {
+                                        true -> declared_path.next_used,
                                         false -> st.text_used
                                     };
-                                    let skind: u8 = match dpath.ok {
+                                    let skind: u8 = match declared_path.ok {
                                         true -> |alloc_rule|::ALLOC_SITE_DECLARED_CALL,
                                         false ->
-                                            match pk.is_boundary {
+                                            match call_info.is_boundary {
                                                 true -> |alloc_rule|::ALLOC_SITE_OTHER,
                                                 false -> |alloc_rule|::ALLOC_SITE_MODULE_CALL
                                             }
                                     };
                                     match skind != |alloc_rule|::ALLOC_SITE_OTHER {
                                         true -> {
-                                            let callee_mid: u64 = match pk.is_boundary {
+                                            let callee_mid: u64 = match call_info.is_boundary {
                                                 true -> 0u64,
-                                                false -> pk.callee_id
+                                                false -> call_info.callee_id
                                             };
                                             scratch.sites[st.site_count] = |alloc_rule|::AllocationSiteOp {
                                                 block_id: blk_id,
                                                 block_index: blk_slot,
-                                                operation_id: hdr.op_id,
+                                                operation_id: operation.identity,
                                                 site_kind: skind,
                                                 claim_bound: 0u64,
                                                 committed_value_id: 0u64,
                                                 established_case_id: 0u64,
-                                                has_structural_result: hdr.result_tag == 2u8,
+                                                has_structural_result: operation.place != 0,
                                                 callee_machine_id: callee_mid,
-                                                declared_path: dpath.slice,
-                                                scalar_args_start: pk.args_start,
-                                                scalar_args_count: pk.args_count,
-                                                structural_args_count: pk.struct_count,
+                                                declared_path: declared_path.slice,
+                                                scalar_args_start: call_info.args_start,
+                                                scalar_args_count: call_info.args_count,
+                                                structural_args_count: call_info.struct_count,
                                                 lifetime_op: empty_lifetime_op(),
                                                 has_location: false,
                                                 location: |model|::empty_location()
                                             };
                                             SiteExtractState {
                                                 site_count: st.site_count + 1u64,
-                                                args_used: pk.next_args_used,
+                                                args_used: call_info.next_args_used,
                                                 text_used: next_tu
                                             }
                                         },
                                         false -> SiteExtractState {
                                                 site_count: st.site_count,
-                                                args_used: pk.next_args_used,
+                                                args_used: call_info.next_args_used,
                                                 text_used: next_tu
                                             }
                                     }
@@ -3133,15 +2969,15 @@ machine collect_op_result_places_loop(
     transition rem == 0u64 {
         true -> pcount,
         false -> {
-            let hdr: OpHeaderRead = decode_op_header_and_advance(reader, semantic);
-            transition hdr.status != |codec|::CODEC_OK {
+            let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
+            transition operation.identity == 0 {
                 true -> pcount,
                 false -> {
-                    let next_p: u64 = match hdr.result_tag == 2u8 {
-                        true -> record_place_type(place_ids, place_types, pcount, hdr.result_place_id, hdr.result_struct_type_id),
+                    let next_place_count: u64 = match operation.place != 0 {
+                        true -> record_place_type(place_ids, place_types, pcount, operation.place, operation.structural_type),
                         false -> pcount
                     };
-                    collect_op_result_places_loop(reader, semantic, rem - 1u64, place_ids, place_types, next_p)
+                    collect_op_result_places_loop(reader, semantic, rem - 1u64, place_ids, place_types, next_place_count)
                 }
             }
         }
@@ -3740,7 +3576,7 @@ machine record_fields_has_structural_loop(
                 false -> {
                     let s1: u8 = |wire|::read_id(reader, semantic).status;
                     let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> skip_opt_id_flag(reader, semantic),
+                        true -> |wire|::read_optional_id(reader, semantic).status,
                         false -> s1
                     };
                     match s2 != |codec|::CODEC_OK {
@@ -3836,7 +3672,7 @@ machine resolve_seg_field_id(
 }
 
 machine decode_sparse_access_op(
-    hdr: OpHeaderRead,
+    operation: |rows|::Operation,
     blk_id: u64,
     semantic: @[u8],
     pcount: u64,
@@ -3846,11 +3682,11 @@ machine decode_sparse_access_op(
 ) -> SparseOpDecodeOutcome
     requires pcount <= 1024u64, tcount <= MAX_TYPES, seg_used <= 2048u64
     ensures result.next_seg <= 2048u64 {
-    let tag: u8 = hdr.op_tag;
+    let tag: u8 = operation.tag;
     transition {
         tag == 84u8 -> {
             // StructuralLeafCopy: place_id + structural_path
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: hdr.payload_offset };
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
             let pid: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let pr: PathSegRead = match pid.status == |codec|::CODEC_OK {
                 true -> read_path_into_acc_segs(@mutable r, semantic, @mutable scratch.acc_segs[..], seg_used),
@@ -3872,7 +3708,7 @@ machine decode_sparse_access_op(
             };
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
-                    operation_id: hdr.op_id,
+                    operation_id: operation.identity,
                     block_id: blk_id,
                     op_kind: |access_rule|::ACCESS_OP_STRUCTURAL_LEAF_COPY,
                     uses_storage: true,
@@ -3897,7 +3733,7 @@ machine decode_sparse_access_op(
         },
         tag == 81u8 || tag == 92u8 -> {
             // ElementViewRead (whole=81, projected=92)
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: hdr.payload_offset };
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
             let fw: |wire|::ReadU64Result = |wire|::read_u64(@mutable r, semantic);
             mutable src_place: u64 = 0u64;
             mutable src_path_off: u64 = 0u64;
@@ -3967,7 +3803,7 @@ machine decode_sparse_access_op(
             };
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
-                    operation_id: hdr.op_id,
+                    operation_id: operation.identity,
                     block_id: blk_id,
                     op_kind: |access_rule|::ACCESS_OP_ELEMENT_VIEW_READ,
                     uses_storage: true,
@@ -3992,7 +3828,7 @@ machine decode_sparse_access_op(
         },
         tag == 97u8 -> {
             // ElementViewWrite: destination StructuralArgument + element_path + index + value + len + ob
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: hdr.payload_offset };
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
             let dp: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let ac: u8 = match dp.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u8(@mutable r, semantic).status,
@@ -4033,7 +3869,7 @@ machine decode_sparse_access_op(
             };
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
-                    operation_id: hdr.op_id,
+                    operation_id: operation.identity,
                     block_id: blk_id,
                     op_kind: |access_rule|::ACCESS_OP_ELEMENT_VIEW_WRITE,
                     uses_storage: true,
@@ -4062,7 +3898,7 @@ machine decode_sparse_access_op(
                 false -> |access_rule|::ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
             };
             SparseOpDecodeOutcome {
-                op: empty_cycle_access_op(hdr.op_id, blk_id, kind, true),
+                op: empty_cycle_access_op(operation.identity, blk_id, kind, true),
                 next_seg: seg_used
             }
         },
@@ -4074,7 +3910,7 @@ machine decode_sparse_access_op(
                 is_sfs -> |access_rule|::ACCESS_OP_STRUCTURAL_SCALAR_FIELD_STORE,
                 _ -> |access_rule|::ACCESS_OP_WRITE_ONLY_PRIMITIVE_STORE
             };
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: hdr.payload_offset };
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
             let rp: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let path_off: u64 = r.offset;
             let apr: PathSegRead = match rp.status == |codec|::CODEC_OK {
@@ -4117,7 +3953,7 @@ machine decode_sparse_access_op(
             };
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
-                    operation_id: hdr.op_id,
+                    operation_id: operation.identity,
                     block_id: blk_id,
                     op_kind: kind,
                     uses_storage: true,
@@ -4146,7 +3982,7 @@ machine decode_sparse_access_op(
                 true -> |access_rule|::ACCESS_OP_ELEMENT_VIEW_LENGTH,
                 false -> |access_rule|::ACCESS_OP_FIXED_ARRAY_LENGTH
             };
-            mutable r: |wire|::WireReader = |wire|::WireReader { offset: hdr.payload_offset };
+            mutable r: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
             let sp: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
             let ac: u8 = match sp.status == |codec|::CODEC_OK {
                 true -> |wire|::read_u8(@mutable r, semantic).status,
@@ -4164,7 +4000,7 @@ machine decode_sparse_access_op(
             };
             SparseOpDecodeOutcome {
                 op: |access_rule|::CycleAccessOp {
-                    operation_id: hdr.op_id,
+                    operation_id: operation.identity,
                     block_id: blk_id,
                     op_kind: kind,
                     uses_storage: true,
@@ -4187,51 +4023,41 @@ machine decode_sparse_access_op(
                 next_seg: pr.next_seg
             }
         },
-        tag == 35u8 -> SparseOpDecodeOutcome {
-                op: empty_cycle_access_op(hdr.op_id, blk_id, |access_rule|::ACCESS_OP_BOUNDARY_CALL, true),
+        tag == 35u8 ->
+            SparseOpDecodeOutcome {
+                op: empty_cycle_access_op(operation.identity, blk_id, |access_rule|::ACCESS_OP_BOUNDARY_CALL, true),
                 next_seg: seg_used
             },
-        tag == 139u8 -> SparseOpDecodeOutcome {
-                op: empty_cycle_access_op(hdr.op_id, blk_id, |access_rule|::ACCESS_OP_CALL_MACHINE, true),
+        tag == 139u8 ->
+            SparseOpDecodeOutcome {
+                op: empty_cycle_access_op(operation.identity, blk_id, |access_rule|::ACCESS_OP_CALL_MACHINE, true),
                 next_seg: seg_used
             },
         tag == 145u8 || tag == 158u8 ->
             SparseOpDecodeOutcome {
-                op: empty_cycle_access_op(hdr.op_id, blk_id, |access_rule|::ACCESS_OP_BORROW_AT, true),
+                op: empty_cycle_access_op(operation.identity, blk_id, |access_rule|::ACCESS_OP_BORROW_AT, true),
                 next_seg: seg_used
             },
-        tag == 34u8 || tag == 39u8 || tag == 41u8 || tag == 50u8 -> {
-            let pk: CallPeek = peek_call_op(semantic, tag, hdr.payload_offset, @mutable scratch.call_args[..], 0u64);
-            let uses_st: bool = !pk.ok || pk.struct_count > 0u64;
-            let kind: u8 = match uses_st {
+        _ -> {
+            // A call or record may carry storage through its operands.
+            // Other operations have a fixed classification by tag.
+            let uses_storage: bool = match {
+                local_call_has_structural_list(tag) -> {
+                    let call_info: CallPeek = peek_call_op(semantic, tag, operation.payload_start, @mutable scratch.call_args[..], 0);
+                    !call_info.ok || call_info.struct_count > 0
+                },
+                tag == 68 || tag == 83 -> establish_record_uses_storage(semantic, tag, operation.payload_start),
+                _ -> !is_pure_sparse_op_tag(tag)
+            };
+            let kind: u8 = match uses_storage {
                 true -> |access_rule|::ACCESS_OP_STORAGE_OTHER,
                 false -> |access_rule|::ACCESS_OP_PURE
             };
             SparseOpDecodeOutcome {
-                op: empty_cycle_access_op(hdr.op_id, blk_id, kind, uses_st),
+                op: empty_cycle_access_op(operation.identity, blk_id, kind, uses_storage),
                 next_seg: seg_used
             }
-        },
-        tag == 68u8 || tag == 83u8 -> {
-            let uses_st: bool = establish_record_uses_storage(semantic, tag, hdr.payload_offset);
-            let kind: u8 = match uses_st {
-                true -> |access_rule|::ACCESS_OP_STORAGE_OTHER,
-                false -> |access_rule|::ACCESS_OP_PURE
-            };
-            SparseOpDecodeOutcome {
-                op: empty_cycle_access_op(hdr.op_id, blk_id, kind, uses_st),
-                next_seg: seg_used
-            }
-        },
-        is_pure_sparse_op_tag(tag) ->
-            SparseOpDecodeOutcome {
-                op: empty_cycle_access_op(hdr.op_id, blk_id, |access_rule|::ACCESS_OP_PURE, false),
-                next_seg: seg_used
-            },
-        _ -> SparseOpDecodeOutcome {
-                op: empty_cycle_access_op(hdr.op_id, blk_id, |access_rule|::ACCESS_OP_STORAGE_OTHER, true),
-                next_seg: seg_used
-            }
+        }
     }
 }
 
@@ -4259,8 +4085,8 @@ machine extract_sparse_block_ops_loop(
     transition rem == 0u64 || !st.ok {
         true -> st,
         false -> {
-            let hdr: OpHeaderRead = decode_op_header_and_advance(reader, semantic);
-            transition hdr.status != |codec|::CODEC_OK || st.op_count >= 1024u64 {
+            let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
+            transition operation.identity == 0 || st.op_count >= 1024u64 {
                 true ->
                     SparseExtractState {
                         ok: false,
@@ -4271,25 +4097,25 @@ machine extract_sparse_block_ops_loop(
                         param_fwd_count: st.param_fwd_count
                     },
                 false -> {
-                    let dec: SparseOpDecodeOutcome = decode_sparse_access_op(hdr, blk_id, semantic, pcount, tcount, st.seg_count, scratch);
+                    let dec: SparseOpDecodeOutcome = decode_sparse_access_op(operation, blk_id, semantic, pcount, tcount, st.seg_count, scratch);
                     scratch.acc_ops[st.op_count] = dec.op;
                     // Also record induction scalar ops: IntegerConstant(1), ExactIntegerAdd(24), ExactIntegerSubtract(25)
-                    let next_sc: u64 = match hdr.result_tag == 1u8 && st.scalar_op_count < 1024u64 {
+                    let next_sc: u64 = match operation.scalar.identity != 0 && st.scalar_op_count < 1024u64 {
                         false -> st.scalar_op_count,
                         true ->
                             match {
-                                hdr.op_tag == 1u8 && peek_int_is_unit_one(semantic, hdr.payload_offset) -> {
+                                operation.tag == 1u8 && peek_int_is_unit_one(semantic, operation.payload_start) -> {
                                     scratch.acc_scalar_ops[st.scalar_op_count] = |ind_rule|::CycleScalarOp {
                                         op_kind: |ind_rule|::IND_OP_UNIT_CONST,
                                         has_scalar_result: true,
-                                        result_value_id: hdr.result_scalar_id,
+                                        result_value_id: operation.scalar.identity,
                                         left_value_id: 0u64,
                                         right_value_id: 0u64
                                     };
                                     st.scalar_op_count + 1u64
                                 },
-                                hdr.op_tag == 24u8 || hdr.op_tag == 25u8 -> {
-                                    mutable rb: |wire|::WireReader = |wire|::WireReader { offset: hdr.payload_offset };
+                                operation.tag == |operation_tags|::OP_EXACT_INTEGER_ADD || operation.tag == |operation_tags|::OP_EXACT_INTEGER_SUBTRACT -> {
+                                    mutable rb: |wire|::WireReader = |wire|::WireReader { offset: operation.payload_start };
                                     let lid: |wire|::ReadU64Result = |wire|::read_id(@mutable rb, semantic);
                                     let rid: |wire|::ReadU64Result = match lid.status == |codec|::CODEC_OK {
                                         true -> |wire|::read_id(@mutable rb, semantic),
@@ -4298,12 +4124,12 @@ machine extract_sparse_block_ops_loop(
                                     match rid.status == |codec|::CODEC_OK {
                                         true -> {
                                             scratch.acc_scalar_ops[st.scalar_op_count] = |ind_rule|::CycleScalarOp {
-                                                op_kind: match hdr.op_tag == 24u8 {
+                                                op_kind: match operation.tag == |operation_tags|::OP_EXACT_INTEGER_ADD {
                                                     true -> |ind_rule|::IND_OP_EXACT_ADD,
                                                     false -> |ind_rule|::IND_OP_EXACT_SUB
                                                 },
                                                 has_scalar_result: true,
-                                                result_value_id: hdr.result_scalar_id,
+                                                result_value_id: operation.scalar.identity,
                                                 left_value_id: lid.value,
                                                 right_value_id: rid.value
                                             };
