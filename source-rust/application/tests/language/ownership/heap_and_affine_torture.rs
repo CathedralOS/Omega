@@ -293,57 +293,66 @@ requires iterations <= 100u64
         transition remaining == 0u64 {
             true -> acc,
             false -> {
-                // Create a per-iteration affine handle that either auto-drops,
-                // is transferred to a helper, or is dismantled.
-                let iter_handle: Handle<'l> = Handle { counter: loop_counter, weight: 1u64 };
-                // Open a restoration window on holder.primary (and sometimes holder.secondary)
-                // and close it differently per branch.
-                let kind: u64 = remaining & 3u64;
-                match kind {
-                    0u64 -> {
-                        // Dismantle iter_handle (no drop), open & restore primary unchanged.
-                        let extracted: u64 = dismantle_handle(move iter_handle);
-                        let taken: Handle<'a> = move holder.primary;
-                        holder.primary = move taken;
-                        let next_acc: u64 = match extracted <= 100u64 && acc <= 9900u64 {
-                            true -> acc + extracted,
-                            false -> acc,
-                        };
-                        step(remaining - 1u64, holder, loop_counter, next_acc)
-                    },
-                    1u64 -> {
-                        // Helper consumes iter_handle (1 drop), open & restore primary via local @mutable ref.
-                        consume_handle(move iter_handle);
-                        let slot_ref: @mutable Handle<'a> = @mutable holder.primary;
-                        let taken: Handle<'a> = move $slot_ref;
-                        $slot_ref = move taken;
-                        let next_swaps: u64 = match holder.swaps < 10000u64 {
-                            true -> holder.swaps + 1u64,
-                            false -> holder.swaps,
-                        };
-                        holder.swaps = next_swaps;
-                        step(remaining - 1u64, holder, loop_counter, acc)
-                    },
-                    2u64 -> {
-                        // Auto-drop iter_handle at end of arm (1 drop); open BOTH windows independently & restore both!
-                        let first: Handle<'a> = move holder.primary;
-                        let second: Handle<'b> = move holder.secondary;
-                        holder.primary = move first;
-                        holder.secondary = move second;
-                        let next_swaps: u64 = match holder.swaps < 10000u64 {
-                            true -> holder.swaps + 1u64,
-                            false -> holder.swaps,
-                        };
-                        holder.swaps = next_swaps;
-                        step(remaining - 1u64, holder, loop_counter, acc)
-                    },
-                    _ -> {
-                        // Auto-drop iter_handle (1 drop); restore secondary.
-                        let taken: Handle<'b> = move holder.secondary;
-                        holder.secondary = move taken;
-                        step(remaining - 1u64, holder, loop_counter, acc)
-                    },
-                }
+                let next_acc: u64 = run_iteration(remaining, holder, loop_counter, acc);
+                step(remaining - 1u64, holder, loop_counter, next_acc)
+            }
+        }
+        // Scope the per-iteration affine handle inside a helper so auto-drops
+        // release the mutable loan on loop_counter before step reborrows it.
+        machine run_iteration<'a, 'b, 'l>(
+            remaining: u64,
+            holder: @mutable PairHolder<'a, 'b>,
+            loop_counter: @'l mutable Counter,
+            acc: u64
+        ) -> u64
+        requires remaining <= 100u64, acc <= 10000u64, holder.swaps <= 10000u64
+        ensures result <= 10000u64, holder.swaps <= 10000u64
+        {
+            let iter_handle: Handle<'l> = Handle { counter: loop_counter, weight: 1u64 };
+            let kind: u64 = remaining & 3u64;
+            match kind {
+                0u64 -> {
+                    // Dismantle iter_handle (no drop), open & restore primary unchanged.
+                    let extracted: u64 = dismantle_handle(move iter_handle);
+                    let taken: Handle<'a> = move holder.primary;
+                    holder.primary = move taken;
+                    match extracted <= 100u64 && acc <= 9900u64 {
+                        true -> acc + extracted,
+                        false -> acc,
+                    }
+                },
+                1u64 -> {
+                    // Helper consumes iter_handle (1 drop), open & restore primary via local @mutable ref.
+                    consume_handle(move iter_handle);
+                    let slot_ref: @mutable Handle<'a> = @mutable holder.primary;
+                    let taken: Handle<'a> = move $slot_ref;
+                    $slot_ref = move taken;
+                    let next_swaps: u64 = match holder.swaps < 10000u64 {
+                        true -> holder.swaps + 1u64,
+                        false -> holder.swaps,
+                    };
+                    holder.swaps = next_swaps;
+                    acc
+                },
+                2u64 -> {
+                    // Auto-drop iter_handle at scope exit (1 drop); open BOTH windows independently & restore both!
+                    let first: Handle<'a> = move holder.primary;
+                    let second: Handle<'b> = move holder.secondary;
+                    holder.primary = move first;
+                    holder.secondary = move second;
+                    let next_swaps: u64 = match holder.swaps < 10000u64 {
+                        true -> holder.swaps + 1u64,
+                        false -> holder.swaps,
+                    };
+                    holder.swaps = next_swaps;
+                    acc
+                },
+                _ -> {
+                    // Auto-drop iter_handle at scope exit (1 drop); restore secondary.
+                    let taken: Handle<'b> = move holder.secondary;
+                    holder.secondary = move taken;
+                    acc
+                },
             }
         }
     }
