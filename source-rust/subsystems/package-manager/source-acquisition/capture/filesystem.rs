@@ -236,6 +236,9 @@ impl record_storage::Record for SourceFileSystem {
         let mut sorted = true;
         for _ in 0..length {
             let root = PathBuf::read(input)?;
+            if !is_canonical_absolute_capture_root(&root) {
+                return Err(input.error("capture root must be canonical and absolute"));
+            }
             let tree = Arc::<CapturedSourceTree>::read(input)?;
             if captures.last().is_some_and(|(last, _)| last >= &root) {
                 sorted = false;
@@ -362,6 +365,15 @@ impl SourceFileSystem {
         root: PathBuf,
         tree: Arc<CapturedSourceTree>,
     ) -> io::Result<()> {
+        if !is_canonical_absolute_capture_root(&root) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "capture root must be canonical and absolute: {}",
+                    root.display()
+                ),
+            ));
+        }
         let lookup = find_capture_slot(&self.captures, root.as_path());
         let (before_end, after_start) = match lookup {
             Ok(slot) => (slot, slot + 1),
@@ -1126,5 +1138,77 @@ mod unit_tests {
         assert!(clean_posix_starts_with(b"/a/b", b"/a/b"));
         assert!(clean_posix_starts_with(b"/a/b/c", b"/a/b"));
         assert!(!clean_posix_starts_with(b"/a/bc", b"/a/b"));
+    }
+}
+
+#[cfg(test)]
+mod record_decode_tests {
+    use super::*;
+
+    #[test]
+    fn source_filesystem_record_decode_and_mount_reject_non_canonical_capture_roots() {
+        let tree = Arc::new(
+            CapturedSourceTree::new([(
+                PathBuf::from("main.omg"),
+                CapturedSourceNode::File {
+                    bytes: Arc::from(b"ok".as_slice()),
+                    executable: false,
+                },
+            )])
+            .unwrap(),
+        );
+        #[cfg(unix)]
+        let valid_root = PathBuf::from("/workspace/pkg");
+        #[cfg(windows)]
+        let valid_root = PathBuf::from(r"C:\workspace\pkg");
+
+        let mut fs = SourceFileSystem::new();
+        fs.mount_exact_capture(valid_root.clone(), Arc::clone(&tree))
+            .unwrap();
+        let encoded = record_storage::encode(&fs, Default::default()).unwrap();
+        let decoded: SourceFileSystem =
+            record_storage::decode(&encoded, Default::default()).unwrap();
+        assert_eq!(decoded, fs);
+
+        #[cfg(unix)]
+        let bad_roots: Vec<PathBuf> = vec![
+            PathBuf::from(""),
+            PathBuf::from("relative/pkg"),
+            PathBuf::from("/workspace/pkg/"),
+            PathBuf::from("/workspace/./pkg"),
+            PathBuf::from("/workspace/../pkg"),
+            PathBuf::from("/workspace//pkg"),
+            PathBuf::from("/workspace/\0pkg"),
+        ];
+        #[cfg(windows)]
+        let bad_roots: Vec<PathBuf> = vec![
+            PathBuf::from(""),
+            PathBuf::from(r"relative\pkg"),
+            PathBuf::from(r"C:\workspace\.\pkg"),
+            PathBuf::from(r"C:\workspace\..\pkg"),
+            PathBuf::from("C:\\workspace\\\0pkg"),
+        ];
+
+        for bad_root in bad_roots {
+            let mut exact = SourceFileSystem::new();
+            assert_eq!(
+                exact
+                    .mount_exact_capture(bad_root.clone(), Arc::clone(&tree))
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidInput,
+                "mount_exact_capture must reject {}",
+                bad_root.display()
+            );
+
+            let raw_entries: Vec<(PathBuf, Arc<CapturedSourceTree>)> =
+                vec![(bad_root.clone(), Arc::clone(&tree))];
+            let bytes = record_storage::encode(&raw_entries, Default::default()).unwrap();
+            assert!(
+                record_storage::decode::<SourceFileSystem>(&bytes, Default::default()).is_err(),
+                "SourceFileSystem::read must reject non-canonical root {}",
+                bad_root.display()
+            );
+        }
     }
 }

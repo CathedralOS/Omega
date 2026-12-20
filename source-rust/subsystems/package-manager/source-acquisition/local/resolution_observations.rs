@@ -1,16 +1,122 @@
 // Value types for captured local sources, published local snapshots, and
 // resolver-issued resolution observations in the `local` module.
 
+use crate::source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
+use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
 use crate::source_acquisition::tree::ResolvedSourceTree;
-use std::path::{Path, PathBuf};
+use crate::source_acquisition::tree::capture::canonical_relative_path_bytes;
+use crate::source_acquisition::tree::identity::SourceIdentityHasher;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapturedLocalSource {
     pub(crate) requested_root: PathBuf, // Provenance and routing spelling only; never permission to reopen the live checkout.
     pub(crate) normalized: ResolvedSourceTree, // Canonical root, counts, and content identity of the captured tree.
-    pub(crate) tree: Arc<crate::source_acquisition::capture::CapturedSourceTree>, // Invocation-owned in-memory source tree.
+    pub(crate) tree: Arc<CapturedSourceTree>,  // Invocation-owned in-memory source tree.
     pub(crate) selection_identity: [u8; 32], // Caller inventory commitment, independent of physical root lineage.
+}
+
+impl record_storage::Record for CapturedLocalSource {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.requested_root.write(output)?;
+            self.normalized.write(output)?;
+            self.tree.write(output)?;
+            self.selection_identity.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            let requested_root = PathBuf::read(input)?;
+            let normalized = ResolvedSourceTree::read(input)?;
+            let tree = Arc::<CapturedSourceTree>::read(input)?;
+            let selection_identity = <[u8; 32]>::read(input)?;
+            verify_captured_local_source_commitment(&normalized, &tree)
+                .map_err(|reason| input.error(reason))?;
+            Ok(Self {
+                requested_root,
+                normalized,
+                tree,
+                selection_identity,
+            })
+        })
+    }
+}
+
+fn symlink_stays_within_root(link_path: &Path, target: &Path) -> bool {
+    let raw_bytes = target.as_os_str().as_encoded_bytes();
+    if raw_bytes.is_empty() || raw_bytes.contains(&0) || target.is_absolute() {
+        return false;
+    }
+    let mut depth = link_path
+        .parent()
+        .map_or(0usize, |parent| parent.components().count());
+    for component in target.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => return false,
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let Some(next) = depth.checked_sub(1) else {
+                    return false;
+                };
+                depth = next;
+            }
+            Component::Normal(_) => {
+                depth = depth.saturating_add(1);
+            }
+        }
+    }
+    true
+}
+
+fn verify_captured_local_source_commitment(
+    normalized: &ResolvedSourceTree,
+    tree: &CapturedSourceTree,
+) -> Result<(), &'static str> {
+    let mut entries: Vec<(Vec<u8>, &Path, &CapturedSourceNode)> = tree
+        .entries()
+        .map(|(path, node)| (canonical_relative_path_bytes(path), path, node))
+        .collect();
+    if !entries.is_sorted_by(|left, right| left.0 <= right.0) {
+        entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    }
+    let mut identity = SourceIdentityHasher::new(entries.len());
+    let mut file_count = 0usize;
+    for (relative_bytes, path, node) in &entries {
+        match node {
+            CapturedSourceNode::Directory => {
+                identity.add_directory(relative_bytes, CANONICAL_DIRECTORY_MODE);
+            }
+            CapturedSourceNode::File { bytes, executable } => {
+                identity
+                    .add_file(relative_bytes, *executable, bytes)
+                    .map_err(|_| "captured local source byte total overflowed")?;
+                file_count += 1;
+            }
+            CapturedSourceNode::Symlink { target } => {
+                if !symlink_stays_within_root(path, target) {
+                    return Err("captured local source symlink escapes root");
+                }
+                identity.add_symlink(relative_bytes, target.as_os_str().as_encoded_bytes());
+                file_count += 1;
+            }
+        }
+    }
+    let (byte_count, content_identity) = identity.finish();
+    if normalized.file_count != file_count
+        || normalized.byte_count != byte_count
+        || normalized.content_identity != content_identity
+    {
+        return Err("captured local source metadata disagrees with captured tree");
+    }
+    Ok(())
 }
 
 impl CapturedLocalSource {
@@ -102,5 +208,141 @@ impl ResolvedLocalSnapshot {
 
     pub const fn resolution_observation(&self) -> &LocalSourceResolutionObservation {
         &self.resolution_observation
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(record_storage::Record)]
+    struct RawCapturedLocalSource {
+        requested_root: PathBuf,
+        normalized: ResolvedSourceTree,
+        tree: Arc<CapturedSourceTree>,
+        selection_identity: [u8; 32],
+    }
+
+    #[test]
+    fn captured_local_source_decode_preserves_wire_layout_and_verifies_commitment() {
+        let root = PathBuf::from("/workspace/pkg");
+        let valid = CapturedLocalSource::from_frozen_entries(
+            root.clone(),
+            [
+                (PathBuf::from("a"), CapturedSourceNode::Directory),
+                (
+                    PathBuf::from("a/b.omg"),
+                    CapturedSourceNode::File {
+                        bytes: Arc::from(b"inside".as_slice()),
+                        executable: false,
+                    },
+                ),
+                // `a-b.omg` sorts after `a/b.omg` in `PathBuf` order (`a` < `a-b.omg`)
+                // but before `a/b.omg` in canonical byte order (`'-'` < `'/'`).
+                (
+                    PathBuf::from("a-b.omg"),
+                    CapturedSourceNode::File {
+                        bytes: Arc::from(b"dash".as_slice()),
+                        executable: true,
+                    },
+                ),
+                (
+                    PathBuf::from("a/link.omg"),
+                    CapturedSourceNode::Symlink {
+                        target: PathBuf::from("../a-b.omg"),
+                    },
+                ),
+            ],
+        )
+        .unwrap();
+
+        let encoded = record_storage::encode(&valid, Default::default()).unwrap();
+        let raw_matching = RawCapturedLocalSource {
+            requested_root: valid.requested_root.clone(),
+            normalized: valid.normalized.clone(),
+            tree: Arc::clone(&valid.tree),
+            selection_identity: valid.selection_identity,
+        };
+        assert_eq!(
+            encoded,
+            record_storage::encode(&raw_matching, Default::default()).unwrap(),
+            "manual Record impl must preserve exact wire framing"
+        );
+        let decoded: CapturedLocalSource =
+            record_storage::decode(&encoded, Default::default()).unwrap();
+        assert_eq!(decoded, valid);
+
+        // Forging content_identity, file_count, or byte_count must be rejected.
+        let forged_hash = RawCapturedLocalSource {
+            normalized: ResolvedSourceTree {
+                content_identity:
+                    "sha256:0000000000000000000000000000000000000000000000000000000000000000".into(),
+                ..valid.normalized.clone()
+            },
+            ..raw_matching
+        };
+        let bytes = record_storage::encode(&forged_hash, Default::default()).unwrap();
+        assert!(record_storage::decode::<CapturedLocalSource>(&bytes, Default::default()).is_err());
+
+        let forged_count = RawCapturedLocalSource {
+            requested_root: valid.requested_root.clone(),
+            normalized: ResolvedSourceTree {
+                file_count: valid.normalized.file_count + 1,
+                ..valid.normalized.clone()
+            },
+            tree: Arc::clone(&valid.tree),
+            selection_identity: valid.selection_identity,
+        };
+        let bytes = record_storage::encode(&forged_count, Default::default()).unwrap();
+        assert!(record_storage::decode::<CapturedLocalSource>(&bytes, Default::default()).is_err());
+
+        let forged_bytes = RawCapturedLocalSource {
+            requested_root: valid.requested_root.clone(),
+            normalized: ResolvedSourceTree {
+                byte_count: valid.normalized.byte_count + 1,
+                ..valid.normalized.clone()
+            },
+            tree: Arc::clone(&valid.tree),
+            selection_identity: valid.selection_identity,
+        };
+        let bytes = record_storage::encode(&forged_bytes, Default::default()).unwrap();
+        assert!(record_storage::decode::<CapturedLocalSource>(&bytes, Default::default()).is_err());
+
+        // Even with a self-consistent recomputed hash, escaping or absolute symlinks must be rejected.
+        #[cfg(unix)]
+        let absolute_target = PathBuf::from("/etc/passwd");
+        #[cfg(windows)]
+        let absolute_target = PathBuf::from(r"C:\Windows\win.ini");
+        for bad_target in [PathBuf::from("../escape"), absolute_target] {
+            let tree = Arc::new(
+                CapturedSourceTree::new([(
+                    PathBuf::from("evil"),
+                    CapturedSourceNode::Symlink {
+                        target: bad_target.clone(),
+                    },
+                )])
+                .unwrap(),
+            );
+            let mut hasher = SourceIdentityHasher::new(1);
+            hasher.add_symlink(b"evil", bad_target.as_os_str().as_encoded_bytes());
+            let (byte_count, content_identity) = hasher.finish();
+            let raw = RawCapturedLocalSource {
+                requested_root: root.clone(),
+                normalized: ResolvedSourceTree {
+                    root: root.clone(),
+                    file_count: 1,
+                    byte_count,
+                    content_identity,
+                },
+                tree,
+                selection_identity: valid.selection_identity,
+            };
+            let bytes = record_storage::encode(&raw, Default::default()).unwrap();
+            assert!(
+                record_storage::decode::<CapturedLocalSource>(&bytes, Default::default()).is_err(),
+                "escaping symlink target {} must be rejected on decode",
+                bad_target.display()
+            );
+        }
     }
 }
