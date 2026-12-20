@@ -46,6 +46,7 @@ mod admission;
 pub mod auto_vectorize;
 mod dataflow;
 mod inputs;
+pub mod loop_optimization;
 mod precolored;
 mod recovery;
 pub mod simd_cost;

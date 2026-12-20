@@ -1,339 +1,218 @@
 // Selects and emits an unrolled steady-state vector group loop ahead of the single-vector cleanup body, pricing issue pressure, recurrences, and register spills.
 
 use super::*;
-use crate::simd_cost::{OpCost, SimdProfile};
+#[cfg(test)]
+use crate::loop_optimization::cost::LoopScore;
+use crate::loop_optimization::cost::{LoopDemand, LoopShape};
 use selected_instructions::PackedDifferenceOp;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Layout {
-    vectors: u32, // Unroll factor: 1, 2, or 4 vectors per group iteration.
-    paired: bool, // True when AArch64 LDP/STP pairs two adjacent 128-bit transfers.
-}
+type Layout = LoopShape;
+type Demand = LoopDemand;
+#[cfg(test)]
+type Score = LoopScore;
 
-#[derive(Debug, Clone, Copy)]
-struct Demand {
-    x86: bool,
-    wide: bool, // True for 256-bit AVX2 YMM registers; false for 128-bit XMM/Q.
-    profile: &'static SimdProfile,
-    loads: u32,
-    // Narrow streams cover two or four result vectors per Q load.
-    half_loads: u32,
-    quarter_loads: u32,
-    shared_extensions: u32, // Low/high widen pairs that share one 128-bit input across two slots.
-    reused_addresses: u32, // Widening transfers that reuse a base+offset already computed in this group.
-    arithmetic: u32,
-    arithmetic_q4: u32, // Quarter-cycles (`4 * recip_throughput`) summed across one vector's DAG ops.
-    reduction: Option<OpCost>,
-    invariant_vectors: u16, // Broadcasts hoisted to the preheader that occupy vector regs across the loop.
-    peak_vectors: u16,      // Peak simultaneous live vector temps within one copy of the DAG.
-    live_gprs: u16, // Distinct bases, IV, step, bounds, and GPR broadcasts live across the loop.
-    register_cutoff: bool, // True when the single-vector cutoff lives in a GPR rather than an immediate.
-}
-
-impl Demand {
-    fn for_loop(group: &GroupLoop<'_>) -> Option<Self> {
-        let candidate = group.candidate;
-        let x86 = group.memory.x86;
-        let profile = group.memory.profile;
-        match candidate.domain {
-            ElementDomain::Int {
-                elem_size: 1 | 2 | 4,
-            }
-            | ElementDomain::Float32 => {}
-            _ => return None,
+fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
+    let candidate = group.candidate;
+    let x86 = group.memory.x86;
+    let profile = group.memory.profile;
+    match candidate.domain {
+        ElementDomain::Int {
+            elem_size: 1 | 2 | 4,
         }
-        // Last uses, not total DAG size, determine simultaneous results.
-        // The emitter visits every copy of a node before its consumers.
-        let last_use = group.last_use;
-        let mut demand = Self {
-            x86,
-            wide: group.memory.wide,
-            profile,
-            loads: 0,
-            half_loads: 0,
-            quarter_loads: 0,
-            shared_extensions: 0,
-            reused_addresses: 0,
-            arithmetic: 0,
-            arithmetic_q4: 0,
-            reduction: None,
-            invariant_vectors: 0,
-            peak_vectors: 0,
-            // Count distinct bases, the induction variable, single-vector step,
-            // and any original bound or materialized single-vector cutoff.
-            live_gprs: u16::try_from(group.bases.entries.len()).ok()?.checked_add(
-                2 + u16::from(matches!(candidate.limit, LoopLimit::Register(_)))
-                    + u16::from(matches!(group.cutoff, LoopLimit::Register(_))),
-            )?,
-            register_cutoff: matches!(group.cutoff, LoopLimit::Register(_)),
-        };
-        for node in &candidate.dag {
-            match *node {
-                VecDagNode::Load { lane_bytes, .. } => {
-                    demand.loads += 1;
-                    if !x86 && candidate.widening {
-                        match candidate.domain.elem_size() / lane_bytes {
-                            1 => {}
-                            2 => demand.half_loads += 1,
-                            4 => demand.quarter_loads += 1,
-                            _ => return None,
-                        }
+        | ElementDomain::Float32 => {}
+        _ => return None,
+    }
+    // Last uses, not total DAG size, determine simultaneous results.
+    // The emitter visits every copy of a node before its consumers.
+    let last_use = group.last_use;
+    let mut demand = Demand {
+        x86,
+        wide: group.memory.wide,
+        profile,
+        loads: 0,
+        half_loads: 0,
+        quarter_loads: 0,
+        shared_extensions: 0,
+        reused_addresses: 0,
+        arithmetic: 0,
+        arithmetic_q4: 0,
+        reduction: None,
+        invariant_vectors: 0,
+        peak_vectors: 0,
+        // Count distinct bases, the induction variable, single-vector step,
+        // and any original bound or materialized single-vector cutoff.
+        live_gprs: u16::try_from(group.bases.entries.len()).ok()?.checked_add(
+            2 + u16::from(matches!(candidate.limit, LoopLimit::Register(_)))
+                + u16::from(matches!(group.cutoff, LoopLimit::Register(_))),
+        )?,
+        register_cutoff: matches!(group.cutoff, LoopLimit::Register(_)),
+    };
+    for node in &candidate.dag {
+        match *node {
+            VecDagNode::Load { lane_bytes, .. } => {
+                demand.loads += 1;
+                if !x86 && candidate.widening {
+                    match candidate.domain.elem_size() / lane_bytes {
+                        1 => {}
+                        2 => demand.half_loads += 1,
+                        4 => demand.quarter_loads += 1,
+                        _ => return None,
                     }
                 }
-                VecDagNode::Widening(operation) if candidate.widening => {
-                    use widening::{Extension, Operation};
-                    let cost = match operation {
-                        Operation::Extend(..) => {
-                            if !x86 && operation.output_span(candidate.domain.elem_size()) == 2 {
-                                demand.shared_extensions += 1;
-                            }
-                            profile.widen
+            }
+            VecDagNode::Widening(operation) if candidate.widening => {
+                use widening::{Extension, Operation};
+                let cost = match operation {
+                    Operation::Extend(..) => {
+                        if !x86 && operation.output_span(candidate.domain.elem_size()) == 2 {
+                            demand.shared_extensions += 1;
                         }
-                        Operation::Product(Extension::UnsignedByte, _) => profile.mul_i16,
-                        Operation::Product(Extension::SignedHalfword, _) => profile.mul_i32,
-                        Operation::Accumulate(Extension::UnsignedByte, _) => profile.mla_i16,
-                        Operation::Accumulate(Extension::SignedHalfword, _) => profile.mla_i32,
-                        Operation::Product(Extension::UnsignedByteToWord, _)
-                        | Operation::Accumulate(Extension::UnsignedByteToWord, _) => return None,
-                    };
-                    demand.arithmetic += 1;
-                    demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
-                }
-                VecDagNode::Broadcast(source) => {
-                    demand.invariant_vectors = demand.invariant_vectors.saturating_add(1);
-                    // The original source stays live for the scalar tail.
-                    // Only the DUP result survives a literal materialization.
-                    match source {
-                        UniformScalar::Gpr(_) => {
-                            demand.live_gprs = demand.live_gprs.saturating_add(1)
-                        }
-                        UniformScalar::Float32(_) => {
-                            demand.invariant_vectors = demand.invariant_vectors.saturating_add(1)
-                        }
-                        UniformScalar::Literal(_) => {}
+                        profile.widen
                     }
+                    Operation::Product(Extension::UnsignedByte, _) => profile.mul_i16,
+                    Operation::Product(Extension::SignedHalfword, _) => profile.mul_i32,
+                    Operation::Accumulate(Extension::UnsignedByte, _) => profile.mla_i16,
+                    Operation::Accumulate(Extension::SignedHalfword, _) => profile.mla_i32,
+                    Operation::Product(Extension::UnsignedByteToWord, _)
+                    | Operation::Accumulate(Extension::UnsignedByteToWord, _) => return None,
+                };
+                demand.arithmetic += 1;
+                demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
+            }
+            VecDagNode::Broadcast(source) => {
+                demand.invariant_vectors = demand.invariant_vectors.saturating_add(1);
+                // The original source stays live for the scalar tail.
+                // Only the DUP result survives a literal materialization.
+                match source {
+                    UniformScalar::Gpr(_) => demand.live_gprs = demand.live_gprs.saturating_add(1),
+                    UniformScalar::Float32(_) => {
+                        demand.invariant_vectors = demand.invariant_vectors.saturating_add(1)
+                    }
+                    UniformScalar::Literal(_) => {}
                 }
-                VecDagNode::SignExtend { .. } if x86 => {
-                    demand.arithmetic += 2;
-                    demand.arithmetic_q4 += 2 * u32::from(profile.shift.recip_throughput_q4);
-                }
-                VecDagNode::Binary { op, .. } => {
-                    let cost = match op {
-                        VectorBinaryOp::MulI16x8 => profile.mul_i16,
-                        VectorBinaryOp::MulI32x4 if x86 && !group.memory.wide => {
-                            profile.sse_mul_i32?
-                        }
-                        VectorBinaryOp::MulI32x4 => profile.mul_i32,
-                        VectorBinaryOp::Difference { operation, .. } => {
-                            if x86 && !x86::is_u8_sad(candidate, op) {
-                                if matches!(
-                                    operation,
-                                    absolute_difference::Operation::WrappedHalfwords
-                                        | absolute_difference::Operation::WrappedWords
-                                ) {
-                                    demand.arithmetic += 1;
-                                    demand.arithmetic_q4 +=
-                                        u32::from(profile.int_alu.recip_throughput_q4);
-                                } else {
-                                    demand.arithmetic += 2;
-                                    demand.arithmetic_q4 +=
-                                        2 * u32::from(profile.int_alu.recip_throughput_q4);
-                                }
-                            } else if !x86
-                                && matches!(
-                                    operation,
-                                    absolute_difference::Operation::WrappedHalfwords
-                                        | absolute_difference::Operation::WrappedWords
-                                )
-                            {
+            }
+            VecDagNode::SignExtend { .. } if x86 => {
+                demand.arithmetic += 2;
+                demand.arithmetic_q4 += 2 * u32::from(profile.shift.recip_throughput_q4);
+            }
+            VecDagNode::Binary { op, .. } => {
+                let cost = match op {
+                    VectorBinaryOp::MulI16x8 => profile.mul_i16,
+                    VectorBinaryOp::MulI32x4 if x86 && !group.memory.wide => profile.sse_mul_i32?,
+                    VectorBinaryOp::MulI32x4 => profile.mul_i32,
+                    VectorBinaryOp::Difference { operation, .. } => {
+                        if x86 && !x86::is_u8_sad(candidate, op) {
+                            if matches!(
+                                operation,
+                                absolute_difference::Operation::WrappedHalfwords
+                                    | absolute_difference::Operation::WrappedWords
+                            ) {
                                 demand.arithmetic += 1;
                                 demand.arithmetic_q4 +=
                                     u32::from(profile.int_alu.recip_throughput_q4);
+                            } else {
+                                demand.arithmetic += 2;
+                                demand.arithmetic_q4 +=
+                                    2 * u32::from(profile.int_alu.recip_throughput_q4);
                             }
-                            profile.int_alu
+                        } else if !x86
+                            && matches!(
+                                operation,
+                                absolute_difference::Operation::WrappedHalfwords
+                                    | absolute_difference::Operation::WrappedWords
+                            )
+                        {
+                            demand.arithmetic += 1;
+                            demand.arithmetic_q4 += u32::from(profile.int_alu.recip_throughput_q4);
                         }
-                        VectorBinaryOp::AddU8x16
-                        | VectorBinaryOp::AddI16x8
-                        | VectorBinaryOp::AddU32x4
-                        | VectorBinaryOp::SubU8x16
-                        | VectorBinaryOp::SubI16x8
-                        | VectorBinaryOp::SubI32x4
-                        | VectorBinaryOp::BitAndU8x16
-                        | VectorBinaryOp::BitOrU8x16
-                        | VectorBinaryOp::BitXorU8x16
-                        | VectorBinaryOp::BitAndU32x4
-                        | VectorBinaryOp::BitOrU32x4
-                        | VectorBinaryOp::BitXorU32x4 => profile.int_alu,
-                        VectorBinaryOp::MulF32x4 => profile.f32_mul,
-                        VectorBinaryOp::AddF32x4 | VectorBinaryOp::SubF32x4 => profile.f32_alu,
-                    };
-                    demand.arithmetic += 1;
-                    demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
-                }
-                VecDagNode::Widening(_) | VecDagNode::SignExtend { .. } => return None,
-            }
-        }
-        if let LoopOutput::Reduce(sum) = candidate.output {
-            let operation = if group.pair_accumulation().is_some() {
-                profile.recurrent_pairwise_add?
-            } else if sum.multiplier.is_some() {
-                profile.recurrent_mla_i32()
-            } else {
-                profile.int_alu
-            };
-            demand.reduction = Some(operation);
-            demand.arithmetic += 1;
-            demand.arithmetic_q4 += u32::from(operation.recip_throughput_q4);
-            // The seed survives the loop until the vector exit.
-            demand.live_gprs = demand.live_gprs.saturating_add(1);
-        }
-        if !x86 && candidate.widening {
-            demand.reused_addresses =
-                (demand.loads + 1).checked_sub(group.bases.entries.len() as u32)?;
-        }
-        if demand.arithmetic == 0 || demand.loads == 0 {
-            return None;
-        }
-        let mut live = 0u16;
-        for (position, node) in candidate.dag.iter().enumerate() {
-            if matches!(node, VecDagNode::Broadcast(_)) {
-                continue;
-            }
-            if let VecDagNode::Widening(mut operation) = *node {
-                let inputs = operation.operands();
-                for (slot, &input) in inputs.iter().enumerate() {
-                    if last_use[input] == position
-                        && !inputs[..slot].contains(&input)
-                        && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
-                    {
-                        live -= 1;
+                        profile.int_alu
                     }
-                }
+                    VectorBinaryOp::AddU8x16
+                    | VectorBinaryOp::AddI16x8
+                    | VectorBinaryOp::AddU32x4
+                    | VectorBinaryOp::SubU8x16
+                    | VectorBinaryOp::SubI16x8
+                    | VectorBinaryOp::SubI32x4
+                    | VectorBinaryOp::BitAndU8x16
+                    | VectorBinaryOp::BitOrU8x16
+                    | VectorBinaryOp::BitXorU8x16
+                    | VectorBinaryOp::BitAndU32x4
+                    | VectorBinaryOp::BitOrU32x4
+                    | VectorBinaryOp::BitXorU32x4 => profile.int_alu,
+                    VectorBinaryOp::MulF32x4 => profile.f32_mul,
+                    VectorBinaryOp::AddF32x4 | VectorBinaryOp::SubF32x4 => profile.f32_alu,
+                };
+                demand.arithmetic += 1;
+                demand.arithmetic_q4 += u32::from(cost.recip_throughput_q4);
             }
-            if let VecDagNode::Binary { lhs, rhs, .. } = *node {
-                for input in [Some(lhs), (lhs != rhs).then_some(rhs)]
-                    .into_iter()
-                    .flatten()
+            VecDagNode::Widening(_) | VecDagNode::SignExtend { .. } => return None,
+        }
+    }
+    if let LoopOutput::Reduce(sum) = candidate.output {
+        let operation = if group.pair_accumulation().is_some() {
+            profile.recurrent_pairwise_add?
+        } else if sum.multiplier.is_some() {
+            profile.recurrent_mla_i32()
+        } else {
+            profile.int_alu
+        };
+        demand.reduction = Some(operation);
+        demand.arithmetic += 1;
+        demand.arithmetic_q4 += u32::from(operation.recip_throughput_q4);
+        // The seed survives the loop until the vector exit.
+        demand.live_gprs = demand.live_gprs.saturating_add(1);
+    }
+    if !x86 && candidate.widening {
+        demand.reused_addresses =
+            (demand.loads + 1).checked_sub(group.bases.entries.len() as u32)?;
+    }
+    if demand.arithmetic == 0 || demand.loads == 0 {
+        return None;
+    }
+    let mut live = 0u16;
+    for (position, node) in candidate.dag.iter().enumerate() {
+        if matches!(node, VecDagNode::Broadcast(_)) {
+            continue;
+        }
+        if let VecDagNode::Widening(mut operation) = *node {
+            let inputs = operation.operands();
+            for (slot, &input) in inputs.iter().enumerate() {
+                if last_use[input] == position
+                    && !inputs[..slot].contains(&input)
+                    && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
                 {
-                    if last_use[input] == position
-                        && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
-                    {
-                        live -= 1;
-                    }
+                    live -= 1;
                 }
             }
-            if let VecDagNode::SignExtend { input, .. } = *node
-                && last_use[input] == position
-                && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
+        }
+        if let VecDagNode::Binary { lhs, rhs, .. } = *node {
+            for input in [Some(lhs), (lhs != rhs).then_some(rhs)]
+                .into_iter()
+                .flatten()
             {
-                live -= 1;
+                if last_use[input] == position
+                    && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
+                {
+                    live -= 1;
+                }
             }
-            if last_use[position] > position {
-                live = live.checked_add(1)?;
-            }
-            demand.peak_vectors = demand.peak_vectors.max(live);
         }
-        Some(demand)
-    }
-
-    fn cost(self, layout: Layout) -> Score {
-        let width = layout.vectors;
-        let full_loads = self.loads - self.half_loads - self.quarter_loads;
-        let loads = full_loads * width + self.half_loads * width.div_ceil(2) + self.quarter_loads;
-        let saved_extensions = self.shared_extensions * (width / 2);
-        let stores = u32::from(self.reduction.is_none());
-        let transfers = loads + stores * width;
-        let addresses = if self.x86 || width == 1 {
-            0
-        } else {
-            self.loads + stores - self.reused_addresses
-        };
-        // Pair within a stream only. A single Q from each of two
-        // independent bases still requires two loads.
-        let memory_instructions = if layout.paired {
-            (full_loads + stores) * width.div_ceil(2) + self.half_loads + self.quarter_loads
-        } else {
-            transfers
-        };
-        let instructions =
-            memory_instructions + self.arithmetic * width - saved_extensions + addresses + 3;
-        // Each accumulator recurs once per group. Doubling the width
-        // doubles the issue demand but leaves that dependency length fixed.
-        // Invariant splats occupy registers and execute outside the group.
-        let pressure_q4 = self
-            .profile
-            .loop_issue_q4(loads, stores * width, instructions)
-            .max(
-                self.arithmetic_q4 * width
-                    - saved_extensions * u32::from(self.profile.widen.recip_throughput_q4),
-            );
-        // Only the Arm cover needs an address scratch. x86-64 encodes
-        // the scaled index directly. Both may need a group-sized cutoff.
-        let gprs = self.live_gprs.saturating_add(if width > 1 {
-            u16::from(!self.x86) + u16::from(self.register_cutoff)
-        } else {
-            0
-        });
-        let vectors = self
-            .peak_vectors
-            .saturating_add(u16::from(self.reduction.is_some()))
-            .saturating_mul(width as u16)
-            .saturating_add(self.invariant_vectors);
-        let recurrence_q4 = self.reduction.map_or(4, |operation| operation.latency * 4);
-        Score {
-            cycles_q4: self.profile.loop_registers(self.wide).bottleneck_q4(
-                recurrence_q4,
-                pressure_q4,
-                gprs,
-                vectors,
-            ),
-            instructions,
+        if let VecDagNode::SignExtend { input, .. } = *node
+            && last_use[input] == position
+            && !matches!(candidate.dag[input], VecDagNode::Broadcast(_))
+        {
+            live -= 1;
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Score {
-    cycles_q4: u32,    // Quarter-cycles per group; primary sort key in `Ord`.
-    instructions: u32, // Static instruction count per group; breaks throughput ties.
-}
-
-impl Score {
-    fn twice(self) -> Self {
-        Self {
-            cycles_q4: self.cycles_q4.saturating_mul(2),
-            instructions: self.instructions.saturating_mul(2),
+        if last_use[position] > position {
+            live = live.checked_add(1)?;
         }
+        demand.peak_vectors = demand.peak_vectors.max(live);
     }
+    Some(demand)
 }
 
 fn select(demand: Demand, max_vectors: u64, pairs: bool) -> Layout {
-    let mut best = Layout {
-        vectors: 1,
-        paired: false,
-    };
-    if max_vectors < 2 {
-        return best;
-    }
-    let mut cost = demand.cost(best);
-    for vectors in [2, 4] {
-        if max_vectors < u64::from(vectors) {
-            break;
-        }
-        cost = cost.twice();
-        for paired in [false, true] {
-            if paired && !pairs {
-                continue;
-            }
-            let candidate = Layout { vectors, paired };
-            let score = demand.cost(candidate);
-            if score < cost {
-                cost = score;
-                best = candidate;
-            }
-        }
-    }
-    best
+    demand.select_unroll_shape(max_vectors, pairs)
 }
 
 /// Widening streams scale the same group counter by different byte counts.
@@ -674,7 +553,7 @@ impl GroupLoop<'_> {
         next_id: &mut u32,
         provenance: SelectedInstructionProvenance,
     ) -> Result<(), VectorizationError> {
-        let Some(demand) = Demand::for_loop(&self) else {
+        let Some(demand) = demand_for_loop(&self) else {
             return match self.candidate.output {
                 LoopOutput::Reduce(_) => Err(VectorizationError::MalformedLoop),
                 LoopOutput::Store { .. } => Ok(()),
@@ -703,18 +582,18 @@ impl GroupLoop<'_> {
             LoopLimit::Register(_) => u64::MAX,
         };
         let layout = select(demand, max_vectors, pairs);
-        if !self.memory.x86 && self.candidate.widening && layout.vectors > 1 {
+        if !self.memory.x86 && self.candidate.widening && layout.vectors() > 1 {
             // The cleanup remains legal even if the target lacks a high half
             // or the two-vector byte load.
             let missing_high = self.candidate.dag.iter().any(|node| {
                 let VecDagNode::Widening(operation) = node else {
                     return false;
                 };
-                layout.vectors as usize > operation.output_span(self.candidate.domain.elem_size())
+                layout.vectors() as usize > operation.output_span(self.candidate.domain.elem_size())
                     && operation.half_instruction(constraints, true).is_none()
             });
             if missing_high
-                || (layout.vectors == 2
+                || (layout.vectors() == 2
                     && demand.quarter_loads > 0
                     && keys.packed_load_64_zero_extend.is_none())
             {
@@ -732,7 +611,7 @@ impl GroupLoop<'_> {
             LoopOutput::Reduce(sum) => self.prepare_reduction(&mut emit, sum, layout)?,
             LoopOutput::Store { .. } => Vec::new(),
         };
-        if layout.vectors == 1 {
+        if layout.vectors() == 1 {
             return Ok(());
         }
 
@@ -769,16 +648,16 @@ impl GroupLoop<'_> {
         let element_index = !self.memory.x86
             && self.candidate.widening
             && self.memory.indexed
-            && layout.vectors == 4
+            && layout.vectors() == 4
             && demand.quarter_loads != 0;
         let (bound, extra) = if element_index {
             step = lanes;
             (
                 LoopLimit::Register(self.remaining.ok_or(VectorizationError::MalformedLoop)?),
-                u64::from(layout.vectors) * lanes - 1,
+                u64::from(layout.vectors()) * lanes - 1,
             )
         } else {
-            (self.cutoff, u64::from(layout.vectors - 1) * step)
+            (self.cutoff, u64::from(layout.vectors() - 1) * step)
         };
         // Cutoff is the first invalid start in the chosen induction units. Entry already
         // proved counter < cutoff. For short runtime ranges the wider
@@ -852,7 +731,7 @@ impl GroupLoop<'_> {
         let next = emit.scratch(self.counter, 1)?;
         body.push(emit.instruction(
             SelectedInstructionKind::WrappingAddI64Immediate {
-                offset: layout.vectors as i32 * step as i32,
+                offset: layout.vectors() as i32 * step as i32,
             },
             keys.add_i64_immediate,
             &[self.counter, next],
@@ -884,7 +763,7 @@ impl GroupLoop<'_> {
                 &mut emit,
                 self.candidate,
                 recovery,
-                lanes * u64::from(layout.vectors),
+                lanes * u64::from(layout.vectors()),
                 cleanup,
                 edge(entry),
                 edge(done),
@@ -954,7 +833,7 @@ impl GroupLoop<'_> {
     ) -> Result<Vec<VirtualRegisterId>, VectorizationError> {
         use selected_instructions::{PackedIntReduceOp, SelectedInstructionKind as Kind};
         let keys = &emit.constraints.keys;
-        let mut accumulators = Vec::with_capacity(layout.vectors as usize);
+        let mut accumulators = Vec::with_capacity(layout.vectors() as usize);
         let input = self.dag_vregs[self.candidate.root];
         let (zero_kind, zero_key) = if self.memory.wide {
             (
@@ -966,7 +845,7 @@ impl GroupLoop<'_> {
         } else {
             (Kind::PackedMaterializeZero, keys.packed_materialize_zero)
         };
-        for _ in 0..layout.vectors {
+        for _ in 0..layout.vectors() {
             let accumulator = emit.scratch(input, 0)?;
             let zero = emit.instruction(
                 zero_kind,
@@ -1146,7 +1025,7 @@ impl GroupLoop<'_> {
         element_index: bool,
         accumulators: &[VirtualRegisterId],
     ) -> Result<Vec<SelectedInstruction>, VectorizationError> {
-        let width = layout.vectors as usize;
+        let width = layout.vectors() as usize;
         let mut body = Vec::new();
         let mut transfers = GroupTransfers {
             element_index,
@@ -1561,9 +1440,9 @@ impl GroupLoop<'_> {
             }
             address
         };
-        let paired = layout.paired && values.len() >= 2;
+        let paired = layout.paired_transfers && values.len() >= 2;
         let count = if paired { 2 } else { 1 };
-        let bytes = (layout.vectors * group_bytes).min(16);
+        let bytes = (layout.vectors() * group_bytes).min(16);
         let displacement = self
             .place_index
             .access(emit.function, original)
@@ -1662,7 +1541,7 @@ mod score_tests {
         let demand = Demand {
             x86: false,
             wide: false,
-            profile: &SimdProfile::APPLE_M4,
+            profile: &crate::simd_cost::SimdProfile::APPLE_M4,
             loads: 1,
             half_loads: 0,
             quarter_loads: 0,
@@ -1676,20 +1555,8 @@ mod score_tests {
             live_gprs: 4,
             register_cutoff: false,
         };
-        assert_eq!(
-            select(demand, 0, true),
-            Layout {
-                vectors: 1,
-                paired: false
-            }
-        );
-        assert_eq!(
-            select(demand, 1, true),
-            Layout {
-                vectors: 1,
-                paired: false
-            }
-        );
+        assert_eq!(select(demand, 0, true), Layout::unroll(1, false));
+        assert_eq!(select(demand, 1, true), Layout::unroll(1, false));
     }
 
     #[test]

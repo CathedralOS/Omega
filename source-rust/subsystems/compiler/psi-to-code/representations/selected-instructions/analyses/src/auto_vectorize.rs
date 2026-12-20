@@ -58,6 +58,7 @@ use selected_instructions::{
 use semantic_vocabulary::{
     IeeeFloatFormat, IntegerSign, IntegerType, IntegerValue, OperationId, PlaceId, ScalarType,
 };
+#[cfg(test)]
 use terminal_psi::StructuralAccess;
 
 mod absolute_difference;

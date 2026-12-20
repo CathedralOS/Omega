@@ -21,8 +21,6 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 ## Target-adaptive loop optimization
 
-- **LOOP-OPT-PR1.** Extract shared loop-cost scoring (`Demand`/`LoopShape`) and `proves_stage03_disjointness` into `selected-instruction-analyses::loop_optimization` with deterministic dry-run decision diagnostics per [target_adaptive_loop_optimization.md](wiki/drafts/designs/target_adaptive_loop_optimization.md).
-  Acceptance: Existing `auto_vectorize` callers emit identical decisions; diagnostic formatter and unit tests cover disjointness, recurrence bounds, and Zen 4 vs Apple M4 register budgets.
 - **LOOP-OPT-PR2.** Add `FeatureAvailability` forward must-analysis over `CpuFeatureProbe`, preserve `block_entry_claims` in `SelectedFunctionContracts`, and attach `AccessFootprint` backing-storage provenance.
   Acceptance: Guarded AVX2 regions are recognized with zero dispatch overhead; disabled features and unresolved aliases fail closed.
 - **LOOP-OPT-PR3.** Implement 128-to-256 contiguous lane pairing (`Contiguous32`) and an explicit lane-equivalence catalog in `SelectedLoopOptimization`.
