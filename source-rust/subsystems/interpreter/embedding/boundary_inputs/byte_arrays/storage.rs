@@ -338,11 +338,9 @@ impl TerminalExecution<'_> {
             }
             ArrayStorageHome::Frame { depth, place, .. } => {
                 let (base, limit) = self.frame_byte_array_window(storage)?;
-                if start > end || end > limit - base {
-                    return Err(malformed());
-                }
+                let range = checked_frame_byte_slice(base, limit, start, end)?;
                 let values = self.frame_array(depth, place).ok_or(malformed())?;
-                TerminalByteRead::cells(&values.cells()[base + start..base + end])
+                TerminalByteRead::cells(values.cells().get(range).ok_or(malformed())?)
             }
         }
     }
@@ -605,6 +603,21 @@ impl TerminalExecution<'_> {
     }
 }
 
+pub(crate) fn checked_frame_byte_slice(
+    base: usize,
+    limit: usize,
+    start: usize,
+    end: usize,
+) -> Result<std::ops::Range<usize>, TerminalInterpretError> {
+    let window_len = limit.checked_sub(base).ok_or(malformed())?;
+    if start > end || end > window_len {
+        return Err(malformed());
+    }
+    let slice_start = base.checked_add(start).ok_or(malformed())?;
+    let slice_end = base.checked_add(end).ok_or(malformed())?;
+    Ok(slice_start..slice_end)
+}
+
 pub(crate) fn scalar_byte(value: &TerminalScalarValue) -> Result<u8, TerminalInterpretError> {
     let TerminalScalarValue::Integer {
         scalar_type,
@@ -687,5 +700,23 @@ mod tests {
         assert_eq!(replaced.read_view().unwrap().read(0).unwrap(), 47);
         assert_eq!(owner.read(0).unwrap(), 47);
         assert_eq!(snapshot.bytes(), &[7, 23]);
+    }
+
+    #[test]
+    fn frame_byte_slice_rejects_inverted_window_overrun_and_overflow() {
+        assert_eq!(checked_frame_byte_slice(4, 10, 1, 5), Ok(5..9));
+        assert_eq!(checked_frame_byte_slice(4, 10, 6, 6), Ok(10..10));
+        assert!(matches!(
+            checked_frame_byte_slice(10, 4, 0, 0),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(matches!(
+            checked_frame_byte_slice(4, 10, 3, 2),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        assert!(matches!(
+            checked_frame_byte_slice(4, 10, 0, 7),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
     }
 }
