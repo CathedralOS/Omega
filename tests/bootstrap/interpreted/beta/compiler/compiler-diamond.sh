@@ -1,10 +1,10 @@
 #!/usr/bin/env sh
-# COMPILER DIAMOND — the independent reference assembler (beta_ref.py) agrees with the real one.
+# COMPILER DIAMOND — the independent reference assembler (beta_ref) agrees with the real one.
 #
-# beta_ref.py is an independent realization (Python, written from the encoding,
+# beta_ref is an independent realization (Omega, written from the encoding,
 # not ported from beta_compiler.beta). This gate compares both compilers over a
 # corpus to catch encoding regressions. Agreement is diagnostic evidence, not
-# source-to-artifact authority; beta_ref.py is untrusted and runtime never runs it.
+# source-to-artifact authority; beta_ref is untrusted and runtime never runs it.
 set -e
 OMEGA_GATE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 if [ -z "${OMEGA_REPO_ROOT:-}" ]; then
@@ -22,12 +22,12 @@ fi
 . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" || exit $?
 . "$OMEGA_REPO_ROOT/tools/bootstrap/beta/artifact_env.sh" || exit $?
 cd "$OMEGA_GATE_DIR"
-command -v python3 >/dev/null 2>&1 || { echo "compiler-diamond SKIP — no python3"; exit 0; }
 
 # The materialized assembler runs inside the audited Alpha container. Hosts
 # that cannot exec the selected container refuse (exit 2) rather than crash on
 # the exec below; the audited host matrix lives in seed_env.sh.
 require_seed_execution_host "Beta compiler diamond"
+BETA_REF_BIN=$(ensure_bootstrap_tool beta_ref "$OMEGA_GATE_DIR/beta_ref") || exit $?
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 materialize_beta_compiler "$T/assembler" >/dev/null
@@ -36,8 +36,8 @@ PASS=0; FAIL=0
 
 cmp_asm() {  # name  asmfile
   "$ASM" < "$2" > "$T/real.tape" 2>/dev/null
-  if ! python3 beta_ref.py < "$2" > "$T/ref.tape" 2>"$T/e"; then
-    FAIL=$((FAIL+1)); echo "  FAIL $1 : beta_ref.py error: $(cat "$T/e")"; return; fi
+  if ! "$BETA_REF_BIN" < "$2" > "$T/ref.tape" 2>"$T/e"; then
+    FAIL=$((FAIL+1)); echo "  FAIL $1 : beta_ref error: $(cat "$T/e")"; return; fi
   if cmp -s "$T/real.tape" "$T/ref.tape"; then PASS=$((PASS+1)); else
     FAIL=$((FAIL+1)); echo "  FAIL $1 : tapes DIFFER (real=$(wc -c <"$T/real.tape"|tr -d ' ') ref=$(wc -c <"$T/ref.tape"|tr -d ' '))"; fi
 }
@@ -46,5 +46,5 @@ cmp_asm() {  # name  asmfile
 cmp_asm "beta_compiler.beta (self)" "$OMEGA_PATH_BETA_COMPILER_SOURCE"
 for ex in examples/*.beta; do [ -f "$ex" ] && cmp_asm "example $(basename "$ex")" "$ex"; done
 
-echo "compiler diamond (independent reference beta_ref.py assembles byte-identically to beta_compiler.beta): $PASS ok, $FAIL failed"
+echo "compiler diamond (independent reference beta_ref assembles byte-identically to beta_compiler.beta): $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ] || exit 1

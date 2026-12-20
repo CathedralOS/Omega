@@ -11,7 +11,7 @@
 #                 into a byte-parity clone of the committed ELF);
 #   container   - both audited seeds parse as native executables and the
 #                 recorded stamping hole is the tape section's raw extent —
-#                 checkable on any host with Python 3;
+#                 checked by the Omega container verifier;
 #   behavior    - it realizes SEMANTICS.md (conformance.sh, every opcode + edge);
 #   reconstruction - the VM reproduces the admitted Beta compiler tape.
 # Run after touching a seed; this is the per-platform acceptance gate.
@@ -71,31 +71,15 @@ if [ "$ALPHA_VERIFY_MODE" = full ]; then
       # signature inflates (UUID payload, LC_CODE_SIGNATURE pointers,
       # __LINKEDIT sizes) after codesign removal, so an unsigned rebuild must
       # match everything else byte-for-byte.
-      if [ -x "$ALPHA_CLANG" ] && [ -d "$ALPHA_SDK" ] && command -v python3 >/dev/null 2>&1; then
+      if [ -x "$ALPHA_CLANG" ] && [ -d "$ALPHA_SDK" ]; then
         provenance_ran=$((provenance_ran + 1))
+        CONTAINER_BIN=$(ensure_bootstrap_tool container "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/container") || exit $?
         TMP=$(mktemp -d)
         if "$ALPHA_CLANG" -arch arm64 -isysroot "$ALPHA_SDK" \
             -o "$TMP/rebuilt" "$OMEGA_PATH_ALPHA/alpha_arm64_macos.s" 2>"$TMP/err"; then
           cp "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$TMP/committed"
           codesign --remove-signature "$TMP/rebuilt" "$TMP/committed" 2>/dev/null
-          python3 - "$TMP/rebuilt" "$TMP/committed" <<'ALPHA_NORM_EOF' 2>"$TMP/norm_err"
-import struct, sys
-for path in sys.argv[1:3]:
-    raw = bytearray(open(path, "rb").read())
-    ncmds, = struct.unpack_from("<I", raw, 16)
-    off = 32
-    for _ in range(ncmds):
-        cmd, size = struct.unpack_from("<II", raw, off)
-        if cmd == 0x1B:            # LC_UUID: payload is a per-build stamp
-            raw[off + 8:off + 24] = b"\0" * 16
-        elif cmd == 0x1D:          # LC_CODE_SIGNATURE: dataoff/datasize
-            raw[off + 8:off + 16] = b"\0" * 8
-        elif cmd == 0x19 and raw[off + 8:off + 24].rstrip(b"\0") == b"__LINKEDIT":
-            raw[off + 32:off + 40] = b"\0" * 8   # vmsize
-            raw[off + 48:off + 56] = b"\0" * 8   # filesize
-        off += size
-    open(path, "wb").write(raw)
-ALPHA_NORM_EOF
+          "$CONTAINER_BIN" --normalize-macho "$TMP/rebuilt" "$TMP/committed" 2>"$TMP/norm_err"
           if cmp -s "$TMP/rebuilt" "$TMP/committed"; then
             echo "provenance ✓ — $ALPHA_SEED reproduces from alpha_arm64_macos.s (modulo signature-coupled fields)"
           else
@@ -106,7 +90,7 @@ ALPHA_NORM_EOF
         fi
         rm -rf "$TMP"
       else
-        echo "provenance SKIP — selected Xcode/CommandLineTools clang, macOS SDK, or python3 not found"
+        echo "provenance SKIP — selected Xcode/CommandLineTools clang or macOS SDK not found"
         provenance_skipped=$((provenance_skipped + 1))
       fi
       unset ALPHA_DEVELOPER_DIR ALPHA_CLANG ALPHA_SDK
@@ -159,7 +143,7 @@ ALPHA_NORM_EOF
 fi
 
 # The container leg inspects the committed seeds' native structure, so it runs
-# on every host with Python 3, including ones that cannot execute a seed.
+# on any host where the Omega compiler is available, including ones that cannot execute a seed.
 echo "--- container (both seeds' native structure) ---"
 if sh "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/container.sh"; then :; else rc=1; fi
 
@@ -186,10 +170,10 @@ else
 fi
 
 echo "--- finite root audit (diagnostic decoder/correspondence) ---"
-if command -v python3 >/dev/null 2>&1; then
-  if python3 "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/beta/compiler/root-audit.py"; then :; else rc=1; fi
+if ROOT_AUDIT_BIN=$(ensure_bootstrap_tool root_audit "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/beta/compiler/root_audit"); then
+  if "$ROOT_AUDIT_BIN" --root "$OMEGA_REPO_ROOT"; then :; else rc=1; fi
 else
-  echo "finite root audit SKIP - python3 not found"
+  rc=1
 fi
 
 echo "--- shared hexadecimal prefix (strict grammar) ---"

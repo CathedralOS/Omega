@@ -1,8 +1,10 @@
-// Checks four-way execution agreement across Psi, host native binaries, the Python Alpha reference interpreter, and stamped Alpha bootstrap seeds for scalar, float, structural, and atomic programs.
+// Checks four-way execution agreement across Psi, host native binaries, the Omega Alpha reference interpreter, and stamped Alpha bootstrap seeds for scalar, float, structural, and atomic programs.
 use super::{project, support};
 use project_build::observations::{ProcessExitObservation as Exit, trap_presentation};
-use std::path::Path;
+use std::fs::{self, OpenOptions};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use target::TargetProfile;
 
@@ -66,15 +68,87 @@ fn check_native(case: &str, root: &Path, host: TargetProfile, trap: bool) {
     check_execution(case, root, &mut Command::new(executable), expected);
 }
 
+struct ReferenceBuildLock {
+    lock_path: PathBuf,
+}
+
+impl Drop for ReferenceBuildLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.lock_path);
+    }
+}
+
+fn acquire_reference_build_lock(lock_path: &Path) -> ReferenceBuildLock {
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(lock_path)
+        {
+            Ok(_) => {
+                return ReferenceBuildLock {
+                    lock_path: lock_path.to_path_buf(),
+                };
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for alpha_ref build lock at {}",
+                    lock_path.display()
+                );
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => {
+                panic!(
+                    "create alpha_ref build lock {}: {error}",
+                    lock_path.display()
+                );
+            }
+        }
+    }
+}
+
+fn alpha_reference_binary(repo: &Path) -> &'static PathBuf {
+    static REFERENCE_BINARY: OnceLock<PathBuf> = OnceLock::new();
+    REFERENCE_BINARY.get_or_init(|| {
+        let target_dir = repo.join("target");
+        fs::create_dir_all(&target_dir)
+            .unwrap_or_else(|error| panic!("create {}: {error}", target_dir.display()));
+        let _lock = acquire_reference_build_lock(&target_dir.join("alpha_ref_test_bin.lock"));
+        let build_dir = target_dir.join("alpha_ref_test_bin");
+        let manifest = repo.join("tests/bootstrap/interpreted/alpha/reference/build.omg");
+        let build = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .arg("build")
+            .arg("--build-dir")
+            .arg(&build_dir)
+            .arg(&manifest)
+            .current_dir(repo)
+            .stdin(Stdio::null())
+            .output()
+            .expect("build alpha_ref executable");
+        assert!(
+            build.status.success(),
+            "building alpha_ref failed: {build:?}"
+        );
+        let executable = build_dir.join(format!("omega-program{}", std::env::consts::EXE_SUFFIX));
+        assert!(
+            executable.is_file(),
+            "missing built alpha_ref executable at {}",
+            executable.display()
+        );
+        executable
+    })
+}
+
 fn check_tape(case: &str, root: &Path, trap: bool) {
     let repo = support::repository_root();
     let tape = root.join("out/alpha_bootstrap/omega-program.tape");
-    let reference = repo.join("tests/bootstrap/interpreted/alpha/reference/alpha_ref.py");
-    let python = if cfg!(windows) { "python" } else { "python3" };
+    let reference = alpha_reference_binary(repo);
     check_execution(
         case,
         root,
-        Command::new(python).arg(reference).arg(&tape),
+        Command::new(reference).arg(&tape),
         Exit::Exited(if trap { 132 } else { 0 }),
     );
 

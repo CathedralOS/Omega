@@ -1,0 +1,61 @@
+use vectors.omg as vec;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
+public trait ConformanceVectorsTests {
+    machine run()
+        terminates?
+        crashes? Trap;
+}
+
+data TestWorkspace {
+    payload: [u8; 1024];
+    expected_out: [u8; 64];
+    name: [u8; 64];
+    name_len: [u64; 1];
+    digest: [u8; 32];
+}
+
+machine require_true(
+    condition: bool
+)
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_gamma_and_eereq_framing()
+    satisfies ConformanceVectorsTests::run
+    terminates?
+    crashes? Trap {
+    mutable workspace: TestWorkspace;
+    let first_case: |vec|::CaseMeta = |vec|::gamma_case(
+        0u64,
+        @mutable workspace.payload[..],
+        @mutable workspace.expected_out[..],
+        @mutable workspace.name[..],
+        @mutable workspace.name_len
+    );
+    require_true(first_case.expected_exit == 0u32 && first_case.expected_out_len == 1u64 && workspace.expected_out[0] == 42u8 && |byte_obs|::load_u32_le(
+        @workspace.payload[..],
+        0u64
+    ) == 20u32 && first_case.payload_len == 24u64);
+
+    require_true(|vec|::INVALID_GAMMA_COUNT == 32u64);
+    require_true(|vec|::bytes_eq(|vec|::invalid_gamma_source(30u64), "(def main () Int ''')"));
+    require_true(|vec|::bytes_eq(|vec|::invalid_gamma_source(31u64), "(def main () Int '\\')"));
+
+    // Known SHA-256("") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+    require_true(|vec|::compute_sha256("", @mutable workspace.digest));
+    require_true(workspace.digest[0] == 0xE3u8 && workspace.digest[1] == 0xB0u8 && workspace.digest[31] == 0x55u8);
+
+    let req_len: u64 = |vec|::frame_eereq(@workspace.digest, "abc", "Z", @mutable workspace.payload[..]);
+    // header(52) + src(3) + stdin(1) = 56
+    require_true(req_len == 56u64 && |vec|::bytes_eq(@workspace.payload[0..8], "EEREQ\x01\x00\x00") && |byte_obs|::load_u32_le(@workspace.payload[..], 8u64) == 1u32
+        && |byte_obs|::load_u32_le(@workspace.payload[..], 12u64) == 3u32 && |byte_obs|::load_u32_le(@workspace.payload[..], 16u64) == 1u32 && workspace.payload[52] == 97u8
+        && workspace.payload[55] == 90u8);
+}

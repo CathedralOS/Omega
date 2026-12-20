@@ -1,11 +1,11 @@
 #!/usr/bin/env sh
-# SEED DIAMOND, third point — the independent Python reference VM (alpha_ref.py) agrees with the host seed.
+# SEED DIAMOND, third point — the independent Omega reference VM (alpha_ref) agrees with the host seed.
 #
 # The hand-authored seed VMs are checked against written semantics, but assembly is
-# hard to audit. alpha_ref.py is a third, independent implementation, short enough to read against
-# SEMANTICS.md. This gate runs a corpus through BOTH the host seed AND alpha_ref.py and asserts they agree
+# hard to audit. alpha_ref is a third, independent implementation, short enough to read against
+# SEMANTICS.md. This gate runs a corpus through BOTH the host seed AND alpha_ref and asserts they agree
 # on exit code and stdout. A bug in either path surfaces as a disagreement.
-# alpha_ref.py is UNTRUSTED and checked; the
+# alpha_ref is UNTRUSTED and checked; the
 # runtime lineage never runs it.
 #
 # Corpus = opcode edges that most programs rarely hit: signedness, traps, EOF,
@@ -27,9 +27,14 @@ if [ -z "${OMEGA_REPO_ROOT:-}" ]; then
 fi
 . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" || exit $?
 cd "$OMEGA_GATE_DIR"
-command -v python3 >/dev/null 2>&1 || { echo "diamond-py SKIP — no python3"; exit 0; }
 . "${OMEGA_REPO_ROOT}/tools/bootstrap/alpha/seed_env.sh"
 require_seed_execution_host "seed diamond"
+ALPHA_REF_BIN=$(ensure_bootstrap_tool alpha_ref "$OMEGA_GATE_DIR") || exit $?
+BOUNDS_BIN=$(ensure_bootstrap_tool bounds "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/bounds") || exit $?
+NATIVE_EXIT_BIN=""
+if [ "$ALPHA_SEED_EXIT_COLLAPSED" = 1 ]; then
+  NATIVE_EXIT_BIN=$(ensure_bootstrap_tool native_exit "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/native_exit") || exit $?
+fi
 SEED="$OMEGA_PATH_ALPHA/$ALPHA_SEED"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
@@ -42,12 +47,12 @@ cmp_tape() {  # name  tapefile  stdin  (set +e around the runs: programs exit no
   # natively so the seed/reference comparison stays byte-level.
   if [ "$ALPHA_SEED_EXIT_COLLAPSED" = 1 ]; then
     printf '%s' "$3" > "$T/stdin"
-    sc=$(python3 "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/native_exit.py" "$T/exe" "$T/stdin" "$T/stdout")
+    sc=$("$NATIVE_EXIT_BIN" "$T/exe" "$T/stdin" "$T/stdout")
     so=$(cat "$T/stdout")
   else
     so=$(printf '%s' "$3" | "$T/exe" 2>/dev/null); sc=$?
   fi
-  po=$(printf '%s' "$3" | python3 alpha_ref.py "$2" 2>/dev/null); pc=$?
+  po=$(printf '%s' "$3" | "$ALPHA_REF_BIN" "$2" 2>/dev/null); pc=$?
   set -e
   if [ "$sc" = "$pc" ] && [ "$so" = "$po" ]; then PASS=$((PASS+1)); else
     FAIL=$((FAIL+1)); echo "  FAIL $1 : seed=(rc=$sc out='$so')  ref=(rc=$pc out='$po')"; fi
@@ -66,6 +71,6 @@ hex read_eof      "11 00 00 00" ""                                              
 hex bad_opcode    "ff 00" ""                                                                     # unknown -> trap 132
 hex io_registers "$(sed 's/;.*//' "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/io-registers.hex")" "AB"
 
-echo "seed diamond (independent Python reference VM agrees with the host seed): $PASS ok, $FAIL failed"
+echo "seed diamond (independent Omega reference VM agrees with the host seed): $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ] || exit 1
-python3 "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/bounds.py" --reference
+"$BOUNDS_BIN" --reference --root "$OMEGA_REPO_ROOT" --tmp-dir "$T" --ref "$ALPHA_REF_BIN"

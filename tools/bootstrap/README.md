@@ -22,7 +22,7 @@ audited Alpha container chosen in `bootstrap/alpha/README.md`;
 `stamp_seed` rejects any other bytes.
 `tools/bootstrap/beta/artifact_env.sh` pins `beta_compiler.beta` and
 `beta_compiler_bytecode.tape` the same way; those files are audited in
-`bootstrap/beta/AUDIT.md` and decoded by `tests/bootstrap/interpreted/beta/compiler/root-audit.py`.
+`bootstrap/beta/AUDIT.md` and decoded by `tests/bootstrap/interpreted/beta/compiler/root_audit/`.
 `tools/bootstrap/gamma/evaluator_env.sh` pins `gamma_evaluator.beta` and
 `gamma_evaluator_bytecode.tape` against
 `bootstrap/gamma/interpreter/EVALUATOR_PROFILE.md`. Matching digests check file

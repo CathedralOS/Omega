@@ -1,13 +1,13 @@
 #!/usr/bin/env sh
 # SEED PARITY — the committed Linux x86-64 container (alpha_x64_linux)
-# agrees with the independent Python reference VM (alpha_ref.py).
+# agrees with the independent Omega reference VM (alpha_ref).
 #
-# diamond-py.sh asserts host-seed ↔ reference agreement, but only on hosts
+# diamond-py.sh asserts host-seed <-> reference agreement, but only on hosts
 # seed_env.sh admits (macOS arm64, Windows x64). The third audited container
 # executes on Linux x86-64 — container.sh already binds its identity and hole
-# contract host-free, and bounds.py runs it natively — yet no gate asserted
+# contract host-free, and bounds runs it natively — yet no gate asserted
 # its parity with the reference. This gate is that assertion: every tape in
-# the corpus runs through BOTH the stamped Linux container and alpha_ref.py,
+# the corpus runs through BOTH the stamped Linux container and alpha_ref,
 # and any exit-code or stdout disagreement fails.
 #
 # The corpus joins the conformance battery's per-opcode cases with the
@@ -31,7 +31,6 @@ unset OMEGA_PATH_PARENT
 . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
 . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
 
-command -v python3 >/dev/null 2>&1 || { echo "seed parity SKIP — no python3"; exit 0; }
 [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || {
   echo "seed parity: alpha_x64_linux executes only on Linux x86-64" >&2
   exit 2
@@ -52,7 +51,7 @@ LIN_SHA=$(printf '%s\n' "$LIN_ROW" | sed -n 's/.*| *`\([0-9a-f]\{64\}\)` *|.*/\1
 require_bound_identity "alpha_x64_linux" "$LIN_SEED" "$LIN_SIZE" "$LIN_SHA" \
   "$INVENTORY" || { echo "seed parity: Linux container fails the bound identity" >&2; exit 1; }
 
-REF="$TEST_DIR/reference/alpha_ref.py"
+REF_BIN=$(ensure_bootstrap_tool alpha_ref "$TEST_DIR/reference") || exit $?
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
 
@@ -73,7 +72,7 @@ pc() {
   stamp_linux "$2" "$T/exe" || { FAIL=$((FAIL+1)); echo "  FAIL $1 : linux seed stamping failed"; return; }
   set +e
   so=$(printf '%s' "$3" | "$T/exe" 2>/dev/null); sc=$?
-  po=$(printf '%s' "$3" | python3 "$REF" "$2" 2>/dev/null); pc_=$?
+  po=$(printf '%s' "$3" | "$REF_BIN" "$2" 2>/dev/null); pc_=$?
   set -e
   if [ "$sc" = "$pc_" ] && [ "$so" = "$po" ]; then PASS=$((PASS+1)); else
     FAIL=$((FAIL+1)); echo "  FAIL $1 : seed=(rc=$sc out='$so')  ref=(rc=$pc_ out='$po')"; fi
@@ -117,5 +116,5 @@ hex upper_final_byte  "01 00 ffffffff01000000 01 01 e700000000000000 09 00 01 08
 hex upper_final_word  "01 00 f8ffffff01000000 01 01 8877665544332211 0b 00 01 0a 02 00 01 03 0100000000000000 10 01 02 3100000000000000 00 03 01 03 2a00000000000000 00 03" ""
 hex unchanged_stack_origin "13 0b00000000000000 00 00 01 01 f8ffff0f00000000 0a 00 01 14" ""
 
-echo "seed parity (alpha_x64_linux agrees with alpha_ref.py): $PASS ok, $FAIL failed"
+echo "seed parity (alpha_x64_linux agrees with alpha_ref): $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ] || exit 1

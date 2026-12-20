@@ -1,0 +1,1014 @@
+// Independent, auditable reference implementation of the Alpha VM
+// (21-opcode small-step machine over a sparse 0..0x2000000000 address space).
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
+public const MEMSIZE: u64 = 0x2000000000u64;
+public const TAPE_MAX: u64 = 0x00FFFFFCu64;
+public const SP_INIT: u64 = 0x10000000u64;
+public const PAGE_SIZE: u64 = 4096u64;
+public const PAGE_MASK: u64 = 4095u64;
+public const PAGE_SHIFT: u64 = 12u64;
+public const SIGN_BIT: u64 = 0x8000000000000000u64;
+public const ALL_ONES: u64 = 0xFFFFFFFFFFFFFFFFu64;
+public const TRAP_EXIT_CODE: u32 = 132u32;
+
+public data VmOutcome [copy] {
+    case Halted(status: u32, output_len: u64);
+    case Trapped(output_len: u64);
+    case MemoryExhausted(output_len: u64);
+}
+
+data PageLookup [copy] {
+    case Hit(slot: u64);
+    case Miss;
+}
+
+data PageAlloc [copy] {
+    case Ok(slot: u64);
+    case Full;
+}
+
+data WordRead [copy] {
+    case Ok(value: u64);
+    case Trap;
+}
+
+data ByteRead [copy] {
+    case Ok(value: u8);
+    case Trap;
+}
+
+data WriteOutcome [copy] {
+    case Ok;
+    case Trap;
+    case MemoryExhausted;
+}
+
+machine opcode_width(
+    opcode: u8
+) -> u64
+    reaches none {
+    match opcode {
+        0x00u8 -> 2u64,
+        0x01u8 -> 10u64,
+        0x02u8 -> 3u64,
+        0x03u8 -> 3u64,
+        0x04u8 -> 3u64,
+        0x05u8 -> 3u64,
+        0x06u8 -> 3u64,
+        0x07u8 -> 3u64,
+        0x08u8 -> 3u64,
+        0x09u8 -> 3u64,
+        0x0Au8 -> 3u64,
+        0x0Bu8 -> 3u64,
+        0x0Cu8 -> 9u64,
+        0x0Du8 -> 10u64,
+        0x0Eu8 -> 10u64,
+        0x0Fu8 -> 11u64,
+        0x10u8 -> 11u64,
+        0x11u8 -> 2u64,
+        0x12u8 -> 2u64,
+        0x13u8 -> 9u64,
+        0x14u8 -> 1u64,
+        _ -> 0u64
+    }
+}
+
+machine hash_page_index(
+    page_index: u64,
+    table_len: u64
+) -> u64
+    requires table_len > 0u64
+    ensures result < table_len
+    reaches none {
+    let mixed: u64 = (page_index *% 0x9E3779B97F4A7C15u64) ^ (page_index >> 17u64);
+    mixed % table_len
+}
+
+machine lookup_page_slot(
+    page_tags: @[u64],
+    page_slots: @[u64],
+    page_index: u64
+) -> PageLookup
+    reaches none {
+    transition page_tags.length > 0u64 && page_tags.length == page_slots.length {
+        false -> PageLookup::Miss,
+        true -> {
+            let start: u64 = hash_page_index(page_index, page_tags.length);
+            probe(page_tags, page_slots, page_index, start, page_tags.length)
+        }
+    }
+
+    machine probe(
+        page_tags: @[u64],
+        page_slots: @[u64],
+        page_index: u64,
+        cursor: u64,
+        remaining: u64
+    ) -> PageLookup
+        requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> PageLookup::Miss,
+            false -> {
+                let entry: u64 = page_slots[cursor];
+                transition entry == 0u64 {
+                    true -> PageLookup::Miss,
+                    false ->
+                        match page_tags[cursor] == page_index {
+                            true -> PageLookup::Hit { slot: entry - 1u64 },
+                            false -> {
+                                let next_cursor: u64 = match cursor + 1u64 < page_tags.length {
+                                    true -> cursor + 1u64,
+                                    false -> 0u64
+                                };
+                                probe(page_tags, page_slots, page_index, next_cursor, remaining - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine get_or_alloc_page_slot(
+    page_tags: @mutable [u64],
+    page_slots: @mutable [u64],
+    used_pages: @mutable [u64; 1],
+    max_pages: u64,
+    page_index: u64
+) -> PageAlloc
+    reaches none {
+    transition page_tags.length > 0u64 && page_tags.length == page_slots.length {
+        false -> PageAlloc::Full,
+        true -> {
+            let start: u64 = hash_page_index(page_index, page_tags.length);
+            probe_alloc(page_tags, page_slots, used_pages, max_pages, page_index, start, page_tags.length)
+        }
+    }
+
+    machine probe_alloc(
+        page_tags: @mutable [u64],
+        page_slots: @mutable [u64],
+        used_pages: @mutable [u64; 1],
+        max_pages: u64,
+        page_index: u64,
+        cursor: u64,
+        remaining: u64
+    ) -> PageAlloc
+        requires page_tags.length == page_slots.length, cursor < page_tags.length, remaining <= page_tags.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> PageAlloc::Full,
+            false -> {
+                let entry: u64 = page_slots[cursor];
+                transition entry == 0u64 {
+                    true -> {
+                        let used: u64 = used_pages[0];
+                        transition used < max_pages {
+                            false -> PageAlloc::Full,
+                            true -> {
+                                page_tags[cursor] = page_index;
+                                page_slots[cursor] = used + 1u64;
+                                used_pages[0] = used + 1u64;
+                                PageAlloc::Ok { slot: used }
+                            }
+                        }
+                    },
+                    false ->
+                        match page_tags[cursor] == page_index {
+                            true -> PageAlloc::Ok { slot: entry - 1u64 },
+                            false -> {
+                                let next_cursor: u64 = match cursor + 1u64 < page_tags.length {
+                                    true -> cursor + 1u64,
+                                    false -> 0u64
+                                };
+                                probe_alloc(page_tags, page_slots, used_pages, max_pages, page_index, next_cursor, remaining - 1u64)
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine read_mem_byte_raw(
+    page_tags: @[u64],
+    page_slots: @[u64],
+    page_data: @[u8],
+    max_pages: u64,
+    address: u64
+) -> u8
+    reaches none {
+    let page_index: u64 = address >> PAGE_SHIFT;
+    let offset: u64 = address & PAGE_MASK;
+    match lookup_page_slot(page_tags, page_slots, page_index) {
+        PageLookup::Miss -> 0u8,
+        PageLookup::Hit { slot } -> {
+            transition slot < max_pages {
+                false -> 0u8,
+                true -> {
+                    let byte_idx: u64 = slot *% PAGE_SIZE +% offset;
+                    transition byte_idx < page_data.length {
+                        true -> page_data[byte_idx],
+                        false -> 0u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_mem_byte_raw(
+    page_tags: @mutable [u64],
+    page_slots: @mutable [u64],
+    used_pages: @mutable [u64; 1],
+    page_data: @mutable [u8],
+    max_pages: u64,
+    address: u64,
+    value: u8
+) -> bool
+    reaches none {
+    let page_index: u64 = address >> PAGE_SHIFT;
+    let offset: u64 = address & PAGE_MASK;
+    match get_or_alloc_page_slot(page_tags, page_slots, used_pages, max_pages, page_index) {
+        PageAlloc::Full -> false,
+        PageAlloc::Ok { slot } -> {
+            transition slot < max_pages {
+                false -> false,
+                true -> {
+                    let byte_idx: u64 = slot *% PAGE_SIZE +% offset;
+                    transition byte_idx < page_data.length {
+                        true -> {
+                            page_data[byte_idx] = value;
+                            true
+                        },
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_mem_u8(
+    page_tags: @[u64],
+    page_slots: @[u64],
+    page_data: @[u8],
+    max_pages: u64,
+    address: u64
+) -> ByteRead
+    reaches none {
+    transition address <= MEMSIZE - 1u64 {
+        false -> ByteRead::Trap,
+        true -> ByteRead::Ok {
+                value: read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, address)
+            }
+    }
+}
+
+machine read_mem_u64(
+    page_tags: @[u64],
+    page_slots: @[u64],
+    page_data: @[u8],
+    max_pages: u64,
+    address: u64
+) -> WordRead
+    reaches none {
+    transition address <= MEMSIZE - 8u64 {
+        false -> WordRead::Trap,
+        true -> {
+            let page_index: u64 = address >> PAGE_SHIFT;
+            let offset: u64 = address & PAGE_MASK;
+            transition offset <= PAGE_SIZE - 8u64 {
+                true -> {
+                    match lookup_page_slot(page_tags, page_slots, page_index) {
+                        PageLookup::Miss -> WordRead::Ok { value: 0u64 },
+                        PageLookup::Hit { slot } -> {
+                            transition slot < max_pages {
+                                false -> WordRead::Trap,
+                                true -> {
+                                    let byte_idx: u64 = slot *% PAGE_SIZE +% offset;
+                                    transition page_data.length >= 8u64 && byte_idx <= page_data.length - 8u64 {
+                                        true -> WordRead::Ok { value: |byte_obs|::load_u64_le(page_data, byte_idx) },
+                                        false -> WordRead::Trap
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    let b0: u64 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, address) as u64;
+                    let b1: u64 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, address +% 1u64) as u64;
+                    let b2: u64 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, address +% 2u64) as u64;
+                    let b3: u64 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, address +% 3u64) as u64;
+                    let b4: u64 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, address +% 4u64) as u64;
+                    let b5: u64 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, address +% 5u64) as u64;
+                    let b6: u64 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, address +% 6u64) as u64;
+                    let b7: u64 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, address +% 7u64) as u64;
+                    let word: u64 = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64);
+                    WordRead::Ok { value: word }
+                }
+            }
+        }
+    }
+}
+
+machine write_mem_u8(
+    page_tags: @mutable [u64],
+    page_slots: @mutable [u64],
+    used_pages: @mutable [u64; 1],
+    page_data: @mutable [u8],
+    max_pages: u64,
+    address: u64,
+    value: u8
+) -> WriteOutcome
+    reaches none {
+    transition address <= MEMSIZE - 1u64 {
+        false -> WriteOutcome::Trap,
+        true ->
+            match write_mem_byte_raw(page_tags, page_slots, used_pages, page_data, max_pages, address, value) {
+                true -> WriteOutcome::Ok,
+                false -> WriteOutcome::MemoryExhausted
+            }
+    }
+}
+
+machine write_mem_u64(
+    page_tags: @mutable [u64],
+    page_slots: @mutable [u64],
+    used_pages: @mutable [u64; 1],
+    page_data: @mutable [u8],
+    max_pages: u64,
+    address: u64,
+    value: u64
+) -> WriteOutcome
+    reaches none {
+    transition address <= MEMSIZE - 8u64 {
+        false -> WriteOutcome::Trap,
+        true -> {
+            let page_index: u64 = address >> PAGE_SHIFT;
+            let offset: u64 = address & PAGE_MASK;
+            transition offset <= PAGE_SIZE - 8u64 {
+                true -> {
+                    match get_or_alloc_page_slot(page_tags, page_slots, used_pages, max_pages, page_index) {
+                        PageAlloc::Full -> WriteOutcome::MemoryExhausted,
+                        PageAlloc::Ok { slot } -> {
+                            transition slot < max_pages {
+                                false -> WriteOutcome::MemoryExhausted,
+                                true -> {
+                                    let byte_idx: u64 = slot *% PAGE_SIZE +% offset;
+                                    transition page_data.length >= 8u64 && byte_idx <= page_data.length - 8u64 {
+                                        true -> {
+                                            |byte_obs|::store_u64_le(page_data, byte_idx, value);
+                                            WriteOutcome::Ok
+                                        },
+                                        false -> WriteOutcome::MemoryExhausted
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> write_cross_page(page_tags, page_slots, used_pages, page_data, max_pages, address, value, 0u64)
+            }
+        }
+    }
+
+    machine write_cross_page(
+        page_tags: @mutable [u64],
+        page_slots: @mutable [u64],
+        used_pages: @mutable [u64; 1],
+        page_data: @mutable [u8],
+        max_pages: u64,
+        address: u64,
+        value: u64,
+        byte_offset: u64
+    ) -> WriteOutcome
+        requires byte_offset <= 8u64
+        reaches none
+        terminates by 8u64 - byte_offset {
+        transition byte_offset == 8u64 {
+            true -> WriteOutcome::Ok,
+            false -> {
+                let shift: u64 = byte_offset * 8u64;
+                let byte_val: u8 = ((value >> shift) & 0xFFu64) as u8;
+                match write_mem_byte_raw(page_tags, page_slots, used_pages, page_data, max_pages, address +% byte_offset, byte_val) {
+                    false -> WriteOutcome::MemoryExhausted,
+                    true -> write_cross_page(page_tags, page_slots, used_pages, page_data, max_pages, address, value, byte_offset + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine load_tape_into_memory(
+    tape: @[u8],
+    page_tags: @mutable [u64],
+    page_slots: @mutable [u64],
+    used_pages: @mutable [u64; 1],
+    page_data: @mutable [u8],
+    max_pages: u64
+) -> bool
+    reaches none {
+    copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, 0u64)
+
+    machine slice_has_nonzero(
+        bytes: @[u8],
+        start: u64,
+        end: u64
+    ) -> bool
+        requires start <= end, end <= bytes.length
+        reaches none
+        terminates by end - start {
+        transition start == end {
+            true -> false,
+            false ->
+                match bytes[start] != 0u8 {
+                    true -> true,
+                    false -> slice_has_nonzero(bytes, start + 1u64, end)
+                }
+        }
+    }
+
+    machine copy_page_bytes(
+        source: @[u8],
+        source_start: u64,
+        destination: @mutable [u8],
+        destination_start: u64,
+        count: u64
+    )
+        requires count <= source.length, source_start <= source.length - count, count <= destination.length, destination_start <= destination.length - count
+        reaches none
+        terminates by count {
+        transition count == 0u64 {
+            true -> {},
+            false -> {
+                destination[destination_start] = source[source_start];
+                copy_page_bytes(source, source_start + 1u64, destination, destination_start + 1u64, count - 1u64)
+            }
+        }
+    }
+
+    machine copy_pages(
+        tape: @[u8],
+        page_tags: @mutable [u64],
+        page_slots: @mutable [u64],
+        used_pages: @mutable [u64; 1],
+        page_data: @mutable [u8],
+        max_pages: u64,
+        offset: u64
+    ) -> bool
+        requires offset <= tape.length
+        reaches none
+        terminates by tape.length - offset {
+        transition offset == tape.length {
+            true -> true,
+            false -> {
+                let remaining: u64 = tape.length - offset;
+                let count: u64 = match remaining <= PAGE_SIZE {
+                    true -> remaining,
+                    false -> PAGE_SIZE
+                };
+                transition slice_has_nonzero(tape, offset, offset + count) {
+                    false -> copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, offset + count),
+                    true -> {
+                        let page_index: u64 = offset >> PAGE_SHIFT;
+                        match get_or_alloc_page_slot(page_tags, page_slots, used_pages, max_pages, page_index) {
+                            PageAlloc::Full -> false,
+                            PageAlloc::Ok { slot } -> {
+                                transition slot < max_pages {
+                                    false -> false,
+                                    true -> {
+                                        let dst_start: u64 = slot *% PAGE_SIZE;
+                                        transition count <= tape.length && offset <= tape.length - count && count <= page_data.length && dst_start <= page_data.length - count {
+                                            false -> false,
+                                            true -> {
+                                                copy_page_bytes(tape, offset, page_data, dst_start, count);
+                                                copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, offset + count)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine observe(
+    tape: @[u8],
+    stdin_bytes: @[u8],
+    page_tags: @mutable [u64],
+    page_slots: @mutable [u64],
+    page_data: @mutable [u8],
+    max_pages: u64,
+    out_buf: @mutable [u8]
+) -> VmOutcome
+    terminates?
+    reaches none {
+    clear_table(page_tags, page_slots, 0u64);
+    clear_bytes(page_data, 0u64);
+    mutable used_pages: [u64; 1] = [0u64];
+
+    transition page_tags.length > 0u64 && page_tags.length == page_slots.length && tape.length <= TAPE_MAX && tape.length <= MEMSIZE {
+        false -> {
+            transition page_tags.length > 0u64 && page_tags.length == page_slots.length {
+                false -> VmOutcome::MemoryExhausted { output_len: 0u64 },
+                true -> VmOutcome::Trapped { output_len: 0u64 }
+            }
+        },
+        true -> {
+            match load_tape_into_memory(tape, page_tags, page_slots, @mutable used_pages, page_data, max_pages) {
+                false -> VmOutcome::MemoryExhausted { output_len: 0u64 },
+                true -> {
+                    mutable registers: [u64; 256];
+                    run_loop(
+                        stdin_bytes,
+                        page_tags,
+                        page_slots,
+                        @mutable used_pages,
+                        page_data,
+                        max_pages,
+                        out_buf,
+                        @mutable registers,
+                        0u64,
+                        SP_INIT,
+                        0u64,
+                        0u64
+                    )
+                }
+            }
+        }
+    }
+
+    machine clear_table(
+        page_tags: @mutable [u64],
+        page_slots: @mutable [u64],
+        index: u64
+    )
+        requires index <= page_tags.length
+        reaches none
+        terminates by page_tags.length - index {
+        transition index < page_tags.length && index < page_slots.length {
+            true -> {
+                page_tags[index] = 0u64;
+                page_slots[index] = 0u64;
+                clear_table(page_tags, page_slots, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine clear_bytes(
+        bytes: @mutable [u8],
+        index: u64
+    )
+        requires index <= bytes.length
+        reaches none
+        terminates by bytes.length - index {
+        transition index < bytes.length {
+            true -> {
+                bytes[index] = 0u8;
+                clear_bytes(bytes, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine run_loop(
+        stdin_bytes: @[u8],
+        page_tags: @mutable [u64],
+        page_slots: @mutable [u64],
+        used_pages: @mutable [u64; 1],
+        page_data: @mutable [u8],
+        max_pages: u64,
+        out_buf: @mutable [u8],
+        registers: @mutable [u64; 256],
+        pc: u64,
+        sp: u64,
+        stdin_pos: u64,
+        out_len: u64
+    ) -> VmOutcome
+        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+        terminates?
+        reaches none {
+        match read_mem_u8(page_tags, page_slots, page_data, max_pages, pc) {
+            ByteRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+            ByteRead::Ok { value as opcode } -> {
+                let width: u64 = opcode_width(opcode);
+                transition width >= 1u64 && width <= MEMSIZE && pc <= MEMSIZE - width {
+                    false -> VmOutcome::Trapped { output_len: out_len },
+                    true ->
+                        step_opcode(
+                            stdin_bytes,
+                            page_tags,
+                            page_slots,
+                            used_pages,
+                            page_data,
+                            max_pages,
+                            out_buf,
+                            registers,
+                            pc,
+                            sp,
+                            stdin_pos,
+                            out_len,
+                            opcode
+                        )
+                }
+            }
+        }
+    }
+
+    machine step_opcode(
+        stdin_bytes: @[u8],
+        page_tags: @mutable [u64],
+        page_slots: @mutable [u64],
+        used_pages: @mutable [u64; 1],
+        page_data: @mutable [u8],
+        max_pages: u64,
+        out_buf: @mutable [u8],
+        registers: @mutable [u64; 256],
+        pc: u64,
+        sp: u64,
+        stdin_pos: u64,
+        out_len: u64,
+        opcode: u8
+    ) -> VmOutcome
+        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+        terminates?
+        reaches none {
+        transition opcode {
+            0x00u8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let status: u32 = (registers[reg_d as u64] & 0xFFFFFFFFu64) as u32;
+                VmOutcome::Halted { status: status, output_len: out_len }
+            },
+            0x01u8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                match read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 2u64) {
+                    WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    WordRead::Ok { value } -> {
+                        registers[reg_d as u64] = value;
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 10u64, sp, stdin_pos, out_len)
+                    }
+                }
+            },
+            0x02u8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                registers[reg_d as u64] = registers[reg_s as u64];
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+            },
+            0x03u8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                registers[reg_d as u64] = registers[reg_d as u64] +% registers[reg_s as u64];
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+            },
+            0x04u8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                registers[reg_d as u64] = registers[reg_d as u64] -% registers[reg_s as u64];
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+            },
+            0x05u8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                registers[reg_d as u64] = registers[reg_d as u64] *% registers[reg_s as u64];
+                run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+            },
+            0x06u8 -> exec_div_mod(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, true),
+            0x07u8 -> exec_div_mod(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc, sp, stdin_pos, out_len, false),
+            0x08u8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                let addr: u64 = registers[reg_s as u64];
+                match read_mem_u8(page_tags, page_slots, page_data, max_pages, addr) {
+                    ByteRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    ByteRead::Ok { value } -> {
+                        registers[reg_d as u64] = value as u64;
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+                    }
+                }
+            },
+            0x09u8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                let addr: u64 = registers[reg_d as u64];
+                let byte_val: u8 = (registers[reg_s as u64] & 0xFFu64) as u8;
+                match write_mem_u8(page_tags, page_slots, used_pages, page_data, max_pages, addr, byte_val) {
+                    WriteOutcome::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    WriteOutcome::MemoryExhausted -> VmOutcome::MemoryExhausted { output_len: out_len },
+                    WriteOutcome::Ok ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+                }
+            },
+            0x0Au8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                let addr: u64 = registers[reg_s as u64];
+                match read_mem_u64(page_tags, page_slots, page_data, max_pages, addr) {
+                    WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    WordRead::Ok { value } -> {
+                        registers[reg_d as u64] = value;
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+                    }
+                }
+            },
+            0x0Bu8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                let addr: u64 = registers[reg_d as u64];
+                let word_val: u64 = registers[reg_s as u64];
+                match write_mem_u64(page_tags, page_slots, used_pages, page_data, max_pages, addr, word_val) {
+                    WriteOutcome::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    WriteOutcome::MemoryExhausted -> VmOutcome::MemoryExhausted { output_len: out_len },
+                    WriteOutcome::Ok ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+                }
+            },
+            0x0Cu8 -> {
+                match read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 1u64) {
+                    WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    WordRead::Ok { value as target } ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, target, sp, stdin_pos, out_len)
+                }
+            },
+            0x0Du8 -> {
+                let reg_c: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                transition registers[reg_c as u64] == 0u64 {
+                    false ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 10u64, sp, stdin_pos, out_len),
+                    true ->
+                        match read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 2u64) {
+                            WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                            WordRead::Ok { value as target } ->
+                                run_loop(
+                                    stdin_bytes,
+                                    page_tags,
+                                    page_slots,
+                                    used_pages,
+                                    page_data,
+                                    max_pages,
+                                    out_buf,
+                                    registers,
+                                    target,
+                                    sp,
+                                    stdin_pos,
+                                    out_len
+                                )
+                        }
+                }
+            },
+            0x0Eu8 -> {
+                let reg_c: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                transition registers[reg_c as u64] != 0u64 {
+                    false ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 10u64, sp, stdin_pos, out_len),
+                    true ->
+                        match read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 2u64) {
+                            WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                            WordRead::Ok { value as target } ->
+                                run_loop(
+                                    stdin_bytes,
+                                    page_tags,
+                                    page_slots,
+                                    used_pages,
+                                    page_data,
+                                    max_pages,
+                                    out_buf,
+                                    registers,
+                                    target,
+                                    sp,
+                                    stdin_pos,
+                                    out_len
+                                )
+                        }
+                }
+            },
+            0x0Fu8 -> {
+                let reg_a: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_b: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                let signed_a: u64 = registers[reg_a as u64] ^ SIGN_BIT;
+                let signed_b: u64 = registers[reg_b as u64] ^ SIGN_BIT;
+                transition signed_a < signed_b {
+                    false ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 11u64, sp, stdin_pos, out_len),
+                    true ->
+                        match read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 3u64) {
+                            WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                            WordRead::Ok { value as target } ->
+                                run_loop(
+                                    stdin_bytes,
+                                    page_tags,
+                                    page_slots,
+                                    used_pages,
+                                    page_data,
+                                    max_pages,
+                                    out_buf,
+                                    registers,
+                                    target,
+                                    sp,
+                                    stdin_pos,
+                                    out_len
+                                )
+                        }
+                }
+            },
+            0x10u8 -> {
+                let reg_a: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                let reg_b: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+                transition registers[reg_a as u64] == registers[reg_b as u64] {
+                    false ->
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 11u64, sp, stdin_pos, out_len),
+                    true ->
+                        match read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 3u64) {
+                            WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                            WordRead::Ok { value as target } ->
+                                run_loop(
+                                    stdin_bytes,
+                                    page_tags,
+                                    page_slots,
+                                    used_pages,
+                                    page_data,
+                                    max_pages,
+                                    out_buf,
+                                    registers,
+                                    target,
+                                    sp,
+                                    stdin_pos,
+                                    out_len
+                                )
+                        }
+                }
+            },
+            0x11u8 -> {
+                let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                transition stdin_pos < stdin_bytes.length {
+                    true -> {
+                        registers[reg_d as u64] = stdin_bytes[stdin_pos] as u64;
+                        run_loop(
+                            stdin_bytes,
+                            page_tags,
+                            page_slots,
+                            used_pages,
+                            page_data,
+                            max_pages,
+                            out_buf,
+                            registers,
+                            pc +% 2u64,
+                            sp,
+                            stdin_pos + 1u64,
+                            out_len
+                        )
+                    },
+                    false -> {
+                        registers[reg_d as u64] = ALL_ONES;
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 2u64, sp, stdin_pos, out_len)
+                    }
+                }
+            },
+            0x12u8 -> {
+                let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+                transition out_len < out_buf.length {
+                    false -> VmOutcome::MemoryExhausted { output_len: out_len },
+                    true -> {
+                        out_buf[out_len] = (registers[reg_s as u64] & 0xFFu64) as u8;
+                        run_loop(
+                            stdin_bytes,
+                            page_tags,
+                            page_slots,
+                            used_pages,
+                            page_data,
+                            max_pages,
+                            out_buf,
+                            registers,
+                            pc +% 2u64,
+                            sp,
+                            stdin_pos,
+                            out_len + 1u64
+                        )
+                    }
+                }
+            },
+            0x13u8 -> {
+                match read_mem_u64(page_tags, page_slots, page_data, max_pages, pc +% 1u64) {
+                    WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    WordRead::Ok { value as target } -> {
+                        let next_sp: u64 = sp -% 8u64;
+                        match write_mem_u64(page_tags, page_slots, used_pages, page_data, max_pages, next_sp, pc +% 9u64) {
+                            WriteOutcome::Trap -> VmOutcome::Trapped { output_len: out_len },
+                            WriteOutcome::MemoryExhausted -> VmOutcome::MemoryExhausted { output_len: out_len },
+                            WriteOutcome::Ok ->
+                                run_loop(
+                                    stdin_bytes,
+                                    page_tags,
+                                    page_slots,
+                                    used_pages,
+                                    page_data,
+                                    max_pages,
+                                    out_buf,
+                                    registers,
+                                    target,
+                                    next_sp,
+                                    stdin_pos,
+                                    out_len
+                                )
+                        }
+                    }
+                }
+            },
+            0x14u8 -> {
+                match read_mem_u64(page_tags, page_slots, page_data, max_pages, sp) {
+                    WordRead::Trap -> VmOutcome::Trapped { output_len: out_len },
+                    WordRead::Ok { value as return_pc } ->
+                        run_loop(
+                            stdin_bytes,
+                            page_tags,
+                            page_slots,
+                            used_pages,
+                            page_data,
+                            max_pages,
+                            out_buf,
+                            registers,
+                            return_pc,
+                            sp +% 8u64,
+                            stdin_pos,
+                            out_len
+                        )
+                }
+            },
+            _ -> VmOutcome::Trapped { output_len: out_len }
+        }
+    }
+
+    machine exec_div_mod(
+        stdin_bytes: @[u8],
+        page_tags: @mutable [u64],
+        page_slots: @mutable [u64],
+        used_pages: @mutable [u64; 1],
+        page_data: @mutable [u8],
+        max_pages: u64,
+        out_buf: @mutable [u8],
+        registers: @mutable [u64; 256],
+        pc: u64,
+        sp: u64,
+        stdin_pos: u64,
+        out_len: u64,
+        is_div: bool
+    ) -> VmOutcome
+        requires stdin_pos <= stdin_bytes.length, out_len <= out_buf.length
+        terminates?
+        reaches none {
+        let reg_d: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 1u64);
+        let reg_s: u8 = read_mem_byte_raw(page_tags, page_slots, page_data, max_pages, pc +% 2u64);
+        let dividend: u64 = registers[reg_d as u64];
+        let divisor: u64 = registers[reg_s as u64];
+        transition divisor == 0u64 || (dividend == SIGN_BIT && divisor == ALL_ONES) {
+            true -> VmOutcome::Trapped { output_len: out_len },
+            false -> {
+                let dividend_neg: bool = (dividend & SIGN_BIT) != 0u64;
+                let divisor_neg: bool = (divisor & SIGN_BIT) != 0u64;
+                let dividend_mag: u64 = match dividend_neg {
+                    true -> 0u64 -% dividend,
+                    false -> dividend
+                };
+                let divisor_mag: u64 = match divisor_neg {
+                    true -> 0u64 -% divisor,
+                    false -> divisor
+                };
+                transition divisor_mag == 0u64 {
+                    true -> VmOutcome::Trapped { output_len: out_len },
+                    false -> {
+                        let result_word: u64 = match is_div {
+                            true -> {
+                                let quot_abs: u64 = dividend_mag / divisor_mag;
+                                match dividend_neg != divisor_neg {
+                                    true -> 0u64 -% quot_abs,
+                                    false -> quot_abs
+                                }
+                            },
+                            false -> {
+                                let rem_magnitude: u64 = dividend_mag % divisor_mag;
+                                match dividend_neg {
+                                    true -> 0u64 -% rem_magnitude,
+                                    false -> rem_magnitude
+                                }
+                            }
+                        };
+                        registers[reg_d as u64] = result_word;
+                        run_loop(stdin_bytes, page_tags, page_slots, used_pages, page_data, max_pages, out_buf, registers, pc +% 3u64, sp, stdin_pos, out_len)
+                    }
+                }
+            }
+        }
+    }
+}

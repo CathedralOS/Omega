@@ -1,0 +1,10 @@
+use tests.omg as unit_tests;
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../beta_ref/lib" }));
+    builder.product = BuildProduct::Package { name: "beta_root_audit_core" };
+    _ = builder.tests.group::<|unit_tests|::BetaRootAuditTests::run>();
+}

@@ -7,13 +7,10 @@ export OMEGA_REPO_ROOT
 . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
 . "$OMEGA_REPO_ROOT/tools/bootstrap/beta/artifact_env.sh"
 
-command -v python3 >/dev/null 2>&1 || {
-    echo "Beta word prefix: skipped (python3 absent)"
-    exit 0
-}
 require_seed_execution_host "Beta word prefix"
+WORD_PREFIX_BIN=$(ensure_bootstrap_tool word_prefix "$GATE_DIR/word_prefix") || exit $?
 
 PREFIX_TMP=$(mktemp -d)
 trap 'rm -rf -- "$PREFIX_TMP"' EXIT HUP INT TERM
 materialize_beta_compiler "$PREFIX_TMP/compiler" >/dev/null
-python3 -B "$GATE_DIR/word-prefix.py" "$PREFIX_TMP/compiler"
+"$WORD_PREFIX_BIN" "$PREFIX_TMP/compiler"

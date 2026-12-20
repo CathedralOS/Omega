@@ -1,0 +1,8 @@
+use tests.omg as unit_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "conformance_vectors" };
+    _ = builder.tests.group::<|unit_tests|::ConformanceVectorsTests::run>();
+}

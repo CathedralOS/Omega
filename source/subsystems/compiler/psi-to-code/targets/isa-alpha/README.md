@@ -38,7 +38,8 @@ machine main() crashes? Trap {
 }
 EOF
 /tmp/omega-host/omega-program build --target alpha_bootstrap --build-dir /tmp/alpha-out /tmp/example.omg
-python3 tests/bootstrap/interpreted/alpha/reference/alpha_ref.py /tmp/alpha-out/omega-program.tape
+omega build --build-dir /tmp/alpha-ref tests/bootstrap/interpreted/alpha/reference/build.omg
+/tmp/alpha-ref/omega-program /tmp/alpha-out/omega-program.tape
 ```
 
 The addition wraps to `-128`, so the program exits with status 0. Swap the

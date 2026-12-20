@@ -1,0 +1,544 @@
+// Conformance test vectors and wire framing for Gamma, Epsilon, and Omega.
+// Mirrors `tests/bootstrap/conformance/vectors.py` (`GAMMA_CASES`, `INVALID_GAMMA`,
+// `epsilon_observations`, `epsilon_historical_at_observations`,
+// `epsilon_input_view_observations`, and `epsilon_syntax_controls`).
+
+use {omega}/language/core/cryptography/sha256.omg;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
+public const GAMMA_CASE_COUNT: u64 = 37u64;
+public const INVALID_GAMMA_COUNT: u64 = 32u64;
+
+public data CaseMeta [copy] {
+    payload_len: u64;
+    expected_exit: u32;
+    expected_out_len: u64;
+}
+
+public machine append_u8(
+    destination: @mutable [u8],
+    offset: u64,
+    byte_value: u8
+) -> u64
+    reaches none {
+    transition offset < destination.length {
+        false -> offset,
+        true -> {
+            destination[offset] = byte_value;
+            offset + 1u64
+        }
+    }
+}
+
+public machine append_slice(
+    destination: @mutable [u8],
+    offset: u64,
+    source: @[u8]
+) -> u64
+    reaches none {
+    walk(destination, offset, source, 0u64)
+
+    machine walk(
+        destination: @mutable [u8],
+        offset: u64,
+        source: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= source.length
+        reaches none
+        terminates by source.length - index {
+        transition index == source.length {
+            true -> offset,
+            false -> {
+                let next_offset: u64 = append_u8(destination, offset, source[index]);
+                walk(destination, next_offset, source, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine append_u32_le(
+    destination: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> u64
+    reaches none {
+    transition destination.length >= 4u64 && offset <= destination.length - 4u64 {
+        false -> offset,
+        true -> {
+            |byte_obs|::store_u32_le(destination, offset, value);
+            offset +% 4u64
+        }
+    }
+}
+
+public machine append_i32_le(
+    destination: @mutable [u8],
+    offset: u64,
+    value: i32
+) -> u64
+    reaches none {
+    let bits: u32 = match value >= 0 {
+        true -> value as u32,
+        false -> ((value + 2147483647 + 1) as u32) | 0x80000000u32
+    };
+    append_u32_le(destination, offset, bits)
+}
+
+machine bytes_eq_loop(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires left.length == right.length, index <= left.length
+    reaches none
+    terminates by left.length - index {
+    transition index == left.length {
+        true -> true,
+        false -> {
+            match left[index] == right[index] {
+                true -> bytes_eq_loop(left, right, index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine bytes_eq(
+    left: @[u8],
+    right: @[u8]
+) -> bool
+    reaches none {
+    transition left.length == right.length {
+        false -> false,
+        true -> bytes_eq_loop(left, right, 0u64)
+    }
+}
+
+public machine find_subslice(
+    haystack: @[u8],
+    needle: @[u8],
+    start: u64
+) -> u64
+    reaches none {
+    transition needle.length == 0u64 {
+        true -> {
+            match start <= haystack.length {
+                true -> start,
+                false -> haystack.length
+            }
+        },
+        false -> {
+            transition start <= haystack.length {
+                false -> haystack.length,
+                true -> walk(haystack, needle, start)
+            }
+        }
+    }
+
+    machine walk(
+        haystack: @[u8],
+        needle: @[u8],
+        offset: u64
+    ) -> u64
+        requires needle.length > 0u64, offset <= haystack.length
+        reaches none
+        terminates by haystack.length - offset {
+        transition offset < haystack.length && needle.length <= haystack.length - offset {
+            false -> haystack.length,
+            true -> {
+                let end_offset: u64 = offset +% needle.length;
+                transition offset <= end_offset && end_offset <= haystack.length {
+                    false -> haystack.length,
+                    true -> {
+                        match bytes_eq(@haystack[offset..end_offset], needle) {
+                            true -> offset,
+                            false -> walk(haystack, needle, offset + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine replace_first(
+    haystack: @[u8],
+    needle: @[u8],
+    replacement: @[u8],
+    destination: @mutable [u8]
+) -> u64
+    reaches none {
+    let match_index: u64 = find_subslice(haystack, needle, 0u64);
+    transition match_index >= haystack.length || match_index +% needle.length > haystack.length {
+        true -> 0u64,
+        false -> {
+            let prefix_end: u64 = append_slice(destination, 0u64, @haystack[0..match_index]);
+            let mid_end: u64 = append_slice(destination, prefix_end, replacement);
+            append_slice(destination, mid_end, @haystack[match_index +% needle.length..haystack.length])
+        }
+    }
+}
+
+public machine compute_sha256(
+    data: @[u8],
+    out_digest: @mutable [u8; 32]
+) -> bool {
+    mutable state: |sha256|::Sha256;
+    |sha256|::digest_slice(@mutable state, data);
+    transition state.bad {
+        true -> false,
+        false -> {
+            let copied: u64 = append_slice(@mutable out_digest[..], 0u64, @state.out32[..]);
+            copied == 32u64
+        }
+    }
+}
+
+public machine frame_gamma_request(
+    source: @[u8],
+    stdin_bytes: @[u8],
+    destination: @mutable [u8]
+) -> u64
+    reaches none {
+    transition source.length > 0xFFFFFFFFu64 {
+        true -> 0u64,
+        false -> {
+            let header_end: u64 = append_u32_le(destination, 0u64, source.length as u32);
+            let source_end: u64 = append_slice(destination, header_end, source);
+            append_slice(destination, source_end, stdin_bytes)
+        }
+    }
+}
+
+public machine frame_eereq(
+    closure_digest: @[u8; 32],
+    source: @[u8],
+    stdin_bytes: @[u8],
+    destination: @mutable [u8]
+) -> u64
+    reaches none {
+    transition source.length > 0xFFFFFFFFu64 || stdin_bytes.length > 0xFFFFFFFFu64 {
+        true -> 0u64,
+        false -> {
+            let magic_end: u64 = append_slice(destination, 0u64, "EEREQ\x01\x00\x00");
+            let version_end: u64 = append_u32_le(destination, magic_end, 1u32);
+            let src_len_end: u64 = append_u32_le(destination, version_end, source.length as u32);
+            let stdin_len_end: u64 = append_u32_le(destination, src_len_end, stdin_bytes.length as u32);
+            let digest_end: u64 = append_slice(destination, stdin_len_end, @closure_digest[..]);
+            let source_end: u64 = append_slice(destination, digest_end, source);
+            append_slice(destination, source_end, stdin_bytes)
+        }
+    }
+}
+
+public machine gamma_case(
+    index: u64,
+    payload_buf: @mutable [u8],
+    expected_out: @mutable [u8],
+    name_buf: @mutable [u8],
+    name_len_out: @mutable [u64; 1]
+) -> CaseMeta
+    reaches none {
+    match index {
+        0u64 -> set_gamma("constant", "(def main () Int 42)", "", 0u32, "*", payload_buf, expected_out, name_buf, name_len_out),
+        1u64 -> set_gamma("wrap", "(def main () Int (+ 18446744073709551615 43))", "", 0u32, "*", payload_buf, expected_out, name_buf, name_len_out),
+        2u64 -> set_gamma("signed", "(def main () Int (+ (/ -85 2) 84))", "", 0u32, "*", payload_buf, expected_out, name_buf, name_len_out),
+        3u64 -> set_gamma("modulo", "(def main () Int (+ (% -85 2) 43))", "", 0u32, "*", payload_buf, expected_out, name_buf, name_len_out),
+        4u64 -> set_gamma("character", "(def main () Int ' ')", "", 0u32, " ", payload_buf, expected_out, name_buf, name_len_out),
+        5u64 ->
+            set_gamma(
+                "character-delimiters",
+                "(def 4id ((a'b Int)) Int a'b) (def main () Int (let ((x Int (write '(')) (y Int (write ')')) (z Int (write ';')) (s Int (write '\\s'))) (4id '\\n')))",
+                "",
+                0u32,
+                "(); \n",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        6u64 ->
+            set_gamma(
+                "packed-eight",
+                "(def main () Int (eq 'ABCDEFGH' 5208208757389214273))",
+                "",
+                0u32,
+                "\x01",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        7u64 ->
+            set_gamma("packed-delimiters", "(def main () Int (eq ');\\n\\s' 537541417))", "", 0u32, "\x01", payload_buf, expected_out, name_buf, name_len_out),
+        8u64 ->
+            set_gamma(
+                "near-application-marker",
+                "(def $applicatioN () Int 42) (def main () Int ($applicatioN))",
+                "",
+                0u32,
+                "*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        9u64 ->
+            set_gamma(
+                "grouped",
+                "(def main () Int (let ((first Int 40) (second Int (+ first 2))) second))",
+                "",
+                0u32,
+                "*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        10u64 -> set_gamma("binder-let", "(def main () Int (let ((let Int 42)) let))", "", 0u32, "*", payload_buf, expected_out, name_buf, name_len_out),
+        11u64 ->
+            set_gamma("minimum-word", "(def main () Int (+ 41 (lt -9223372036854775808 0)))", "", 0u32, "*", payload_buf, expected_out, name_buf, name_len_out),
+        12u64 -> set_gamma("cr-comment", "(def main () Int (f)); comment\r(def f () Int 42)", "", 0u32, "*", payload_buf, expected_out, name_buf, name_len_out),
+        13u64 ->
+            set_gamma(
+                "intrinsic-prefix-calls",
+                "(def secondX () Int (second (pair 0 40))) (def secondXY () Int (+ 1 (secondX))) (def secondXYZ () Int (+ 1 (secondXY))) (def main () Int (secondXYZ))",
+                "",
+                0u32,
+                "*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        14u64 ->
+            set_gamma(
+                "nested-pair",
+                "(def main () Int (first (second (pair 0 (pair 42 9)))))",
+                "",
+                0u32,
+                "*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        15u64 ->
+            set_gamma(
+                "order",
+                "(def f ((a Int) (b Int)) Int (+ a b)) (def main () Int (f (write 20) (write 22)))",
+                "",
+                0u32,
+                "\x14\x16*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        16u64 -> set_gamma("sealed", "(def main () Int (+ (input) (read 1)))", "AB", 0u32, "D", payload_buf, expected_out, name_buf, name_len_out),
+        17u64 ->
+            set_gamma(
+                "recursive",
+                "(def sum ((n Int)) Int (if (eq n 0) 0 (+ n (sum (- n 1))))) (def main () Int (sum 7))",
+                "",
+                0u32,
+                "\x1c",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        18u64 ->
+            set_gamma(
+                "tail-swap",
+                "(def loop ((n Int) (a Int) (b Int)) Int (if (eq n 0) a (loop (- n 1) b a))) (def main () Int (loop 100001 41 42))",
+                "",
+                0u32,
+                "*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        19u64 ->
+            set_gamma(
+                "tail-arity",
+                "(def one ((n Int)) Int (if (eq n 0) 42 (two (- n 1) 9))) (def two ((n Int) (x Int)) Int (one n)) (def main () Int (one 10000))",
+                "",
+                0u32,
+                "*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        20u64 ->
+            set_gamma(
+                "tail-nested",
+                "(def f ((n Int)) Int (if (eq n 0) 40 (f (- n 1)))) (def main () Int (let x Int 2 (+ (f 100) x)))",
+                "",
+                0u32,
+                "*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        21u64 ->
+            set_gamma(
+                "tail-pair",
+                "(def f ((p Int) (n Int)) Int (if (eq n 0) p (g n p 7))) (def g ((n Int) (p Int) (x Int)) Int (let next Int (- n 1) (f p next))) (def main () Int (first (f (pair 42 43) 100)))",
+                "",
+                0u32,
+                "*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        22u64 -> set_gamma("bad-projection", "(def main () Int (first 42))", "", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        23u64 -> set_gamma("tagged-condition", "(def main () Int (if (pair 0 0) 42 41))", "", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        24u64 -> set_gamma("tagged-arithmetic", "(def main () Int (+ (pair 0 0) 42))", "", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        25u64 -> set_gamma("tagged-io", "(def main () Int (write (pair 0 0)))", "", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        26u64 -> set_gamma("pair-main", "(def main () Int (pair 0 1))", "", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        27u64 -> set_gamma("atomic", "(def main () Int (let x Int (write 42) (/ x 0)))", "", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        28u64 -> set_gamma("divide-overflow", "(def main () Int (/ -9223372036854775808 -1))", "", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        29u64 -> set_gamma("mod-overflow", "(def main () Int (% -9223372036854775808 -1))", "", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        30u64 -> set_gamma("read-negative", "(def main () Int (read -1))", "A", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        31u64 -> set_gamma("read-end", "(def main () Int (read 1))", "A", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        32u64 -> set_gamma("write-range", "(def main () Int (write 256))", "", 2u32, "", payload_buf, expected_out, name_buf, name_len_out),
+        33u64 ->
+            set_gamma(
+                "app-publish",
+                "(def $application () Int 1) (def main () Int (let x Int (write 42) (pair 7 1)))",
+                "",
+                7u32,
+                "*",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        34u64 ->
+            set_gamma(
+                "app-discard",
+                "(def $application () Int 1) (def main () Int (let x Int (write 42) (pair 7 0)))",
+                "",
+                7u32,
+                "",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        35u64 ->
+            set_gamma(
+                "app-trap",
+                "(def $application () Int 1) (def main () Int (let x Int (write 42) (pair 0 0)))",
+                "",
+                249u32,
+                "",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        36u64 ->
+            set_gamma(
+                "app-empty-error",
+                "(def $application () Int 1) (def main () Int (pair 7 1))",
+                "",
+                249u32,
+                "",
+                payload_buf,
+                expected_out,
+                name_buf,
+                name_len_out
+            ),
+        _ -> CaseMeta {
+                payload_len: 0u64,
+                expected_exit: 1u32,
+                expected_out_len: 0u64
+            }
+    }
+
+    machine set_gamma(
+        name: @[u8],
+        source: @[u8],
+        stdin_bytes: @[u8],
+        expected_exit: u32,
+        exp_out: @[u8],
+        payload_buf: @mutable [u8],
+        expected_out: @mutable [u8],
+        name_buf: @mutable [u8],
+        name_len_out: @mutable [u64; 1]
+    ) -> CaseMeta
+        reaches none {
+        name_len_out[0] = append_slice(name_buf, 0u64, name);
+        let plen: u64 = frame_gamma_request(source, stdin_bytes, payload_buf);
+        let olen: u64 = append_slice(expected_out, 0u64, exp_out);
+        CaseMeta {
+            payload_len: plen,
+            expected_exit: expected_exit,
+            expected_out_len: olen
+        }
+    }
+}
+
+public machine invalid_gamma_source(
+    index: u64
+) -> @[u8]
+    reaches none {
+    match index {
+        0u64 -> "(def main () Int 42",
+        1u64 -> "(def main () Int 42)\x00",
+        2u64 -> "(def main () Int 42) (def main () Int 43)",
+        3u64 -> "(def main ((x Int)) Int x)",
+        4u64 -> "(def main () Bytes 42)",
+        5u64 -> "(def main () Int (if 1 42 unknown))",
+        6u64 -> "(def main () Int 42) (def unused () Int (missing 1))",
+        7u64 -> "(def main () Int (let x Int x x))",
+        8u64 -> "(def main () Int (let ((x Int 1) (x Int 2)) x))",
+        9u64 -> "(def f ((x Int) (x Int)) Int x) (def main () Int 42)",
+        10u64 -> "(def f ((x Int)) Int x) (def main () Int (f))",
+        11u64 -> "(def main () Int (+ 1))",
+        12u64 -> "(def main () Int '')",
+        13u64 -> "(def main () Int 'abcdefghi')",
+        14u64 -> "(def main () Int 'abcdefgh\\s')",
+        15u64 -> "(def main () Int 'a\\q')",
+        16u64 -> "(def 'if' () Int 0) (def main () Int 42)",
+        17u64 -> "(def main () Int 'a\tb')",
+        18u64 -> "(def main () Int 'unfinished)",
+        19u64 -> "(def main () Int 42);comment\r(def unused () Wrong 0)",
+        20u64 -> "(def main () Int '\t')",
+        21u64 -> "(def main () Int '\n')",
+        22u64 -> "(def main () Int '\r')",
+        23u64 -> "(def '\\q' () Int 0) (def main () Int 42)",
+        24u64 -> "(def main () Int (let '\\q' Int 6 '\\q'))",
+        25u64 -> "(def 'x' () Int 0) (def main () Int 42)",
+        26u64 -> "(def unused (('x' Int)) Int 0) (def main () Int 42)",
+        27u64 -> "(def main () Int (let (('x' Int 1)) 42))",
+        28u64 -> "(def 42 () Int 0) (def main () Int 42)",
+        29u64 -> "(def main () Int (let -42 Int 1 42))",
+        30u64 -> "(def main () Int ''')",
+        _ -> "(def main () Int '\\')"
+    }
+}
+
+public machine epsilon_console_prefix(
+    view: @[u8],
+    receiver: @[u8],
+    destination: @mutable [u8]
+) -> u64
+    reaches none {
+    let header_end: u64 = append_slice(
+        destination,
+        0u64,
+        "boundary trait Console {\n  machine exit_process(return_code: i32) -> never;\n  machine write_byte(value: i32);\n  machine read_byte() -> i32;\n  machine write_line(text: "
+    );
+    let view_end: u64 = append_slice(destination, header_end, view);
+    let middle_end: u64 = append_slice(destination, view_end, ");\n}\ndata Main { console: Console; }\nmachine Main::main(");
+    let receiver_end: u64 = append_slice(destination, middle_end, receiver);
+    append_slice(destination, receiver_end, ") {\n")
+}

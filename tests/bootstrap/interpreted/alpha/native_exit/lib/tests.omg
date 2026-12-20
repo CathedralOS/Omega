@@ -1,0 +1,99 @@
+use exit_surface.omg as surface;
+
+public trait NativeExitTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    ensures condition
+    reaches none
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine expect_reduced(
+    status: |surface|::RawExitStatus,
+    expected: u32
+)
+    reaches none
+    crashes? Trap {
+    match |surface|::reduce_exit_status(status) {
+        |surface|::ReducedStatus::Valid { value } -> require_true(value == expected),
+        |surface|::ReducedStatus::Invalid -> {
+            crash Trap;
+        }
+    }
+}
+
+machine expect_decimal(
+    value: u32,
+    expected: @[u8]
+)
+    reaches none
+    crashes? Trap {
+    mutable buf: [u8; 16];
+    let length: u64 = |surface|::format_u32_decimal(value, @mutable buf);
+    let actual: @[u8] = @buf[0..length];
+    transition actual.length == expected.length {
+        false -> {
+            crash Trap;
+        },
+        true -> check_bytes(actual, expected, 0u64)
+    }
+
+    machine check_bytes(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    )
+        requires left.length == right.length && index <= left.length
+        reaches none
+        terminates by left.length - index
+        crashes? Trap {
+        transition index < left.length {
+            true -> {
+                require_true(left[index] == right[index]);
+                check_bytes(left, right, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_exit_surface_reduction()
+    satisfies NativeExitTests::run
+    crashes? Trap {
+    expect_reduced(|surface|::RawExitStatus::Exited { code: 0u32 }, 0u32);
+    expect_reduced(|surface|::RawExitStatus::Exited { code: 42u32 }, 42u32);
+    expect_reduced(|surface|::RawExitStatus::Exited { code: 261u32 }, 5u32);
+    expect_reduced(|surface|::RawExitStatus::Exited { code: 0xFFFFFFFDu32 }, 253u32);
+    expect_reduced(|surface|::RawExitStatus::Exited { code: 0xFFFFFFFFu32 }, 255u32);
+    expect_reduced(|surface|::RawExitStatus::Exited { code: 0xC000001Du32 }, 132u32);
+    expect_reduced(|surface|::RawExitStatus::Exited { code: 0xC0000094u32 }, 3221225620u32);
+    expect_reduced(|surface|::RawExitStatus::Signaled { signal: 4u32 }, 132u32);
+    expect_reduced(|surface|::RawExitStatus::Signaled { signal: 11u32 }, 139u32);
+    match |surface|::reduce_exit_status(|surface|::RawExitStatus::Unknown) {
+        |surface|::ReducedStatus::Invalid -> {},
+        |surface|::ReducedStatus::Valid { .. } -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_decimal_formatting()
+    satisfies NativeExitTests::run
+    crashes? Trap {
+    expect_decimal(0u32, "0");
+    expect_decimal(132u32, "132");
+    expect_decimal(255u32, "255");
+    expect_decimal(3221225620u32, "3221225620");
+    expect_decimal(4294967295u32, "4294967295");
+}
