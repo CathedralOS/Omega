@@ -345,6 +345,7 @@ pub(crate) enum CompiledTerminator {
     },
     FastReturnScalar {
         value_slot: usize,
+        expected_type: ScalarType,
         has_structural_locals: bool,
     },
     FastReturnUnit {
@@ -791,6 +792,7 @@ fn compile_op(
             if let Some(res) = operation.result.scalar()
                 && let Some(dst) = dense(res.id)
                 && let Some(scalar_type) = res.scalar_type.as_integer()
+                && scalar_type.admits(*value)
             {
                 return CompiledOp::IntegerConstant {
                     dst,
@@ -1178,10 +1180,15 @@ fn compile_op(
                 // general read checks its route against the field contract.
                 && !matches!(res.scalar_type, ScalarType::Callable(_))
                 && let Some(dst) = dense(res.id)
+                && package_sites
+                    .is_some_and(|sites| sites.projected_field(machine.id, operation.id).is_none())
+                && machine
+                    .structural_parameter(*source)
+                    .is_none_or(|param| param.access != StructuralAccess::WriteOnlyBorrow)
                 && let Some(expected_type) = machine.structural_place_type(*source)
                 && let Some(decl) = types.get(&expected_type)
                 && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(field_decl) = fields.iter().find(|f| f.identity == *field_identity)
+                && let Some(field_decl) = terminal_psi::live_field(fields, *field_identity)
                 && !matches!(
                     field_decl.field_type,
                     terminal_psi::StructuralFieldType::Atomic(_)
@@ -1207,10 +1214,13 @@ fn compile_op(
                 && let Some(index_slot) = dense(*index)
                 && package_sites
                     .is_some_and(|sites| sites.projected_field(machine.id, operation.id).is_none())
+                && machine
+                    .structural_parameter(*source)
+                    .is_none_or(|param| param.access != StructuralAccess::WriteOnlyBorrow)
                 && let Some(expected_type) = machine.structural_place_type(*source)
                 && let Some(decl) = types.get(&expected_type)
                 && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(field_decl) = fields.iter().find(|f| f.identity == *field_identity)
+                && let Some(field_decl) = terminal_psi::live_field(fields, *field_identity)
                 && let terminal_psi::StructuralFieldType::Structural(array_type) =
                     field_decl.field_type
                 && let Some(array_decl) = types.get(&array_type)
@@ -1258,7 +1268,7 @@ fn compile_op(
                 && machine.content_entry_claims.is_empty()
                 && let Some(decl) = types.get(&param.structural_type)
                 && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(field_decl) = fields.iter().find(|f| f.identity == *field_identity)
+                && let Some(field_decl) = terminal_psi::live_field(fields, *field_identity)
                 && let terminal_psi::StructuralFieldType::Structural(array_type) =
                     field_decl.field_type
                 && let Some(array_decl) = types.get(&array_type)
@@ -1274,6 +1284,11 @@ fn compile_op(
                     StructuralPathSegment::Field(*field_identity),
                     StructuralPathSegment::FixedIndex(0),
                 ]
+                && terminal_semantics::primitive_store_preserves_custody(
+                    param.multiplicity,
+                    false,
+                    &probe_path,
+                )
                 && let Ok(plan) =
                     program.primitive_store_plan(machine.id, operation, *destination, &probe_path)
                 && !plan.validates_utf8
@@ -1311,8 +1326,13 @@ fn compile_op(
                 )
                 && let Some(decl) = types.get(&param.structural_type)
                 && let StructuralTypeShape::Record { fields, .. } = &decl.shape
-                && let Some(member) = fields.iter().find(|f| f.id == *field)
-                && !member.relevance.is_erased()
+                && let Some(member) = terminal_psi::live_field_by_id(fields, *field)
+                && fields
+                    .iter()
+                    .filter(|candidate| candidate.id == *field && !candidate.relevance.is_erased())
+                    .take(2)
+                    .count()
+                    == 1
                 && !matches!(
                     member.field_type,
                     terminal_psi::StructuralFieldType::Atomic(_)
@@ -1623,17 +1643,21 @@ fn compile_terminator(
             ..
         } => {
             if cleanup_actions.is_empty()
+                && let TerminalMachineResult::Scalar(expected) = &machine.result
                 && let Some(value_slot) = ScalarSlots::dense_index(*value)
             {
                 return CompiledTerminator::FastReturnScalar {
                     value_slot,
+                    expected_type: expected.scalar_type,
                     has_structural_locals,
                 };
             }
         }
         Terminator::ReturnUnit {
             cleanup_actions, ..
-        } if cleanup_actions.is_empty() => {
+        } if cleanup_actions.is_empty()
+            && matches!(machine.result, TerminalMachineResult::Unit) =>
+        {
             return CompiledTerminator::FastReturnUnit {
                 has_structural_locals,
             };
@@ -2163,7 +2187,9 @@ impl TerminalExecution<'_> {
                     let is_local =
                         matches!(cell, crate::storage::scalar_storage::ScalarCell::Local(_));
                     let value = cell.read()?;
-                    if value.scalar_type() != *scalar_type {
+                    if value.scalar_type() != *scalar_type
+                        || !terminal_scalar_belongs_to_type(&value)
+                    {
                         return Err(malformed());
                     }
                     if is_local {
@@ -2179,7 +2205,7 @@ impl TerminalExecution<'_> {
                     return Ok(None);
                 };
                 let value = cell.read()?;
-                if value.scalar_type() != *scalar_type {
+                if value.scalar_type() != *scalar_type || !terminal_scalar_belongs_to_type(&value) {
                     return Err(malformed());
                 }
                 self.values.set_dense(*dst, value)?;
@@ -2662,7 +2688,7 @@ impl TerminalExecution<'_> {
     #[inline]
     pub(crate) fn try_execute_fast_return(
         &mut self,
-        value_slot: Option<usize>,
+        returned: Option<(usize, ScalarType)>,
         has_structural_locals: bool,
         terminator: &Terminator,
         meter: &mut dyn terminal_work::ExecutionMeter,
@@ -2697,16 +2723,19 @@ impl TerminalExecution<'_> {
         if !caller_ref.loan_completions.is_empty() {
             return Ok(None);
         }
-        let caller_dst = match (&caller_ref.result, value_slot) {
+        let caller_dst = match (&caller_ref.result, returned) {
             (SuspendedCallResult::Scalar(id), Some(_)) => Some(*id),
             (SuspendedCallResult::Unit, None) => None,
             _ => return Ok(None),
         };
-        let returned_val = match value_slot {
-            Some(slot) => {
+        let returned_val = match returned {
+            Some((slot, expected_type)) => {
                 let Some(val) = self.values.get_dense(slot) else {
                     return Ok(None);
                 };
+                if val.scalar_type() != expected_type || !terminal_scalar_belongs_to_type(val) {
+                    return Ok(None);
+                }
                 Some(val.clone())
             }
             None => None,
@@ -3353,5 +3382,426 @@ mod tests {
                 value: IntegerValue::Unsigned(20),
             })
         );
+    }
+
+    #[test]
+    fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
+        let mut module = (**empty_program().catalogs).clone();
+        let callee_id = MachineId::new(2).unwrap();
+        let mut callee = module.machines[0].clone();
+        callee.id = callee_id;
+        let bad_bool = ValueDeclaration {
+            id: ValueId::new(1).unwrap(),
+            scalar_type: ScalarType::Boolean,
+            qualifications: Default::default(),
+        };
+        callee.contract.parameters = Vec::new();
+        callee.contract.result = TerminalMachineResult::Scalar(val_decl(2));
+        callee.blocks = vec![Block {
+            id: callee.entry,
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(bad_bool),
+                OperationKind::BooleanConstant { value: true },
+            )],
+            terminator: Terminator::Return {
+                edge: EdgeId::new(1).unwrap(),
+                value: bad_bool.id,
+                cleanup_actions: Vec::new(),
+            },
+            assembly_exit: None,
+        }];
+
+        let caller_result = val_decl(1);
+        module.machines[0].contract.parameters = Vec::new();
+        module.machines[0].contract.result = TerminalMachineResult::Scalar(caller_result);
+        module.machines[0].blocks = vec![Block {
+            id: module.machines[0].entry,
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Scalar(caller_result),
+                OperationKind::Call {
+                    callee: callee_id,
+                    arguments: Vec::new(),
+                    erased_arguments: Vec::new(),
+                    erased_proof_arguments: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+            )],
+            terminator: Terminator::Return {
+                edge: EdgeId::new(1).unwrap(),
+                value: caller_result.id,
+                cleanup_actions: Vec::new(),
+            },
+            assembly_exit: None,
+        }];
+        module.machines.push(callee);
+
+        let program = Arc::new(AdmittedTerminalProgram::new(
+            terminal_codec::TerminalExecutionIdentity::portable(
+                terminal_codec::terminal_psi_identity(&module).unwrap(),
+            ),
+            Arc::new(crate::embedding::program::ProgramStorage::Fixture(
+                module.clone(),
+            )),
+            None,
+            None,
+        ));
+        let compiled = CompiledProgram::compile(&program);
+        let mut tampered = compiled.compile_machine(&program, 1);
+        match &mut tampered.blocks[0].terminator {
+            CompiledTerminator::FastReturnScalar { expected_type, .. } => {
+                assert_eq!(*expected_type, ScalarType::Integer(u64_ty()));
+                *expected_type = ScalarType::Boolean;
+            }
+            other @ CompiledTerminator::FastJump(_)
+            | other @ CompiledTerminator::FastConditional { .. }
+            | other @ CompiledTerminator::FastReturnUnit { .. }
+            | other @ CompiledTerminator::Generic => {
+                panic!("expected FastReturnScalar, got {other:?}")
+            }
+        }
+        assert!(control::CheckedMachine::check(&module, 1, tampered).is_none());
+
+        let mut execution =
+            TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
+                .unwrap();
+        let mut meter = WorkMeter::with_budget(1_000);
+        let mut handler = RejectingHandler;
+        assert!(matches!(
+            execution.resume(&mut meter, &mut handler),
+            Err(TerminalInterpretError::ExecutionSite { cause, .. })
+                if matches!(
+                    cause.as_ref(),
+                    TerminalInterpretError::VerifiedOperationMalformed { .. }
+                )
+        ));
+
+        // ReturnUnit in a scalar-returning machine and Return in a unit-returning
+        // machine must stay on the generic terminator path.
+        let mut mismatched_unit = module.clone();
+        mismatched_unit.machines[1].blocks[0].terminator = Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new(),
+        };
+        mismatched_unit.machines[1].contract.result = TerminalMachineResult::Scalar(val_decl(2));
+        let unit_prog = Arc::new(AdmittedTerminalProgram::new(
+            terminal_codec::TerminalExecutionIdentity::portable(
+                terminal_codec::terminal_psi_identity(&mismatched_unit).unwrap(),
+            ),
+            Arc::new(crate::embedding::program::ProgramStorage::Fixture(
+                mismatched_unit,
+            )),
+            None,
+            None,
+        ));
+        assert!(matches!(
+            CompiledProgram::compile(&unit_prog)
+                .machine(&unit_prog, 1)
+                .unwrap()
+                .blocks[0]
+                .terminator,
+            CompiledTerminator::Generic
+        ));
+
+        let mut mismatched_scalar = module;
+        mismatched_scalar.machines[1].contract.result = TerminalMachineResult::Unit;
+        let scalar_prog = Arc::new(AdmittedTerminalProgram::new(
+            terminal_codec::TerminalExecutionIdentity::portable(
+                terminal_codec::terminal_psi_identity(&mismatched_scalar).unwrap(),
+            ),
+            Arc::new(crate::embedding::program::ProgramStorage::Fixture(
+                mismatched_scalar,
+            )),
+            None,
+            None,
+        ));
+        assert!(matches!(
+            CompiledProgram::compile(&scalar_prog)
+                .machine(&scalar_prog, 1)
+                .unwrap()
+                .blocks[0]
+                .terminator,
+            CompiledTerminator::Generic
+        ));
+    }
+
+    #[test]
+    fn integer_constant_rejects_out_of_range_literal_on_fast_and_slow_paths() {
+        let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let make_module = |raw: u128| {
+            let mut module = (**empty_program().catalogs).clone();
+            let result = ValueDeclaration {
+                id: ValueId::new(1).unwrap(),
+                scalar_type: ScalarType::Integer(u8_ty),
+                qualifications: Default::default(),
+            };
+            module.machines[0].contract.parameters = Vec::new();
+            module.machines[0].contract.result = TerminalMachineResult::Scalar(result);
+            module.machines[0].blocks = vec![Block {
+                id: module.machines[0].entry,
+                parameters: Vec::new(),
+                erased_scalar_formals: Vec::new(),
+                erased_proof_formals: Vec::new(),
+                structural_parameters: Vec::new(),
+                operations: vec![Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(result),
+                    OperationKind::IntegerConstant {
+                        value: IntegerValue::Unsigned(raw),
+                    },
+                )],
+                terminator: Terminator::Return {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: result.id,
+                    cleanup_actions: Vec::new(),
+                },
+                assembly_exit: None,
+            }];
+            module
+        };
+
+        let valid_module = make_module(255);
+        assert_eq!(
+            run_module(valid_module),
+            TerminalExecutionResult::Scalar(TerminalScalarValue::Integer {
+                scalar_type: u8_ty,
+                value: IntegerValue::Unsigned(255),
+            })
+        );
+
+        let invalid_module = make_module(300);
+        let program = Arc::new(AdmittedTerminalProgram::new(
+            terminal_codec::TerminalExecutionIdentity::portable(
+                terminal_codec::terminal_psi_identity(&invalid_module).unwrap(),
+            ),
+            Arc::new(crate::embedding::program::ProgramStorage::Fixture(
+                invalid_module,
+            )),
+            None,
+            None,
+        ));
+        let compiled = CompiledProgram::compile(&program);
+        assert!(matches!(
+            compiled.machine(&program, 0).unwrap().blocks[0].ops[0],
+            CompiledOp::Generic
+        ));
+        let mut execution =
+            TerminalExecution::start_with_program(program, &[], Default::default(), None, None)
+                .unwrap();
+        let mut meter = WorkMeter::with_budget(1_000);
+        let mut handler = RejectingHandler;
+        assert!(matches!(
+            execution.resume(&mut meter, &mut handler),
+            Err(TerminalInterpretError::ExecutionSite { cause, .. })
+                if matches!(
+                    cause.as_ref(),
+                    TerminalInterpretError::VerifiedOperationMalformed { .. }
+                )
+        ));
+    }
+
+    #[test]
+    fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
+        let mut module = (**empty_program().catalogs).clone();
+        let scalar_field_identity = terminal_psi::TerminalIdentityIndex(1);
+        let array_field_identity = terminal_psi::TerminalIdentityIndex(2);
+        let elem_type_id = StructuralTypeId::new(1).unwrap();
+        let array_type_id = StructuralTypeId::new(2).unwrap();
+        let record_type_id = StructuralTypeId::new(3).unwrap();
+        let make_decl = |id, shape| terminal_psi::StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id,
+            identity: Default::default(),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        module.types.structural_types.extend([
+            make_decl(
+                elem_type_id,
+                StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u64_ty())),
+            ),
+            make_decl(
+                array_type_id,
+                StructuralTypeShape::FixedArray {
+                    element: elem_type_id,
+                    length: terminal_psi::ArrayExtent::Literal(2),
+                },
+            ),
+            make_decl(
+                record_type_id,
+                StructuralTypeShape::Record {
+                    fields: vec![
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: StructuralFieldId::new(1).unwrap(),
+                            identity: scalar_field_identity,
+                            relevance: terminal_psi::BindingRelevance::Relevant,
+                            field_type: terminal_psi::StructuralFieldType::Scalar(
+                                ScalarType::Integer(u64_ty()),
+                            ),
+                            storage: None,
+                        },
+                        terminal_psi::StructuralFieldDeclaration {
+                            declaration_identity: Default::default(),
+                            inline_carrier: None,
+                            id: StructuralFieldId::new(2).unwrap(),
+                            identity: array_field_identity,
+                            relevance: terminal_psi::BindingRelevance::Relevant,
+                            field_type: terminal_psi::StructuralFieldType::Structural(
+                                array_type_id,
+                            ),
+                            storage: None,
+                        },
+                    ],
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+            ),
+        ]);
+
+        let param_place = PlaceId::new(1).unwrap();
+        let idx_val = val_decl(1);
+        let read_field = val_decl(2);
+        let read_elem = val_decl(3);
+        module.machines[0].contract.parameters = vec![idx_val];
+        module.machines[0].contract.structural_parameters =
+            vec![terminal_psi::StructuralParameterDeclaration {
+                position: 0,
+                place: param_place,
+                structural_type: record_type_id,
+                access: StructuralAccess::WriteOnlyBorrow,
+                multiplicity: StructuralMultiplicity::Linear,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            }];
+        module.machines[0].contract.result = TerminalMachineResult::Scalar(read_field);
+        module.machines[0].blocks = vec![Block {
+            id: module.machines[0].entry,
+            parameters: Vec::new(),
+            erased_scalar_formals: Vec::new(),
+            erased_proof_formals: Vec::new(),
+            structural_parameters: Vec::new(),
+            operations: vec![
+                Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Scalar(read_field),
+                    OperationKind::PrimitiveScalarRead {
+                        source: param_place,
+                        path: vec![StructuralPathSegment::Field(scalar_field_identity)],
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(2).unwrap(),
+                    OperationResult::Scalar(read_elem),
+                    OperationKind::PrimitiveScalarRead {
+                        source: param_place,
+                        path: vec![
+                            StructuralPathSegment::Field(array_field_identity),
+                            StructuralPathSegment::RuntimeIndex {
+                                index: idx_val.id,
+                                obligation: ObligationId::new(1).unwrap(),
+                            },
+                        ],
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(3).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::WriteOnlyPrimitiveStore {
+                        destination: param_place,
+                        path: vec![
+                            StructuralPathSegment::Field(array_field_identity),
+                            StructuralPathSegment::RuntimeIndex {
+                                index: idx_val.id,
+                                obligation: ObligationId::new(2).unwrap(),
+                            },
+                        ],
+                        value: idx_val.id,
+                        range_obligation: None,
+                    },
+                ),
+            ],
+            terminator: Terminator::Return {
+                edge: EdgeId::new(1).unwrap(),
+                value: read_field.id,
+                cleanup_actions: Vec::new(),
+            },
+            assembly_exit: None,
+        }];
+
+        let program = Arc::new(AdmittedTerminalProgram::new(
+            terminal_codec::TerminalExecutionIdentity::portable(
+                terminal_codec::terminal_psi_identity(&module).unwrap(),
+            ),
+            Arc::new(crate::embedding::program::ProgramStorage::Fixture(module)),
+            None,
+            None,
+        ));
+        let compiled = CompiledProgram::compile(&program);
+        let ops = &compiled.machine(&program, 0).unwrap().blocks[0].ops;
+        assert!(matches!(ops[0], CompiledOp::Generic));
+        assert!(matches!(ops[1], CompiledOp::Generic));
+        assert!(matches!(ops[2], CompiledOp::Generic));
+
+        let arguments = [TerminalStructuralValue {
+            opaque_identity: 1,
+            structural_type: record_type_id,
+            path: Vec::new(),
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+        }];
+        let scalar_fields = [crate::TerminalStructuralScalarFieldValue {
+            argument_index: 0,
+            path: Vec::new(),
+            field: StructuralFieldId::new(1).unwrap(),
+            value: TerminalScalarValue::Integer {
+                scalar_type: u64_ty(),
+                value: IntegerValue::Unsigned(42),
+            },
+        }];
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[TerminalScalarValue::Integer {
+                scalar_type: u64_ty(),
+                value: IntegerValue::Unsigned(0),
+            }],
+            crate::TerminalStructuralInputs {
+                arguments: &arguments,
+                scalar_fields: &scalar_fields,
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .unwrap();
+        let mut meter = WorkMeter::with_budget(1_000);
+        let mut handler = RejectingHandler;
+        assert!(matches!(
+            execution.resume(&mut meter, &mut handler),
+            Err(TerminalInterpretError::ExecutionSite { cause, .. })
+                if matches!(
+                    cause.as_ref(),
+                    TerminalInterpretError::VerifiedOperationMalformed { .. }
+                )
+        ));
     }
 }

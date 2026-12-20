@@ -176,6 +176,9 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => IntegerConstant { value });
         let scalar_type = integer_scalar_type(operation)?;
+        if !scalar_type.admits(value) {
+            return Err(malformed());
+        }
         self.store_scalar(
             operation,
             TerminalScalarValue::Integer { scalar_type, value },

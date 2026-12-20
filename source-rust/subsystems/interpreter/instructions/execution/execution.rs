@@ -686,9 +686,10 @@ impl<'artifact> TerminalExecution<'artifact> {
                     }
                     crate::instructions::vm::CompiledTerminator::FastReturnScalar {
                         value_slot,
+                        expected_type,
                         has_structural_locals,
                     } => self.try_execute_fast_return(
-                        Some(*value_slot),
+                        Some((*value_slot, *expected_type)),
                         *has_structural_locals,
                         terminator,
                         meter,
