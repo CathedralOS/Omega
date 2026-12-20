@@ -13,20 +13,41 @@ use codecs/machines/scalar_field_layout.omg as field_layout;
 use codecs/machines/scalar_value_checks.omg as value_checks;
 use codecs/machines/scalar_crash_guards.omg as crash_guards;
 use codecs/machines/scalar_range_evidence.omg as range_evidence;
+use codecs/structural/structural_operation_encode.omg as structural;
 
-machine forwards_result(
+public machine forwards_result(
     block: |scalar|::ScalarBlock,
+    ops: @[|scalar|::ScalarOperation],
     op: |scalar|::ScalarOperation,
     index: u64
 ) -> bool {
-    transition index >= block.first_op && block.op_count > 0 && index - block.first_op == block.op_count - 1 {
-        true ->
+    let end: u64 = block.first_op +| block.op_count;
+    let next: u64 = index +| 1u64;
+    transition {
+        index < block.first_op || index >= end || next > end || end > ops.length -> false,
+        !only_releases(ops, next, end) -> false,
+        _ ->
             match block.exit {
                 |scalar|::ScalarExit::Return { edge, value } -> op.kind == |scalar|::SCALAR_CALL && value == op.result.id,
                 |scalar|::ScalarExit::ReturnUnit { edge } -> op.kind == |scalar|::UNIT_CALL,
+                |scalar|::ScalarExit::ReturnStructural { edge, source } ->
+                    op.kind == |scalar|::SCALAR_CALL && op.record_result.storage != 0 && source == op.record_result.place,
                 _ -> false
-            },
-        _ -> false
+            }
+    }
+
+    machine only_releases(
+        ops: @[|scalar|::ScalarOperation],
+        cursor: u64,
+        end: u64
+    ) -> bool
+        requires cursor <= end && end <= ops.length
+        terminates by end - cursor {
+        transition {
+            cursor == end -> true,
+            ops[cursor].kind != |structural|::OP_RELEASE_REFERENCE -> false,
+            _ -> only_releases(ops, cursor + 1u64, end)
+        }
     }
 }
 
@@ -234,7 +255,7 @@ public machine call_at(
         !caller.ok || !callee.ok || block >= |scalar|::MAX_BLOCKS -> false,
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
-        recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
+        recursive && !forwards_result(table.rows[block], ops, ops[op_index], op_index) -> false,
         !call_result(ops[op_index], @callee) -> false,
         ops[op_index].has_binding && !|callbacks|::matches(@ops[op_index].selection, @callee) -> false,
         ops[op_index].constant != (callee.crash_mask as u64) -> false,

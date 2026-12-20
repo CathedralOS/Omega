@@ -191,7 +191,7 @@ public machine append(
     let count: u16 = span.count;
     let fields: u64 = (span.fields as u64) +| value.count;
     transition {
-        slot >= table.rows.length || fields > 64 || count >= 64 || loans > count -> false,
+        slot >= table.rows.length || fields > 320 || count >= 64 || loans > count -> false,
         span.count != 0 && (span.first as u64) + (span.count as u64) != slot -> false,
         _ -> {
             match span.count == 0 {
