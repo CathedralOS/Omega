@@ -14,8 +14,7 @@ public trait BuildPlanningTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -25,16 +24,27 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
+public machine test_native_capture_reserves_cleanup_without_extending_the_deadline()
+    satisfies BuildPlanningTests::run
+    crashes? Trap {
+    // Ten ticks per second, starting at tick 100.
+    require_true(|obs|::capture_window(100, 649, 10) in |obs|::CaptureWindow::Executing);
+    require_true(|obs|::capture_window(100, 650, 10) in |obs|::CaptureWindow::Cleanup);
+    require_true(|obs|::capture_window(100, 699, 10) in |obs|::CaptureWindow::Cleanup);
+    require_true(|obs|::capture_window(100, 700, 10) in |obs|::CaptureWindow::Expired);
+    require_true(|obs|::capture_window(100, 701, 10) in |obs|::CaptureWindow::Expired);
+    require_true(|obs|::capture_window(100, 99, 10) in |obs|::CaptureWindow::Expired);
+    require_true(|obs|::capture_window(100, 100, 0) in |obs|::CaptureWindow::Expired);
+}
+
 public machine test_process_exit_and_trap_observations()
     satisfies BuildPlanningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Trap presentation per architecture and target profile.
     let linux_x64_trap: |obs|::OptExitObservation = |obs|::trap_presentation(|tp|::PROFILE_LINUX_X64);
     require_true(linux_x64_trap.some && linux_x64_trap.obs.kind == |obs|::EXIT_OBS_SIGNALED && linux_x64_trap.obs.value == |obs|::UNIX_SIGILL);
@@ -86,8 +96,7 @@ public machine test_process_exit_and_trap_observations()
 
 public machine test_registered_test_streams_and_comparison()
     satisfies BuildPlanningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let out_full: [u8; 2] = [255u8, 66u8];
     let out_short: [u8; 1] = [255u8];
     let err_full: [u8; 2] = "!\n";
@@ -152,8 +161,7 @@ public machine test_registered_test_streams_and_comparison()
 
 public machine test_package_job_queue_inline_and_spill_waves()
     satisfies BuildPlanningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Inline fast path (<= 64 packages): diamond DAG
     //    0 -> 2, 1 -> 2, 2 -> 3, 2 -> 4, 3 -> 5, 4 -> 5
     mutable iq: |pjq|::InlinePackageJobQueue;
@@ -240,8 +248,7 @@ public machine test_package_job_queue_inline_and_spill_waves()
 
 public machine test_package_review_and_product_checks()
     satisfies BuildPlanningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Wired `build_package_review`: module authority & build-config inventory checks.
     require_true(|pjq|::review_package_module_authority(false, false, false, false, false, false, false) == |pr|::MODULE_INVENTORY_OK);
     require_true(|pjq|::review_package_module_authority(true, false, false, false, false, false, false) == |pr|::MODULE_INVENTORY_REFUSED_BOUNDARY_AUTHORITY);
@@ -261,8 +268,7 @@ public machine test_package_review_and_product_checks()
 
 public machine test_intrusive_spill_package_job_queue()
     satisfies BuildPlanningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 130 packages (> 128 -> 3 u64 words per package):
     //   0 -> 65 -> 128 -> 129, 2 -> 128, 66 -> 129
     //   Wave 0: 127 packages (all except 65, 128, 129)
@@ -499,8 +505,7 @@ public machine test_intrusive_spill_package_job_queue()
 
 public machine test_wired_planning_entrypoints()
     satisfies BuildPlanningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exited: |obs|::ProcessExitObservation = |entrypoints|::exit_obs_exited(7i32);
     let exited_zero: |obs|::ProcessExitObservation = |entrypoints|::exit_obs_exited(0i32);
 
@@ -521,8 +526,7 @@ public machine test_wired_planning_entrypoints()
 
 public machine test_intrusive_spill_migrate_has_dep_and_reset_130_packages()
     satisfies BuildPlanningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Build a 4-package inline diamond (0 -> {1, 2} -> 3) and complete pkg 0 before migration.
     mutable inl: |pjq|::InlinePackageJobQueue;
     require_true(|pjq|::inline_queue_init(@mutable inl, 4u64));

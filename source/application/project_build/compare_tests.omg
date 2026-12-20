@@ -81,6 +81,7 @@ machine native_observation(
     captured: |native_capture|::Result
 ) -> NativeRunResult {
     match captured {
+        |native_capture|::Result::SpawnFailed -> NativeRunResult::SpawnFailed,
         |native_capture|::Result::Incomplete -> NativeRunResult::Incomplete,
         |native_capture|::Result::Observed { status, stdout_length, stderr_length } -> {
             let exit_obs: |assess|::ProcessExitObservation = match status {
@@ -201,18 +202,8 @@ machine stage_and_run_native(
                     },
                 _ -> 0u64
             };
-            let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
-                stdin: |cp|::StreamMode::Null,
-                stdout: |cp|::StreamMode::Pipe,
-                stderr: |cp|::StreamMode::Pipe
-            };
-            let outcome: NativeRunResult = match blocks? |cp|::ConsoleProcessService::spawn_empty(executable_path, @directory.storage[..dir_len], stdio) {
-                |cp|::SpawnOutcome::Error { kind as _ } -> NativeRunResult::SpawnFailed,
-                |cp|::SpawnOutcome::Ok { child } -> {
-                    let captured: |native_capture|::Result = blocks? |native_capture|::collect(move child, native_stdout, native_stderr);
-                    native_observation(captured)
-                }
-            };
+            let captured: |native_capture|::Result = blocks? |native_capture|::run(executable_path, @directory.storage[..dir_len], native_stdout, native_stderr);
+            let outcome: NativeRunResult = native_observation(captured);
             blocks? |output|::remove_test_executable(executable_path);
             outcome
         }
