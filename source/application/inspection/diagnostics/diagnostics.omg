@@ -332,15 +332,24 @@ machine format_diagnostic_line_safe_loop(
             transition {
                 current_byte == 10u8 -> {
                     let next_written: u64 = append_escaped_pair(output, written, 110u8);
-                    format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
+                    transition next_written == written {
+                        true -> written,
+                        false -> format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
+                    }
                 },
                 current_byte == 13u8 -> {
                     let next_written: u64 = append_escaped_pair(output, written, 114u8);
-                    format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
+                    transition next_written == written {
+                        true -> written,
+                        false -> format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
+                    }
                 },
                 current_byte == 9u8 -> {
                     let next_written: u64 = append_escaped_pair(output, written, 116u8);
-                    format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
+                    transition next_written == written {
+                        true -> written,
+                        false -> format_diagnostic_line_safe_loop(message, index + 1u64, output, next_written)
+                    }
                 },
                 current_byte < 32u8 || current_byte == 127u8 -> {
                     output[written] = 63u8;

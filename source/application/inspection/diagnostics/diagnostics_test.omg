@@ -156,6 +156,30 @@ public machine test_inspection_bounds_and_safe_diagnostic_formatting_twins()
     assert_true(escaped[5u64] == 92u8 && escaped[6u64] == 114u8);
     assert_true(escaped[7u64] == 92u8 && escaped[8u64] == 116u8);
     assert_true(escaped[9u64] == 63u8);
+
+    // Truncation at a 2-byte escape (\n, \r, \t) must stop immediately instead of
+    // skipping the escape and splicing subsequent bytes onto the same line.
+    let spliced_nl: [u8; 3] = [97u8, 10u8, 98u8];
+    let spliced_cr: [u8; 3] = [97u8, 13u8, 98u8];
+    let spliced_tab: [u8; 3] = [97u8, 9u8, 98u8];
+    mutable two_bytes: [u8; 2] = [170u8, 170u8];
+    assert_true(|id|::format_diagnostic_line_safe(@spliced_nl[..], @mutable two_bytes[..]) == 1u64);
+    assert_true(two_bytes[0u64] == 97u8 && two_bytes[1u64] == 170u8);
+
+    two_bytes[0u64] = 170u8;
+    two_bytes[1u64] = 170u8;
+    assert_true(|id|::format_diagnostic_line_safe(@spliced_cr[..], @mutable two_bytes[..]) == 1u64);
+    assert_true(two_bytes[0u64] == 97u8 && two_bytes[1u64] == 170u8);
+
+    two_bytes[0u64] = 170u8;
+    two_bytes[1u64] = 170u8;
+    assert_true(|id|::format_diagnostic_line_safe(@spliced_tab[..], @mutable two_bytes[..]) == 1u64);
+    assert_true(two_bytes[0u64] == 97u8 && two_bytes[1u64] == 170u8);
+
+    // Positive twin: when 3 bytes are available, "a\n" fits completely and stops before "b".
+    mutable three_bytes: [u8; 3] = [170u8, 170u8, 170u8];
+    assert_true(|id|::format_diagnostic_line_safe(@spliced_nl[..], @mutable three_bytes[..]) == 3u64);
+    assert_true(three_bytes[0u64] == 97u8 && three_bytes[1u64] == 92u8 && three_bytes[2u64] == 110u8);
 }
 
 public machine test_wired_inspection_entrypoints()
