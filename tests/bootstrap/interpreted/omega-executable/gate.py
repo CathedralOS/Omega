@@ -141,6 +141,38 @@ def evaluate_deployment(directory, receipt, payload, limit):
         return output
 
 
+def compiled_observation(directory, customer, stdin, limit):
+    """Use the cold mixed route. Only the final observation crosses into the gate."""
+    if sys.platform != "linux" or platform.machine() != "x86_64":
+        raise SystemExit("Compiled fixed-point execution requires Linux x86-64")
+    if len(stdin) > 192 << 20:
+        raise SystemExit("Compiler request and installed core exceed the 192 MiB deployment input limit")
+    route = Path(__file__).resolve().parents[2] / "route.py"
+    with tempfile.TemporaryDirectory(dir=directory) as scratch:
+        work = Path(scratch)
+        source, sealed, result = work / "customer.epsilon", work / "input.bin", work / "route"
+        source.write_bytes(customer)
+        sealed.write_bytes(stdin)
+        command = [sys.executable, route, result, "--gamma", "native", "--delta", "native",
+                   "--epsilon", "native", "--live-pairs", "--full-input",
+                   "--source", source, "--stdin", sealed, "--seconds", str(limit)]
+        status, output, errors = run(command, b"", limit, "Compiled D on Linux", "no compiler judgment")
+        if status or errors:
+            raise SystemExit(f"Compiled route failed ({status}), {output[-300:]!r}, {errors[-300:]!r}")
+        for artifact, pin in (("delta.gamma", "delta_compiler.gamma"), ("support.bin", "support.bin"),
+                              ("epsilon.delta", "epsilon_compiler.delta")):
+            if (result / artifact).read_bytes() != (directory / pin).read_bytes():
+                raise SystemExit(f"Compiled route diverged from the gate input for {artifact}")
+        observation = (result / "guest.eeout").read_bytes()
+        report = json.loads((result / "result.json").read_text())
+        if (report.get("result") != "observed" or report.get("deployment_input_limit") != 192 << 20
+                or report.get("source_sha256") != hashlib.sha256(customer).hexdigest()
+                or report.get("stdin_sha256") != hashlib.sha256(stdin).hexdigest()
+                or report.get("observation_sha256") != hashlib.sha256(observation).hexdigest()):
+            raise SystemExit("Compiled route did not observe the requested deployment")
+        return observation
+
+
 def verify_fixed_point(directory, request, omega0, customer, limit, evaluator="interpreted", core=b""):
     """Publish both generations together only after omega reproduces itself."""
     destination = directory / "fixed-point"
@@ -195,6 +227,8 @@ def main():
     arguments.add_argument("adapter", type=Path)
     arguments.add_argument("--fixed-point-request", type=Path, metavar="OCREQ")
     arguments.add_argument("--request-sha256")
+    arguments.add_argument("--compiled", action="store_true",
+                           help="compile D through the native Linux route for --fixed-point-request")
     arguments.add_argument("--source", type=Path)
     arguments.add_argument("--expect", type=int)
     arguments.add_argument("--expect-compile", type=int, choices=range(5), default=0)
@@ -232,6 +266,8 @@ def main():
     if options.diagnostic and controls:
         arguments.error("the diagnostic adapter does not drive the controls")
     fixed = options.fixed_point_request
+    if options.compiled and not fixed:
+        arguments.error("--compiled requires --fixed-point-request")
     if (fixed is None) != (options.request_sha256 is None):
         arguments.error("--fixed-point-request and --request-sha256 must be supplied together")
     if fixed and (controls or options.diagnostic or options.source or options.expect is not None
@@ -309,29 +345,33 @@ def main():
               f"{len(customer)}-byte customer, {len(sealed_input)}-byte sealed "
               f"input)", flush=True)
         return
-    evaluator = fixed_point_evaluator(4 + len(customer) + len(sealed_input) + len(image)) if fixed else "interpreted"
-    receipt_limit = env_seconds("OMEGA_EXECUTABLE_RECEIPT_SECONDS", "1800")
-    # The receipt depends only on the pinned delta compiler and request, so the
-    # controls matrix may share one reconstruction through an optional cache;
-    # the pinned identity check below still applies to cached bytes.
-    receipt_cache = os.environ.get("OMEGA_EXECUTABLE_RECEIPT_CACHE")
-    receipt = None
-    if receipt_cache and Path(receipt_cache).exists():
-        receipt = Path(receipt_cache).read_bytes()
-        print("Epsilon receipt reconstruction: cache hit", flush=True)
-    if receipt is None:
-        receipt = evaluate(directory, delta_compiler,
-                           request, receipt_limit, "Epsilon receipt reconstruction",
-                           "no compiler judgment")
-    require_receipt_identity(receipt)
-    if receipt_cache and not Path(receipt_cache).exists():
-        Path(receipt_cache).write_bytes(receipt)
-    payload = struct.pack("<I", len(customer)) + customer + sealed_input + image
-    if evaluator == "linux-live":
-        observation = evaluate_deployment(directory, receipt, payload, limit)
+    if options.compiled:
+        evaluator = "compiled-linux-live"
+        observation = compiled_observation(directory, customer, sealed_input + image, limit)
     else:
-        observation = evaluate(directory, receipt, payload, limit, "Omega source to Alpha tape", "no compiler judgment")
-    del payload
+        evaluator = fixed_point_evaluator(4 + len(customer) + len(sealed_input) + len(image)) if fixed else "interpreted"
+        receipt_limit = env_seconds("OMEGA_EXECUTABLE_RECEIPT_SECONDS", "1800")
+        # The receipt depends only on the pinned delta compiler and request, so the
+        # controls matrix may share one reconstruction through an optional cache;
+        # the pinned identity check below still applies to cached bytes.
+        receipt_cache = os.environ.get("OMEGA_EXECUTABLE_RECEIPT_CACHE")
+        receipt = None
+        if receipt_cache and Path(receipt_cache).exists():
+            receipt = Path(receipt_cache).read_bytes()
+            print("Epsilon receipt reconstruction: cache hit", flush=True)
+        if receipt is None:
+            receipt = evaluate(directory, delta_compiler,
+                               request, receipt_limit, "Epsilon receipt reconstruction",
+                               "no compiler judgment")
+        require_receipt_identity(receipt)
+        if receipt_cache and not Path(receipt_cache).exists():
+            Path(receipt_cache).write_bytes(receipt)
+        payload = struct.pack("<I", len(customer)) + customer + sealed_input + image
+        if evaluator == "linux-live":
+            observation = evaluate_deployment(directory, receipt, payload, limit)
+        else:
+            observation = evaluate(directory, receipt, payload, limit, "Omega source to Alpha tape", "no compiler judgment")
+        del payload
     if controls:
         expected_tape = bytes.fromhex("13 0b00000000000000 00 00 01 00 2a00000000000000 14")
         if observation != b"\x00\x00\x00\x00\x00C" + expected_tape:

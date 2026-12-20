@@ -71,6 +71,50 @@ class FixedPointTests(unittest.TestCase):
                 self.assertEqual(failed.call_count, 1)
             self.assertEqual(list(Path(directory).iterdir()), [])
 
+    def test_compiled_route_binds_inputs_rungs_and_observation(self):
+        customer, stdin, observation = b"compiler", b"request and core", b"observation"
+        pins = {"delta.gamma": "delta_compiler.gamma", "support.bin": "support.bin",
+                "epsilon.delta": "epsilon_compiler.delta"}
+
+        def stage(command, payload, limit, label, timed_out):
+            self.assertEqual((payload, limit), (b"", 45))
+            self.assertIn("--full-input", command)
+            self.assertIn("--live-pairs", command)
+            self.assertEqual(command[command.index("--source") + 1].read_bytes(), customer)
+            self.assertEqual(command[command.index("--stdin") + 1].read_bytes(), stdin)
+            result = command[2]
+            result.mkdir()
+            for name in pins:
+                (result / name).write_bytes(name.encode())
+            (result / "guest.eeout").write_bytes(observation)
+            (result / "result.json").write_text(json.dumps(report))
+            return 0, b"", b""
+
+        report = dict(result="observed", deployment_input_limit=192 << 20,
+                      source_sha256=sha256(customer).hexdigest(), stdin_sha256=sha256(stdin).hexdigest(),
+                      observation_sha256=sha256(observation).hexdigest())
+        with tempfile.TemporaryDirectory() as scratch, patch.object(sys, "platform", "linux"), \
+                patch.object(self.gate.platform, "machine", return_value="x86_64"), \
+                patch.object(self.gate, "run", side_effect=stage) as invoke:
+            directory = Path(scratch)
+            for artifact, pin in pins.items():
+                (directory / pin).write_bytes(artifact.encode())
+            self.assertEqual(self.gate.compiled_observation(directory, customer, stdin, 45), observation)
+            for field in report:
+                with self.subTest(field=field), patch.dict(report, {field: None}):
+                    with self.assertRaisesRegex(SystemExit, "requested deployment"):
+                        self.gate.compiled_observation(directory, customer, stdin, 45)
+            for artifact, pin in pins.items():
+                (directory / pin).write_bytes(b"changed")
+                with self.assertRaisesRegex(SystemExit, "diverged"):
+                    self.gate.compiled_observation(directory, customer, stdin, 45)
+                (directory / pin).write_bytes(artifact.encode())
+            invoke.side_effect = [(253, b"", b""), (0, b"", b"error")]
+            for _ in range(2):
+                with self.assertRaisesRegex(SystemExit, "Compiled route failed"):
+                    self.gate.compiled_observation(directory, customer, stdin, 45)
+            self.assertEqual({p.name for p in directory.iterdir()}, set(pins.values()))
+
     def test_request_requires_exact_alpha_invocation_commitment_and_pin(self):
         request = self.gate.ocreq_request(b"source", b"main.omg")
         with tempfile.TemporaryDirectory() as scratch:
@@ -461,6 +505,34 @@ class RouteTests(unittest.TestCase):
                                                            b"(def e_output_capacity () Int 268435456)"))
                 self.assertEqual(publisher, original.replace(b"(def i_limit () Int 134217513)",
                                                              b"(def i_limit () Int 268435241)"))
+
+    def test_full_input_selects_only_the_compiled_construction_subject(self):
+        for gamma, epsilon, profile in (("alpha", "native", "construction"), ("native", "interpret", "construction"),
+                                        ("native", "native", "conformance")):
+            command = [sys.executable, ROOT / "tests/bootstrap/route.py", "--plan", "--full-input",
+                       "--gamma", gamma, "--delta", "native", "--epsilon", epsilon, "--profile", profile]
+            result = subprocess.run(command, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(b"--full-input requires", result.stderr)
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            args = argparse.Namespace(gamma="native", delta="native", epsilon="native", gamma_build=None,
+                                      full_input=True, profile="construction", live_pairs=True)
+            route = Route(args, work)
+            route.select()
+            helper = (ROOT / "bootstrap/delta/compiler/support/construction.gamma").read_bytes()
+            (work / "subject.gamma").write_bytes(helper)
+            for description, stage in route.steps:
+                if description.startswith("select the ") and description.endswith(".gamma"):
+                    stage()
+            for name in ("publisher-builder.gamma", "gamma-image-compiler.gamma"):
+                self.assertIn(b"(def i_input_capacity () Int 201326592)", (work / name).read_bytes())
+            self.assertEqual((work / "deployment.gamma").read_bytes(),
+                             helper.replace(b"(lt 134217728 (input))", b"(lt 201326592 (input))"))
+            self.assertEqual((work / "subject.gamma").read_bytes(), helper)
+            stages = [description for description, _ in route.steps]
+            self.assertTrue(any("[gamma-compiler] -> epsilon-compiler.elf" in step for step in stages))
+            self.assertTrue(any("[gamma-image-compiler.elf] -> subject.elf" in step for step in stages))
 
     def test_each_plan_executes_the_selected_epsilon_target(self):
         for gamma, delta, epsilon in product(MODES, repeat=3):
