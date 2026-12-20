@@ -1,10 +1,10 @@
 // Stage 05 additive side-table translation cliff: lowers frozen `SyntaxTrees`
-// alongside Stage 02Ã¢â‚¬â€œ04 additive side-tables (`DenseSyntaxIndex`, `ResolvedSideTable`,
+// alongside Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables (`DenseSyntaxIndex`, `ResolvedSideTable`,
 // `TypedSideTable`, `PreparedSideTable`) directly into canonical Terminal Psi
 // (`Elaboration`) without cloning AST trees or allocating `TypedTrees`.
 //
 // `lower_from_side_tables_internal` drives the cliff in order:
-// 1. Validate that Stages 02Ã¢â‚¬â€œ04 recorded no refusals (fail closed).
+// 1. Validate that Stages 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 recorded no refusals (fail closed).
 // 2. Plan declarations, signatures, trait-bound contracts, and theorem parameters
 //    (`declarations`, `contracts`).
 // 3. Lower machine bodies (`bodies`), plus a synthetic caller body when checking a
@@ -270,7 +270,7 @@ use self::declarations::lower_declarations_and_signatures;
 /// returns canonical Terminal Psi (`Elaboration`).
 pub struct SideTableLoweringInput<'a> {
     pub syntax: &'a SyntaxTrees, // Frozen Stage 01 syntax trees; never mutated or cloned.
-    pub dense_index: &'a DenseSyntaxIndex, // Dense handle-to-slot lookup shared by Stages 02Ã¢â‚¬â€œ05.
+    pub dense_index: &'a DenseSyntaxIndex, // Dense handle-to-slot lookup shared by Stages 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“05.
     pub resolved: &'a ResolvedSideTable, // Stage 02 name, symbol, and call-route resolutions; must be refusal-free.
     pub typed: &'a TypedSideTable, // Stage 03 type pool and expression types; must be refusal-free.
     pub prepared: &'a PreparedSideTable, // Stage 04 folded constants, specializations, and fixed layouts; must be refusal-free.
@@ -3518,7 +3518,7 @@ fn attach_provider_policies(
     Ok(())
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) alongside explicitly seeded extra root
 /// symbols (such as target entry calling-policy conformance machines), returning
 /// the `(symbol_id, MachineId)` mapping for every lowered extra root.
@@ -3619,13 +3619,40 @@ fn indexed_helpers(context: &SideTableContext<'_>) -> Vec<IndexedHelper> {
                     .filter(|plan| plan.source == context::MachineSource::Item(handle))
                     .map(|plan| plan.machine_id)
                     .collect();
-                // Stage 04 can register an open declaration with no arguments.
-                // Only a closed use or a monomorphic declaration requires a body.
+                // Stage 04 can register an open declaration or a compile-time-folded
+                // specialization (e.g. a generic helper called only in a `const`
+                // initializer) with no lowered runtime body. Only require a body when
+                // the declaration is monomorphic or a closed specialization is still
+                // demanded by a lowered machine or initializer callback.
+                let has_demanded_closed_spec = !machine.type_parameters.is_empty()
+                    && context
+                        .prepared
+                        .specs
+                        .iter()
+                        .enumerate()
+                        .any(|(slot, spec)| {
+                            if spec.declaration_symbol_id != symbol.raw()
+                                || spec.type_args.is_empty()
+                            {
+                                return false;
+                            }
+                            let target_spec =
+                                prepared_source::side_table::SpecId::from_zero_based(slot);
+                            context.prepared.closed_calls.iter().any(|call| {
+                                call.target
+                                    == prepared_source::side_table::PreparedCallTarget::Machine {
+                                        spec_id: target_spec,
+                                    }
+                                    && context.machine_for_spec(call.caller_spec).is_some()
+                            }) || context.prepared.initializer_callbacks.iter().any(
+                                |&(callee, _, callback)| {
+                                    callback == target_spec
+                                        && context.machine_for_spec(callee).is_some()
+                                },
+                            )
+                        });
                 if instances.is_empty()
-                    && (machine.type_parameters.is_empty()
-                        || context.prepared.specs.iter().any(|spec| {
-                            spec.declaration_symbol_id == symbol.raw() && !spec.type_args.is_empty()
-                        }))
+                    && (machine.type_parameters.is_empty() || has_demanded_closed_spec)
                 {
                     continue;
                 }
@@ -3816,7 +3843,7 @@ impl SideTableLoweredRoots {
     }
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) alongside explicitly seeded extra root
 /// symbols and Build-selected provider conformances. Resolve the selected
 /// methods before storage planning and retain the lowered requirements for native services.
@@ -3891,7 +3918,7 @@ pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
     Ok((elaboration, mathematics, extra_roots, requirements, calls))
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]).
 pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elaboration> {
     let (elaboration, _) = lower_from_side_tables_with_calls(input)?;
@@ -4009,7 +4036,7 @@ fn lower_invocation_with_providers(
     Ok(elaboration)
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) for an explicit [`terminal_codec::TerminalPublication`]
 /// mode (e.g. [`terminal_codec::TerminalPublication::Invocation`] for Build stages).
 pub fn lower_from_side_tables_with_publication(
@@ -4021,7 +4048,7 @@ pub fn lower_from_side_tables_with_publication(
     Ok(elaboration)
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) with explicit provider selections and an
 /// explicit [`terminal_codec::TerminalPublication`] mode (e.g. Build invocations with
 /// interpreted provider overrides or defaults).
@@ -4075,7 +4102,7 @@ pub fn lower_from_side_tables_with_providers_publication_and_calls(
     Ok((elaboration, calls))
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) alongside extracted source call-site metadata
 /// `(machine, path, span)` for downstream Stage 07 dependency reach publication.
 pub fn lower_from_side_tables_with_calls(
@@ -4085,7 +4112,7 @@ pub fn lower_from_side_tables_with_calls(
     Ok((elaboration, calls))
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]), returning extracted call-site metadata and
 /// Stage 05 reset-and-reuse scratch buffer watermarks.
 pub fn lower_from_side_tables_with_metrics(
@@ -4097,7 +4124,7 @@ pub fn lower_from_side_tables_with_metrics(
     )
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02Ã¢â‚¬â€œ04 additive side-tables directly into
+/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]) with an explicit publication mode, returning
 /// extracted call-site metadata and Stage 05 scratch buffer watermarks.
 pub fn lower_from_side_tables_with_metrics_and_publication(
