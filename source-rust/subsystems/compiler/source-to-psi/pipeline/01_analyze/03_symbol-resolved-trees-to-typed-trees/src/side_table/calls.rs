@@ -3127,16 +3127,11 @@ impl<'input> SideTableTyper<'input> {
                 // Inference can defer most arguments, but record literals need
                 // their owner and comparisons need an already known Boolean width.
                 let context = substituted_formal.filter(|&formal| {
-                    matches!(
-                        (
-                            self.ast.expressions.expression(argument_handle),
-                            self.typed.type_pool.kind(formal)
-                        ),
-                        (
-                            ExpressionNode::StructLiteral(_),
-                            Some(TypeKind::GenericInstance)
-                        ) | (ExpressionNode::Binary(_), Some(TypeKind::Bool))
-                    )
+                    let argument = self.ast.expressions.expression(argument_handle);
+                    (matches!(argument, ExpressionNode::StructLiteral(_))
+                        && self.typed.type_pool.kind(formal) == Some(TypeKind::GenericInstance))
+                        || (matches!(argument, ExpressionNode::Binary(_))
+                            && self.is_boolean_carrier(formal))
                 });
                 if let Some(actual_ty) = self.type_expression(argument_handle, context) {
                     if let (Some(owner), Some(formal_ty)) = (generic_owner, raw_formal) {
@@ -3379,7 +3374,7 @@ impl<'input> SideTableTyper<'input> {
                 // Only a built-in result receives the Boolean destination.
                 // Operand inference and declared returns are independent of it.
                 let builtin_result = expected_type
-                    .filter(|&ty| self.typed.type_pool.kind(ty) == Some(TypeKind::Bool))
+                    .filter(|&ty| self.is_boolean_carrier(ty))
                     .unwrap_or(TypeId::BOOL);
                 if let Some(unified) = self.unify_binary_types(left_type, right_type) {
                     let _ = self.apply_expected_type(left_handle, unified, left_type);

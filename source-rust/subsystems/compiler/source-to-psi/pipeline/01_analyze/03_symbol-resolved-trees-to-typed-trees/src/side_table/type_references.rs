@@ -1268,6 +1268,49 @@ impl<'input> SideTableTyper<'input> {
                 base_name,
                 lifetime_arguments,
                 arguments,
+            } if base_name.as_str(self.ast) == "bool"
+                && lifetime_arguments.is_empty()
+                && let Some(family) = self.resolved.type_symbol(self.dense_index, handle)
+                && self.find_alias(family.raw()).is_none()
+                && !self.data_names.contains_key(family.raw())
+                && let [argument] = self.ast.type_references.type_reference_handles(*arguments)
+                && matches!(
+                    self.ast.type_references.type_reference(*argument),
+                    TypeReferenceNode::Named(_)
+                ) =>
+            {
+                // Preserve the index in both type-reference slots. Reading
+                // the value as u64 here would erase the substitution key.
+                if let Some(symbol) = self.resolved.type_symbol(self.dense_index, *argument)
+                    && let Some(parameter) = self.const_parameter(symbol)
+                    && self.positive_widths.get(symbol.raw()) == Some(&parameter.owner_symbol)
+                {
+                    let binder = self.lower_type_reference_for_application(
+                        *argument,
+                        base_name.source_span(),
+                        true,
+                    )?;
+                    self.boolean_family = Some(family);
+                    Some(
+                        self.typed
+                            .type_pool
+                            .intern_generic_instance(family.raw(), &[binder.raw()]),
+                    )
+                } else {
+                    self.record_diagnostic(
+                        TypeRefusalKind::TypeMismatch,
+                        base_name.source_span(),
+                        None,
+                        None,
+                        "a symbolic Boolean width needs a const u64 parameter proven positive by its declaring machine (TypeMismatch)".to_owned(),
+                    );
+                    None
+                }
+            }
+            TypeReferenceNode::Generic {
+                base_name,
+                lifetime_arguments,
+                arguments,
             } => {
                 let base_spelling = base_name.as_str(self.ast);
                 let owner_symbol = self
