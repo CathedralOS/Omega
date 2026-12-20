@@ -83,6 +83,7 @@ machine opt_u32_eq(
 machine verify_provenance_iter(
     plans: @[|ep|::PlanSummary],
     provenance: @[PlanProvenanceEntry],
+    flat_rows_len: u64,
     idx: u64
 ) -> u32
     requires idx <= plans.length && plans.length == provenance.length
@@ -92,10 +93,30 @@ machine verify_provenance_iter(
         false -> {
             let p: |ep|::PlanSummary = plans[idx];
             let prov: PlanProvenanceEntry = provenance[idx];
-            let invalid: bool = p.plan_digest != prov.plan_digest || prov.rows_len != prov.row_executions_len || prov.rows_len != prov.row_realizations_len;
+            let span_bad: bool = prov.rows_start > flat_rows_len || prov.rows_len > flat_rows_len - prov.rows_start;
+            let invalid: bool = p.plan_digest != prov.plan_digest || prov.rows_len != prov.row_executions_len || prov.rows_len != prov.row_realizations_len
+                || span_bad;
             transition (invalid) {
                 true -> BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS,
-                false -> verify_provenance_iter(plans, provenance, idx + 1u64)
+                false -> verify_provenance_iter(plans, provenance, flat_rows_len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine verify_flat_rows_plan_indices_iter(
+    plans_len: u64,
+    flat_rows: @[FlatSelectedRow],
+    idx: u64
+) -> u32
+    requires idx <= flat_rows.length
+    terminates by flat_rows.length - idx {
+    transition (idx >= flat_rows.length) {
+        true -> BND_OK,
+        false -> {
+            transition (flat_rows[idx].plan_index >= plans_len) {
+                true -> BND_ERR_MISALIGNED_PROVENANCE,
+                false -> verify_flat_rows_plan_indices_iter(plans_len, flat_rows, idx + 1u64)
             }
         }
     }
@@ -279,16 +300,22 @@ public machine select_boundary_applications(
     transition (plans.length != provenance.length) {
         true -> SelectBoundaryOutcome { status: BND_ERR_MISALIGNED_PROVENANCE, written: 0u64 },
         false -> {
-            let v_st: u32 = verify_provenance_iter(plans, provenance, 0u64);
+            let v_st: u32 = verify_provenance_iter(plans, provenance, flat_rows.length, 0u64);
             transition (v_st != BND_OK) {
                 true -> SelectBoundaryOutcome { status: v_st, written: 0u64 },
                 false -> {
-                    transition (demands.length == 0u64) {
-                        true -> SelectBoundaryOutcome { status: BND_OK, written: 0u64 },
+                    let row_st: u32 = verify_flat_rows_plan_indices_iter(plans.length, flat_rows, 0u64);
+                    transition (row_st != BND_OK) {
+                        true -> SelectBoundaryOutcome { status: row_st, written: 0u64 },
                         false -> {
-                            transition (demands.length > out_realizations.length) {
-                                true -> SelectBoundaryOutcome { status: BND_ERR_CAPACITY, written: 0u64 },
-                                false -> select_demands_iter(plans, flat_rows, external_providers, body_candidates, demands, 0u64, out_realizations)
+                            transition (demands.length == 0u64) {
+                                true -> SelectBoundaryOutcome { status: BND_OK, written: 0u64 },
+                                false -> {
+                                    transition (demands.length > out_realizations.length) {
+                                        true -> SelectBoundaryOutcome { status: BND_ERR_CAPACITY, written: 0u64 },
+                                        false -> select_demands_iter(plans, flat_rows, external_providers, body_candidates, demands, 0u64, out_realizations)
+                                    }
+                                }
                             }
                         }
                     }

@@ -289,7 +289,53 @@ public machine test_boundary_application_selection_and_bodies(
     require_true(bufs.out_realizations[0u64].execution_id == |ep|::EXEC_HOSTED_EXIT_PROCESS_I32);
     require_true(bufs.out_realizations[1u64].kind == |bnd|::REALIZATION_SPECIALIZED_BODY);
     require_true(bufs.out_realizations[1u64].body_machine_id == 901u32);
-    require_true(bufs.out_realizations[1u64].specialization_commitment == 6666u64)
+    require_true(bufs.out_realizations[1u64].specialization_commitment == 6666u64);
+
+    // Out-of-bounds provenance rows_start/rows_len fails closed even with empty demands.
+    let bad_prov_span: [|bnd|::PlanProvenanceEntry; 2] = [
+        bufs.provenance[0u64],
+        |bnd|::PlanProvenanceEntry {
+            plan_digest: 2222u64,
+            rows_start: 1u64,
+            rows_len: 2u64,
+            row_executions_len: 2u64,
+            row_realizations_len: 2u64
+        }
+    ];
+    let empty_demands: [|bnd|::BoundaryApplicationDemand; 0] = [];
+    let oob_prov_res: |bnd|::SelectBoundaryOutcome = |bnd|::select_boundary_applications(
+        @bufs.plans[0u64..2u64],
+        @bad_prov_span[..],
+        @bufs.flat_rows[0u64..2u64],
+        @bufs.ext_providers[0u64..1u64],
+        @bufs.body_candidates[0u64..1u64],
+        @empty_demands[..],
+        @mutable bufs.out_realizations[..]
+    );
+    require_true(oob_prov_res.status == |bnd|::BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS && oob_prov_res.written == 0u64);
+
+    // Out-of-range flat_rows.plan_index fails closed instead of being silently skipped.
+    let bad_plan_idx_rows: [|bnd|::FlatSelectedRow; 2] = [
+        bufs.flat_rows[0u64],
+        |bnd|::FlatSelectedRow {
+            plan_index: 9u64,
+            row: bufs.flat_rows[1u64].row,
+            has_retained_execution: false,
+            retained_execution_id: 0u32,
+            has_external_realization: false,
+            external_realization_id: 0u32
+        }
+    ];
+    let oob_row_res: |bnd|::SelectBoundaryOutcome = |bnd|::select_boundary_applications(
+        @bufs.plans[0u64..2u64],
+        @bufs.provenance[0u64..2u64],
+        @bad_plan_idx_rows[..],
+        @bufs.ext_providers[0u64..1u64],
+        @bufs.body_candidates[0u64..1u64],
+        @empty_demands[..],
+        @mutable bufs.out_realizations[..]
+    );
+    require_true(oob_row_res.status == |bnd|::BND_ERR_MISALIGNED_PROVENANCE && oob_row_res.written == 0u64)
 }
 
 // Test 3: callbacks thunk resolution/joins + installed_helper_roots + select_callback_declarations.
