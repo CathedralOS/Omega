@@ -84,8 +84,7 @@ def require_rung_identities(directory, adapter):
 
 
 def require_receipt_identity(receipt):
-    # DCREQ profile 2 (ConstructionBytesV1, 8 MiB application input cap) is
-    # required because the packed Omega D compiler closure exceeds the 4 MiB
-    # profile-1 ConformanceBytesV1 sealed-input cap.
-    require_identity("Epsilon execution receipt", receipt, 735569,
-                     "98c436dcc2009f2985fa8e7abd4c0d8b6ca8263bdde8caa3eefc1e025b96e0fc")
+    # ConstructionBytesV1 embeds its 128 MiB input guard in the generated
+    # Gamma program. Rebuild this pin when the profile support changes.
+    require_identity("Epsilon execution receipt", receipt, 735571,
+                     "a69cdca52de72141de9e421ddaebfca4ab15bd95eceb68e10ace2b347cdb7126")
