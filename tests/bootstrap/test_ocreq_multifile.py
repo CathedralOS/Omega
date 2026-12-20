@@ -20,6 +20,7 @@ class OcreqMultifileTests(unittest.TestCase):
             [
                 "local-build-first",
                 "local-build-second",
+                "staged-build",
                 "multifile-same-pkg",
                 "multifile-cross-pkg-anon-root",
                 "cross-pkg-named-subdir",
