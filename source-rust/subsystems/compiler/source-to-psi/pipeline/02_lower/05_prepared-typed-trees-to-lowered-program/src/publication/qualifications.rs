@@ -895,7 +895,11 @@ impl Qualifications {
                         .get(carrier)
                         .ok_or_else(|| foreign("missing domain carrier"))?;
                     let subject_identity = self.identities.intern(&record.identity);
-                    let access_policy = if has_operation_rules {
+                    // Only([]) has no direct route to carry the policy's
+                    // issuance decision. Retain the evaluated empty list so
+                    // consumers can distinguish it from a missing policy.
+                    let sealed_without_routes = domain.restricted && domain.routes.is_empty();
+                    let access_policy = if has_operation_rules || sealed_without_routes {
                         use schema_reflection::{
                             DeclarationDescription, FieldDescription, SchemaNode, SchemaNodeHandle,
                             SchemaQueryAuthority, SchemaShape, SemanticSchemaGraph,

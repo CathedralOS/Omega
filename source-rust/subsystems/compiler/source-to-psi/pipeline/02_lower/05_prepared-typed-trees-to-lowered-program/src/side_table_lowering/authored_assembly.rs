@@ -489,14 +489,19 @@ pub(super) fn lower_authored_assembly(
         }
     }
 
-    // A whole-body SYSRET graph receives the hardware arrival registers.
-    // Ordinary inline fragments must retain their enclosing calling convention.
+    // Only a bare system return consumes the hardware arrival registers.
+    // A full-context exit explicitly supplies its register frame and may be
+    // called as a normal helper, just like a full-context interrupt return.
     let hardware_entry = if is_tail
         && out.is_empty()
         && lowered_blocks.iter().any(|block| {
             block.statements.iter().any(|statement| {
                 matches!(
-                    statement, Statement::PrivilegeExit { kind, .. } if kind.is_system_return()
+                    statement,
+                    Statement::PrivilegeExit {
+                        kind: language_core::inline_assembly::AsmPrivilegeExitKind::SystemReturn,
+                        ..
+                    }
                 )
             })
         }) {

@@ -1052,9 +1052,10 @@ fn is_access_view_carrier(
     })
 }
 
-/// Admit an `ExactMachine` issuer for a sealed domain on an `AccessView` table
-/// carrier when:
-/// 1. `carrier` is an `AccessView` with no local `EstablishAccessReference` in
+/// Admit an exact wrapper only for a sealed table domain. A target-laid
+/// record is its own lifecycle schema; unlike an AccessView it can also
+/// be constructed locally, so it never qualifies for the unsealed fallback.
+/// 1. There is no local `EstablishAccessReference` in
 ///    the module, and every lifecycle plan producing `carrier` on `profile` is
 ///    a compiler-primitive `View` over `TerminalAccessOwner::Extent`.
 /// 2. Every specialization of the issuer machine takes no parameter containing
@@ -1076,15 +1077,23 @@ fn admits_view_extent_wrapper_machine(
     visited: &mut Vec<semantic_vocabulary::StructuralDomainId>,
     index: &mut TableProvenanceIndex,
 ) -> bool {
-    if !is_access_view_carrier(module, carrier)
-        || index.has_local_access_view_establishment(module, carrier)
-    {
+    if index.has_local_access_view_establishment(module, carrier) {
         return false;
     }
-    let view_schema = index
-        .access_view_indices(module, carrier)
-        .first()
-        .map(|&(_, plan_index)| module.access.access_view_plans[plan_index].schema);
+    let view_schema = match module.structural_type(carrier).map(|record| &record.shape) {
+        Some(StructuralTypeShape::Record {
+            storage: terminal_psi::StructuralRecordStorage::TargetLayout(_),
+            ..
+        }) => None,
+        Some(StructuralTypeShape::Record {
+            storage: terminal_psi::StructuralRecordStorage::AccessView(_),
+            ..
+        }) => index
+            .access_view_indices(module, carrier)
+            .first()
+            .map(|&(_, plan_index)| module.access.access_view_plans[plan_index].schema),
+        _ => return false,
+    };
     let mut extent_carrier_and_granted = None;
     let mut allowed_view_boundaries = Vec::new();
     for plan in &module.access.access_lifecycle_plans {
@@ -1307,6 +1316,24 @@ fn wrapper_closure_only_views_input_extent(
                             invoked_view_boundary = true;
                         }
                     }
+                    // A target-laid record is constructible. A legitimate view
+                    // elsewhere in the wrapper cannot justify a separate table
+                    // built locally or reinterpreted from unrelated storage.
+                    terminal_psi::OperationKind::EstablishReference {
+                        storage: Some(_), ..
+                    }
+                    | terminal_psi::OperationKind::EstablishAccessReference { .. } => {
+                        if let Some(result) = op.result.structural()
+                            && structural_type_contains(
+                                module,
+                                result.structural_type,
+                                carrier,
+                                &mut type_search,
+                            )
+                        {
+                            return false;
+                        }
+                    }
                     terminal_psi::OperationKind::EstablishRecord { .. }
                     | terminal_psi::OperationKind::EstablishZeroedStructural { .. }
                     | terminal_psi::OperationKind::EstablishStructuralLocal { .. }
@@ -1314,12 +1341,13 @@ fn wrapper_closure_only_views_input_extent(
                     | terminal_psi::OperationKind::EstablishStructuralCase { .. }
                     | terminal_psi::OperationKind::EstablishStructuralArray { .. } => {
                         if let Some(result) = op.result.structural()
-                            && structural_type_contains(
-                                module,
-                                result.structural_type,
-                                extent_carrier,
-                                &mut type_search,
-                            )
+                            && (result.structural_type == carrier
+                                || structural_type_contains(
+                                    module,
+                                    result.structural_type,
+                                    extent_carrier,
+                                    &mut type_search,
+                                ))
                         {
                             return false;
                         }

@@ -92,7 +92,8 @@ pub use access::access_ram_correspondence::{
     AccessRamCorrespondence, access_ram_plan_correspondence, access_reference_correspondence,
 };
 pub use access::access_view_plans::{
-    access_view_matches_lifecycle, contains_access_carrier, validate_access_view_plans,
+    access_view_matches_lifecycle, borrowed_view_matches_lifecycle, contains_access_carrier,
+    validate_access_view_plans,
 };
 pub(crate) use access::access_view_plans::{
     contains_access_carrier_in_catalog, validate_access_view_catalog,

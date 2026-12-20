@@ -873,6 +873,40 @@ terminates?
     let artifact = CanonicalTerminalArtifact::from_bytes(&std::fs::read(&psi_path).unwrap())
         .expect("saved UEFI handoff Psi artifact must reopen cleanly");
     let module = artifact.semantic_module();
+    // An access-only domain may narrow the borrowed Ready referent. It
+    // cannot also issue an authority seal or assert facts about the bytes.
+    let (plan, policy) = module
+        .access
+        .access_lifecycle_plans
+        .iter()
+        .find_map(|plan| {
+            let terminal_semantics::AccessResultContract::View { result, .. } =
+                terminal_semantics::access_result_contract(module, plan).ok()?
+            else {
+                return None;
+            };
+            Some((plan, result.projected_qualifications.first()?.domain))
+        })
+        .expect("firmware handoff must retain the table view's access policy");
+    for restrict_issuance in [true, false] {
+        let mut changed = module.clone();
+        let domain = changed
+            .types
+            .structural_domains
+            .iter_mut()
+            .find(|domain| domain.id == policy)
+            .unwrap();
+        if restrict_issuance {
+            domain.establishment_routes = Some(Vec::new());
+        } else {
+            domain.predicate.as_mut().unwrap().proposition =
+                semantic_vocabulary::Proposition::Falsehood;
+        }
+        assert!(matches!(
+            terminal_semantics::access_result_contract(&changed, plan),
+            Err("borrowed placement must not manufacture returned storage or qualifications")
+        ));
+    }
     let boundary_names: Vec<&str> = module
         .interfaces
         .boundary_machines

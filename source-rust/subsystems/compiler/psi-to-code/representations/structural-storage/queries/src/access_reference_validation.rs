@@ -89,11 +89,18 @@ pub fn borrowed_view_formation(
     }
     let (path, carrier) =
         terminal_semantics::access_view_reference_slot(types, result.structural_type)?;
-    let placed = types
-        .access_views()
-        .iter()
-        .find(|placed| placed.carrier == carrier)?;
-    if !terminal_semantics::access_view_matches_lifecycle(placed, plan) {
+    let record = find_structural_type(types, carrier)?;
+    // Target specialization replaces TargetLayout with its fixed authored
+    // realization. This is still the same borrowed schema, not an accessor.
+    let resolved_schema = plan.target.is_some()
+        && carrier == plan.schema
+        && matches!(&record.shape, terminal_psi::StructuralTypeShape::Record {
+            storage: terminal_psi::StructuralRecordStorage::Authored(storage), ..
+        } if Some(storage.byte_size) == plan.placement.layout().size
+            && storage.byte_alignment == plan.placement.layout().align);
+    if !resolved_schema
+        && !terminal_semantics::borrowed_view_matches_lifecycle(record, types.access_views(), plan)
+    {
         return None;
     }
     Some((

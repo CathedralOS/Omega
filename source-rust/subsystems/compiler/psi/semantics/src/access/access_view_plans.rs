@@ -230,6 +230,29 @@ fn accessor_kind_bit(kind: TerminalAccessorKind) -> u8 {
     }
 }
 
+/// Layout-backed borrows refer directly to the lifecycle schema. A distinct
+/// accessor carrier must instead retain its complete policy correspondence.
+pub fn borrowed_view_matches_lifecycle(
+    carrier: &terminal_psi::StructuralTypeDeclaration,
+    views: &[terminal_psi::TerminalAccessViewPlan],
+    lifecycle: &terminal_psi::TerminalAccessLifecyclePlan,
+) -> bool {
+    if carrier.id == lifecycle.schema
+        && matches!(
+            carrier.shape,
+            terminal_psi::StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::TargetLayout(_),
+                ..
+            }
+        )
+    {
+        return true;
+    }
+    views
+        .iter()
+        .any(|view| view.carrier == carrier.id && access_view_matches_lifecycle(view, lifecycle))
+}
+
 /// A view of a lifecycle result uses the same semantic schema, selected policy
 /// member and normalized physical placement as the operation that produced it.
 pub fn access_view_matches_lifecycle(
