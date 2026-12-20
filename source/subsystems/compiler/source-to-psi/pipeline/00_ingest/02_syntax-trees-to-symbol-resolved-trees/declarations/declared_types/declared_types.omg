@@ -919,3 +919,62 @@ public machine join_static_path_spans(
         }
     }
 }
+
+// --- #24198 Role-separated static owners, builtin `some` openings, and duplicate conformance aliases ---
+
+public data SomeOpeningNameOutcome [copy] {
+    case Allowed;
+    case BuiltinTypeConflict;
+}
+
+public data ConformanceAliasOutcome [copy] {
+    case Unique;
+    case DuplicateAlias;
+}
+
+public data StaticCallOwnerOutcome [copy] {
+    case Resolved;
+    case AmbiguousConstParamAndConformance;
+}
+
+// Mirrors `#24198` Stage 02 `bodies.rs::resolve_reference_inner`:
+// rejects `some <builtin>` package opening binders with `BindingNameConflict`
+// carrying `TypeLookup::BuiltinSomeOpening`.
+public machine validate_some_opening_package_name(
+    is_builtin_type_spelling: bool
+) -> SomeOpeningNameOutcome
+    reaches none {
+    match is_builtin_type_spelling {
+        true -> SomeOpeningNameOutcome::BuiltinTypeConflict,
+        false -> SomeOpeningNameOutcome::Allowed
+    }
+}
+
+// Mirrors `#24198` Stage 02 `declarations.rs::index_item`:
+// rejects duplicate named conformance aliases with `DuplicateDeclaration`
+// carrying `TypeLookup::DuplicateNamedConformanceAlias`.
+public machine validate_named_conformance_alias(
+    existing_aliases: @[u64],
+    candidate_alias_id: u64
+) -> ConformanceAliasOutcome
+    reaches none {
+    match contains_u64(existing_aliases, candidate_alias_id) {
+        true -> ConformanceAliasOutcome::DuplicateAlias,
+        false -> ConformanceAliasOutcome::Unique
+    }
+}
+
+// Mirrors `#24198` Stage 02 `bodies.rs::resolve_call_expression`:
+// rejects two-segment static calls `Owner::member` when `Owner` resolves locally
+// to a `GenericConstParam` while an enclosing parent scope declares a named
+// conformance with the same spelling.
+public machine classify_static_call_owner(
+    local_candidate_is_const_param: bool,
+    enclosing_parent_has_conformance: bool
+) -> StaticCallOwnerOutcome
+    reaches none {
+    match local_candidate_is_const_param && enclosing_parent_has_conformance {
+        true -> StaticCallOwnerOutcome::AmbiguousConstParamAndConformance,
+        false -> StaticCallOwnerOutcome::Resolved
+    }
+}

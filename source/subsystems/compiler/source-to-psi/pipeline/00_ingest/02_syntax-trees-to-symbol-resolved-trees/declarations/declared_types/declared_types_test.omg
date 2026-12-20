@@ -823,3 +823,55 @@ public machine test_bound_stack_and_trait_rewrite_above_4096_and_sorted_fast_pat
     let empty_trans: [|control_flow|::TransitionPattern; 0] = [];
     assert_true(|entry|::declared_types_next_applied_transition_pattern(@empty_trans[..], 0u64).next == 0u64);
 }
+
+// #24198: Role-separated static owners, builtin-named `some` package openings,
+// and duplicate named conformance alias twins.
+public machine test_some_opening_conformance_alias_and_static_call_owner()
+    satisfies DeclaredTypesTests::run
+    crashes? Trap {
+    assert_true(
+        match |declared_types|::validate_some_opening_package_name(false) {
+            |declared_types|::SomeOpeningNameOutcome::Allowed -> true,
+            |declared_types|::SomeOpeningNameOutcome::BuiltinTypeConflict -> false
+        }
+    );
+    assert_true(
+        match |declared_types|::validate_some_opening_package_name(true) {
+            |declared_types|::SomeOpeningNameOutcome::BuiltinTypeConflict -> true,
+            |declared_types|::SomeOpeningNameOutcome::Allowed -> false
+        }
+    );
+
+    let existing_aliases: [u64; 2] = [101u64, 202u64];
+    assert_true(
+        match |declared_types|::validate_named_conformance_alias(@existing_aliases[..], 303u64) {
+            |declared_types|::ConformanceAliasOutcome::Unique -> true,
+            |declared_types|::ConformanceAliasOutcome::DuplicateAlias -> false
+        }
+    );
+    assert_true(
+        match |declared_types|::validate_named_conformance_alias(@existing_aliases[..], 202u64) {
+            |declared_types|::ConformanceAliasOutcome::DuplicateAlias -> true,
+            |declared_types|::ConformanceAliasOutcome::Unique -> false
+        }
+    );
+
+    assert_true(
+        match |declared_types|::classify_static_call_owner(true, true) {
+            |declared_types|::StaticCallOwnerOutcome::AmbiguousConstParamAndConformance -> true,
+            |declared_types|::StaticCallOwnerOutcome::Resolved -> false
+        }
+    );
+    assert_true(
+        match |declared_types|::classify_static_call_owner(true, false) {
+            |declared_types|::StaticCallOwnerOutcome::Resolved -> true,
+            |declared_types|::StaticCallOwnerOutcome::AmbiguousConstParamAndConformance -> false
+        }
+    );
+    assert_true(
+        match |declared_types|::classify_static_call_owner(false, true) {
+            |declared_types|::StaticCallOwnerOutcome::Resolved -> true,
+            |declared_types|::StaticCallOwnerOutcome::AmbiguousConstParamAndConformance -> false
+        }
+    );
+}

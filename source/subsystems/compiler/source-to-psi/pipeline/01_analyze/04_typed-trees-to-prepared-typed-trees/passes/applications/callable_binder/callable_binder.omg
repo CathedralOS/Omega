@@ -756,3 +756,93 @@ public machine plan_polymorphic_callable_redirect(
             }
     }
 }
+
+// --- #24198 Requirement bindings, role-separated binders, and callback service ceilings ---
+
+public const STATIC_ARG_KIND_TYPE: u8 = 0u8;
+public const STATIC_ARG_KIND_CONST_VALUE: u8 = 1u8;
+public const STATIC_ARG_KIND_REQUIREMENT_BINDING: u8 = 2u8;
+
+public const VERDICT_REJECT_SERVICE_CEILING: u8 = 13u8;
+public const VERDICT_REJECT_UNKNOWN_STATIC_ARG: u8 = 14u8;
+
+public const EVIDENCE_STATUS_OPEN: u8 = 0u8;
+public const EVIDENCE_STATUS_CLOSED: u8 = 1u8;
+public const EVIDENCE_STATUS_EXCEEDED_CEILING: u8 = 2u8;
+
+public data RequirementBindingInput [copy] {
+    argument_kind: u8;
+    binding_is_inline: bool;
+    binding_is_const_aliased: bool;
+    binding_is_forwarded: bool;
+    binding_satisfies_contract: bool;
+}
+
+// Mirrors `#24198` Stage 04 `const_eval.rs`, `static_arguments.rs`, and
+// `providers_and_binders.rs`: accepts `RequirementBinding` static arguments
+// (inline, const-aliased, or forwarded) when their contract holds, and fails
+// closed on unknown argument tags or unsatisfied contracts.
+public machine validate_requirement_binding_static_arg(
+    input: RequirementBindingInput
+) -> u8
+    reaches none {
+    match input.argument_kind {
+        0u8 -> VERDICT_OK,
+        1u8 -> VERDICT_OK,
+        2u8 ->
+            match (input.binding_is_inline || input.binding_is_const_aliased || input.binding_is_forwarded) && input.binding_satisfies_contract {
+                true -> VERDICT_OK,
+                false -> VERDICT_REJECT_STATIC_PARAMETERS
+            },
+        _ -> VERDICT_REJECT_UNKNOWN_STATIC_ARG
+    }
+}
+
+// Mirrors `#24198` Stage 04 `static_arguments.rs`: keep `const`-parameter
+// machine arguments encoded as spec symbols even when their identifier shares
+// a builtin type spelling such as `u32`.
+public machine should_preserve_machine_spec_symbol(
+    parameter_kind: u8,
+    argument_is_machine: bool,
+    shares_builtin_type_spelling: bool
+) -> bool
+    reaches none {
+    match parameter_kind {
+        1u8 -> argument_is_machine,
+        _ -> false
+    }
+}
+
+// Mirrors `#24198` Stage 05 `bodies/expressions.rs` and `context/type_lowering.rs`:
+// treats `RequirementBinding` evidence as closed under finite generic ceilings,
+// failing closed if the active expansion depth reaches or exceeds the ceiling.
+public machine classify_requirement_binding_evidence(
+    argument_kind: u8,
+    active_depth: u64,
+    generic_ceiling: u64
+) -> u8
+    reaches none {
+    match argument_kind == STATIC_ARG_KIND_REQUIREMENT_BINDING {
+        false -> EVIDENCE_STATUS_OPEN,
+        true ->
+            match active_depth < generic_ceiling {
+                true -> EVIDENCE_STATUS_CLOSED,
+                false -> EVIDENCE_STATUS_EXCEEDED_CEILING
+            }
+    }
+}
+
+// Mirrors `#24198` Stage 05 `side_table_lowering.rs`:
+// rejects `synthetic_spec` provider specializations when the static requirement
+// declares an explicit `reaches none` ceiling and the callee publishes a
+// non-empty service reach ceiling.
+public machine validate_callback_service_ceiling(
+    declares_explicit_reaches_none: bool,
+    callee_has_nonempty_service_ceiling: bool
+) -> u8
+    reaches none {
+    match declares_explicit_reaches_none && callee_has_nonempty_service_ceiling {
+        true -> VERDICT_REJECT_SERVICE_CEILING,
+        false -> VERDICT_OK
+    }
+}
