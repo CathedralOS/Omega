@@ -152,10 +152,10 @@ public machine linux_entry_and_policy_record(
 )
     satisfies EntryTests::run
     crashes? Trap {
-    // Rust --emit-psi --target linux_x86_64 with a ProgramEntry binding.
+    // Rust --emit-psi --target linux_x86_64 record with the relocated entry path.
     // Compare the published record after machine provenance. Its one schema
     // declaration owns both the program entry and its calling policy.
-    let expected: @[u8] = "\0\x01$\x02\0\0\0\x04\0\x01$\x02\0\0\0\x04\x01$\x02\0\0\x1etargets/linux_x86_64/entry.omg\x0d\x01\0\0d\0\0\0";
+    let expected: @[u8] = "\0\x01$\x02\0\0\0\x04\0\x01$\x02\0\0\0\x04\x01$\x02\0\0\x26entry/platforms/linux/x86_64/entry.omg\x0d\x01\0\0d\0\0\0";
     let name: @[u8] = "toolchain-contract::targets::linux_x86_64::LinuxX86_64Application";
     let declaration: |selections|::TextSpan = |selections|::module_push_bytes(@mutable buffers.module_view, name);
     buffers.module_view.schema_reqs[0] = |selections|::SchemaRequestInfo {
@@ -172,8 +172,8 @@ public machine linux_entry_and_policy_record(
     fail_if(!|publication|::pub_push_calling_location(@mutable buffers.metadata, |publication|::CallingLocationRow { declaration: 548, location: location }));
     prepare_owners(buffers);
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
-    fail_if(round_trip(buffers) != 62);
-    fail_if(!same_bytes(expected, @buffers.bytes[2..62], 0));
+    fail_if(round_trip(buffers) != 70);
+    fail_if(!same_bytes(expected, @buffers.bytes[2..70], 0));
 }
 
 public machine shared_schema_and_calling_owners(
