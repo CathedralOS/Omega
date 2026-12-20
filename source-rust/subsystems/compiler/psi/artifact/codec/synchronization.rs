@@ -1300,6 +1300,10 @@ fn visit_inventory(
         for block in &machine.blocks {
             for op in &block.operations {
                 let row = match operation(&op.kind) {
+                    // The interpreter checks the installed processor model and flags for
+                    // each of these typed effects before entry. Keep port I/O, fences
+                    // and other hardware operations behind their own admission.
+                    Other(141) if serial && modeled_processor_effect(machine, &op.kind) => Other(0),
                     // Psi treats pause and prefetch as unit-valued hints. Only
                     // discharge dormant hints, never a reached hardware row.
                     Other(141)
@@ -1355,8 +1359,15 @@ fn visit_inventory(
                 | Terminator::ReturnStructural { .. }
                 | Terminator::Crash { .. } => Other(0),
             });
-            if block.assembly_exit.is_some() {
-                emit(Other(142));
+            // Ordinary assembly edges carry register constraints on a checked Psi
+            // transition. Only a hardware entry exit leaves the interpreter model.
+            if let Some(exit) = &block.assembly_exit {
+                use terminal_psi::AssemblyExitConstraint;
+                match exit {
+                    AssemblyExitConstraint::Adjacent { .. }
+                    | AssemblyExitConstraint::ScalarReturn(_) => emit(Other(0)),
+                    AssemblyExitConstraint::HardwareEntryExit(_) => emit(Other(142)),
+                }
             }
         }
         if machine.published_may_suspend
@@ -1372,6 +1383,23 @@ fn visit_inventory(
             emit(MayBlock);
         }
     }
+}
+
+fn modeled_processor_effect(machine: &terminal_psi::TerminalMachine, kind: &OperationKind) -> bool {
+    use terminal_psi::{RegisterAccessEvent, RegisterTargetApplicability};
+    machine.assembly_target_requirement != RegisterTargetApplicability::Any
+        && matches!(
+            kind,
+            OperationKind::GlobalDescriptorTable { .. }
+                | OperationKind::RegisterAccess {
+                    event: RegisterAccessEvent::Read { .. }
+                        | RegisterAccessEvent::Write { .. }
+                        | RegisterAccessEvent::ModelSpecificRead { .. }
+                        | RegisterAccessEvent::ModelSpecificWrite { .. }
+                        | RegisterAccessEvent::InterruptControl { .. },
+                    ..
+                }
+        )
 }
 
 // Force a decision when either the operation or the atomic vocabulary
