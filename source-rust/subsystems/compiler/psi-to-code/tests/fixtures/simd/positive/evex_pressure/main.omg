@@ -1,0 +1,193 @@
+use {hardware}/simd/f32x16.omg;
+use {hardware}/simd/i16x16.omg;
+use {hardware}/simd/f32x4.omg;
+use {hardware}/simd/simd.omg;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+// Define each chain before reducing it. Reverse the XMM reduction so
+// scheduling cannot consume and free each value immediately.
+public trait Pressure4 {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine pressure4()
+    satisfies Pressure4::compare
+    crashes? Trap {
+    let value1: |simd|::Lanes<f32, 4> = |f32x4|::splat(1.0f32);
+    let value2: |simd|::Lanes<f32, 4> = |f32x4|::add(@value1, @value1);
+    let value3: |simd|::Lanes<f32, 4> = |f32x4|::add(@value2, @value1);
+    let value4: |simd|::Lanes<f32, 4> = |f32x4|::add(@value3, @value1);
+    let value5: |simd|::Lanes<f32, 4> = |f32x4|::add(@value4, @value1);
+    let value6: |simd|::Lanes<f32, 4> = |f32x4|::add(@value5, @value1);
+    let value7: |simd|::Lanes<f32, 4> = |f32x4|::add(@value6, @value1);
+    let value8: |simd|::Lanes<f32, 4> = |f32x4|::add(@value7, @value1);
+    let value9: |simd|::Lanes<f32, 4> = |f32x4|::add(@value8, @value1);
+    let value10: |simd|::Lanes<f32, 4> = |f32x4|::add(@value9, @value1);
+    let value11: |simd|::Lanes<f32, 4> = |f32x4|::add(@value10, @value1);
+    let value12: |simd|::Lanes<f32, 4> = |f32x4|::add(@value11, @value1);
+    let value13: |simd|::Lanes<f32, 4> = |f32x4|::add(@value12, @value1);
+    let value14: |simd|::Lanes<f32, 4> = |f32x4|::add(@value13, @value1);
+    let value15: |simd|::Lanes<f32, 4> = |f32x4|::add(@value14, @value1);
+    let value16: |simd|::Lanes<f32, 4> = |f32x4|::add(@value15, @value1);
+    let value17: |simd|::Lanes<f32, 4> = |f32x4|::add(@value16, @value1);
+    let value18: |simd|::Lanes<f32, 4> = |f32x4|::add(@value17, @value1);
+    let total2: |simd|::Lanes<f32, 4> = |f32x4|::add(@value18, @value17);
+    let total3: |simd|::Lanes<f32, 4> = |f32x4|::add(@total2, @value16);
+    let total4: |simd|::Lanes<f32, 4> = |f32x4|::add(@total3, @value15);
+    let total5: |simd|::Lanes<f32, 4> = |f32x4|::add(@total4, @value14);
+    let total6: |simd|::Lanes<f32, 4> = |f32x4|::add(@total5, @value13);
+    let total7: |simd|::Lanes<f32, 4> = |f32x4|::add(@total6, @value12);
+    let total8: |simd|::Lanes<f32, 4> = |f32x4|::add(@total7, @value11);
+    let total9: |simd|::Lanes<f32, 4> = |f32x4|::add(@total8, @value10);
+    let total10: |simd|::Lanes<f32, 4> = |f32x4|::add(@total9, @value9);
+    let total11: |simd|::Lanes<f32, 4> = |f32x4|::add(@total10, @value8);
+    let total12: |simd|::Lanes<f32, 4> = |f32x4|::add(@total11, @value7);
+    let total13: |simd|::Lanes<f32, 4> = |f32x4|::add(@total12, @value6);
+    let total14: |simd|::Lanes<f32, 4> = |f32x4|::add(@total13, @value5);
+    let total15: |simd|::Lanes<f32, 4> = |f32x4|::add(@total14, @value4);
+    let total16: |simd|::Lanes<f32, 4> = |f32x4|::add(@total15, @value3);
+    let total17: |simd|::Lanes<f32, 4> = |f32x4|::add(@total16, @value2);
+    let total18: |simd|::Lanes<f32, 4> = |f32x4|::add(@total17, @value1);
+    transition total18.values[0] == 171.0f32 && total18.values[3] == 171.0f32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public trait PressureWords {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine pressure_words()
+    satisfies PressureWords::compare
+    crashes? Trap {
+    let value1: |simd|::Lanes<i16, 16> = |i16x16|::splat(1i16);
+    let value2: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value1, @value1);
+    let value3: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value2, @value1);
+    let value4: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value3, @value1);
+    let value5: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value4, @value1);
+    let value6: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value5, @value1);
+    let value7: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value6, @value1);
+    let value8: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value7, @value1);
+    let value9: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value8, @value1);
+    let value10: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value9, @value1);
+    let value11: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value10, @value1);
+    let value12: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value11, @value1);
+    let value13: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value12, @value1);
+    let value14: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value13, @value1);
+    let value15: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value14, @value1);
+    let value16: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value15, @value1);
+    let value17: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value16, @value1);
+    let value18: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value17, @value1);
+    let total2: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@value1, @value2);
+    let total3: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total2, @value3);
+    let total4: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total3, @value4);
+    let total5: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total4, @value5);
+    let total6: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total5, @value6);
+    let total7: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total6, @value7);
+    let total8: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total7, @value8);
+    let total9: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total8, @value9);
+    let total10: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total9, @value10);
+    let total11: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total10, @value11);
+    let total12: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total11, @value12);
+    let total13: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total12, @value13);
+    let total14: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total13, @value14);
+    let total15: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total14, @value15);
+    let total16: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total15, @value16);
+    let total17: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total16, @value17);
+    let total18: |simd|::Lanes<i16, 16> = |i16x16|::wrapping_add(@total17, @value18);
+    transition total18.values[0] == 171i16 && total18.values[15] == 171i16 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public trait Checks {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine guarded()
+    satisfies Checks::compare
+    crashes? Trap {
+    transition |x86|::cpu_supports(|x86|::Feature::Avx512vl) {
+        true -> {
+            transition |x86|::cpu_supports(|x86|::Feature::Avx512bw) {
+                true -> pressure_words(),
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+// The 24 live vectors need more than the legacy 16-register bank.
+// The exact sum of 1 through 24 is 300 in every lane.
+public trait PressureChecks {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine pressure()
+    satisfies PressureChecks::compare
+    crashes? Trap {
+    let value1: |simd|::Lanes<f32, 16> = |f32x16|::splat(1.0f32);
+    let value2: |simd|::Lanes<f32, 16> = |f32x16|::add(@value1, @value1);
+    let value3: |simd|::Lanes<f32, 16> = |f32x16|::add(@value2, @value1);
+    let value4: |simd|::Lanes<f32, 16> = |f32x16|::add(@value3, @value1);
+    let value5: |simd|::Lanes<f32, 16> = |f32x16|::add(@value4, @value1);
+    let value6: |simd|::Lanes<f32, 16> = |f32x16|::add(@value5, @value1);
+    let value7: |simd|::Lanes<f32, 16> = |f32x16|::add(@value6, @value1);
+    let value8: |simd|::Lanes<f32, 16> = |f32x16|::add(@value7, @value1);
+    let value9: |simd|::Lanes<f32, 16> = |f32x16|::add(@value8, @value1);
+    let value10: |simd|::Lanes<f32, 16> = |f32x16|::add(@value9, @value1);
+    let value11: |simd|::Lanes<f32, 16> = |f32x16|::add(@value10, @value1);
+    let value12: |simd|::Lanes<f32, 16> = |f32x16|::add(@value11, @value1);
+    let value13: |simd|::Lanes<f32, 16> = |f32x16|::add(@value12, @value1);
+    let value14: |simd|::Lanes<f32, 16> = |f32x16|::add(@value13, @value1);
+    let value15: |simd|::Lanes<f32, 16> = |f32x16|::add(@value14, @value1);
+    let value16: |simd|::Lanes<f32, 16> = |f32x16|::add(@value15, @value1);
+    let value17: |simd|::Lanes<f32, 16> = |f32x16|::add(@value16, @value1);
+    let value18: |simd|::Lanes<f32, 16> = |f32x16|::add(@value17, @value1);
+    let value19: |simd|::Lanes<f32, 16> = |f32x16|::add(@value18, @value1);
+    let value20: |simd|::Lanes<f32, 16> = |f32x16|::add(@value19, @value1);
+    let value21: |simd|::Lanes<f32, 16> = |f32x16|::add(@value20, @value1);
+    let value22: |simd|::Lanes<f32, 16> = |f32x16|::add(@value21, @value1);
+    let value23: |simd|::Lanes<f32, 16> = |f32x16|::add(@value22, @value1);
+    let value24: |simd|::Lanes<f32, 16> = |f32x16|::add(@value23, @value1);
+    let total2: |simd|::Lanes<f32, 16> = |f32x16|::add(@value1, @value2);
+    let total3: |simd|::Lanes<f32, 16> = |f32x16|::add(@total2, @value3);
+    let total4: |simd|::Lanes<f32, 16> = |f32x16|::add(@total3, @value4);
+    let total5: |simd|::Lanes<f32, 16> = |f32x16|::add(@total4, @value5);
+    let total6: |simd|::Lanes<f32, 16> = |f32x16|::add(@total5, @value6);
+    let total7: |simd|::Lanes<f32, 16> = |f32x16|::add(@total6, @value7);
+    let total8: |simd|::Lanes<f32, 16> = |f32x16|::add(@total7, @value8);
+    let total9: |simd|::Lanes<f32, 16> = |f32x16|::add(@total8, @value9);
+    let total10: |simd|::Lanes<f32, 16> = |f32x16|::add(@total9, @value10);
+    let total11: |simd|::Lanes<f32, 16> = |f32x16|::add(@total10, @value11);
+    let total12: |simd|::Lanes<f32, 16> = |f32x16|::add(@total11, @value12);
+    let total13: |simd|::Lanes<f32, 16> = |f32x16|::add(@total12, @value13);
+    let total14: |simd|::Lanes<f32, 16> = |f32x16|::add(@total13, @value14);
+    let total15: |simd|::Lanes<f32, 16> = |f32x16|::add(@total14, @value15);
+    let total16: |simd|::Lanes<f32, 16> = |f32x16|::add(@total15, @value16);
+    let total17: |simd|::Lanes<f32, 16> = |f32x16|::add(@total16, @value17);
+    let total18: |simd|::Lanes<f32, 16> = |f32x16|::add(@total17, @value18);
+    let total19: |simd|::Lanes<f32, 16> = |f32x16|::add(@total18, @value19);
+    let total20: |simd|::Lanes<f32, 16> = |f32x16|::add(@total19, @value20);
+    let total21: |simd|::Lanes<f32, 16> = |f32x16|::add(@total20, @value21);
+    let total22: |simd|::Lanes<f32, 16> = |f32x16|::add(@total21, @value22);
+    let total23: |simd|::Lanes<f32, 16> = |f32x16|::add(@total22, @value23);
+    let total24: |simd|::Lanes<f32, 16> = |f32x16|::add(@total23, @value24);
+    transition total24.values[0] == 300.0f32 && total24.values[7] == 300.0f32 && total24.values[15] == 300.0f32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

@@ -2736,77 +2736,100 @@ fn encode_vector_transfer(
         resolve_xmm(physical, vec_id)?
     };
     let mut bytes = Vec::with_capacity(10);
-    let opcode = match byte_count {
-        4 => {
-            if is_load {
-                0x6e
-            } else {
-                0x7e
+    if vector >= 16 {
+        if byte_count != 16 || index_scale.is_some() {
+            return Err(Error::EncodedFormMismatch);
+        }
+        let instruction = if is_load {
+            Insn::VmovdquLoad {
+                destination_xmm: vector,
+                base,
+                disp: byte_offset,
             }
-        }
-        8 => {
-            if is_load {
-                0x7e
-            } else {
-                0xd6
-            }
-        }
-        _ => {
-            if is_load {
-                0x6f
-            } else {
-                0x7f
-            }
-        }
-    };
-    let legacy_sse = matches!(byte_count, 8 | 16) || family == Family::PackedLoad32ScaledIndexed;
-    if legacy_sse {
-        // MOVD (scaled), MOVQ, and MOVDQU must also run without AVX.
-        bytes.push(match (byte_count, is_load) {
-            (4, _) => 0x66,
-            (8, true) => 0xf3,
-            (8, false) => 0x66,
-            _ => 0xf3,
-        });
-        let prefix = rex(false, vector, index, base);
-        if prefix != 0x40 {
-            bytes.push(prefix);
-        }
-        bytes.push(0x0f);
-    } else {
-        // VMOVD uses VEX.128.66 and VMOVDQU uses VEX.256.F3.
-        let vex_flags = if byte_count == 4 { 0x79 } else { 0x7e };
-        let inverted_register = (!(vector >> 3) & 1) << 7;
-        if index < 8 && base < 8 {
-            bytes.extend_from_slice(&[0xc5, inverted_register | vex_flags]);
         } else {
-            let inverted_index = (!(index >> 3) & 1) << 6;
-            let inverted_base = (!(base >> 3) & 1) << 5;
-            bytes.extend_from_slice(&[
-                0xc4,
-                inverted_register | inverted_index | inverted_base | 0x01,
-                vex_flags,
-            ]);
-        }
-    }
-    bytes.push(opcode);
-    if let Some(scale) = index_scale {
-        let mode = if byte_offset == 0 && (base & 7) != 5 {
-            0
-        } else if i8::try_from(byte_offset).is_ok() {
-            1
-        } else {
-            2
+            Insn::VmovdquStore {
+                source_xmm: vector,
+                base,
+                disp: byte_offset,
+            }
         };
-        bytes.push(modrm(mode, vector, 4));
-        bytes.push(((scale.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
-        match mode {
-            1 => bytes.push(byte_offset as i8 as u8),
-            2 => bytes.extend_from_slice(&byte_offset.to_le_bytes()),
-            _ => {}
-        }
+        instruction
+            .encode(&mut bytes)
+            .ok_or(Error::EncodedFormMismatch)?;
     } else {
-        append_base_displacement(&mut bytes, vector, base, byte_offset);
+        let opcode = match byte_count {
+            4 => {
+                if is_load {
+                    0x6e
+                } else {
+                    0x7e
+                }
+            }
+            8 => {
+                if is_load {
+                    0x7e
+                } else {
+                    0xd6
+                }
+            }
+            _ => {
+                if is_load {
+                    0x6f
+                } else {
+                    0x7f
+                }
+            }
+        };
+        let legacy_sse =
+            matches!(byte_count, 8 | 16) || family == Family::PackedLoad32ScaledIndexed;
+        if legacy_sse {
+            // MOVD (scaled), MOVQ, and MOVDQU must also run without AVX.
+            bytes.push(match (byte_count, is_load) {
+                (4, _) => 0x66,
+                (8, true) => 0xf3,
+                (8, false) => 0x66,
+                _ => 0xf3,
+            });
+            let prefix = rex(false, vector, index, base);
+            if prefix != 0x40 {
+                bytes.push(prefix);
+            }
+            bytes.push(0x0f);
+        } else {
+            // VMOVD uses VEX.128.66 and VMOVDQU uses VEX.256.F3.
+            let vex_flags = if byte_count == 4 { 0x79 } else { 0x7e };
+            let inverted_register = (!(vector >> 3) & 1) << 7;
+            if index < 8 && base < 8 {
+                bytes.extend_from_slice(&[0xc5, inverted_register | vex_flags]);
+            } else {
+                let inverted_index = (!(index >> 3) & 1) << 6;
+                let inverted_base = (!(base >> 3) & 1) << 5;
+                bytes.extend_from_slice(&[
+                    0xc4,
+                    inverted_register | inverted_index | inverted_base | 0x01,
+                    vex_flags,
+                ]);
+            }
+        }
+        bytes.push(opcode);
+        if let Some(scale) = index_scale {
+            let mode = if byte_offset == 0 && (base & 7) != 5 {
+                0
+            } else if i8::try_from(byte_offset).is_ok() {
+                1
+            } else {
+                2
+            };
+            bytes.push(modrm(mode, vector, 4));
+            bytes.push(((scale.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
+            match mode {
+                1 => bytes.push(byte_offset as i8 as u8),
+                2 => bytes.extend_from_slice(&byte_offset.to_le_bytes()),
+                _ => {}
+            }
+        } else {
+            append_base_displacement(&mut bytes, vector, base, byte_offset);
+        }
     }
     let inputs = operands.len() - usize::from(is_load);
     let spec = PackedSpec {
@@ -2832,12 +2855,28 @@ fn encode_vector_transfer(
     build_validated(physical, spec, bytes)
 }
 
+fn check_vector_bank(
+    physical: &ValidatedPhysicalRegisterModel,
+    kind: Kind,
+    operands: &[RegisterViewId],
+) -> Result<(), Error> {
+    if operands
+        .iter()
+        .any(|&view| target_x86_64::X86VectorBank::requires_vl(physical, view))
+        && kind.evex_vl_requirement().is_none()
+    {
+        return Err(Error::EncodedFormMismatch);
+    }
+    Ok(())
+}
+
 pub(super) fn encode(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    check_vector_bank(physical, kind, operands)?;
     if avx2_vector256::handles(kind) {
         return avx2_vector256::encode(physical, kind, alternative, operands);
     }
@@ -2856,6 +2895,7 @@ pub(super) fn validate(
     operands: &[RegisterViewId],
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
+    check_vector_bank(physical, kind, operands)?;
     if avx2_vector256::handles(kind) {
         return avx2_vector256::validate(physical, kind, alternative, operands, bytes);
     }

@@ -512,6 +512,8 @@ impl IpraContext {
                         .iter()
                         .chain(&view.write_units)
                         .all(|&unit| !reserved_units.contains(unit))
+                    // A call refinement cannot confer an EVEX.VL proof.
+                    && !target_x86_64::X86VectorBank::requires_vl(environment.physical(), view_id)
                     && available.binary_search(&view_id).is_ok()
                 {
                     let mut read_units = UnitBitSet::default();

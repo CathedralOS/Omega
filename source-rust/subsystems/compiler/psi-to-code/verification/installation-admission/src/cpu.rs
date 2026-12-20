@@ -417,10 +417,9 @@ impl UnitRegisterTable {
         let mut x86_gen = [None::<usize>; 16];
         let mut x86_ymm = [None::<usize>; 16];
         let mut x86_xmm = [None::<usize>; 16];
-        // EVEX-only zmm16..zmm31 are caller-saved on both System V and Microsoft x64
-        // ABIs and are never part of the 16-lane XMM calling-plan register bank; their
-        // architectural use/clobber is still tracked via `MachineState::VectorRegisters`.
-        let mut x86_evex_zmm = [None::<usize>; 16];
+        // Only the low bank has ABI register numbers. Its top 256 bits
+        // and every lane of the high bank are volatile vector state.
+        let mut x86_evex_zmm = [None::<usize>; 32];
         let mut max_unit = 0usize;
         let mut any_unit = false;
         for (vidx, view) in model.views.iter().enumerate() {
@@ -441,10 +440,8 @@ impl UnitRegisterTable {
                 x86_ymm[i].get_or_insert(vidx);
             } else if let Some(i) = parse_numbered_reg(name, "xmm", 16) {
                 x86_xmm[i].get_or_insert(vidx);
-            } else if let Some(i) = parse_numbered_reg(name, "zmm", 32)
-                && i >= 16
-            {
-                x86_evex_zmm[i - 16].get_or_insert(vidx);
+            } else if let Some(i) = parse_numbered_reg(name, "zmm", 32) {
+                x86_evex_zmm[i].get_or_insert(vidx);
             }
         }
         let table_len = if any_unit { max_unit + 1 } else { 0 };
@@ -490,7 +487,8 @@ impl UnitRegisterTable {
         }
         for vidx in x86_evex_zmm.into_iter().flatten() {
             for &unit in &model.views[vidx].units {
-                entries[unit.0 as usize].evex_volatile_zmm = true;
+                let entry = &mut entries[unit.0 as usize];
+                entry.evex_volatile_zmm = entry.vector.is_none();
             }
         }
         Self { entries }

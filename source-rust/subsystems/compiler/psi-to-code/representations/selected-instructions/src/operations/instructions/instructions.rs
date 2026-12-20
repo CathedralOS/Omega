@@ -22,6 +22,7 @@
 // immediate round-trip tests live at the bottom of this file.
 
 mod effect_introspection;
+mod evex;
 mod slot_introspection;
 pub use effect_introspection::{InstructionEffect, MemoryEffect, RematerializationClass};
 pub use slot_introspection::{FrameSlotAccess, FrameSlotAccessKind, InstructionSlotRef};

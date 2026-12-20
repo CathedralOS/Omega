@@ -1,0 +1,95 @@
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    configure(builder, |x86|::Feature::Avx512bw);
+}
+
+machine build_profile_avx2(
+    builder: @mutable BuildPlan
+) {
+    configure_features(builder, |x86|::Feature::Avx2);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::pressure_words);
+    _ = builder.tests.group::<|app|::PressureWords::compare>();
+}
+
+// VL alone cannot encode VPADDW with high registers.
+machine build_profile_vl_only(
+    builder: @mutable BuildPlan
+) {
+    configure_features(builder, |x86|::Feature::Avx512vl);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::pressure_words);
+    _ = builder.tests.group::<|app|::PressureWords::compare>();
+}
+
+machine build_profile_ymm(
+    builder: @mutable BuildPlan
+) {
+    configure_features(builder, |x86|::Feature::Avx512vl);
+    builder.cpu_features.windows_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx512bw,
+        policy: CpuFeaturePolicy::Guaranteed
+    };
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::pressure_words);
+    _ = builder.tests.group::<|app|::PressureWords::compare>();
+}
+
+machine build_profile_xmm(
+    builder: @mutable BuildPlan
+) {
+    configure_features(builder, |x86|::Feature::Avx512vl);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::pressure4);
+    _ = builder.tests.group::<|app|::Pressure4::compare>();
+}
+
+machine build_profile_runtime(
+    builder: @mutable BuildPlan
+) {
+    configure_features(builder, |x86|::Feature::Avx2);
+    builder.cpu_features.windows_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx512f,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    builder.cpu_features.windows_x86_64[2] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx512vl,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    builder.cpu_features.windows_x86_64[3] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx512bw,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::guarded);
+    _ = builder.tests.group::<|app|::Checks::compare>();
+}
+
+machine build_profile_baseline(
+    builder: @mutable BuildPlan
+) {
+    configure_features(builder, |x86|::Feature::Sse2);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::pressure4);
+    _ = builder.tests.group::<|app|::Pressure4::compare>();
+}
+
+machine configure_features(
+    builder: @mutable BuildPlan,
+    feature: |x86|::Feature
+) {
+    builder.product = BuildProduct::Application { name: "evex_pressure" };
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../../../source/library/hardware" }));
+    builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set { feature: feature, policy: CpuFeaturePolicy::Guaranteed };
+    Optimizations::enable(@mutable builder.optimizations, Optimization::AutoVectorize);
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+}
+
+machine configure(
+    builder: @mutable BuildPlan,
+    feature: |x86|::Feature
+) {
+    configure_features(builder, feature);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::pressure);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::pressure);
+    _ = builder.tests.group::<|app|::PressureChecks::compare>();
+}

@@ -140,6 +140,7 @@ fn unchanged_point_limit(
 pub(crate) fn compute_reusing(
     function_index: usize,
     function: &FunctionLiveRanges,
+    evex_eligible: &[bool],
     availability: &ValidatedAllocatorAvailability,
     physical: &ValidatedPhysicalRegisterModel,
     reservations: &ValidatedRegisterReservationProfile,
@@ -160,7 +161,7 @@ pub(crate) fn compute_reusing(
         let limit = unchanged_point_limit(prev_ranges, function);
         (limit > LiveRangePoint(0)).then_some((prev_ranges, prev_legality, limit))
     });
-    let mut candidates: Option<CandidateViews<'_>> = None;
+    let mut banks: [Option<CandidateViews<'_>>; 2] = [None, None];
     let max_early_reg = function
         .early_clobbers
         .iter()
@@ -203,7 +204,26 @@ pub(crate) fn compute_reusing(
         .iter()
         .enumerate()
         .map(|(reg_index, register)| {
+            let class = physical
+                .model()
+                .classes
+                .get(usize::from(register.class.0))
+                .filter(|class| class.id == register.class)
+                .ok_or(AllocationLegalityError::UnknownClass {
+                    function: function_index,
+                    register: register.virtual_register.0,
+                    class: register.class.0,
+                })?;
+            let allow_vl = evex_eligible
+                .get(register.virtual_register.0 as usize)
+                .copied()
+                .unwrap_or(false);
+            // Changes to an opcode or its guard need not move an occurrence.
             if let Some((prev_ranges, prev_legality, limit)) = reuse_state
+                && !class
+                    .views
+                    .iter()
+                    .any(|&view| target_x86_64::X86VectorBank::requires_vl(physical, view))
                 && register.fragments.last().is_none_or(|f| f.end <= limit)
                 && let Some(prev_reg) = prev_ranges.virtual_registers.get(reg_index)
                 && let Some(prev_leg) = prev_legality.virtual_registers.get(reg_index)
@@ -217,16 +237,6 @@ pub(crate) fn compute_reusing(
             {
                 return Ok(prev_leg.clone());
             }
-            let class = physical
-                .model()
-                .classes
-                .get(usize::from(register.class.0))
-                .filter(|class| class.id == register.class)
-                .ok_or(AllocationLegalityError::UnknownClass {
-                    function: function_index,
-                    register: register.virtual_register.0,
-                    class: register.class.0,
-                })?;
             let available = availability.unconstrained_views(register.class).ok_or(
                 AllocationLegalityError::UnknownClass {
                     function: function_index,
@@ -238,8 +248,8 @@ pub(crate) fn compute_reusing(
                 .fragments
                 .first()
                 .map(|fragment| (fragment.block, fragment.start));
-            let candidates = candidates.get_or_insert_with(|| {
-                CandidateViews::new(function, availability, physical, reservations)
+            let candidates = banks[usize::from(allow_vl)].get_or_insert_with(|| {
+                CandidateViews::new(function, availability, physical, reservations, allow_vl)
             });
             let spans = live_points::compute(
                 function_index,
@@ -255,14 +265,8 @@ pub(crate) fn compute_reusing(
             } else {
                 &[][..]
             };
-            let early_clobber_points = early_clobbers::compute(
-                function_index,
-                early_slice,
-                register,
-                class,
-                available,
-                candidates,
-            )?;
+            let early_clobber_points =
+                early_clobbers::compute(function_index, early_slice, register, class, candidates)?;
             let entry_transitions = fixed_views::entry_transitions(register);
             Ok(VirtualRegisterAllocationLegality {
                 virtual_register: register.virtual_register,
@@ -390,6 +394,7 @@ mod tests {
         let prev_legality = compute_reusing(
             0,
             &prev_ranges,
+            &[],
             &availability,
             env.physical(),
             env.reservations(),
@@ -411,6 +416,7 @@ mod tests {
         let fresh = compute_reusing(
             0,
             &next_ranges,
+            &[],
             &availability,
             env.physical(),
             env.reservations(),
@@ -420,6 +426,7 @@ mod tests {
         let reused = compute_reusing(
             0,
             &next_ranges,
+            &[],
             &availability,
             env.physical(),
             env.reservations(),

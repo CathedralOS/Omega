@@ -1560,7 +1560,7 @@ pub(super) fn append_constraints(
             clobbers: clobber_sets[spec.clobbers as usize].clone(),
         });
     }
-    // `vzeroupper` zeroes only bits 128..255 of `ymm0..ymm15`, so we clobber
+    // `vzeroupper` zeroes bits 128..511 of `zmm0..zmm15`, so we clobber
     // `ymm_high_units` and keep live 128-bit `xmm` values intact.
     constraints.push(RegisterInstructionConstraint {
         id: RegisterConstraintId(0),

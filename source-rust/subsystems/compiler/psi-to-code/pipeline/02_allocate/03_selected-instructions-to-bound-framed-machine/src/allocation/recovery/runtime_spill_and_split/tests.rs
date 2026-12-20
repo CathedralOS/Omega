@@ -210,12 +210,17 @@ fn slot_of(slot: LocalStorageSlotId) -> FrameStorageSlotId {
 
 const VECTORS: u32 = 17;
 
-/// Seventeen packed vectors are all live at once, one more than x86-64 has
-/// `xmm` registers. Vector promotion creates exactly this shape: zeroed
-/// `VECTOR128` scratch registers stored to a local array afterwards, last
-/// vector first, so vector 0 lives longest.
+/// One more live value than the baseline XMM register bank can hold.
 fn seventeen_live_vectors(
     vector_type: ScalarType,
+) -> (ValidatedTargetRegisterEnvironment, SelectedProgram) {
+    live_vectors(vector_type, VECTORS)
+}
+
+// Define every vector before storing them in reverse order.
+fn live_vectors(
+    vector_type: ScalarType,
+    count: u32,
 ) -> (ValidatedTargetRegisterEnvironment, SelectedProgram) {
     let environment = environment();
     let keys = environment.selected_keys();
@@ -224,7 +229,7 @@ fn seventeen_live_vectors(
     let frame_address = keys.frame_address.unwrap();
     let vector_class = environment.constraint(zero).unwrap().operands[0].class;
     let pointer_class = environment.constraint(frame_address).unwrap().operands[0].class;
-    assert_eq!(homes_in(&environment, vector_class), 16);
+    assert_eq!(homes_in(&environment, vector_class), 32);
     let array = LocalStorageSlotId::Inlined {
         call_site: 0,
         slot_index: 0,
@@ -234,7 +239,7 @@ fn seventeen_live_vectors(
         instructions: Vec::new(),
     };
     let mut registers = Vec::new();
-    for vector in 0..VECTORS {
+    for vector in 0..count {
         body.push(
             SelectedInstructionKind::PackedMaterializeZero,
             zero,
@@ -242,7 +247,7 @@ fn seventeen_live_vectors(
         );
         registers.push(scratch(vector, vector_class, vector_type));
     }
-    let pointer = VECTORS;
+    let pointer = count;
     body.push(
         SelectedInstructionKind::FrameAddress {
             slot: slot_of(array),
@@ -252,7 +257,7 @@ fn seventeen_live_vectors(
         &[pointer],
     );
     registers.push(scratch(pointer, pointer_class, unsigned(64)));
-    for vector in (0..VECTORS).rev() {
+    for vector in (0..count).rev() {
         body.push(
             SelectedInstructionKind::PackedStore128 {
                 byte_offset: 16 * vector,
@@ -263,11 +268,42 @@ fn seventeen_live_vectors(
     }
     let slots = vec![SelectedLocalStorageSlot {
         id: array,
-        byte_size: 16 * VECTORS,
+        byte_size: 16 * count,
         alignment: 16,
     }];
     let selected = program(&environment, slots, registers, body, Vec::new());
     (environment, selected)
+}
+
+#[test]
+fn evex_vl_doubles_usable_xmm_homes_only_with_the_required_proof() {
+    use target::{
+        X86FeatureSet,
+        X86TargetFeature::{Avx2, Avx512bw, Avx512vl},
+    };
+    for (feature, count, fits) in [
+        (Avx2, 17, false),
+        (Avx512bw, 17, false),
+        (Avx512vl, 32, true),
+        (Avx512vl, 33, false),
+    ] {
+        let (environment, mut selected) = live_vectors(unsigned(128), count);
+        let plan = Arc::make_mut(&mut selected.plan);
+        plan.contracts = Arc::new(
+            (*plan.contracts)
+                .clone()
+                .with_x86_deployment_features(X86FeatureSet::from_feature(feature)),
+        );
+        let result = assign(&environment, &selected);
+        if fits {
+            result.expect("all 32 EVEX homes should be available without spill recovery");
+        } else {
+            assert!(
+                matches!(result, Err(RegisterHomeError::NoCompatibleHome { .. })),
+                "{feature:?} {count}: {result:?}"
+            );
+        }
+    }
 }
 
 #[test]

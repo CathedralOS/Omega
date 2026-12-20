@@ -37,45 +37,14 @@ pub(super) fn resolve_ymm(
         .ok_or(Error::EncodedFormMismatch)
 }
 
-// `vzeroupper` zeroes only bits 128..255 of `ymm0..ymm15` (`view.units[1]` in
-// the canonical physical register model), leaving the low 128-bit XMM halves intact.
+// Only registers 0..15 lose bits 128..511. High EVEX registers survive.
 pub(super) fn ymm_high_units(
     physical: &ValidatedPhysicalRegisterModel,
 ) -> Result<Vec<RegisterUnitId>, Error> {
-    if physical.identity() == crate::canonical_x86_64_physical_register_model_identity() {
-        static CANONICAL_YMM_HIGH: std::sync::OnceLock<Vec<RegisterUnitId>> =
-            std::sync::OnceLock::new();
-        let units = CANONICAL_YMM_HIGH.get_or_init(|| {
-            const NAMES: [&str; 16] = [
-                "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9",
-                "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
-            ];
-            let mut out = Vec::with_capacity(16);
-            for name in NAMES {
-                let view = physical
-                    .model()
-                    .view_named(name)
-                    .expect("canonical x86-64 ymm view");
-                out.push(view.units[1]);
-            }
-            register_model::sorted_units(out)
-        });
-        return Ok(units.clone());
+    if physical.identity() != crate::canonical_x86_64_physical_register_model_identity() {
+        return Err(Error::NonCanonicalPhysicalModel);
     }
-    const NAMES: [&str; 16] = [
-        "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10",
-        "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
-    ];
-    let mut units = Vec::with_capacity(16);
-    for name in NAMES {
-        let view = physical
-            .model()
-            .view_named(name)
-            .ok_or(Error::NonCanonicalPhysicalModel)?;
-        let &high = view.units.get(1).ok_or(Error::NonCanonicalPhysicalModel)?;
-        units.push(high);
-    }
-    Ok(register_model::sorted_units(units))
+    Ok(target_x86_64::register_model::ymm_high_units())
 }
 
 fn ymm0_to_3_units(
@@ -298,19 +267,15 @@ fn spec(
             let base = resolve_gpr(physical, pointer)?;
             let destination_zmm = resolve_zmm(physical, destination)?;
             Ok(Vector256Spec {
-                instructions: vec![if let Kind::PackedLoadInteger512 { lane_bytes } = kind {
-                    Insn::LoadIntegerZmm {
-                        lane: integer_lane(lane_bytes)?,
-                        destination_zmm,
-                        base,
-                        displacement,
-                    }
-                } else {
-                    Insn::VmovupsLoadZmm {
-                        destination_zmm,
-                        base,
-                        displacement,
-                    }
+                instructions: vec![Insn::LoadIntegerZmm {
+                    lane: if let Kind::PackedLoadInteger512 { lane_bytes } = kind {
+                        integer_lane(lane_bytes)?
+                    } else {
+                        crate::x86_64_encoding::packed_integer::ZmmLane::Qword
+                    },
+                    destination_zmm,
+                    base,
+                    displacement,
                 }],
                 reads: vec![pointer],
                 writes: vec![destination],
@@ -337,19 +302,15 @@ fn spec(
             let base = resolve_gpr(physical, pointer)?;
             let source_zmm = resolve_zmm(physical, source)?;
             Ok(Vector256Spec {
-                instructions: vec![if let Kind::PackedStoreInteger512 { lane_bytes } = kind {
-                    Insn::StoreIntegerZmm {
-                        lane: integer_lane(lane_bytes)?,
-                        source_zmm,
-                        base,
-                        displacement,
-                    }
-                } else {
-                    Insn::VmovupsStoreZmm {
-                        source_zmm,
-                        base,
-                        displacement,
-                    }
+                instructions: vec![Insn::StoreIntegerZmm {
+                    lane: if let Kind::PackedStoreInteger512 { lane_bytes } = kind {
+                        integer_lane(lane_bytes)?
+                    } else {
+                        crate::x86_64_encoding::packed_integer::ZmmLane::Qword
+                    },
+                    source_zmm,
+                    base,
+                    displacement,
                 }],
                 reads: vec![pointer, source],
                 writes: Vec::new(),

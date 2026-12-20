@@ -516,7 +516,13 @@ fn late_vzeroupper_placement_inserts_before_calls_and_returns_only_for_vector256
         if inst.kind == SelectedInstructionKind::VZeroUpper {
             assert_eq!(inst.constraint, vzeroupper_key);
             assert_eq!(inst.clobbers, vzeroupper_row.clobbers);
-            assert_eq!(inst.clobbers.len(), 16);
+            for index in 0..32 {
+                let model = env.physical().model();
+                let vector = model.view_named(&format!("zmm{index}")).unwrap();
+                for (lane, unit) in vector.units.iter().enumerate() {
+                    assert_eq!(inst.clobbers.contains(unit), index < 16 && lane > 0);
+                }
+            }
         }
     }
 

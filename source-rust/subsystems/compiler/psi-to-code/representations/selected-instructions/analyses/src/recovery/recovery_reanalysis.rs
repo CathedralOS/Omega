@@ -66,6 +66,7 @@ impl PartialLegalityRecoveryFacts {
         let count = next_plan.functions.len();
         let base_liveness_functions = &base_liveness.plan().functions;
         let base_range_functions = &base_ranges.plan().functions;
+        let evex = allocation_legality::compute::EvexVl::new(next_plan);
         let analyze = |index: usize| {
             let function = &next_plan.functions[index];
             let abi = next_plan.contracts.function_abi(function.machine);
@@ -98,6 +99,7 @@ impl PartialLegalityRecoveryFacts {
             let legality = match allocation_legality::compute::compute_function_reusing(
                 index,
                 &ranges,
+                &evex.eligible(index),
                 availability,
                 physical,
                 reservations,
@@ -226,6 +228,7 @@ pub fn reanalyze_single_function_legality(
     match allocation_legality::compute::compute_function_reusing(
         0,
         &ranges,
+        &allocation_legality::compute::EvexVl::new(plan).eligible(0),
         availability,
         physical,
         reservations,
@@ -333,6 +336,7 @@ impl UnsealedRecoveryFacts {
         let next_plan = selected.selected_plan();
         let count = next_plan.functions.len();
         let availability_unchanged = self.availability == availability.receipt().identity();
+        let previous_evex = allocation_legality::compute::EvexVl::new(prev_plan);
         let mut next = Self {
             selected: selected.shared_selected_plan(),
             availability: availability.receipt().identity(),
@@ -341,6 +345,7 @@ impl UnsealedRecoveryFacts {
             range_functions: Vec::with_capacity(count),
             legality_functions: Vec::with_capacity(count),
         };
+        let evex = allocation_legality::compute::EvexVl::new(next_plan);
         let analyze = |index: usize| {
             let function = &next_plan.functions[index];
             let abi = next_plan.contracts.function_abi(function.machine);
@@ -370,7 +375,11 @@ impl UnsealedRecoveryFacts {
                 };
                 (Arc::new(placeholder), false, Arc::new(ranges))
             };
-            let legality = if function_unchanged && availability_unchanged {
+            // Changing a caller can change a private callee's VL proof.
+            let legality = if function_unchanged
+                && availability_unchanged
+                && evex.entry_features(index) == previous_evex.entry_features(index)
+            {
                 Arc::clone(&self.legality_functions[index])
             } else {
                 let prior = self
@@ -382,6 +391,7 @@ impl UnsealedRecoveryFacts {
                 let legality = allocation_legality::compute::compute_function_reusing(
                     index,
                     &ranges,
+                    &evex.eligible(index),
                     availability,
                     physical,
                     reservations,

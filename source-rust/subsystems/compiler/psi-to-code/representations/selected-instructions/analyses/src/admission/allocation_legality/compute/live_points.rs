@@ -137,7 +137,6 @@ pub fn compute(
                 function_index,
                 register,
                 class,
-                available,
                 fragment.block,
                 point,
                 cell,

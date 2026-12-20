@@ -3992,8 +3992,7 @@ fn build_vec256_vreg_table(
     table
 }
 
-// ZMM16..31 occupy a separate register bank. They do not alias YMM0..15,
-// but wide code must still participate in the same boundary analysis.
+// Low ZMMs alias YMMs. Account for wide code even before physical allocation.
 fn wide_vector_operation(kind: SelectedInstructionKind) -> bool {
     use SelectedInstructionKind as Kind;
     matches!(

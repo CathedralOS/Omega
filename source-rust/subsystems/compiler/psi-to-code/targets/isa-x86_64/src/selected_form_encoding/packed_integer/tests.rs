@@ -463,6 +463,24 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc4, 0x41, 0xf9, 0x6e, 0xff, 0xc4, 0x42, 0x7d, 0x59, 0xff],
         ),
         (
+            Kind::PackedAddI16x16Reg,
+            Family::PackedAddI16x16Reg,
+            &["ymm25", "ymm31", "ymm24"],
+            &[0x62, 0x01, 0x35, 0x20, 0xfd, 0xc7],
+        ),
+        (
+            Kind::PackedAddF32x4Reg,
+            Family::PackedAddF32x4Reg,
+            &["xmm25", "xmm31", "xmm24"],
+            &[0x62, 0x01, 0x34, 0x00, 0x58, 0xc7],
+        ),
+        (
+            Kind::PackedLoad128 { byte_offset: 64 },
+            Family::PackedLoad128,
+            &["r12", "xmm31"],
+            &[0x62, 0x41, 0x7e, 0x08, 0x6f, 0xbc, 0x24, 64, 0, 0, 0],
+        ),
+        (
             Kind::PackedInsertHigh256Of512Reg,
             Family::PackedInsertHigh256Of512Reg,
             &["ymm0", "ymm1", "zmm16"],
@@ -1775,7 +1793,7 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
 }
 
 #[test]
-fn planar_u8_bit_select_clmul_xor_concat_and_shuffle_reg_encode_validate_and_reject_aliases() {
+fn packed_forms_obey_declared_effects_size_and_alias_constraints() {
     use selected_instructions::MachineSizeKnowledge;
     use target::NativeTarget;
     use target_x86_64::{
@@ -1801,6 +1819,24 @@ fn planar_u8_bit_select_clmul_xor_concat_and_shuffle_reg_encode_validate_and_rej
     let lanes: [u8; 8] = [0, 8, 3, 15, 7, 9, 2, 14];
 
     let valid_cases = [
+        (
+            Kind::PackedLoad128 { byte_offset: 64 },
+            Family::PackedLoad128,
+            target_x86_64::X86_64_PACKED_LOAD_128,
+            vec!["r12", "xmm31"],
+        ),
+        (
+            Kind::PackedAddF32x4Reg,
+            Family::PackedAddF32x4Reg,
+            target_x86_64::X86_64_PACKED_ADD_F32X4_REG,
+            vec!["xmm25", "xmm31", "xmm24"],
+        ),
+        (
+            Kind::PackedAddF32x8Reg,
+            Family::PackedAddF32x8Reg,
+            target_x86_64::X86_64_PACKED_ADD_F32X8_REG,
+            vec!["ymm25", "ymm31", "ymm24"],
+        ),
         (
             Kind::PackedConcatU8x8,
             Family::PackedConcatU8x8,

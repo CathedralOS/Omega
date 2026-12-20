@@ -51,6 +51,7 @@ impl<'a> CandidateViews<'a> {
         availability: &'a ValidatedAllocatorAvailability,
         physical: &'a ValidatedPhysicalRegisterModel,
         reservations: &'a ValidatedRegisterReservationProfile,
+        allow_vl: bool,
     ) -> Self {
         let model = physical.model();
         let reserved = reservations.reserved_units();
@@ -88,6 +89,7 @@ impl<'a> CandidateViews<'a> {
                 if let Some(view) = model.views.get(usize::from(view_id.0))
                     && view.id == view_id
                     && view.allocatable
+                    && (allow_vl || !target_x86_64::X86VectorBank::requires_vl(physical, view_id))
                 {
                     let mut has_reserved = false;
                     for &unit in &view.write_units {
@@ -226,7 +228,6 @@ impl<'a> CandidateViews<'a> {
         function_index: usize,
         register: &VirtualLiveRange,
         class: &RegisterClass,
-        available: &[RegisterViewId],
         block: SelectedBlockId,
         point: LiveRangePoint,
         fixed: Option<RegisterViewId>,
@@ -239,7 +240,6 @@ impl<'a> CandidateViews<'a> {
             function_index,
             register,
             class,
-            available,
             block,
             point,
             cell,
@@ -253,7 +253,6 @@ impl<'a> CandidateViews<'a> {
         function_index: usize,
         register: &VirtualLiveRange,
         class: &RegisterClass,
-        available: &[RegisterViewId],
         block: SelectedBlockId,
         point: LiveRangePoint,
         cell: usize,
@@ -261,6 +260,14 @@ impl<'a> CandidateViews<'a> {
         is_write: bool,
     ) -> Result<&Arc<[RegisterViewId]>, AllocationLegalityError> {
         if let Some(fixed) = fixed {
+            // No ABI or fixed-register constraint can grant EVEX.VL.
+            if target_x86_64::X86VectorBank::requires_vl(self.physical, fixed) {
+                return Err(AllocationLegalityError::IllegalFixedView {
+                    function: function_index,
+                    register: register.virtual_register.0,
+                    view: fixed.0,
+                });
+            }
             let view_id = fixed_candidate(
                 function_index,
                 register,
@@ -299,14 +306,8 @@ impl<'a> CandidateViews<'a> {
             let next_state = if !any_active_at_point {
                 CellCandidates::AllBaseViews
             } else {
-                let computed = self.compute_cell_candidates(
-                    class_idx,
-                    class,
-                    available,
-                    block,
-                    point,
-                    check_write_units,
-                );
+                let computed =
+                    self.compute_cell_candidates(class_idx, class, block, point, check_write_units);
                 CellCandidates::SingleBlock(block, computed)
             };
             if check_write_units {
@@ -329,14 +330,8 @@ impl<'a> CandidateViews<'a> {
             }
         };
         if needs_per_block_insert {
-            let computed = self.compute_cell_candidates(
-                class_idx,
-                class,
-                available,
-                block,
-                point,
-                check_write_units,
-            );
+            let computed =
+                self.compute_cell_candidates(class_idx, class, block, point, check_write_units);
             let slot = if check_write_units {
                 &mut self.write_cells[flat_cell_index]
             } else {
@@ -378,7 +373,6 @@ impl<'a> CandidateViews<'a> {
         &self,
         class_idx: usize,
         class: &RegisterClass,
-        available: &[RegisterViewId],
         block: SelectedBlockId,
         point: LiveRangePoint,
         check_write_units: bool,
@@ -414,7 +408,7 @@ impl<'a> CandidateViews<'a> {
         } else {
             unconstrained(
                 class,
-                available,
+                &self.base_views_by_class[class_idx],
                 block,
                 point,
                 self.function,
