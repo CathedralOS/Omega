@@ -694,8 +694,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(application) = self.cast_application(cast, scalar_type) {
             return Ok(Some(application.clauses.clone()));
         }
-        let Some(domain_def) =
-            selected.or_else(|| self.context.domain_for_subject(&domain_name, cast.value))
+        let Some(domain_def) = selected
+            .or_else(|| self.context.domain_for_subject(&domain_name, cast.value))
+            .or_else(|| self.context.domain_definition_by_name(&domain_name))
         else {
             return Ok(None);
         };
@@ -732,10 +733,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     self.context.syntax.expressions.expression(*expr_handle)
                 && let Some(bignum_val) = literal.value_bignum()
             {
-                let int_ty = match scalar_type {
+                let declared_int_ty = match param.kind {
+                    syntax_trees::item::TypeParameterKind::Const { type_reference } => self
+                        .context
+                        .type_reference_type(type_reference)
+                        .and_then(|ty| self.context.integer_type(ty)),
+                    _ => None,
+                };
+                let int_ty = declared_int_ty.unwrap_or_else(|| match scalar_type {
                     ScalarType::Integer(int_type) => int_type,
                     _ => IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
-                };
+                });
                 if let Ok(term) = ScalarTerm::integer_literal(int_ty, bignum_val) {
                     const_bindings.push((
                         param.name.as_str(self.context.syntax).to_owned(),

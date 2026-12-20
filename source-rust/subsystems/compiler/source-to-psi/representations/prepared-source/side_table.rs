@@ -217,6 +217,7 @@ pub fn decode_spec_symbol(argument: u32) -> Option<u32> {
 pub enum StaticSyntaxArgument {
     TypeReference(u32),
     Projection { call_slot: u32, ordinal: u32 },
+    FixedWidthInt { signed: bool, bits: u16 },
 }
 
 // :SpecArgTagSpace
@@ -853,6 +854,16 @@ impl PreparedSideTable {
                 next
             });
         (index < 0x2000_0000).then_some(0x6000_0000 | index as u32)
+    }
+
+    pub fn decode_syntax_argument(&self, raw: u32) -> Option<StaticSyntaxArgument> {
+        ((raw & 0xe000_0000) == 0x6000_0000)
+            .then(|| {
+                self.syntax_arguments
+                    .get((raw & 0x1fff_ffff) as usize)
+                    .copied()
+            })
+            .flatten()
     }
 
     /// Creates an empty [`PreparedSideTable`].

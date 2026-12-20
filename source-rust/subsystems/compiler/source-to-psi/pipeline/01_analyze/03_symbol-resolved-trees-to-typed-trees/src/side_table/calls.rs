@@ -2387,11 +2387,9 @@ impl<'input> SideTableTyper<'input> {
                 })
                 .or_else(|| self.symbol_type(symbol))
                 .or_else(|| {
-                    // Alias expansion precedes signature registration, including for
-                    // calls nested inside another static argument.
-                    if self.active_alias_stack.is_empty() {
-                        return None;
-                    }
+                    // Alias and data declarations can precede machine signature
+                    // registration, including for calls nested inside another
+                    // static argument.
                     let machine = self.find_machine_for_symbol(symbol)?;
                     Some(self.lower_machine_signature(machine, symbol.raw()))
                 })

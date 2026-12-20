@@ -255,6 +255,7 @@ fn resolve_inline_struct_field_chain<'a>(
             return Ok(None);
         };
         bind_definition_constants(context, &current_scope, &mut inlined_scope, generics, call)?;
+        bind_definition_type_params(context, &current_scope, &mut inlined_scope, generics, call);
         if let Some(out) = clause_calls_out.as_deref_mut()
             && let Some(machine) = resolved_inline_machine(
                 context,
@@ -879,7 +880,7 @@ pub(super) fn resolve_inline_callable_body(
     Some(InlineBody {
         parameters: inline_parameter_names(context, state),
         expression,
-        generics: arena::HandleSpan::empty(),
+        generics: machine.type_parameters,
     })
 }
 
@@ -1136,6 +1137,74 @@ pub(super) fn bind_definition_constants(
     Ok(())
 }
 
+pub(super) fn bind_definition_type_params(
+    context: &SideTableContext<'_>,
+    caller: &ClauseScope<'_>,
+    callee: &mut ClauseScope<'_>,
+    generics: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+    call: &syntax_trees::expression::TableCallExpression,
+) {
+    let parameters = context.syntax.items.type_parameters(generics);
+    if parameters.is_empty() {
+        return;
+    }
+    let arguments = if call.machine_arguments.is_empty()
+        && call.callee.is_valid()
+        && let ExpressionNode::Name {
+            application: Some(application),
+            ..
+        } = context.syntax.expressions.expression(call.callee)
+    {
+        &application.arguments
+    } else {
+        &call.machine_arguments
+    };
+    for (index, parameter) in parameters.iter().enumerate() {
+        if !matches!(parameter.kind, TypeParameterKind::Type) {
+            continue;
+        }
+        let Some(param_symbol) = context
+            .resolved
+            .parameter_symbol(parameter.name.source_span())
+        else {
+            continue;
+        };
+        let Some(argument) = arguments.get(index) else {
+            continue;
+        };
+        let resolved_ty = if argument.type_reference.is_valid() {
+            if let Some(sym) = context
+                .resolved
+                .type_symbol(context.dense_index, argument.type_reference)
+                && let Some(&(_, bound)) =
+                    caller.type_param_bindings.iter().find(|(p, _)| *p == sym)
+            {
+                Some(bound)
+            } else {
+                context
+                    .type_reference_type(argument.type_reference)
+                    .map(|raw| substitute_generic_param_type(context, raw, caller.spec_type_args))
+            }
+        } else if argument.path.len() == 1 {
+            context
+                .resolved
+                .static_argument_symbol(context.dense_index, argument)
+                .and_then(|sym| {
+                    caller
+                        .type_param_bindings
+                        .iter()
+                        .find(|(p, _)| *p == sym)
+                        .map(|&(_, ty)| ty)
+                })
+        } else {
+            None
+        };
+        if let Some(ty) = resolved_ty {
+            callee.type_param_bindings.insert(0, (param_symbol, ty));
+        }
+    }
+}
+
 pub(super) fn try_inline_proposition_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -1166,6 +1235,7 @@ pub(super) fn try_inline_proposition_call(
                 params.into_iter().zip(args.iter().copied()).collect();
             if let Some(mut inlined_scope) = scope.push_arg_substitutions(bindings) {
                 bind_definition_constants(context, scope, &mut inlined_scope, generics, call)?;
+                bind_definition_type_params(context, scope, &mut inlined_scope, generics, call);
                 return lower_proposition(context, &inlined_scope, body_expr).map(Some);
             }
         }

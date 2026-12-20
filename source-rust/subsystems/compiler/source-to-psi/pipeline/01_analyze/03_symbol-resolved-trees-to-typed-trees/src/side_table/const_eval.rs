@@ -72,19 +72,33 @@ impl<'input> SideTableTyper<'input> {
         call: &syntax_trees::expression::TableCallExpression,
         depth: usize,
     ) -> Option<u64> {
-        if depth >= 32
-            || !call.callee.is_valid()
-            || !call.arguments.is_empty()
-            || !call.machine_arguments.is_empty()
-        {
+        if depth >= 32 || !call.arguments.is_empty() {
             return None;
         }
+        let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+            if !call.machine_arguments.is_empty() {
+                &call.machine_arguments
+            } else if call.callee.is_valid()
+                && let ExpressionNode::Name {
+                    application: Some(app),
+                    ..
+                } = self.ast.expressions.expression(call.callee)
+            {
+                &app.arguments
+            } else {
+                &[]
+            };
         let symbol = self
             .resolved
             .expression_symbol(self.dense_index, handle)
             .or_else(|| {
-                self.resolved
-                    .expression_symbol(self.dense_index, call.callee)
+                call.callee
+                    .is_valid()
+                    .then(|| {
+                        self.resolved
+                            .expression_symbol(self.dense_index, call.callee)
+                    })
+                    .flatten()
             })?;
         let item = self
             .ast
@@ -96,15 +110,59 @@ impl<'input> SideTableTyper<'input> {
         let Item::Machine(machine) = self.ast.items.item(item) else {
             return None;
         };
-        if !machine.type_parameters.is_empty() || !machine.contracts.is_empty() {
+        if machine.name.as_str(self.ast) == "width_bits"
+            && let [arg] = static_args
+        {
+            if arg.type_reference.is_valid()
+                && let Some(slot) = self.dense_index.type_reference_slot(arg.type_reference)
+                && let Some(arg_ty) = self.typed.type_reference_type(slot)
+                && let Some(row) = self.typed.type_pool.row(arg_ty)
+                && row.kind == TypeKind::Int
+                && row.data_second > 0
+            {
+                return Some(u64::from(row.data_second));
+            }
+            let type_name = if arg.type_reference.is_valid()
+                && let TypeReferenceNode::Named(ident) =
+                    self.ast.type_references.type_reference(arg.type_reference)
+            {
+                Some(ident.as_str(self.ast))
+            } else if let [ident] = arg.path.as_ref() {
+                Some(ident.as_str(self.ast))
+            } else {
+                None
+            };
+            if let Some(name) = type_name
+                && let Some(rest) = name.strip_prefix('u').or_else(|| name.strip_prefix('i'))
+                && !rest.is_empty()
+                && rest.bytes().all(|b| b.is_ascii_digit())
+                && let Ok(bits) = rest.parse::<u64>()
+                && bits > 0
+            {
+                return Some(bits);
+            }
+        }
+        let has_requires_or_other = self
+            .ast
+            .items
+            .capability_contracts(machine.contracts)
+            .iter()
+            .any(|contract| !matches!(contract.kind, CapabilityContractKind::Ensures));
+        if has_requires_or_other {
             return None;
         }
         let &[state_handle] = self.ast.items.state_handles(machine.states) else {
             return None;
         };
         let state = self.ast.items.state(state_handle);
+        let state_has_requires_or_other = self
+            .ast
+            .items
+            .capability_contracts(state.contracts)
+            .iter()
+            .any(|contract| !matches!(contract.kind, CapabilityContractKind::Ensures));
         if !state.parameters.is_empty()
-            || !state.contracts.is_empty()
+            || state_has_requires_or_other
             || !state.return_type.is_valid()
             || !matches!(
                 self.ast.type_references.type_reference(state.return_type),
@@ -113,25 +171,48 @@ impl<'input> SideTableTyper<'input> {
         {
             return None;
         }
+        if !machine.type_parameters.is_empty() {
+            let has_ensures = self
+                .ast
+                .items
+                .capability_contracts(machine.contracts)
+                .iter()
+                .chain(self.ast.items.capability_contracts(state.contracts).iter())
+                .any(|contract| matches!(contract.kind, CapabilityContractKind::Ensures));
+            if !has_ensures {
+                return None;
+            }
+        }
         let statements = self.ast.items.statements(state.statements);
         let (&last_stmt, prefix) = statements.split_last()?;
-        let StatementNode::Transition(transfer) = self.ast.statements.statement(last_stmt) else {
-            return None;
-        };
-        if !matches!(
-            transfer.exit,
-            syntax_trees::statement::TransitionExit::Ordinary
-        ) || !matches!(transfer.guard, TransitionGuardNode::Always)
-            || !transfer.patterns.is_empty()
-            || transfer.continuation.is_valid()
-            || !transfer.target.is_valid()
-        {
-            return None;
-        }
-        let TransitionTargetNode::Value(result_expr) =
-            self.ast.statements.transition_target(transfer.target)
-        else {
-            return None;
+        let result_expr = match self.ast.statements.statement(last_stmt) {
+            StatementNode::Transition(transfer)
+                if matches!(
+                    transfer.exit,
+                    syntax_trees::statement::TransitionExit::Ordinary
+                ) && matches!(transfer.guard, TransitionGuardNode::Always)
+                    && transfer.patterns.is_empty()
+                    && !transfer.continuation.is_valid()
+                    && transfer.target.is_valid() =>
+            {
+                let TransitionTargetNode::Value(result_expr) =
+                    self.ast.statements.transition_target(transfer.target)
+                else {
+                    return None;
+                };
+                *result_expr
+            }
+            StatementNode::Expression(expr) => *expr,
+            StatementNode::Assembly(_)
+            | StatementNode::RootBinding(_)
+            | StatementNode::AssemblyFact(_)
+            | StatementNode::Assignment(_)
+            | StatementNode::Call(_)
+            | StatementNode::Dispatch(_)
+            | StatementNode::LocalData(_)
+            | StatementNode::ProofOutputBindingStatement(_)
+            | StatementNode::Transition(_)
+            | StatementNode::AuthoredAssembly(_) => return None,
         };
         let mut local_types: Vec<(SymbolId, TypeReferenceHandle)> = Vec::new();
         for &stmt_handle in prefix {
@@ -143,7 +224,7 @@ impl<'input> SideTableTyper<'input> {
                 local_types.push((symbol, local.type_reference));
             }
         }
-        self.eval_const_u64_with_locals(*result_expr, &local_types, depth + 1)
+        self.eval_const_u64_with_locals(result_expr, &local_types, depth + 1)
     }
 
     pub(super) fn eval_const_u64_with_locals(
@@ -1039,6 +1120,639 @@ impl<'input> SideTableTyper<'input> {
             | TypeReferenceNode::Named(_)
             | TypeReferenceNode::SomeOpening(_)
             | TypeReferenceNode::Unit => None,
+        }
+    }
+
+    pub(super) fn carrier_family_in_expr(
+        &self,
+        expr: ExpressionHandle,
+        target_param_name: &str,
+        depth: usize,
+    ) -> Option<CarrierIntegerFamily> {
+        if !expr.is_valid() || depth >= 16 {
+            return None;
+        }
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Binary(binary) => match binary.operator {
+                BinaryOperator::And => {
+                    let left =
+                        self.carrier_family_in_expr(binary.left, target_param_name, depth + 1);
+                    let right =
+                        self.carrier_family_in_expr(binary.right, target_param_name, depth + 1);
+                    match (left, right) {
+                        (Some(a), Some(b)) => Some(match (a, b) {
+                            (CarrierIntegerFamily::Any, other)
+                            | (other, CarrierIntegerFamily::Any) => other,
+                            (first, _) => first,
+                        }),
+                        (Some(a), None) | (None, Some(a)) => Some(a),
+                        (None, None) => None,
+                    }
+                }
+                BinaryOperator::Or => {
+                    let left =
+                        self.carrier_family_in_expr(binary.left, target_param_name, depth + 1)?;
+                    let right =
+                        self.carrier_family_in_expr(binary.right, target_param_name, depth + 1)?;
+                    (left == right).then_some(left)
+                }
+                BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::Modulo
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight => None,
+            },
+            ExpressionNode::Call(call) => {
+                let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                    if !call.machine_arguments.is_empty() {
+                        &call.machine_arguments
+                    } else if call.callee.is_valid()
+                        && let ExpressionNode::Name {
+                            application: Some(app),
+                            ..
+                        } = self.ast.expressions.expression(call.callee)
+                    {
+                        &app.arguments
+                    } else {
+                        &[]
+                    };
+                let [arg0] = static_args else {
+                    return None;
+                };
+                let arg_matches = if arg0.type_reference.is_valid() {
+                    matches!(
+                        self.ast.type_references.type_reference(arg0.type_reference),
+                        TypeReferenceNode::Named(id) if id.as_str(self.ast) == target_param_name
+                    )
+                } else {
+                    arg0.path.len() == 1 && arg0.path[0].as_str(self.ast) == target_param_name
+                };
+                if !arg_matches {
+                    return None;
+                }
+                let callee_sym = self
+                    .resolved
+                    .expression_symbol(self.dense_index, expr)
+                    .or_else(|| {
+                        call.callee
+                            .is_valid()
+                            .then(|| {
+                                self.resolved
+                                    .expression_symbol(self.dense_index, call.callee)
+                            })
+                            .flatten()
+                    })?;
+                let helper_name = self.ast.roots.items.iter().find_map(|&item| {
+                    if self.resolved.item_symbol(self.dense_index, item) != Some(callee_sym) {
+                        return None;
+                    }
+                    let Item::Machine(m) = self.ast.items.item(item) else {
+                        return None;
+                    };
+                    if m.name.source_span().source_id == self.ast.source_id {
+                        return None;
+                    }
+                    Some(m.name.as_str(self.ast))
+                })?;
+                match helper_name {
+                    "is_integer" => Some(CarrierIntegerFamily::Any),
+                    "is_signed_integer" => Some(CarrierIntegerFamily::Signed),
+                    "is_unsigned_integer" => Some(CarrierIntegerFamily::Unsigned),
+                    "is_fixed_width_integer" => Some(CarrierIntegerFamily::FixedWidth),
+                    _ => None,
+                }
+            }
+            ExpressionNode::Member(member) => {
+                if let ExpressionNode::Call(call) = self.ast.expressions.expression(member.receiver)
+                    && self
+                        .resolved
+                        .expression_symbol(self.dense_index, member.receiver)
+                        .and_then(|sym| self.resolved.intrinsic(sym.raw()))
+                        == Some(IntrinsicDeclaration::IntegerCarrier)
+                {
+                    let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+                        if !call.machine_arguments.is_empty() {
+                            &call.machine_arguments
+                        } else if call.callee.is_valid()
+                            && let ExpressionNode::Name {
+                                application: Some(app),
+                                ..
+                            } = self.ast.expressions.expression(call.callee)
+                        {
+                            &app.arguments
+                        } else {
+                            &[]
+                        };
+                    let [arg0] = static_args else {
+                        return None;
+                    };
+                    let arg_matches = if arg0.type_reference.is_valid() {
+                        matches!(
+                            self.ast.type_references.type_reference(arg0.type_reference),
+                            TypeReferenceNode::Named(id) if id.as_str(self.ast) == target_param_name
+                        )
+                    } else {
+                        arg0.path.len() == 1 && arg0.path[0].as_str(self.ast) == target_param_name
+                    };
+                    if arg_matches {
+                        return match member.member.as_str(self.ast) {
+                            "integer" => Some(CarrierIntegerFamily::Any),
+                            "fixed_width" => Some(CarrierIntegerFamily::FixedWidth),
+                            _ => None,
+                        };
+                    }
+                }
+                None
+            }
+            ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Match(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Name { .. }
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::ZeroValue(_) => None,
+        }
+    }
+
+    pub(super) fn domain_carrier_type_param(&self, domain: &DomainDefinition) -> Option<&str> {
+        if !domain.target_type.is_valid() {
+            return None;
+        }
+        let TypeReferenceNode::Named(ident) =
+            self.ast.type_references.type_reference(domain.target_type)
+        else {
+            return None;
+        };
+        let target_name = ident.as_str(self.ast);
+        self.ast
+            .items
+            .type_parameters(domain.type_parameters)
+            .iter()
+            .any(|param| {
+                matches!(param.kind, TypeParameterKind::Type)
+                    && param.name.as_str(self.ast) == target_name
+            })
+            .then_some(target_name)
+    }
+
+    pub(super) fn domain_carrier_integer_family(
+        &self,
+        domain: &DomainDefinition,
+    ) -> Option<CarrierIntegerFamily> {
+        let target_name = self.domain_carrier_type_param(domain)?;
+        for fact in self.ast.items.proof_facts(domain.facts) {
+            if let ProofFact::Expression(expr) = fact
+                && let Some(family) = self.carrier_family_in_expr(*expr, target_name, 0)
+            {
+                return Some(family);
+            }
+        }
+        None
+    }
+
+    pub(super) fn carrier_matches_integer_family(
+        &self,
+        carrier: TypeId,
+        family: CarrierIntegerFamily,
+    ) -> bool {
+        let Some(row) = self.typed.type_pool.row(carrier) else {
+            return false;
+        };
+        match row.kind {
+            TypeKind::Int => {
+                let is_address = row.data_second == 0 && row.data_third == 0;
+                if is_address {
+                    return false;
+                }
+                let is_signed = row.data_first != 0;
+                let is_fixed_width = row.data_second > 0;
+                match family {
+                    CarrierIntegerFamily::Any => true,
+                    CarrierIntegerFamily::Signed => is_signed,
+                    CarrierIntegerFamily::Unsigned => !is_signed,
+                    CarrierIntegerFamily::FixedWidth => is_fixed_width,
+                }
+            }
+            TypeKind::GenericInstance => {
+                let Some(signed) = self.is_generic_width_integer(carrier) else {
+                    return false;
+                };
+                match family {
+                    CarrierIntegerFamily::Any | CarrierIntegerFamily::FixedWidth => true,
+                    CarrierIntegerFamily::Signed => signed != 0,
+                    CarrierIntegerFamily::Unsigned => signed == 0,
+                }
+            }
+            TypeKind::PolicyInteger => TypeId::new(row.data_first)
+                .is_some_and(|inner| self.carrier_matches_integer_family(inner, family)),
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Float
+            | TypeKind::Str
+            | TypeKind::Never
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::Reference
+            | TypeKind::Slice
+            | TypeKind::Array
+            | TypeKind::Tuple
+            | TypeKind::Data
+            | TypeKind::Machine
+            | TypeKind::GenericParam
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::ConstInteger => false,
+        }
+    }
+
+    pub(super) fn carrier_family_satisfies(
+        established: CarrierIntegerFamily,
+        required: CarrierIntegerFamily,
+    ) -> bool {
+        match required {
+            CarrierIntegerFamily::Any => true,
+            CarrierIntegerFamily::Signed => established == CarrierIntegerFamily::Signed,
+            CarrierIntegerFamily::Unsigned => established == CarrierIntegerFamily::Unsigned,
+            CarrierIntegerFamily::FixedWidth => established == CarrierIntegerFamily::FixedWidth,
+        }
+    }
+
+    pub(super) fn push_machine_carrier_families(&mut self, machine: &Machine) -> usize {
+        let saved = self.active_carrier_families.len();
+        let type_params: Vec<(u32, &str)> = self
+            .ast
+            .items
+            .type_parameters(machine.type_parameters)
+            .iter()
+            .filter_map(|tp| {
+                if !matches!(tp.kind, TypeParameterKind::Type) {
+                    return None;
+                }
+                let sym = self.resolved.parameter_symbol(tp.name.source_span())?;
+                Some((sym.raw(), tp.name.as_str(self.ast)))
+            })
+            .collect();
+        if type_params.is_empty() {
+            return saved;
+        }
+        let mut contracts = Vec::new();
+        contracts.extend_from_slice(self.ast.items.capability_contracts(machine.contracts));
+        if let Some(&entry_handle) = self.ast.items.state_handles(machine.states).first() {
+            let entry = self.ast.items.state(entry_handle);
+            contracts.extend_from_slice(self.ast.items.capability_contracts(entry.contracts));
+        }
+        for contract in contracts {
+            if !matches!(contract.kind, CapabilityContractKind::Requires) {
+                continue;
+            }
+            for fact in self.ast.items.proof_facts(contract.facts) {
+                if let ProofFact::Expression(expr) = fact {
+                    for &(sym_raw, param_name) in &type_params {
+                        if let Some(family) = self.carrier_family_in_expr(*expr, param_name, 0) {
+                            self.active_carrier_families.push((sym_raw, family));
+                        }
+                    }
+                }
+            }
+        }
+        saved
+    }
+
+    pub(super) fn validate_carrier_generic_domain_facts(&mut self, domain: &DomainDefinition) {
+        if self.domain_carrier_type_param(domain).is_none() {
+            return;
+        }
+        let domain_name = domain.name.as_str(self.ast);
+        let short_name = domain_name.rsplit("::").next().unwrap_or(domain_name);
+        let admitted = self.domain_carrier_integer_family(domain);
+
+        fn expr_is_self(ast: &SyntaxTrees, expr: ExpressionHandle) -> bool {
+            if !expr.is_valid() {
+                return false;
+            }
+            match ast.expressions.expression(expr) {
+                ExpressionNode::Name { members, .. } => {
+                    let idents = ast.expressions.identifier_path_members(*members);
+                    idents.len() == 1 && idents[0].as_str(ast) == "self"
+                }
+                ExpressionNode::Binary(binary) => {
+                    expr_is_self(ast, binary.left) || expr_is_self(ast, binary.right)
+                }
+                ExpressionNode::Unary(unary) => expr_is_self(ast, unary.operand),
+                ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::ZeroValue(_) => false,
+            }
+        }
+
+        fn expr_signed_int_literal(ast: &SyntaxTrees, expr: ExpressionHandle) -> Option<i128> {
+            if !expr.is_valid() {
+                return None;
+            }
+            match ast.expressions.expression(expr) {
+                ExpressionNode::Integer(lit) => lit.decimal_value_i128(),
+                ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Name { .. }
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::ZeroValue(_) => None,
+            }
+        }
+
+        fn literal_fits_family(value: i128, family: CarrierIntegerFamily) -> bool {
+            match family {
+                CarrierIntegerFamily::Any | CarrierIntegerFamily::FixedWidth => value == 0,
+                CarrierIntegerFamily::Signed => value == -1 || value == 0,
+                CarrierIntegerFamily::Unsigned => value == 0 || value == 1,
+            }
+        }
+
+        fn check_expr(
+            typer: &mut SideTableTyper<'_>,
+            expr: ExpressionHandle,
+            admitted: Option<CarrierIntegerFamily>,
+            short_name: &str,
+            depth: usize,
+        ) {
+            if !expr.is_valid() || depth >= 32 {
+                return;
+            }
+            let ExpressionNode::Binary(binary) = *typer.ast.expressions.expression(expr) else {
+                return;
+            };
+            match binary.operator {
+                BinaryOperator::And | BinaryOperator::Or => {
+                    check_expr(typer, binary.left, admitted, short_name, depth + 1);
+                    check_expr(typer, binary.right, admitted, short_name, depth + 1);
+                }
+                BinaryOperator::Equal
+                | BinaryOperator::NotEqual
+                | BinaryOperator::Less
+                | BinaryOperator::LessOrEqual
+                | BinaryOperator::Greater
+                | BinaryOperator::GreaterOrEqual
+                | BinaryOperator::Add
+                | BinaryOperator::Subtract
+                | BinaryOperator::Multiply
+                | BinaryOperator::Divide
+                | BinaryOperator::Modulo
+                | BinaryOperator::BitwiseAnd
+                | BinaryOperator::BitwiseOr
+                | BinaryOperator::BitwiseXor
+                | BinaryOperator::ShiftLeft
+                | BinaryOperator::ShiftRight => {
+                    let left_self = expr_is_self(typer.ast, binary.left);
+                    let right_self = expr_is_self(typer.ast, binary.right);
+                    let left_lit = expr_signed_int_literal(typer.ast, binary.left);
+                    let right_lit = expr_signed_int_literal(typer.ast, binary.right);
+                    if (left_self && right_lit.is_some()) || (right_self && left_lit.is_some()) {
+                        let span = typer.ast.expressions.source_span(expr);
+                        let lit_val = left_lit.or(right_lit).unwrap_or(0);
+                        match admitted {
+                            None => {
+                                typer.record_diagnostic(
+                                    TypeRefusalKind::InvalidOperator,
+                                    span,
+                                    None,
+                                    None,
+                                    format!(
+                                        "carrier-generic domain `{short_name}` cannot apply integer operations to `self` without an integer carrier-family admission premise"
+                                    ),
+                                );
+                            }
+                            Some(family) => {
+                                if !literal_fits_family(lit_val, family) {
+                                    typer.record_diagnostic(
+                                        TypeRefusalKind::TypeMismatch,
+                                        span,
+                                        None,
+                                        None,
+                                        format!(
+                                            "integer literal `{lit_val}` in domain `{short_name}` is not provably representable in every admitted carrier"
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                    } else if (left_self || right_self)
+                        && !matches!(
+                            binary.operator,
+                            BinaryOperator::Equal | BinaryOperator::NotEqual
+                        )
+                        && admitted.is_none()
+                    {
+                        let span = typer.ast.expressions.source_span(expr);
+                        typer.record_diagnostic(
+                            TypeRefusalKind::InvalidOperator,
+                            span,
+                            None,
+                            None,
+                            format!(
+                                "carrier-generic domain `{short_name}` cannot apply integer operations to `self` without an integer carrier-family admission premise"
+                            ),
+                        );
+                    }
+                    check_expr(typer, binary.left, admitted, short_name, depth + 1);
+                    check_expr(typer, binary.right, admitted, short_name, depth + 1);
+                }
+            }
+        }
+
+        let facts: Vec<ProofFact> = self.ast.items.proof_facts(domain.facts).to_vec();
+        for fact in facts {
+            if let ProofFact::Expression(expr) = fact {
+                check_expr(self, expr, admitted, short_name, 0);
+            }
+        }
+    }
+
+    pub(super) fn check_width_call_contract_positivity(
+        &self,
+        expr: ExpressionHandle,
+    ) -> Option<bool> {
+        let ExpressionNode::Call(call) = self.ast.expressions.expression(expr) else {
+            return Some(true);
+        };
+        if !call.callee.is_valid() {
+            return Some(true);
+        }
+        let symbol = self
+            .resolved
+            .expression_symbol(self.dense_index, expr)
+            .or_else(|| {
+                self.resolved
+                    .expression_symbol(self.dense_index, call.callee)
+            })?;
+        let item = self
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find(|&item| self.resolved.item_symbol(self.dense_index, item) == Some(symbol))?;
+        let Item::Machine(machine) = self.ast.items.item(item) else {
+            return Some(true);
+        };
+        if machine.name.as_str(self.ast) == "width_bits" {
+            return Some(true);
+        }
+        let mut contracts = Vec::new();
+        contracts.extend_from_slice(self.ast.items.capability_contracts(machine.contracts));
+        if let Some(&entry_handle) = self.ast.items.state_handles(machine.states).first() {
+            let entry = self.ast.items.state(entry_handle);
+            contracts.extend_from_slice(self.ast.items.capability_contracts(entry.contracts));
+        }
+        let mut saw_positive = false;
+        let mut saw_zero = false;
+        for contract in contracts {
+            if !matches!(contract.kind, CapabilityContractKind::Ensures) {
+                continue;
+            }
+            for fact in self.ast.items.proof_facts(contract.facts) {
+                let ProofFact::Expression(fact_expr) = fact else {
+                    continue;
+                };
+                if let ExpressionNode::Binary(binary) = self.ast.expressions.expression(*fact_expr)
+                {
+                    let is_result = |h: ExpressionHandle| {
+                        matches!(
+                            self.ast.expressions.expression(h),
+                            ExpressionNode::Name { members, .. }
+                                if {
+                                    let ids = self.ast.expressions.identifier_path_members(*members);
+                                    ids.len() == 1 && ids[0].as_str(self.ast) == "result"
+                                }
+                        )
+                    };
+                    match binary.operator {
+                        BinaryOperator::Equal => {
+                            let val = if is_result(binary.left) {
+                                self.eval_const_u64(binary.right, 0)
+                            } else if is_result(binary.right) {
+                                self.eval_const_u64(binary.left, 0)
+                            } else {
+                                None
+                            };
+                            if let Some(v) = val {
+                                if v > 0 {
+                                    saw_positive = true;
+                                } else {
+                                    saw_zero = true;
+                                }
+                            }
+                        }
+                        BinaryOperator::Greater => {
+                            if is_result(binary.left)
+                                && self.eval_const_u64(binary.right, 0).is_some()
+                            {
+                                saw_positive = true;
+                            }
+                        }
+                        BinaryOperator::GreaterOrEqual => {
+                            if is_result(binary.left)
+                                && self.eval_const_u64(binary.right, 0).is_some_and(|v| v > 0)
+                            {
+                                saw_positive = true;
+                            }
+                        }
+                        BinaryOperator::Less => {
+                            if is_result(binary.right)
+                                && self.eval_const_u64(binary.left, 0).is_some()
+                            {
+                                saw_positive = true;
+                            }
+                        }
+                        BinaryOperator::LessOrEqual => {
+                            if is_result(binary.right)
+                                && self.eval_const_u64(binary.left, 0).is_some_and(|v| v > 0)
+                            {
+                                saw_positive = true;
+                            }
+                        }
+                        BinaryOperator::And
+                        | BinaryOperator::Or
+                        | BinaryOperator::NotEqual
+                        | BinaryOperator::Add
+                        | BinaryOperator::Subtract
+                        | BinaryOperator::Multiply
+                        | BinaryOperator::Divide
+                        | BinaryOperator::Modulo
+                        | BinaryOperator::BitwiseAnd
+                        | BinaryOperator::BitwiseOr
+                        | BinaryOperator::BitwiseXor
+                        | BinaryOperator::ShiftLeft
+                        | BinaryOperator::ShiftRight => {}
+                    }
+                }
+            }
+        }
+        if saw_zero {
+            Some(false)
+        } else if saw_positive {
+            Some(true)
+        } else {
+            None
         }
     }
 }

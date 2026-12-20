@@ -731,22 +731,182 @@ pub(super) fn try_eval_carrier_or_bounds_member(
     ) {
         return None;
     }
+    if let Some(&raw_spec) = scope.spec_type_args.first()
+        && let Some(prepared_source::side_table::StaticSyntaxArgument::FixedWidthInt {
+            signed,
+            bits,
+        }) = context.prepared.decode_syntax_argument(raw_spec)
+    {
+        let sign = if signed {
+            IntegerSign::Signed
+        } else {
+            IntegerSign::Unsigned
+        };
+        let int_ty = IntegerType::new(sign, bits).ok()?;
+        if query == IntrinsicDeclaration::IntegerCarrier {
+            return match member_name {
+                "integer" => Some((ScalarTerm::Boolean(true), ScalarType::Boolean)),
+                "signed" => Some((ScalarTerm::Boolean(signed), ScalarType::Boolean)),
+                "fixed_width" => Some((ScalarTerm::Boolean(true), ScalarType::Boolean)),
+                "qualified" => Some((ScalarTerm::Boolean(false), ScalarType::Boolean)),
+                "width_bits" => {
+                    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).ok()?;
+                    let term =
+                        ScalarTerm::integer_literal(u64_ty, bignum::BigInt::from(bits)).ok()?;
+                    Some((term, ScalarType::Integer(u64_ty)))
+                }
+                _ => None,
+            };
+        }
+        if query == IntrinsicDeclaration::IntegerBounds {
+            let target_int = match expected_scalar {
+                Some(ScalarType::Integer(ty)) => ty,
+                _ => int_ty,
+            };
+            let value_big = match member_name {
+                "minimum" => int_ty.minimum_big()?,
+                "maximum" => int_ty.maximum_big()?,
+                _ => return None,
+            };
+            let term = ScalarTerm::integer_literal(target_int, value_big).ok()?;
+            return Some((term, ScalarType::Integer(target_int)));
+        }
+    }
     let concrete_ty = resolve_static_type_arg_for_call(context, scope, call)?;
+    let static_arg_ref = call
+        .machine_arguments
+        .first()
+        .or_else(|| {
+            call.callee.is_valid().then(|| {
+                if let ExpressionNode::Name {
+                    application: Some(app),
+                    ..
+                } = context.syntax.expressions.expression(call.callee)
+                {
+                    app.arguments.first()
+                } else {
+                    None
+                }
+            })?
+        })
+        .map(|arg| arg.type_reference)
+        .unwrap_or_default();
+    let type_ref_is_qualified = |mut tr: syntax_trees::types::TypeReferenceHandle| -> bool {
+        let mut depth = 0usize;
+        while tr.is_valid() && depth < 16 {
+            depth += 1;
+            match context.syntax.type_references.type_reference(tr) {
+                syntax_trees::types::TypeReferenceNode::Constrained { .. } => return true,
+                syntax_trees::types::TypeReferenceNode::Named(_) => {
+                    if let Some(sym) = context.resolved.type_symbol(context.dense_index, tr)
+                        && let Some(item) = context.item_for_symbol(sym.raw())
+                        && let Item::TypeAlias(alias) = context.syntax.items.item(item)
+                    {
+                        tr = if alias.expansion.is_valid() {
+                            alias.expansion
+                        } else {
+                            alias.authored_expansion
+                        };
+                        continue;
+                    }
+                    return false;
+                }
+                _ => return false,
+            }
+        }
+        false
+    };
     let qualified = context
         .typed
         .type_pool
         .row(concrete_ty)
-        .is_some_and(|row| row.kind == TypeKind::PolicyInteger);
+        .is_some_and(|row| row.kind == TypeKind::PolicyInteger)
+        || type_ref_is_qualified(static_arg_ref);
+    let generic_width_info = context.typed.type_pool.row(concrete_ty).and_then(|row| {
+        if row.kind != TypeKind::GenericInstance {
+            return None;
+        }
+        let sign = match context.resolved.intrinsic(row.data_first) {
+            Some(IntrinsicDeclaration::Unsigned) => IntegerSign::Unsigned,
+            Some(IntrinsicDeclaration::Signed) => IntegerSign::Signed,
+            _ if context
+                .builtin_unsigned_width_symbols
+                .contains(&row.data_first) =>
+            {
+                IntegerSign::Unsigned
+            }
+            _ if context
+                .builtin_signed_width_symbols
+                .contains(&row.data_first) =>
+            {
+                IntegerSign::Signed
+            }
+            _ => return None,
+        };
+        let args = context
+            .typed
+            .type_pool
+            .arguments_slice(row.data_second, row.data_third);
+        if args.len() != 1 {
+            return None;
+        }
+        let raw_arg = specialized_type_argument(context, scope, args[0]).unwrap_or(args[0]);
+        let width_bits = context.resolve_raw_const_arg_u64(raw_arg).or_else(|| {
+            let arg_ty = TypeId::new(raw_arg)?;
+            let arg_row = context.typed.type_pool.row(arg_ty)?;
+            if arg_row.kind == TypeKind::GenericParam {
+                scope
+                    .const_bindings
+                    .first()
+                    .and_then(|(_, term, _)| match term {
+                        ScalarTerm::Integer { value, .. } => integer_value_to_u64(value),
+                        _ => None,
+                    })
+            } else {
+                None
+            }
+        });
+        let width_term = width_bits
+            .and_then(|bits| {
+                let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).ok()?;
+                ScalarTerm::integer_literal(u64_ty, bignum::BigInt::from(bits)).ok()
+            })
+            .or_else(|| {
+                let arg_ty = TypeId::new(raw_arg)?;
+                let arg_row = context.typed.type_pool.row(arg_ty)?;
+                if arg_row.kind == TypeKind::GenericParam {
+                    scope
+                        .const_bindings
+                        .first()
+                        .map(|(_, term, _)| term.clone())
+                } else {
+                    None
+                }
+            });
+        Some((sign, width_bits, width_term))
+    });
     let scalar = scalar_type_from_type_id(context, concrete_ty);
     let int_info = match scalar {
         Some(ScalarType::Integer(int_ty)) => Some(int_ty),
-        _ => None,
+        _ => generic_width_info.as_ref().and_then(|(sign, bits, _)| {
+            let b = u16::try_from((*bits)?).ok()?;
+            IntegerType::new(*sign, b).ok()
+        }),
     };
     if query == IntrinsicDeclaration::IntegerCarrier {
-        let is_integer = int_info.is_some_and(|int_ty| !int_ty.is_address());
-        let is_signed = int_info.is_some_and(|int_ty| int_ty.sign() == IntegerSign::Signed);
-        let is_fixed_width =
-            int_info.is_some_and(|int_ty| !int_ty.is_address() && int_ty.bits().is_some());
+        let is_integer =
+            int_info.is_some_and(|int_ty| !int_ty.is_address()) || generic_width_info.is_some();
+        let is_signed = int_info
+            .map(|int_ty| int_ty.sign() == IntegerSign::Signed)
+            .or_else(|| {
+                generic_width_info
+                    .as_ref()
+                    .map(|(sign, _, _)| *sign == IntegerSign::Signed)
+            })
+            .unwrap_or(false);
+        let is_fixed_width = int_info
+            .is_some_and(|int_ty| !int_ty.is_address() && int_ty.bits().is_some())
+            || generic_width_info.is_some();
         let width_bits = int_info
             .filter(|int_ty| !int_ty.is_address())
             .and_then(|int_ty| int_ty.bits())
@@ -758,6 +918,9 @@ pub(super) fn try_eval_carrier_or_bounds_member(
             "qualified" => Some((ScalarTerm::Boolean(qualified), ScalarType::Boolean)),
             "width_bits" => {
                 let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).ok()?;
+                if let Some((_, _, Some(term))) = generic_width_info {
+                    return Some((term, ScalarType::Integer(u64_ty)));
+                }
                 let term =
                     ScalarTerm::integer_literal(u64_ty, bignum::BigInt::from(width_bits)).ok()?;
                 Some((term, ScalarType::Integer(u64_ty)))
@@ -772,14 +935,8 @@ pub(super) fn try_eval_carrier_or_bounds_member(
             _ => int_ty,
         };
         let value_big = match member_name {
-            "minimum" => match int_ty.minimum_value()? {
-                IntegerValue::Unsigned(v) => bignum::BigInt::from(v),
-                IntegerValue::Signed(v) => bignum::BigInt::from(v),
-            },
-            "maximum" => match int_ty.maximum_value()? {
-                IntegerValue::Unsigned(v) => bignum::BigInt::from(v),
-                IntegerValue::Signed(v) => bignum::BigInt::from(v),
-            },
+            "minimum" => int_ty.minimum_big()?,
+            "maximum" => int_ty.maximum_big()?,
             _ => return None,
         };
         let term = ScalarTerm::integer_literal(target_int, value_big).ok()?;
@@ -1496,12 +1653,45 @@ fn try_compare_applied_type_expr(
             return None;
         }
         let want_bits = resolve_static_arg_u64(context, scope, &app.arguments[0])?;
-        if other_row.kind != TypeKind::Int {
-            return Some(false);
+        if other_row.kind == TypeKind::Int {
+            return Some(
+                other_row.data_first == want_signed
+                    && u64::from(other_row.data_second) == want_bits,
+            );
         }
-        return Some(
-            other_row.data_first == want_signed && u64::from(other_row.data_second) == want_bits,
-        );
+        if other_row.kind == TypeKind::GenericInstance {
+            let actual_signed = match context.resolved.intrinsic(other_row.data_first) {
+                Some(IntrinsicDeclaration::Unsigned) => Some(0u32),
+                Some(IntrinsicDeclaration::Signed) => Some(1u32),
+                _ if context
+                    .builtin_unsigned_width_symbols
+                    .contains(&other_row.data_first) =>
+                {
+                    Some(0u32)
+                }
+                _ if context
+                    .builtin_signed_width_symbols
+                    .contains(&other_row.data_first) =>
+                {
+                    Some(1u32)
+                }
+                _ => None,
+            };
+            if let Some(actual_signed) = actual_signed {
+                let other_args = context
+                    .typed
+                    .type_pool
+                    .arguments_slice(other_row.data_second, other_row.data_third);
+                if let [raw_width] = other_args {
+                    let spec_width =
+                        specialized_type_argument(context, scope, *raw_width).unwrap_or(*raw_width);
+                    if let Some(actual_bits) = context.resolve_raw_const_arg_u64(spec_width) {
+                        return Some(actual_signed == want_signed && actual_bits == want_bits);
+                    }
+                }
+            }
+        }
+        return Some(false);
     }
     let owner_sym = context
         .resolved
@@ -1595,6 +1785,205 @@ pub(super) fn try_lower_type_equality_proposition(
     } else {
         Proposition::Falsehood
     })
+}
+
+pub(super) fn type_equation_mismatch(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    fact: &ProofFact,
+) -> Option<String> {
+    if let Some(reason) = array_equation_mismatch(context, scope, fact) {
+        return Some(reason);
+    }
+    let ProofFact::Expression(expression) = fact else {
+        return None;
+    };
+    let mut disjuncts = Vec::new();
+    fn collect_disjuncts(
+        syntax: &syntax_trees::SyntaxTrees,
+        expr: ExpressionHandle,
+        out: &mut Vec<ExpressionHandle>,
+    ) {
+        if let ExpressionNode::Binary(binary) = syntax.expressions.expression(expr)
+            && binary.operator == BinaryOperator::Or
+        {
+            collect_disjuncts(syntax, binary.left, out);
+            collect_disjuncts(syntax, binary.right, out);
+            return;
+        }
+        out.push(expr);
+    }
+    collect_disjuncts(context.syntax, *expression, &mut disjuncts);
+
+    let mut all_type_equalities = !disjuncts.is_empty();
+    for &arm in &disjuncts {
+        let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(arm) else {
+            all_type_equalities = false;
+            continue;
+        };
+        if binary.operator != BinaryOperator::Equal {
+            all_type_equalities = false;
+            continue;
+        }
+        // Check applied constructor const-arg mismatch: `T == Second::<N>` where
+        // `T` is `Second<6>` and explicit `N` is `5`.
+        for (subject, applied) in [(binary.left, binary.right), (binary.right, binary.left)] {
+            let ExpressionNode::Name {
+                members,
+                application: Some(app),
+            } = context.syntax.expressions.expression(applied)
+            else {
+                continue;
+            };
+            let Some((other_ty, true)) = resolve_type_expr_to_type_id(context, scope, subject)
+            else {
+                continue;
+            };
+            let Some(other_row) = context.typed.type_pool.row(other_ty) else {
+                continue;
+            };
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() == 1
+                && matches!(idents[0].as_str(context.syntax), "u" | "i")
+                && app.arguments.len() == 1
+            {
+                let want_signed = u32::from(idents[0].as_str(context.syntax) == "i");
+                let actual_bits = if other_row.kind == TypeKind::Int
+                    && other_row.data_first == want_signed
+                    && other_row.data_second > 0
+                {
+                    Some(u64::from(other_row.data_second))
+                } else {
+                    None
+                };
+                if let Some(required) = actual_bits
+                    && let Some(supplied) =
+                        resolve_static_arg_u64(context, scope, &app.arguments[0])
+                    && required != supplied
+                    && let Some(param_name) = app.arguments[0]
+                        .path
+                        .first()
+                        .map(|id| id.as_str(context.syntax))
+                        .or_else(|| {
+                            match context
+                                .syntax
+                                .type_references
+                                .type_reference(app.arguments[0].type_reference)
+                            {
+                                syntax_trees::types::TypeReferenceNode::Named(id) => {
+                                    Some(id.as_str(context.syntax))
+                                }
+                                _ => None,
+                            }
+                        })
+                {
+                    return Some(format!(
+                        "requires equation binds `{param_name}` to {required} but its explicit argument is {supplied}"
+                    ));
+                }
+                continue;
+            }
+            let Some(owner_sym) = context
+                .resolved
+                .expression_symbol(context.dense_index, applied)
+            else {
+                continue;
+            };
+            if other_row.kind != TypeKind::GenericInstance
+                || other_row.data_first != owner_sym.raw()
+            {
+                continue;
+            }
+            let other_args = context
+                .typed
+                .type_pool
+                .arguments_slice(other_row.data_second, other_row.data_third);
+            if other_args.len() != app.arguments.len() {
+                continue;
+            }
+            for (arg, &other_raw) in app.arguments.iter().zip(other_args.iter()) {
+                let other_spec =
+                    specialized_type_argument(context, scope, other_raw).unwrap_or(other_raw);
+                let Some(required) = context.resolve_raw_const_arg_u64(other_spec) else {
+                    continue;
+                };
+                let Some(supplied) = resolve_static_arg_u64(context, scope, arg) else {
+                    continue;
+                };
+                if required != supplied {
+                    let param_name = arg
+                        .path
+                        .first()
+                        .map(|id| id.as_str(context.syntax))
+                        .or_else(|| {
+                            if arg.type_reference.is_valid() {
+                                match context
+                                    .syntax
+                                    .type_references
+                                    .type_reference(arg.type_reference)
+                                {
+                                    syntax_trees::types::TypeReferenceNode::Named(id) => {
+                                        Some(id.as_str(context.syntax))
+                                    }
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(param_name) = param_name {
+                        return Some(format!(
+                            "requires equation binds `{param_name}` to {required} but its explicit argument is {supplied}"
+                        ));
+                    }
+                }
+            }
+        }
+        let is_type_eq = try_compare_applied_type_expr(context, scope, binary.left, binary.right)
+            .or_else(|| try_compare_applied_type_expr(context, scope, binary.right, binary.left))
+            .is_some()
+            || resolve_type_expr_to_type_id(context, scope, binary.left)
+                .zip(resolve_type_expr_to_type_id(context, scope, binary.right))
+                .is_some_and(|((_, left_is_type), (_, right_is_type))| {
+                    left_is_type || right_is_type
+                });
+        if !is_type_eq {
+            all_type_equalities = false;
+        }
+    }
+
+    if !all_type_equalities {
+        return None;
+    }
+    if disjuncts.len() > 1 {
+        return Some("type predicate does not hold".to_owned());
+    }
+    if let [single] = disjuncts.as_slice()
+        && let ExpressionNode::Binary(binary) = context.syntax.expressions.expression(*single)
+        && binary.operator == BinaryOperator::Equal
+    {
+        for side in [binary.left, binary.right] {
+            if let ExpressionNode::Name {
+                members,
+                application: None,
+            } = context.syntax.expressions.expression(side)
+                && let [ident] = context.syntax.expressions.identifier_path_members(*members)
+                && let Some(sym) = context
+                    .resolved
+                    .expression_symbol(context.dense_index, side)
+                && scope
+                    .type_param_bindings
+                    .iter()
+                    .any(|(bound, _)| *bound == sym)
+            {
+                return Some(format!(
+                    "requires equation on `{}` does not hold",
+                    ident.as_str(context.syntax)
+                ));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn array_equation_mismatch(

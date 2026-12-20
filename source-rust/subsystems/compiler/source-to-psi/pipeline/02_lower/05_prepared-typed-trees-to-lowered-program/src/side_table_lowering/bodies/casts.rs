@@ -861,7 +861,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .then_some(vec![predicate])
                         }
                         (CastEntryKind::Add, ValueType::Scalar(scalar, _)) => {
-                            self.lower_domain_entry_clauses_for_cast(&cast, scalar, None)?
+                            self.lower_domain_entry_clauses_for_cast(&cast, scalar, definition)?
                         }
                         (CastEntryKind::Add, ValueType::Record(_, _, _)) => {
                             let mut structural_clauses = Vec::new();
@@ -951,6 +951,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .dense_index
                     .expression_slot(handle)
                     .and_then(|slot| self.context.typed.carrier_domain(slot))
+                    .or_else(|| domain_symbol.map(symbol_resolved_trees::side_table::SymbolId::raw))
                     .and_then(|symbol| self.context.item_for_symbol(symbol))
                     .and_then(|item| match self.context.syntax.items.item(item) {
                         syntax_trees::item::Item::Domain(domain) => Some(domain),

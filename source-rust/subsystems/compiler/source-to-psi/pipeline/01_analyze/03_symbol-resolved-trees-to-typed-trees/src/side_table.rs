@@ -365,6 +365,7 @@ fn new_typer<'input>(
         case_type_equations: Vec::new(),
         active_type_equations: Vec::new(),
         active_const_equations: Vec::new(),
+        active_carrier_families: Vec::new(),
         active_match_variants: Vec::new(),
         state_domain_constraints: Vec::new(),
         top_level_machines: Vec::new(),
@@ -785,6 +786,14 @@ struct CanonicalCallableBinder {
     return_type: CanonicalBinderType,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CarrierIntegerFamily {
+    Any,
+    Signed,
+    Unsigned,
+    FixedWidth,
+}
+
 struct SideTableTyper<'input> {
     // Diagnostic and boundary-parameter state.
     refusal_messages: Vec<String>, // 1:1 parallel with `typed.refusals()`; push only via `record_diagnostic`.
@@ -866,6 +875,7 @@ struct SideTableTyper<'input> {
     case_type_equations: Vec<CaseTypeEquationEntry>,
     active_type_equations: Vec<(TypeId, TypeId)>,
     active_const_equations: Vec<AffineLinearExpr>,
+    active_carrier_families: Vec<(u32, CarrierIntegerFamily)>,
     active_match_variants: Vec<(u32, String)>,
     state_domain_constraints: Vec<(u32, u32, Vec<TypeId>)>,
 

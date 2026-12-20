@@ -1143,12 +1143,24 @@ impl<'input> SideTableTyper<'input> {
                                 })
                             && !self.is_unsigned_integer_type(ret_ty)
                         {
-                            self.record_refusal(
-                                TypeRefusalKind::InvalidArrayExtent,
-                                ident.source_span(),
-                                None,
-                                Some(ret_ty),
-                            );
+                            if let Some(desc) = self.type_description(ret_ty, 0, None) {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::InvalidArrayExtent,
+                                    ident.source_span(),
+                                    None,
+                                    Some(ret_ty),
+                                    format!(
+                                        "a fixed-array extent requires an integer, found `{desc}`"
+                                    ),
+                                );
+                            } else {
+                                self.record_refusal(
+                                    TypeRefusalKind::InvalidArrayExtent,
+                                    ident.source_span(),
+                                    None,
+                                    Some(ret_ty),
+                                );
+                            }
                             return None;
                         }
                         if let Some(value) = self.const_value_for_symbol(symbol) {
@@ -1183,12 +1195,45 @@ impl<'input> SideTableTyper<'input> {
                             self.ast.type_references.type_reference(*expression_ref)
                             && self.expression_has_non_unsigned_const_param(*expr, 0)
                         {
-                            self.record_refusal(
-                                TypeRefusalKind::InvalidArrayExtent,
-                                fallback_span,
-                                None,
-                                None,
-                            );
+                            let non_int_desc = if let ExpressionNode::Call(call) =
+                                self.ast.expressions.expression(*expr)
+                            {
+                                let target_name = call.target.as_str(self.ast);
+                                let target_src = call.target.source_span().source_id;
+                                self.top_level_machine_by_source_name
+                                    .get(target_src.0 as u32, target_name)
+                                    .map(|&index| self.top_level_machines[index].3)
+                                    .and_then(|machine_ty| {
+                                        let row = self.typed.type_pool.row(machine_ty)?;
+                                        (row.kind == TypeKind::Machine)
+                                            .then(|| TypeId::new(row.data_third))
+                                            .flatten()
+                                    })
+                                    .and_then(|ret_ty| {
+                                        self.type_description(ret_ty, 0, None)
+                                            .map(|desc| (ret_ty, desc))
+                                    })
+                            } else {
+                                None
+                            };
+                            if let Some((ret_ty, desc)) = non_int_desc {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::InvalidArrayExtent,
+                                    fallback_span,
+                                    None,
+                                    Some(ret_ty),
+                                    format!(
+                                        "a fixed-array extent requires an integer, found `{desc}`"
+                                    ),
+                                );
+                            } else {
+                                self.record_refusal(
+                                    TypeRefusalKind::InvalidArrayExtent,
+                                    fallback_span,
+                                    None,
+                                    None,
+                                );
+                            }
                             return None;
                         }
                         let folded = if let TypeReferenceNode::ConstExpression(expr) =
@@ -1224,17 +1269,78 @@ impl<'input> SideTableTyper<'input> {
                         } else if let TypeReferenceNode::ConstExpression(expr) =
                             self.ast.type_references.type_reference(*expression_ref)
                         {
-                            let expr_ty = self.type_expression(*expr, None);
+                            let expr_ty = self.type_expression(*expr, None).or_else(|| {
+                                let ExpressionNode::Call(call) =
+                                    self.ast.expressions.expression(*expr)
+                                else {
+                                    return None;
+                                };
+                                let callee_sym = self
+                                    .resolved
+                                    .expression_symbol(self.dense_index, *expr)
+                                    .or_else(|| {
+                                        call.callee
+                                            .is_valid()
+                                            .then(|| {
+                                                self.resolved.expression_symbol(
+                                                    self.dense_index,
+                                                    call.callee,
+                                                )
+                                            })
+                                            .flatten()
+                                    })?;
+                                self.symbol_type(callee_sym)
+                                    .and_then(|machine| {
+                                        let sig = self.typed.type_pool.row(machine)?;
+                                        (sig.kind == TypeKind::Machine)
+                                            .then(|| TypeId::new(sig.data_third))
+                                            .flatten()
+                                    })
+                                    .or_else(|| {
+                                        let return_type =
+                                            self.ast.roots.items.iter().find_map(|&item| {
+                                                if self.resolved.item_symbol(self.dense_index, item)
+                                                    != Some(callee_sym)
+                                                {
+                                                    return None;
+                                                }
+                                                let Item::Machine(machine) =
+                                                    self.ast.items.item(item)
+                                                else {
+                                                    return None;
+                                                };
+                                                let &entry = self
+                                                    .ast
+                                                    .items
+                                                    .state_handles(machine.states)
+                                                    .first()?;
+                                                Some(self.ast.items.state(entry).return_type)
+                                            })?;
+                                        self.lower_type_reference(return_type, fallback_span)
+                                    })
+                            });
                             if let Some(ty) = expr_ty
                                 && !self.is_unsigned_integer_type(ty)
                                 && ty != TypeId::UNTYPED_INT
                             {
-                                self.record_refusal(
-                                    TypeRefusalKind::InvalidArrayExtent,
-                                    fallback_span,
-                                    None,
-                                    Some(ty),
-                                );
+                                if let Some(desc) = self.type_description(ty, 0, None) {
+                                    self.record_diagnostic(
+                                        TypeRefusalKind::InvalidArrayExtent,
+                                        fallback_span,
+                                        None,
+                                        Some(ty),
+                                        format!(
+                                            "a fixed-array extent requires an integer, found `{desc}`"
+                                        ),
+                                    );
+                                } else {
+                                    self.record_refusal(
+                                        TypeRefusalKind::InvalidArrayExtent,
+                                        fallback_span,
+                                        None,
+                                        Some(ty),
+                                    );
+                                }
                                 return None;
                             }
                             if matches!(
@@ -1634,6 +1740,52 @@ impl<'input> SideTableTyper<'input> {
                             base_name.source_span(),
                         ) {
                             return None;
+                        }
+                    }
+                }
+                if matches!(base_spelling, "u" | "i") && arg_handles.len() == 1 {
+                    let width_arg = arg_handles[0];
+                    if !self.validate_const_generic_argument(
+                        width_arg,
+                        Some(TypeId::U64),
+                        false,
+                        Some(base_spelling),
+                        Some("width"),
+                        base_name.source_span(),
+                    ) {
+                        return None;
+                    }
+                    if let TypeReferenceNode::ConstExpression(expr) =
+                        self.ast.type_references.type_reference(width_arg)
+                        && matches!(
+                            self.ast.expressions.expression(*expr),
+                            ExpressionNode::Call(_)
+                        )
+                    {
+                        match self.check_width_call_contract_positivity(*expr) {
+                            Some(true) => {}
+                            Some(false) => {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::TypeMismatch,
+                                    self.ast.expressions.source_span(*expr),
+                                    Some(TypeId::U64),
+                                    None,
+                                    format!("width of `{base_spelling}` must be a positive u64"),
+                                );
+                                return None;
+                            }
+                            None => {
+                                self.record_diagnostic(
+                                    TypeRefusalKind::ContractMismatch,
+                                    self.ast.expressions.source_span(*expr),
+                                    Some(TypeId::U64),
+                                    None,
+                                    format!(
+                                        "cannot prove integer width of `{base_spelling}` is positive"
+                                    ),
+                                );
+                                return None;
+                            }
                         }
                     }
                 }

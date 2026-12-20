@@ -2272,6 +2272,7 @@ impl<'input> SideTableTyper<'input> {
     ) -> TypeId {
         let saved_lifetimes = self.push_lifetimes(&machine.lifetime_parameters);
         let saved_generics = self.push_generic_parameters(generic_owner, machine.type_parameters);
+        let saved_carrier_families = self.push_machine_carrier_families(machine);
         self.record_positive_widths(machine, generic_owner);
         let state_handles = self.ast.items.state_handles(machine.states);
         let machine_type = if let Some(&entry_state_handle) = state_handles.first() {
@@ -2293,6 +2294,8 @@ impl<'input> SideTableTyper<'input> {
         } else {
             self.typed.type_pool.intern_machine(&[], TypeId::UNIT)
         };
+        self.active_carrier_families
+            .truncate(saved_carrier_families);
         self.active_generic_params.truncate(saved_generics);
         self.active_lifetimes.truncate(saved_lifetimes);
         machine_type
