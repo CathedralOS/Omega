@@ -1,3 +1,4 @@
+use {build_evaluation_admission}/checking_and_admission.omg as admission;
 // Comprehensive positive and negative-twin tests for the canonical
 // `compiler_project_build_driver` pipeline across all 5 build phases:
 // settings resolution, provider admission & roster settlement, build-time
@@ -480,6 +481,21 @@ machine make_valid_project_build_request(
         has_explicit_alias: false,
         explicit_alias_hash: 0u64
     };
+    mutable empty_family: [|admission|::ConstDeclFamilyRow; 0];
+    mutable empty_reads: [|admission|::ConstantReadRow; 0];
+    mutable before: [|admission|::ResolvedConstantValue; 0];
+    mutable after: [|admission|::ResolvedConstantValue; 0];
+    let recheck: |build_recheck|::CheckedBuildRecheck = |build_recheck|::check_build_rejoin(
+        901,
+        |admission|::SUBJECT_VAL_NEEDS_OWNER_CHECK,
+        false,
+        |build_recheck|::RejoinedSubject::WholeSubject,
+        @empty_family[..],
+        @empty_reads[..],
+        @empty_reads[..],
+        @mutable before[..],
+        @mutable after[..]
+    );
     |drv|::ProjectBuildPhaseRequest {
         planning_services: |project_build|::PlanningServiceGrants {
             has_query_service: true,
@@ -511,11 +527,9 @@ machine make_valid_project_build_request(
         has_completion_inputs: true,
         completion_source_digest: 0x55667788u64,
         completion_package_count: 2u64,
-        subject_validation: |build_recheck|::SUBJECT_VALIDATION_NEEDS_OWNER_CHECK,
-        folded_under_providers: false,
+        subject_validation: |admission|::SUBJECT_VAL_NEEDS_OWNER_CHECK,
         owed_product_token: 901u64,
-        checked_product_token: 901u64,
-        checked_succeeded: true,
+        recheck: recheck,
         query_operation_tag: 0u8,
         query_description_role: 0u8,
         test_group_index: 0u64,
@@ -671,7 +685,7 @@ public machine test_positive_end_to_end_project_build_and_publication()
     require_true(report.evaluation.unique_host_bindings == 2u64);
     require_true(report.evaluation.scope_capture_required);
     require_true(report.project_build.stages_completed == 1u64);
-    require_true(report.project_build.settled_subject_validation == |build_recheck|::SUBJECT_VALIDATION_CHECKED);
+    require_true(report.project_build.settled_subject_validation == |admission|::SUBJECT_VAL_CHECKED);
     require_true(report.project_build.psi_tests_scheduled && report.project_build.native_tests_scheduled);
     require_true(report.project_build.staged_test_kind == |test_orchestration|::STAGED_KIND_NATIVE);
     require_true(report.publication.output_kind == |pub_output|::OUTPUT_RETAINED_NATIVE_ARTIFACT);
@@ -1407,6 +1421,55 @@ machine pipeline_results(
     );
 
     report
+}
+
+public machine test_recheck_precedes_test_scheduling_and_publication()
+    satisfies ProjectBuildDriverTests::run
+    crashes? Trap
+{
+    mutable request: |drv|::ProjectBuildPhaseRequest = make_valid_project_build_request();
+    let ends: [u64; 2] = [0, 0];
+    let ran: [|results|::TestResult; 0] = [];
+    request.owed_product_token = 902;
+    let wrong: |drv|::ProjectBuildPipelineReport = pipeline_results(@request, @ends[..], @ran[..]);
+    require_true(wrong.status == |drv|::DRIVER_ERR_BUILD_RECHECK && wrong.detail_code == |build_recheck|::SETTLE_RECHECK_MISSING_OR_WRONG_PRODUCT);
+    require_true(wrong.failed_phase == |drv|::PHASE_PROJECT_BUILD && wrong.project_build.settled_subject_validation == |admission|::SUBJECT_VAL_NEEDS_OWNER_CHECK);
+
+    // Even a fully checked subject owes a rejoin for a non-toolchain read.
+    request.subject_validation = |admission|::SUBJECT_VAL_CHECKED;
+    let family: [|admission|::ConstDeclFamilyRow; 1] = [|admission|::ConstDeclFamilyRow { path_key: 5, span_start: 1, span_end: 9, symbol_index: 2, symbol_gen: 1 }];
+    let original: [|admission|::ConstantReadRow; 1] = [|admission|::ConstantReadRow { has_declaration: true, has_value: true, origin_is_toolchain: false, path_key: 5, span_start: 1, span_end: 9, value_hash: 42 }];
+    mutable current: [|admission|::ConstantReadRow; 1] = original;
+    mutable before: [|admission|::ResolvedConstantValue; 1];
+    mutable after: [|admission|::ResolvedConstantValue; 1];
+    current[0].value_hash = 43;
+    request.recheck = |build_recheck|::check_build_rejoin(
+        request.owed_product_token,
+        request.subject_validation,
+        false,
+        |build_recheck|::RejoinedSubject::WholeSubject,
+        @family[..],
+        @original[..],
+        @current[..],
+        @mutable before[..],
+        @mutable after[..]
+    );
+    let changed: |drv|::ProjectBuildPipelineReport = pipeline_results(@request, @ends[..], @ran[..]);
+    require_true(changed.status == |drv|::DRIVER_ERR_BUILD_RECHECK && changed.detail_code == |build_recheck|::SETTLE_RECHECK_FAILED);
+    require_true(!changed.project_build.psi_tests_scheduled && !changed.project_build.native_tests_scheduled && changed.tests.count == 0);
+
+    request.recheck = |build_recheck|::check_build_rejoin(
+        request.owed_product_token,
+        request.subject_validation,
+        false,
+        |build_recheck|::RejoinedSubject::WholeSubject,
+        @family[..],
+        @original[..],
+        @original[..],
+        @mutable before[..],
+        @mutable after[..]
+    );
+    require_true(pipeline_results(@request, @ends[..], @ran[..]).status == |drv|::DRIVER_OK);
 }
 
 public machine test_publication_requires_each_scheduled_observation()

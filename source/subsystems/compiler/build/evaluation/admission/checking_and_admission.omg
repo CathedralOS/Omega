@@ -46,6 +46,7 @@ public const RECEIVER_ERR_NOT_TOOLCHAIN_BUILD_PLAN: u8 = 6u8;
 
 public data ConstantReadRow [copy] {
     has_declaration: bool;
+    origin_is_toolchain: bool;
     has_value: bool;
     path_key: u64;
     span_start: u64;
