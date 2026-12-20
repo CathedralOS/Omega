@@ -84,6 +84,18 @@ public machine process_exit_native_bytes(
     "use types/never.omg;\nuse process/process_exit.omg;\n\n// Low-level compiler primitive called by `ProcessExit` providers to terminate\n// the process with an exit code.\npublic boundary machine ProcessExitPrimitive(return_code: i32) -> |never|::Never\n    satisfies |process_exit|::ProcessExit::exit_process\n    reaches |process_exit|::ProcessExit\n;\n"
 }
 
+// source/library/core/alpha_primitives.omg
+public machine alpha_primitives_bytes(
+) -> @[u8] {
+    "use authority/process_authority.omg as process;\n\n// Target-sealed AlphaBootstrapV5 scalar console stream primitives.\n// Admitted only on the `alpha_bootstrap` deployment profile (`0x11 READ`, `0x12 WRITE`).\npublic boundary machine AlphaConsoleReadBytePrimitive(\n) -> i32\n    reaches |process|::StandardInput\n    blocks?;\n\npublic boundary machine AlphaConsoleWriteBytePrimitive(\n    byte: u8\n)\n    reaches |process|::StandardOutput;\n"
+}
+
+// source/library/core/authority/process_authority.omg
+public machine process_authority_bytes(
+) -> @[u8] {
+    "// Read from the designated standard input stream.\npublic boundary trait StandardInput {}\n\n// Write to the designated standard output stream.\npublic boundary trait StandardOutput {}\n\n// Write to the designated standard error stream.\npublic boundary trait StandardError {}\n\n// Read process command-line arguments supplied by the host environment.\npublic boundary trait ProcessArguments {}\n"
+}
+
 // Recognize an admitted core source by its package-relative path and exact bundled bytes.
 // Callers must first verify toolchain origin and that the file belongs to no admitted package graph.
 public machine recognize_core_file(

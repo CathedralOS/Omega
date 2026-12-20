@@ -924,52 +924,13 @@ machine page_origin(
     let start: u64 = file.path.start;
     let len: u64 = file.path.len;
     let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
+    let core: |core_files|::BundledFileResult = match indexing {
+        true -> |foundation|::vocabulary_file(bytes, file),
+        false -> |core_files|::BundledFileResult { .. }
+    };
     transition {
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> PageOrigin::User,
-        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_LAYOUT) ->
-            PageOrigin::Bundled {
-                source_id: file.source_id.index,
-                file: |core_files|::BF_CORE_LAYOUT
-            },
-        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_REFLECT) ->
-            PageOrigin::Bundled {
-                source_id: file.source_id.index,
-                file: |core_files|::BF_CORE_REFLECT
-            },
-        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_EXTERNAL_BINDING) ->
-            PageOrigin::Bundled {
-                source_id: file.source_id.index,
-                file: |core_files|::BF_CORE_EXTERNAL_BINDING
-            },
-        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_UNSAFE) ->
-            PageOrigin::Bundled {
-                source_id: file.source_id.index,
-                file: |core_files|::BF_CORE_UNSAFE
-            },
-        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_INTEGER) ->
-            PageOrigin::Bundled {
-                source_id: file.source_id.index,
-                file: |core_files|::BF_CORE_INTEGER
-            },
-        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_PROCESS_EXIT) ->
-            PageOrigin::Bundled {
-                source_id: file.source_id.index,
-                file: |core_files|::BF_CORE_PROCESS_EXIT
-            },
-        indexing && |foundation|::is_core(bytes, file, |core_files|::BF_CORE_PROCESS_EXIT_NATIVE) ->
-            PageOrigin::Bundled {
-                source_id: file.source_id.index,
-                file: |core_files|::BF_CORE_PROCESS_EXIT_NATIVE
-            },
-        indexing && |foundation|::is_numeric_policy(bytes, file) ->
-            PageOrigin::Bundled {
-                source_id: file.source_id.index,
-                file: |core_files|::BF_CORE_NUMERIC_POLICY
-            },
-        indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::Bundled {
-                source_id: file.source_id.index,
-                file: |core_files|::BF_CORE_NAT
-            },
+        core.found -> PageOrigin::Bundled { source_id: file.source_id.index, file: core.file },
         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
             PageOrigin::Toolchain,
         |custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: module_path.length }, module_path) -> PageOrigin::BuildNamespace,
