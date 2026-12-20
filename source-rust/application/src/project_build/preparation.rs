@@ -34,7 +34,6 @@ enum NativePublicationState<'a> {
 /// compilation, releasing each deployment as soon as its target finishes.
 pub(super) struct SharedNativePublication<'a> {
     state: std::cell::RefCell<NativePublicationState<'a>>,
-    typing_checkpoint: std::cell::RefCell<Option<project_build::RetainedProductTyping>>, // Carried from registered-test planning so publication avoids re-typing.
 }
 
 impl<'a> SharedNativePublication<'a> {
@@ -44,16 +43,6 @@ impl<'a> SharedNativePublication<'a> {
                 stage: Some(stage),
                 deployments,
             }),
-            typing_checkpoint: std::cell::RefCell::new(None),
-        }
-    }
-
-    fn set_typing_checkpoint(&self, typing: Option<project_build::RetainedProductTyping>) {
-        if typing.is_some() {
-            let mut slot = self.typing_checkpoint.borrow_mut();
-            if slot.is_none() {
-                *slot = typing;
-            }
         }
     }
 
@@ -93,12 +82,7 @@ impl<'a> SharedNativePublication<'a> {
             } else {
                 CompileTimings::default()
             };
-            let publication = stage.publish_with_typing(
-                self.typing_checkpoint.borrow_mut().take(),
-                &mut advisories,
-                usage,
-                &mut timings,
-            );
+            let publication = stage.publish(&mut advisories, usage, &mut timings);
             if timings_enabled {
                 observer.on_phase_timings("Product (source)", &timings);
             }
@@ -310,7 +294,7 @@ pub(super) fn prepare_targets<'a>(
         };
         for ((index, profile, directory), product) in outputs.into_iter().zip(products) {
             let target = (|| {
-                let mut tests = if let Some(selection) =
+                let tests = if let Some(selection) =
                     test_selection.filter(|_| matches!(request.mode, ProjectBuildMode::Build))
                 {
                     let execution = if request.compare_tests {
@@ -329,9 +313,6 @@ pub(super) fn prepare_targets<'a>(
                 } else {
                     RegisteredTestPlan::default()
                 };
-                if let PreparedProduct::Native(shared) = &product {
-                    shared.set_typing_checkpoint(tests.take_typing_checkpoint());
-                }
                 Ok(PreparedTarget {
                     planned,
                     product,

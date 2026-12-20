@@ -85,23 +85,20 @@ pub use source_compiler::compile_product::{
 };
 pub use source_compiler::registered_tests::TestSelection;
 pub use source_compiler::{
-    DeclarationUsageAdvisories, ProgramArena, PublishedPsi, RetainedProductTyping, RewriteSourceId,
-    RewriteSpan, ScratchArena, SideTableCheckedProgram, SideTableCoreSnapshot,
-    SideTableLoweredCompilation, SideTableModularPsiPublication, SideTablePipelineRequest,
-    SourceRewriteAnalysis, SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery,
-    SourceRewriteSnapshot, StageSource, StagedSourceOverride, analyze_source_rewrites,
-    check_syntax_via_side_tables, inspect, lower_syntax_to_psi_via_side_tables,
-    publish_modular_psi_via_side_tables, publish_syntax_via_side_tables,
-    publish_syntax_via_side_tables_with_timings, recheck_staged_source_rewrites,
-    stream_program_via_side_tables,
+    DeclarationUsageAdvisories, ProgramArena, PublishedPsi, RewriteSourceId, RewriteSpan,
+    ScratchArena, SideTableCheckedProgram, SideTableCoreSnapshot, SideTableLoweredCompilation,
+    SideTableModularPsiPublication, SideTablePipelineRequest, SourceRewriteAnalysis,
+    SourceRewriteFinding, SourceRewriteFindingKind, SourceRewriteQuery, SourceRewriteSnapshot,
+    StageSource, StagedSourceOverride, analyze_source_rewrites, check_syntax_via_side_tables,
+    inspect, lower_syntax_to_psi_via_side_tables, publish_modular_psi_via_side_tables,
+    publish_syntax_via_side_tables, publish_syntax_via_side_tables_with_timings,
+    recheck_staged_source_rewrites, stream_program_via_side_tables,
 };
 pub use source_compiler::{
     InspectionLocation, SourceInspection, inspect_with_origins, inspect_with_origins_and_timings,
 };
 
-pub use source_compiler::{
-    check_with_declaration_usage, check_with_retained_typing_and_declaration_usage,
-};
+pub use source_compiler::check_with_declaration_usage;
 
 /// Verify locked runtime permission consent for a prepared [`NativeProgram`]
 /// against checked [`source_compiler::RuntimePermissionDeclarations`].
@@ -386,10 +383,8 @@ pub fn review_package_source(
     source: StageSource<'_>,
     target: target::TargetProfile,
     inputs: &package_compilation::PackageCompilationInputs,
-    accounting: &mut source_compiler::compile_time_invocations::SourceCompletionAccounting,
 ) -> Result<CheckedPackageSource, Vec<Diagnostic>> {
-    let (declarations, publication) =
-        source_to_psi::review_package(source, target.target_name(), accounting)?;
+    let (declarations, publication) = source_to_psi::review_package(source, target.target_name())?;
     if publication.subject() != Some(inputs.root()) {
         return Err(vec![
             Diagnostic::error("package review and its deployment have different source subjects")
@@ -432,9 +427,8 @@ pub fn review_package(
     source: StageSource<'_>,
     target: SourceNativeTarget<'_>,
     inputs: &package_compilation::PackageCompilationInputs,
-    accounting: &mut source_compiler::compile_time_invocations::SourceCompletionAccounting,
 ) -> Result<ReviewedPackage, Vec<Diagnostic>> {
-    let checked = review_package_source(source, target.profile, inputs, accounting)?;
+    let checked = review_package_source(source, target.profile, inputs)?;
     review_checked_package(checked, target, inputs)
 }
 

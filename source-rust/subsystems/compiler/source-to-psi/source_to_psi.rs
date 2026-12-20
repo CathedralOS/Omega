@@ -86,17 +86,9 @@ use representations::{declaration_selection, source_inputs, source_state, source
 
 use compile_product::{ProductEntry, ProductSourceInputs};
 use diagnostics::{Diagnostic, DriverRefusalKind};
-// @Temporary: empty placeholder retained while callers still thread `RetainedProductTyping`.
-#[derive(Clone, Default)]
-pub(crate) struct SourceTypingCheckpoint;
 use std::sync::Arc;
 
 pub type PublishedPsi = Arc<terminal_codec::CanonicalTerminalArtifact>;
-
-/// Opaque resolved/typed Product checkpoint (`02..03`) retained for reuse across
-/// registered tests and Product checking or publication on the same `ProductStage`.
-#[derive(Clone)]
-pub struct RetainedProductTyping(pub(crate) SourceTypingCheckpoint);
 
 /// Captured files include generated source from earlier stages.
 /// Bindings belong to this compilation's selected packages and source identities.
@@ -159,32 +151,9 @@ pub fn check_with_declaration_usage(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    check_with_retained_typing_and_declaration_usage(source, None, declaration_usage, timings)
-}
-
-pub fn check_with_retained_typing_and_declaration_usage(
-    source: StageSource<'_>,
-    retained: Option<RetainedProductTyping>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    let mut declaration_usage = declaration_usage;
-    if retained.is_none()
-        && let Some(compiled) =
-            try_portable_product(&source, declaration_usage.as_deref_mut(), timings)
-    {
-        return Ok(compiled.advisories);
-    }
-    {
-        let _ = retained;
-        let compiled = SideTablePipelineRequest::compile_stage_product(
-            &source,
-            None,
-            declaration_usage,
-            timings,
-        )?;
-        Ok(compiled.advisories)
-    }
+    let compiled =
+        SideTablePipelineRequest::compile_stage_product(&source, None, declaration_usage, timings)?;
+    Ok(compiled.advisories)
 }
 
 pub fn compile(
@@ -302,22 +271,6 @@ pub fn publish_product_source(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedProductSource, Vec<Diagnostic>> {
-    publish_product_source_with_retained_typing(
-        source,
-        None,
-        advisories,
-        declaration_usage,
-        timings,
-    )
-}
-
-pub fn publish_product_source_with_retained_typing(
-    source: StageSource<'_>,
-    retained: Option<RetainedProductTyping>,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    timings: &mut CompileTimings,
-) -> Result<PublishedProductSource, Vec<Diagnostic>> {
     let mut calling_targets = Vec::new();
     let mut unavailable = Vec::new();
     for &name in source.product.calling_targets {
@@ -335,7 +288,7 @@ pub fn publish_product_source_with_retained_typing(
         .copied()
         .filter(|target| calling_targets.contains(target))
         .collect();
-    let mut publication = publish_product_with_typing(
+    let mut publication = publish_product(
         StageSource {
             parsed: source.parsed,
             product: ProductSourceInputs {
@@ -344,11 +297,9 @@ pub fn publish_product_source_with_retained_typing(
                 ..source.product
             },
         },
-        retained,
         ProductEntry::BuildBindings,
         advisories,
         declaration_usage,
-        &mut Default::default(),
         timings,
     )?;
     publication.unavailable = unavailable;
@@ -358,7 +309,6 @@ pub fn publish_product_source_with_retained_typing(
 pub fn review_package(
     source: StageSource<'_>,
     target: &str,
-    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
 ) -> Result<(CheckedPackageDeclarations, PublishedTargetProgram), Vec<Diagnostic>> {
     let package = source.product.subject.ok_or_else(|| {
         vec![
@@ -377,7 +327,6 @@ pub fn review_package(
         ProductEntry::PackageReview,
         None,
         None,
-        accounting,
         &mut CompileTimings::default(),
     )?;
     checked.retain_package_review_bindings(package, target)?;
@@ -415,39 +364,11 @@ fn publish_product(
     entry: ProductEntry<'_>,
     advisories: Option<&mut Vec<Diagnostic>>,
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
-    timings: &mut CompileTimings,
-) -> Result<PublishedProductSource, Vec<Diagnostic>> {
-    publish_product_with_typing(
-        source,
-        None,
-        entry,
-        advisories,
-        declaration_usage,
-        accounting,
-        timings,
-    )
-}
-
-fn publish_product_with_typing(
-    source: StageSource<'_>,
-    retained: Option<RetainedProductTyping>,
-    entry: ProductEntry<'_>,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut DeclarationUsageAdvisories>,
-    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut CompileTimings,
 ) -> Result<PublishedProductSource, Vec<Diagnostic>> {
     let subject = source.product.subject;
-    let (artifact, checked) = driver::publish_stage_with_typing(
-        source,
-        retained.map(|typing| typing.0),
-        entry,
-        advisories,
-        declaration_usage,
-        accounting,
-        timings,
-    )?;
+    let (artifact, checked) =
+        driver::publish_stage(source, entry, advisories, declaration_usage, timings, None)?;
     Ok(PublishedProductSource {
         unavailable: Vec::new(),
         artifact,
@@ -521,8 +442,8 @@ pub fn inspect(source: StageSource<'_>, machine: &str) -> Result<PublishedPsi, V
         ProductEntry::Inspection(machine),
         None,
         None,
-        &mut Default::default(),
         &mut CompileTimings::default(),
+        None,
     )
     .and_then(|(artifact, checked)| {
         checked.admit_dependency_uses()?;

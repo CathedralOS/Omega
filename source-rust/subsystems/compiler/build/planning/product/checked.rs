@@ -151,16 +151,6 @@ impl ProductStage<'_> {
     pub fn check_targets(
         &self,
         requested: &[TargetProfile],
-        declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
-        timings: &mut source_compiler::CompileTimings,
-    ) -> Result<CheckedProduct, Vec<Diagnostic>> {
-        self.check_targets_with_retained_typing(requested, None, declaration_usage, timings)
-    }
-
-    pub fn check_targets_with_retained_typing(
-        &self,
-        requested: &[TargetProfile],
-        retained_typing: Option<source_compiler::RetainedProductTyping>,
         mut declaration_usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<CheckedProduct, Vec<Diagnostic>> {
@@ -206,53 +196,8 @@ impl ProductStage<'_> {
         if checked.is_empty() {
             let mut source = self.source();
             source.product.realization_targets = &realization_targets;
-            if retained_typing.is_none() {
-                let mut side_table_timings = if timings.is_enabled() {
-                    source_compiler::CompileTimings::enabled()
-                } else {
-                    source_compiler::CompileTimings::default()
-                };
-                let mut observed_usage = declaration_usage
-                    .as_ref()
-                    .map(|_| source_compiler::DeclarationUsageAdvisories::default());
-                if let Ok(compiled) = compiler::compile_product_via_side_tables(
-                    &source,
-                    None,
-                    observed_usage.as_mut(),
-                    &mut side_table_timings,
-                ) && Self::side_table_product_ready(
-                    &compiled,
-                    &source,
-                    &realization_targets,
-                    false,
-                ) {
-                    if let (Some(target_usage), Some(observed)) =
-                        (declaration_usage, observed_usage)
-                    {
-                        target_usage.extend(&observed);
-                    }
-                    timings.extend(&side_table_timings);
-                    return Ok(CheckedProduct {
-                        source_advisories: compiled.advisories,
-                        unrequested_rows: Ok(Vec::new()),
-                        deployments: requested
-                            .iter()
-                            .map(|&target| CheckedDeployment {
-                                target,
-                                result: Ok(Vec::new()),
-                                program: None,
-                            })
-                            .collect(),
-                        published_psi: None,
-                    });
-                }
-            }
-            let source_advisories = compiler::check_with_retained_typing_and_declaration_usage(
-                source,
-                retained_typing,
-                declaration_usage,
-                timings,
-            )?;
+            let source_advisories =
+                compiler::check_with_declaration_usage(source, declaration_usage, timings)?;
             return Ok(CheckedProduct {
                 source_advisories,
                 unrequested_rows: Ok(Vec::new()),
@@ -273,8 +218,6 @@ impl ProductStage<'_> {
         let multi_partition = partitions.len() > 1;
         let mut source_advisories = Vec::new();
         let mut published_psi = None;
-        let mut retained_typing = retained_typing;
-        let partition_count = partitions.len();
         let mut deployments = Vec::with_capacity(requested.len());
         let mut unrequested_rows = Ok(Vec::new());
         let enabled = timings.is_enabled();
@@ -299,116 +242,102 @@ impl ProductStage<'_> {
             part_source.product.realization_targets = &part_realization_targets;
             part_source.product.calling_targets = &calling_targets;
             let mut part_advisories = Vec::new();
-            let partition_typing = if partition_index + 1 == partition_count {
-                retained_typing.take()
+            let mut side_table_timings = if enabled {
+                source_compiler::CompileTimings::enabled()
             } else {
-                retained_typing.clone()
+                source_compiler::CompileTimings::default()
             };
-            if partition_typing.is_none() {
-                let mut side_table_timings = if enabled {
-                    source_compiler::CompileTimings::enabled()
-                } else {
-                    source_compiler::CompileTimings::default()
-                };
-                let mut observed_usage = declaration_usage
-                    .as_ref()
-                    .map(|_| source_compiler::DeclarationUsageAdvisories::default());
-                if let Ok(compiled) = compiler::compile_product_via_side_tables(
-                    &part_source,
-                    None,
-                    observed_usage.as_mut(),
-                    &mut side_table_timings,
-                ) && Self::side_table_product_ready(
-                    &compiled,
-                    &part_source,
-                    &calling_targets,
-                    true,
-                ) {
-                    let compiled = std::sync::Arc::new(compiled);
-                    let prepared = side_table_timings.record_result(
-                        artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
-                        || {
-                            Ok::<_, Vec<Diagnostic>>(worker_budget::within_budget(|| {
-                                partition
-                                    .par_iter()
-                                    .copied()
-                                    .map(|target| {
-                                        let mut target_timings = if enabled {
-                                            source_compiler::CompileTimings::enabled()
-                                        } else {
-                                            source_compiler::CompileTimings::default()
-                                        };
-                                        let selected = requested.contains(&target);
-                                        let result = self
-                                            .published_side_table_program(
-                                                target,
-                                                std::sync::Arc::clone(&compiled),
-                                                part_source.product.subject,
-                                                Vec::new(),
-                                            )
-                                            .and_then(|program| {
-                                                program.check_target(None, &mut target_timings)
-                                            })
-                                            .and_then(|row| {
-                                                if selected {
-                                                    row.into_complete().map(
-                                                        |(advisories, program)| {
-                                                            (advisories, Some(program))
-                                                        },
-                                                    )
-                                                } else {
-                                                    Ok((row.advisories, None))
-                                                }
-                                            });
-                                        (target_timings, target, selected, result)
-                                    })
-                                    .collect::<Vec<_>>()
-                            }))
-                        },
-                    )?;
-                    // Only accept the side-table result when every target in the partition
-                    // succeeded; any target error falls through to the legacy path so
-                    // diagnostics stay consistent with the reference pipeline.
-                    if prepared.iter().all(|(_, _, _, result)| result.is_ok()) {
-                        if let (Some(target_usage), Some(observed)) =
-                            (declaration_usage.as_deref_mut(), observed_usage)
-                        {
-                            target_usage.extend(&observed);
-                        }
-                        timings.extend(&side_table_timings);
-                        if partition_index == 0 {
-                            source_advisories = compiled.advisories.clone();
-                        }
-                        if !multi_partition {
-                            published_psi = Some(std::sync::Arc::clone(&compiled.psi));
-                        }
-                        for (target_timings, target, selected, result) in prepared {
-                            timings.extend(&target_timings);
-                            if selected {
-                                let (result, program) = match result {
-                                    Ok((advisories, program)) => (Ok(advisories), program),
-                                    Err(errors) => (Err(errors), None),
-                                };
-                                deployments.push(CheckedDeployment {
-                                    target,
-                                    result,
-                                    program,
-                                });
-                            } else {
-                                unrequested_rows = unrequested_rows.and_then(|mut advisories| {
-                                    let (row_advisories, _) = result?;
-                                    advisories.extend(row_advisories);
-                                    Ok(advisories)
-                                });
-                            }
-                        }
-                        continue;
+            let mut observed_usage = declaration_usage
+                .as_ref()
+                .map(|_| source_compiler::DeclarationUsageAdvisories::default());
+            if let Ok(compiled) = compiler::compile_product_via_side_tables(
+                &part_source,
+                None,
+                observed_usage.as_mut(),
+                &mut side_table_timings,
+            ) && Self::side_table_product_ready(&compiled, &part_source, &calling_targets, true)
+            {
+                let compiled = std::sync::Arc::new(compiled);
+                let prepared = side_table_timings.record_result(
+                    artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
+                    || {
+                        Ok::<_, Vec<Diagnostic>>(worker_budget::within_budget(|| {
+                            partition
+                                .par_iter()
+                                .copied()
+                                .map(|target| {
+                                    let mut target_timings = if enabled {
+                                        source_compiler::CompileTimings::enabled()
+                                    } else {
+                                        source_compiler::CompileTimings::default()
+                                    };
+                                    let selected = requested.contains(&target);
+                                    let result = self
+                                        .published_side_table_program(
+                                            target,
+                                            std::sync::Arc::clone(&compiled),
+                                            part_source.product.subject,
+                                            Vec::new(),
+                                        )
+                                        .and_then(|program| {
+                                            program.check_target(None, &mut target_timings)
+                                        })
+                                        .and_then(|row| {
+                                            if selected {
+                                                row.into_complete().map(|(advisories, program)| {
+                                                    (advisories, Some(program))
+                                                })
+                                            } else {
+                                                Ok((row.advisories, None))
+                                            }
+                                        });
+                                    (target_timings, target, selected, result)
+                                })
+                                .collect::<Vec<_>>()
+                        }))
+                    },
+                )?;
+                // Only accept the side-table result when every target in the partition
+                // succeeded; any target error falls through to the legacy path so
+                // diagnostics stay consistent with the reference pipeline.
+                if prepared.iter().all(|(_, _, _, result)| result.is_ok()) {
+                    if let (Some(target_usage), Some(observed)) =
+                        (declaration_usage.as_deref_mut(), observed_usage)
+                    {
+                        target_usage.extend(&observed);
                     }
+                    timings.extend(&side_table_timings);
+                    if partition_index == 0 {
+                        source_advisories = compiled.advisories.clone();
+                    }
+                    if !multi_partition {
+                        published_psi = Some(std::sync::Arc::clone(&compiled.psi));
+                    }
+                    for (target_timings, target, selected, result) in prepared {
+                        timings.extend(&target_timings);
+                        if selected {
+                            let (result, program) = match result {
+                                Ok((advisories, program)) => (Ok(advisories), program),
+                                Err(errors) => (Err(errors), None),
+                            };
+                            deployments.push(CheckedDeployment {
+                                target,
+                                result,
+                                program,
+                            });
+                        } else {
+                            unrequested_rows = unrequested_rows.and_then(|mut advisories| {
+                                let (row_advisories, _) = result?;
+                                advisories.extend(row_advisories);
+                                Ok(advisories)
+                            });
+                        }
+                    }
+                    continue;
                 }
             }
-            let published = source_compiler::publish_product_source_with_retained_typing(
+            let published = source_compiler::publish_product_source(
                 part_source,
-                partition_typing,
                 Some(&mut part_advisories),
                 declaration_usage.as_deref_mut(),
                 timings,

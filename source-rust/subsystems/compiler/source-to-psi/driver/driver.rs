@@ -33,14 +33,12 @@
 
 // Lifecycle (one deployment vs. shared multi-target judgment):
 //
-//   1. Call `publish_stage(source, entry, advisories, decl_usage, accounting, timings)`
-//      (or `publish_stage_with_typing_and_stats` when collecting frontend stats).
+//   1. Call `publish_stage` with optional frontend statistics.
 //   2. For each deployment target sharing that checked judgment, call
 //      `published_target(psi.clone(), &checked, target_name, subject)` so
 //      deployments reuse the same `PublishedPsi` artifact and differ only in
 //      their provider supply.
 
-use crate::SourceTypingCheckpoint;
 #[cfg(test)]
 use artifacts::compile_timings::source as stages;
 
@@ -78,54 +76,11 @@ pub(crate) fn publish_stage(
     entry: ProductEntry<'_>,
     advisories: Option<&mut Vec<Diagnostic>>,
     declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
-    timings: &mut CompileTimings,
-) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
-    publish_stage_with_typing(
-        source,
-        None,
-        entry,
-        advisories,
-        declaration_usage,
-        accounting,
-        timings,
-    )
-}
-
-pub(crate) fn publish_stage_with_typing(
-    source: StageSource<'_>,
-    retained: Option<SourceTypingCheckpoint>,
-    entry: ProductEntry<'_>,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
-    timings: &mut CompileTimings,
-) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
-    publish_stage_with_typing_and_stats(
-        source,
-        retained,
-        entry,
-        advisories,
-        declaration_usage,
-        accounting,
-        timings,
-        None,
-    )
-}
-
-pub(crate) fn publish_stage_with_typing_and_stats(
-    source: StageSource<'_>,
-    retained: Option<SourceTypingCheckpoint>,
-    entry: ProductEntry<'_>,
-    advisories: Option<&mut Vec<Diagnostic>>,
-    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
-    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut CompileTimings,
     stats: Option<&mut frontend_stats::FrontendStageStats>,
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
     let started_at = stats.as_ref().map(|_| std::time::Instant::now());
-    if retained.is_none()
-        && side_table_pipeline::is_standalone_side_table_eligible(&source.product)
+    if side_table_pipeline::is_standalone_side_table_eligible(&source.product)
         && let Some(entry_name) = match entry {
             ProductEntry::BuildBindings => Some(None),
             ProductEntry::Inspection(machine) => Some(Some(machine)),
@@ -167,50 +122,45 @@ pub(crate) fn publish_stage_with_typing_and_stats(
             return Ok((psi, completed));
         }
     }
-    {
-        // @Cleanup: `retained` and `accounting` remain in the signature for callers
-        // that have not yet dropped checkpoint threading after the side-table cutover.
-        let _ = (retained, accounting);
-        let (entry_name, review_package) = match entry {
-            ProductEntry::BuildBindings => (None, false),
-            ProductEntry::PackageReview => (None, true),
-            ProductEntry::Inspection(machine) => (Some(machine), false),
-        };
-        let mut observed_usage = declaration_usage
-            .as_ref()
-            .map(|_| crate::DeclarationUsageAdvisories::default());
-        let compiled = compile_product::compile_product_via_side_tables_with_entry(
-            &source,
-            None,
-            entry_name,
-            observed_usage.as_mut(),
-            timings,
-        )?;
-        if let Some(stats) = stats {
-            *stats = compiled.stats;
-            if let Some(started) = started_at {
-                stats.record_baseline(started.elapsed());
-            }
+    let (entry_name, review_package) = match entry {
+        ProductEntry::BuildBindings => (None, false),
+        ProductEntry::PackageReview => (None, true),
+        ProductEntry::Inspection(machine) => (Some(machine), false),
+    };
+    let mut observed_usage = declaration_usage
+        .as_ref()
+        .map(|_| crate::DeclarationUsageAdvisories::default());
+    let compiled = compile_product::compile_product_via_side_tables_with_entry(
+        &source,
+        None,
+        entry_name,
+        observed_usage.as_mut(),
+        timings,
+    )?;
+    if let Some(stats) = stats {
+        *stats = compiled.stats;
+        if let Some(started) = started_at {
+            stats.record_baseline(started.elapsed());
         }
-        if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
-            target_usage.extend(&observed);
-        }
-        if let Some(advisories) = advisories {
-            let found = timings
-                .record_result(artifacts::compile_timings::source::ADVISORIES, || {
-                    Ok::<_, Vec<Diagnostic>>(compiled.advisories.as_slice())
-                })?;
-            advisories.extend_from_slice(found);
-        }
-        let psi = std::sync::Arc::clone(&compiled.psi);
-        let completed = CompletedProductSource::from_side_table_compiled(
-            compiled,
-            &source.parsed.files,
-            &source.product,
-            review_package,
-        )?;
-        Ok((psi, completed))
     }
+    if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
+        target_usage.extend(&observed);
+    }
+    if let Some(advisories) = advisories {
+        let found = timings
+            .record_result(artifacts::compile_timings::source::ADVISORIES, || {
+                Ok::<_, Vec<Diagnostic>>(compiled.advisories.as_slice())
+            })?;
+        advisories.extend_from_slice(found);
+    }
+    let psi = std::sync::Arc::clone(&compiled.psi);
+    let completed = CompletedProductSource::from_side_table_compiled(
+        compiled,
+        &source.parsed.files,
+        &source.product,
+        review_package,
+    )?;
+    Ok((psi, completed))
 }
 
 /// One deployment of a checked source judgment. Several deployments of the
@@ -295,16 +245,13 @@ machine main() -> u64 { helper(41u64) }
         let mut stats = frontend_stats::FrontendStageStats::default();
         let mut advisories = Vec::new();
         let mut usage = crate::DeclarationUsageAdvisories::default();
-        let mut accounting = Default::default();
         let mut timings = CompileTimings::default();
 
-        let (psi, completed) = publish_stage_with_typing_and_stats(
+        let (psi, completed) = publish_stage(
             stage,
-            None,
             ProductEntry::BuildBindings,
             Some(&mut advisories),
             Some(&mut usage),
-            &mut accounting,
             &mut timings,
             Some(&mut stats),
         )
@@ -351,8 +298,8 @@ machine main() -> u64 { helper(41u64) }
             ProductEntry::Inspection("helper"),
             None,
             None,
-            &mut accounting,
             &mut timings,
+            None,
         )
         .expect("standalone inspection publish_stage must succeed via side-table fast path");
         assert!(
@@ -463,15 +410,14 @@ machine main() -> u64 { helper(41u64) }
                 ..standalone_product_inputs()
             },
         };
-        let mut accounting = Default::default();
         let mut timings = CompileTimings::default();
         let (psi, mut completed) = publish_stage(
             stage,
             ProductEntry::PackageReview,
             None,
             None,
-            &mut accounting,
             &mut timings,
+            None,
         )
         .expect("PackageReview publish_stage must route through side-table product compilation");
 
@@ -498,9 +444,8 @@ machine main() -> u64 { helper(41u64) }
                 ..standalone_product_inputs()
             },
         };
-        let (declarations, reviewed_target) =
-            crate::review_package(stage_review, "linux_x86_64", &mut accounting)
-                .expect("review_package must succeed end-to-end on side-table publication");
+        let (declarations, reviewed_target) = crate::review_package(stage_review, "linux_x86_64")
+            .expect("review_package must succeed end-to-end on side-table publication");
         assert_eq!(reviewed_target.subject(), Some(package));
         let supplied = declarations
             .supplied_declarations("linux_x86_64")

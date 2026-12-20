@@ -866,32 +866,33 @@ fn lower_syntax_to_psi_via_side_tables_inner(
     )
     .total_node_count;
     // Stage 02: SyntaxTrees -> ResolvedSyntaxProgram (zero-copy move).
-    let resolved_program = if let Some(timings) = timings.as_deref_mut() {
-        timings.record_scope_counted(
-            artifacts::compile_timings::source::RESOLVE,
-            |_| {
-                syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
-                    request.resolution,
-                    &request.imported_interfaces,
-                )
-            },
-            |resolved| {
-                artifacts::compile_timings::BoundaryCounts::new(
-                    syntax_nodes,
-                    "syntax_nodes",
-                    crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
-                        &resolved.side_table,
-                    )
-                    .symbol_count,
-                    "symbols",
-                )
-            },
-        )
-    } else {
+    let resolve = || {
         syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces(
             request.resolution,
             &request.imported_interfaces,
         )
+    };
+    let resolved_program = if let Some(timings) = timings.as_deref_mut() {
+        use artifacts::compile_timings::source as stages;
+        timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
+            timings.record_scope_counted(
+                stages::RESOLVE,
+                |_| resolve(),
+                |resolved| {
+                    artifacts::compile_timings::BoundaryCounts::new(
+                        syntax_nodes,
+                        "syntax_nodes",
+                        crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
+                            &resolved.side_table,
+                        )
+                        .symbol_count,
+                        "symbols",
+                    )
+                },
+            )
+        })
+    } else {
+        resolve()
     };
     let resolved_symbols = crate::driver::frontend_stats::ResolvedStageCounts::from_side_table(
         &resolved_program.side_table,
@@ -1527,16 +1528,13 @@ pub(crate) fn check_standalone_stage_via_side_tables(
     let proof_policy = request.proof_policy;
     let mut stats = FrontendStageStats::default();
 
-    let (elaboration, mathematics, declaration_forms) =
-        timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
-            lower_syntax_to_psi_via_side_tables_inner(
-                request,
-                Some(&mut stats),
-                declaration_usage,
-                None,
-                Some(timings),
-            )
-        })?;
+    let (elaboration, mathematics, declaration_forms) = lower_syntax_to_psi_via_side_tables_inner(
+        request,
+        Some(&mut stats),
+        declaration_usage,
+        None,
+        Some(timings),
+    )?;
     let lowered_instructions = elaboration.lowered_instruction_count();
     let compilation = SideTableLoweredCompilation::with_mathematics_and_forms(
         elaboration,
