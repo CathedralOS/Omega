@@ -3788,8 +3788,10 @@ impl<'a> SideTableContext<'a> {
                             .and_then(|symbol| self.selected_machine_id(symbol))
                             .or_else(|| self.machine_for_symbol(symbol_slot))
                         {
-                            let app_id = self
-                                .intern_evaluate_scalar_application(machine_id, callee_machine)?;
+                            let app_id = self.intern_extent_application(
+                                machine_id,
+                                ScalarAppEntry::Evaluate(callee_machine),
+                            )?;
                             terminal_psi::ArrayExtent::Application(app_id)
                         } else {
                             return Err(refuse(
@@ -3868,8 +3870,16 @@ impl<'a> SideTableContext<'a> {
                             .selected_machine_id(callee_sym)
                             .or_else(|| self.machine_for_symbol(callee_sym.raw()))
                     {
-                        let app_id =
-                            self.intern_evaluate_scalar_application(machine_id, callee_machine)?;
+                        let target = if self
+                            .prepared
+                            .unbound_extent_slots
+                            .contains(&expression_slot)
+                        {
+                            ScalarAppEntry::UnboundExtent(callee_machine)
+                        } else {
+                            ScalarAppEntry::Evaluate(callee_machine)
+                        };
+                        let app_id = self.intern_extent_application(machine_id, target)?;
                         terminal_psi::ArrayExtent::Application(app_id)
                     } else {
                         return Err(refuse(

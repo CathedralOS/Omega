@@ -3992,6 +3992,16 @@ fn target_extent_twins() {
             }
         }
         if case.is_empty() {
+            let unused = text.replace("size_of::<Main>()", "size_of::<u64>()");
+            assert_ne!(unused, text);
+            check(&[], &unused).expect("an unrelated layout does not demand the provider");
+            let nested = text.replace("size_of::<Main>()", "size_of::<Wrapped>()");
+            let nested = format!("{nested}\ndata Wrapped {{ value: Main; }}");
+            check(&["Small"], &nested).expect("the selected provider closes the nested extent");
+            assert!(
+                check(&[], &nested).is_err(),
+                "nested extent published without a provider"
+            );
             for providers in [&[][..], &["Small", "Large"][..]] {
                 assert!(
                     check(providers, &text).is_err(),

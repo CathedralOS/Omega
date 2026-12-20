@@ -178,6 +178,8 @@ preparation reads the evaluated value whether the initializer is a literal or a
 machine call. Literal extents like `[u8; 4]` store their length directly.
 [Extent handoff test](tests/computed_array_extents.rs)
 
+For a nullary extent call, preparation records the expression slot when a boundary requirement lacks a unique provider. This lets lowering distinguish an unbound call from one awaiting target evaluation.
+
 The Product driver binds Build-selected operands against authored typed
 declarations before specialization, so source calls and applied Product
 requirements share the same static argument binding and closed requirement header.

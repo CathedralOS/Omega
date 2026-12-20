@@ -775,6 +775,8 @@ pub struct PreparedSideTable {
     symbol_consts_index: SparseEntryIndex,
     /// Sparse monomorphic expression constant values keyed by `expression_slot`.
     pub expression_consts: Vec<ExpressionConstEntry>,
+    /// Array extent expression slots whose call chain lacks a unique provider.
+    pub unbound_extent_slots: Vec<u32>,
     /// Open-addressed hash index over [`Self::expression_consts`] for O(1) lookup and update.
     expression_consts_index: SparseEntryIndex,
     /// Sparse constant evaluation cycle states keyed by `symbol_id`.
@@ -831,6 +833,7 @@ impl PartialEq for PreparedSideTable {
             && self.evaluated_constants == other.evaluated_constants
             && self.symbol_consts == other.symbol_consts
             && self.expression_consts == other.expression_consts
+            && self.unbound_extent_slots == other.unbound_extent_slots
             && self.const_eval_states == other.const_eval_states
             && self.specs == other.specs
             && self.spec_type_args == other.spec_type_args

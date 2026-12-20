@@ -12,6 +12,8 @@ named `entry` keeps the target selected by resolution.
 
 For a symbolic array length, [lowering](src/side_table_lowering/context.rs) reads the prepared value for that symbol or the argument at the matching parameter position. Boundary method arguments follow the receiver arguments. An unbound extent stops lowering.
 
+An executable layout query checks the stored fields of its subject for extent calls that Stage 04 marked as lacking a unique provider. References and views do not store their referents by value. Entryless declarations keep pending calls until a consumer demands their layout.
+
 Nested helpers use the enclosing method selected in Stage 04 to resolve
 sibling calls. Their local type parameters occupy the end of the argument
 list. A default with no method binders publishes an empty method tuple
