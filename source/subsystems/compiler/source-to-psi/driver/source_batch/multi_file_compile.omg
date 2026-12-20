@@ -14,6 +14,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {symbol_table}/source_selection.omg as sources;
 use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use driver/source_batch/import_path.omg;
 use driver/source_batch/lower_source_batch.omg as lower;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/prepare_source_batch.omg as prepare;
@@ -165,63 +166,6 @@ machine bytes_equal(
     }
 }
 
-machine exact_path_matches_components(
-    path: @[u8],
-    source: @[u8],
-    components: @[|syntax_ids|::Identifier]
-) -> bool
-    reaches none {
-    transition path.length < 4u64 || components.length == 0u64 {
-        true -> false,
-        false -> {
-            let ext_ok: bool = path[path.length - 4u64] == 46u8 && path[path.length - 3u64] == 111u8 && path[path.length - 2u64] == 109u8 && path[path.length - 1u64] == 103u8;
-            transition ext_ok {
-                false -> false,
-                true -> match_components_backward(path, path.length - 4u64, source, components, components.length)
-            }
-        }
-    }
-
-    machine match_components_backward(
-        path: @[u8],
-        cursor: u64,
-        source: @[u8],
-        components: @[|syntax_ids|::Identifier],
-        remaining: u64
-    ) -> bool
-        requires cursor <= path.length && remaining <= components.length
-        reaches none
-        terminates by remaining {
-        transition remaining == 0u64 {
-            true -> cursor == 0u64,
-            false -> {
-                let component: |syntax_ids|::Identifier = components[remaining - 1u64];
-                let comp_start: u64 = component.source_span.span.start;
-                let comp_end: u64 = component.source_span.span.end;
-                transition comp_start < comp_end && comp_end <= source.length {
-                    false -> false,
-                    true -> {
-                        let comp_len: u64 = comp_end - comp_start;
-                        transition cursor < comp_len {
-                            true -> false,
-                            false -> {
-                                let segment_start: u64 = cursor - comp_len;
-                                transition {
-                                    !bytes_equal(@path[segment_start..cursor], @source[comp_start..comp_end], 0u64) -> false,
-                                    remaining == 1u64 -> segment_start == 0u64,
-                                    segment_start > 0u64 && path[segment_start - 1u64] == 47u8 ->
-                                        match_components_backward(path, segment_start - 1u64, source, components, remaining - 1u64),
-                                    _ -> false
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine find_product_edge_target(
     source_arena: @[u8],
     product_edges: @[MultiFileProductEdge],
@@ -283,7 +227,11 @@ machine find_file_in_package(
         false -> {
             let candidate: MultiFileEntry = files[file_index];
             let candidate_matches: bool = candidate.package_index == target_package && candidate.path_start <= source_arena.length && candidate.path_len <= source_arena.length - candidate.path_start
-                && exact_path_matches_components(@source_arena[candidate.path_start..candidate.path_start + candidate.path_len], importer_source, components);
+                && |import_path|::exact_path_matches_components(
+                @source_arena[candidate.path_start..candidate.path_start + candidate.path_len],
+                importer_source,
+                components
+            );
             transition candidate_matches {
                 true ->
                     find_file_in_package(source_arena, files, target_package, importer_source, components, file_index + 1u64, matched_count +| 1u64, file_index),

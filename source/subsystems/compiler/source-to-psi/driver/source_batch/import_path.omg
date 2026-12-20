@@ -1,0 +1,90 @@
+// Match a package-relative source route against the parsed use declaration.
+// The final component excludes .omg. A matching basename alone is insufficient.
+use {syntax_trees_text}/names/identifiers.omg as syntax_ids;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {psi_tokens}/keywords.omg;
+
+public machine imports_file(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    index: u64,
+    path: @[u8]
+) -> bool {
+    transition {
+        index >= roots.import_count || index >= roots.imports.length -> false,
+        _ -> {
+            let first: u64 = roots.imports[index].components.start.arena_index as u64;
+            let count: u64 = roots.imports[index].components.count as u64;
+            let used: u64 = roots.used as u64;
+            transition {
+                roots.imports[index].root.kind != |syntax_ids|::IDENT_KIND_MISSING || first == 0 || count == 0 -> false,
+                used > roots.members.length -> false,
+                _ -> {
+                    let start: u64 = first - 1;
+                    let end: u64 = start +| count;
+                    transition start < end && end <= used && end <= roots.members.length && count == end - start {
+                        false -> false,
+                        true -> exact_path_matches_components(path, source, @roots.members[start..end])
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine exact_path_matches_components(
+    path: @[u8],
+    source: @[u8],
+    components: @[|syntax_ids|::Identifier]
+) -> bool
+    reaches none {
+    transition path.length < 4u64 || components.length == 0u64 {
+        true -> false,
+        false -> {
+            let ext_ok: bool = path[path.length - 4u64] == 46u8 && path[path.length - 3u64] == 111u8 && path[path.length - 2u64] == 109u8 && path[path.length - 1u64] == 103u8;
+            transition ext_ok {
+                false -> false,
+                true -> match_components_backward(path, path.length - 4u64, source, components, components.length)
+            }
+        }
+    }
+
+    machine match_components_backward(
+        path: @[u8],
+        cursor: u64,
+        source: @[u8],
+        components: @[|syntax_ids|::Identifier],
+        remaining: u64
+    ) -> bool
+        requires cursor <= path.length && remaining <= components.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> cursor == 0u64,
+            false -> {
+                let component: |syntax_ids|::Identifier = components[remaining - 1u64];
+                let comp_start: u64 = component.source_span.span.start;
+                let comp_end: u64 = component.source_span.span.end;
+                transition comp_start < comp_end && comp_end <= source.length {
+                    false -> false,
+                    true -> {
+                        let comp_len: u64 = comp_end - comp_start;
+                        transition cursor < comp_len {
+                            true -> false,
+                            false -> {
+                                let segment_start: u64 = cursor - comp_len;
+                                transition {
+                                    !|keywords|::lexeme_equals(@path[segment_start..cursor], @source[comp_start..comp_end]) -> false,
+                                    remaining == 1u64 -> segment_start == 0u64,
+                                    segment_start > 0u64 && path[segment_start - 1u64] == 47u8 ->
+                                        match_components_backward(path, segment_start - 1u64, source, components, remaining - 1u64),
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

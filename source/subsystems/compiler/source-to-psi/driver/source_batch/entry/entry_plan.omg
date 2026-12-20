@@ -21,7 +21,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/storage/relocation.omg as rel;
-use {psi_tokens}/keywords.omg;
+use driver/source_batch/import_path.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {symbol_table}/source_selection.omg as selection;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
@@ -63,7 +63,10 @@ public machine check(
     let size: u64 = file.source.length;
     let b: u64 = imported.source.offset;
     let width: u64 = imported.source.length;
+    let route: u64 = imported.relative_source.offset;
+    let length: u64 = imported.relative_source.length;
     transition {
+        route > input.length || length > input.length - route -> missing,
         row.machine == 0 || row.generation == 0 || !file.is_selected || !imported.is_selected || file.source_id == imported.source_id -> missing,
         a > input.length || size > input.length - a || b > input.length || width > input.length - b || file.package_root_id != imported.package_root_id ->
             missing,
@@ -75,21 +78,25 @@ public machine check(
                         true ->
                             match provider {
                                 |calling|::Policy::Named { import_index, conformance_index,.. } ->
-                                    bind(
-                                        records_page,
-                                        @input[a..a + size],
-                                        file.source_id,
-                                        @input[b..b + width],
-                                        vocabulary,
-                                        imported.source_id,
-                                        policy_index,
-                                        import_index,
-                                        conformance_index,
-                                        row,
-                                        @workspace.page.roots,
-                                        @mutable workspace.symbols,
-                                        types
-                                    ),
+                                    match |import_path|::imports_file(@input[a..a + size], @workspace.page.roots, import_index, @input[route..route + length]) {
+                                        false -> missing,
+                                        true ->
+                                            bind(
+                                                records_page,
+                                                @input[a..a + size],
+                                                file.source_id,
+                                                @input[b..b + width],
+                                                vocabulary,
+                                                imported.source_id,
+                                                policy_index,
+                                                import_index,
+                                                conformance_index,
+                                                row,
+                                                @workspace.page.roots,
+                                                @mutable workspace.symbols,
+                                                types
+                                            )
+                                    },
                                 _ -> missing
                             }
                     },
@@ -588,6 +595,7 @@ public machine bind_shapes(
     input: @[u8],
     entry: |driver|::EntryContractSourceFile,
     shapes: |driver|::EntryContractSourceFile,
+    calling_file: |driver|::EntryContractSourceFile,
     vocabulary: @|parser|::ParsedRootItems,
     generation: u32,
     plan: Plan,
@@ -596,6 +604,10 @@ public machine bind_shapes(
     page: @mutable Shapes
 ) -> bool
     crashes? Trap {
+    let shape_path: u64 = shapes.relative_source.offset;
+    let shape_len: u64 = shapes.relative_source.length;
+    let calling_path: u64 = calling_file.relative_source.offset;
+    let calling_len: u64 = calling_file.relative_source.length;
     let start: u64 = shapes.source.offset;
     let len: u64 = shapes.source.length;
     let pos: u64 = entry.source.offset;
@@ -603,6 +615,8 @@ public machine bind_shapes(
     let scope: u32 = plan.scope;
     let first: u64 = workspace.symbols.symbol_count as u64;
     transition {
+        !calling_file.is_selected || calling_file.source_id != plan.vocabulary_id || calling_file.package_root_id != entry.package_root_id -> false,
+        shape_path > input.length || shape_len > input.length - shape_path || calling_path > input.length || calling_len > input.length - calling_path -> false,
         !entry.is_selected || !shapes.is_selected || entry.package_root_id != shapes.package_root_id || entry.source_id == shapes.source_id || shapes.source_id > 4294967295 ->
             false,
         start > input.length || len > input.length - start || pos > input.length || size > input.length - pos -> false,
@@ -621,9 +635,12 @@ public machine bind_shapes(
                     let entry_source: @[u8] = @input[pos..pos + size];
                     let shape_name: @[u8] = |calling|::text(
                         entry_source,
-                        module_alias(entry_source, @workspace.page.roots, "entry_shapes", 0, |ids|::Identifier { .. })
+                        module_alias(entry_source, @workspace.page.roots, @input[shape_path..shape_path + shape_len], 0, |ids|::Identifier { .. })
                     );
-                    let calling_name: @[u8] = |calling|::text(source, module_alias(source, @page.parsed.roots, "calling", 0, |ids|::Identifier { .. }));
+                    let calling_name: @[u8] = |calling|::text(
+                        source,
+                        module_alias(source, @page.parsed.roots, @input[calling_path..calling_path + calling_len], 0, |ids|::Identifier { .. })
+                    );
                     transition shape_name.length > 0 && calling_name.length > 0 {
                         false -> false,
                         true -> {
@@ -758,7 +775,7 @@ machine bind_imports(
 machine module_alias(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
-    stem: @[u8],
+    path: @[u8],
     index: u64,
     found: |ids|::Identifier
 ) -> |ids|::Identifier
@@ -767,16 +784,9 @@ machine module_alias(
     transition {
         index == roots.import_count -> found,
         index >= roots.imports.length -> |ids|::Identifier { .. },
-        _ -> {
-            let part: u64 = roots.imports[index].components.start.arena_index as u64;
-            transition {
-                roots.imports[index].root.kind != |ids|::IDENT_KIND_MISSING || roots.imports[index].components.count != 1 || part == 0 || part > roots.members.length ->
-                    module_alias(source, roots, stem, index + 1, found),
-                !|keywords|::lexeme_equals(|calling|::text(source, roots.members[part - 1]), stem) -> module_alias(source, roots, stem, index + 1, found),
-                found.kind != |ids|::IDENT_KIND_MISSING -> |ids|::Identifier { .. },
-                _ -> module_alias(source, roots, stem, index + 1, roots.imports[index].alias)
-            }
-        }
+        !|import_path|::imports_file(source, roots, index, path) -> module_alias(source, roots, path, index + 1, found),
+        found.kind != |ids|::IDENT_KIND_MISSING || roots.imports[index].alias.kind == |ids|::IDENT_KIND_MISSING -> |ids|::Identifier { .. },
+        _ -> module_alias(source, roots, path, index + 1, roots.imports[index].alias)
     }
 }
 
