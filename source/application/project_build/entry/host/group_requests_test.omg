@@ -398,6 +398,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             check(|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "unit", @b.tables.structural_types[..5], @b.vm));
             check(|adapter|::configure(@mutable host, owner.invocation, |adapter|::Setting::Tag, "slow", @b.tables.structural_types[..5], @b.vm));
             check(host.tags.count == 2 && host.tags.used == 8);
+            check_full_tag_pool(@mutable b.vm);
             exercise_engine(@mutable b.vm, @mutable host, @b.tables.structural_types[..5], owner.invocation);
             let empty: |storage|::PathKey = |storage|::empty_path();
             let disabled: |storage|::PathKey = |storage|::path_append(empty, |storage|::SEG_KIND_FIELD, b.scratch.structural_field_id_idx[3] as u64);
@@ -428,6 +429,25 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             crash Trap;
         }
     }
+}
+
+// A duplicate on the last occupied bytes succeeds. Only the same
+// registration may reuse its tag, and the evaluated loan must still be valid.
+machine check_full_tag_pool(
+    vm: @mutable |storage|::InterpreterState
+)
+    crashes? Trap {
+    mutable tags: |tickets|::GroupTags;
+    tags.used = tags.bytes.length - 4;
+    check(|adapter|::retain_tag(@mutable tags, 1, "unit", vm));
+    check(tags.count == 1 && tags.used == tags.bytes.length);
+    check(|adapter|::retain_tag(@mutable tags, 1, "unit", vm));
+    check(!|adapter|::retain_tag(@mutable tags, 0, "unit", vm));
+    check(!|adapter|::retain_tag(@mutable tags, 1, "unix", vm));
+    vm.tmp_places[1].access = |tags|::ACCESS_MUTABLE_BORROW;
+    check(!|adapter|::retain_tag(@mutable tags, 1, "unit", vm));
+    vm.tmp_places[1].access = |tags|::ACCESS_SHARED_BORROW;
+    check(tags.count == 1 && tags.used == tags.bytes.length);
 }
 
 // A helper can configure an issued group. Target code 1 names linux_x86_64
