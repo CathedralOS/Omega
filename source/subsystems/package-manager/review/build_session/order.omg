@@ -238,6 +238,7 @@ machine inc_u64_sat(
 
 // Unbounded slice-based dependency-first post-order scheduler.
 // Clears `visited[0..nodes.length]` up front so callers may safely reuse scratch buffers.
+// Runs a non-mutating preflight pass before emitting so `out_keys` remains untouched on any error.
 public machine dependency_first_package_order_with_scratch(
     nodes: @[PackageGraphNode],
     edge_targets: @[u64],
@@ -278,7 +279,55 @@ public machine dependency_first_package_order_with_scratch(
                     active_stack_node[0u64] = root_pos;
                     active_stack_child[0u64] = 0u64;
                     let max_steps: u64 = nodes.length + nodes.length + edge_targets.length + 1u64;
-                    dfs_loop(nodes, active_edges, active_visited, active_stack_node, active_stack_child, 1u64, out_keys, 0u64, 0u64, max_steps, init_sorts)
+                    let preflight: PackageOrderStats = dfs_loop(
+                        nodes,
+                        active_edges,
+                        active_visited,
+                        active_stack_node,
+                        active_stack_child,
+                        1u64,
+                        out_keys,
+                        0u64,
+                        0u64,
+                        max_steps,
+                        init_sorts,
+                        false
+                    );
+                    match preflight.status != ORDER_OK {
+                        true -> preflight,
+                        false -> {
+                            zero_visited(active_visited, 0u64);
+                            match preflight.sorts_performed > 0u64 {
+                                true -> {
+                                    copy_edges(edge_targets, active_edges, edge_targets.length, 0u64);
+                                    _ = sort_node_edges_if_needed(nodes, active_edges, root_pos);
+                                },
+                                false -> {}
+                            };
+                            active_visited[root_pos] = true;
+                            active_stack_node[0u64] = root_pos;
+                            active_stack_child[0u64] = 0u64;
+                            let emitted: PackageOrderStats = dfs_loop(
+                                nodes,
+                                active_edges,
+                                active_visited,
+                                active_stack_node,
+                                active_stack_child,
+                                1u64,
+                                out_keys,
+                                0u64,
+                                0u64,
+                                max_steps,
+                                0u64,
+                                true
+                            );
+                            PackageOrderStats {
+                                status: emitted.status,
+                                count: emitted.count,
+                                sorts_performed: preflight.sorts_performed
+                            }
+                        }
+                    }
                 }
             }
     }
@@ -294,7 +343,8 @@ public machine dependency_first_package_order_with_scratch(
         written: u64,
         steps: u64,
         max_steps: u64,
-        sorts_performed: u64
+        sorts_performed: u64,
+        emit_out: bool
     ) -> PackageOrderStats
         requires sorted_edges.length <= 2147483648u64
             && visited.length == nodes.length
@@ -326,7 +376,7 @@ public machine dependency_first_package_order_with_scratch(
                                 let node: PackageGraphNode = nodes[pos];
                                 match c_off < node.edge_count {
                                     true ->
-                                        match node.edge_start <= sorted_edges.length && c_off < sorted_edges.length - node.edge_start {
+                                        match node.edge_start <= sorted_edges.length && node.edge_count <= sorted_edges.length - node.edge_start {
                                             false -> PackageOrderStats {
                                                     status: ORDER_ERR_CAPACITY,
                                                     count: 0u64,
@@ -355,7 +405,8 @@ public machine dependency_first_package_order_with_scratch(
                                                                     written,
                                                                     steps + 1u64,
                                                                     max_steps,
-                                                                    sorts_performed
+                                                                    sorts_performed,
+                                                                    emit_out
                                                                 ),
                                                             _ ->
                                                                 match top < nodes.length {
@@ -385,7 +436,8 @@ public machine dependency_first_package_order_with_scratch(
                                                                             written,
                                                                             steps + 1u64,
                                                                             max_steps,
-                                                                            next_sorts
+                                                                            next_sorts,
+                                                                            emit_out
                                                                         )
                                                                     }
                                                                 }
@@ -401,7 +453,12 @@ public machine dependency_first_package_order_with_scratch(
                                                     sorts_performed: sorts_performed
                                                 },
                                             _ -> {
-                                                out_keys[written] = node.package_key;
+                                                match emit_out {
+                                                    true -> {
+                                                        out_keys[written] = node.package_key;
+                                                    },
+                                                    false -> {}
+                                                };
                                                 dfs_loop(
                                                     nodes,
                                                     sorted_edges,
@@ -413,7 +470,8 @@ public machine dependency_first_package_order_with_scratch(
                                                     written + 1u64,
                                                     steps + 1u64,
                                                     max_steps,
-                                                    sorts_performed
+                                                    sorts_performed,
+                                                    emit_out
                                                 )
                                             }
                                         }
