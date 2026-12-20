@@ -585,6 +585,7 @@ field!(
         }
         semantic_vocabulary::PackedIntegerBinaryOperation::SaturatingAddU8x32 => bytes.u8(158),
         semantic_vocabulary::PackedIntegerBinaryOperation::SaturatingSubU8x32 => bytes.u8(159),
+        semantic_vocabulary::PackedIntegerBinaryOperation::ConcatPairI32x4ToI32x8 => bytes.u8(160),
     }
     }
 );

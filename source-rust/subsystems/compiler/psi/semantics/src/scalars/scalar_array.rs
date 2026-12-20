@@ -208,6 +208,10 @@ pub fn packed_integer_array_type<'types>(
             (IntegerSign::Signed, 16, 8)
         }
         (ConcatPairI16x8ToI16x16, PackedArrayRole::Result) => (IntegerSign::Signed, 16, 16),
+        (ConcatPairI32x4ToI32x8, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+            (IntegerSign::Signed, 32, 4)
+        }
+        (ConcatPairI32x4ToI32x8, PackedArrayRole::Result) => (IntegerSign::Signed, 32, 8),
         (ConcatPairU8x16ToU8x32, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Unsigned, 8, 16)
         }

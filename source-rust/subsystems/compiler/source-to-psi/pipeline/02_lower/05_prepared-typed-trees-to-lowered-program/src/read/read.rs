@@ -515,6 +515,11 @@ impl Program {
                     PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16,
                 )
             }
+            PackedIntegerPrimitive::ConcatPairI32x4ToI32x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::ConcatPairI32x4ToI32x8,
+                )
+            }
             PackedIntegerPrimitive::WidenLowInLanesU8x32ToI16x16 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16,

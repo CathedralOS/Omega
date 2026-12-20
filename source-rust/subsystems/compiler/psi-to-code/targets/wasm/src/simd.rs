@@ -1626,7 +1626,8 @@ pub fn emit_packed_integer_binary(
             }
         }
         PackedIntegerBinaryOperation::ConcatPairU8x16ToU8x32
-        | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16 => {
+        | PackedIntegerBinaryOperation::ConcatPairI16x8ToI16x16
+        | PackedIntegerBinaryOperation::ConcatPairI32x4ToI32x8 => {
             for (off, src) in [(0u64, left_ptr), (16u64, right_ptr)] {
                 out.extend([
                     Instruction::LocalGet(dst_ptr),

@@ -1481,6 +1481,13 @@ public machine vinserti128_i16x16<'low, 'high>(
 ) -> [i16; 16]
     reaches none;
 
+// Concatenate two 128-bit i32x4 vectors into a 256-bit i32x8 vector.
+public machine vinserti128_i32x8<'low, 'high>(
+    low: @'low[i32; 4],
+    high: @'high[i32; 4]
+) -> [i32; 8]
+    reaches none;
+
 // Zero-extend the low eight bytes of each 128-bit lane to 16-bit lanes:
 // result[0..8] = source[0..8], result[8..16] = source[16..24].
 public machine vpunpcklbw_zero_u8x32<'input>(

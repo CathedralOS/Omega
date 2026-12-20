@@ -841,6 +841,8 @@ fn encoded_effects(
         Semantic::PackedMulI16x8Reg
         | Semantic::PackedTblU8x16Reg
         | Semantic::PackedTblU8x16RawReg
+        | Semantic::PackedMulHighRoundScaleI16x8RawReg
+        | Semantic::PackedMulHighRoundScaleI16x16RawReg
         | Semantic::PackedAlignRightBytesU8x16Reg
         | Semantic::PackedBitOrU8x16Reg
         | Semantic::PackedMulI32x4Reg
@@ -1349,7 +1351,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedCmpGtI64x2Reg => crate::encoder_resolved(5, Some(5)),
         Semantic::PackedTblU8x16Reg => crate::encoder_resolved(30, Some(36)),
         Semantic::PackedSanitizeTblIndicesU8x16Reg => crate::encoder_resolved(25, Some(31)),
-        Semantic::PackedTblU8x16RawReg => crate::encoder_resolved(5, Some(5)),
+        Semantic::PackedTblU8x16RawReg
+        | Semantic::PackedMulHighRoundScaleI16x8RawReg
+        | Semantic::PackedMulHighRoundScaleI16x16RawReg => crate::encoder_resolved(5, Some(5)),
         Semantic::PackedAlignRightBytesU8x16Reg => Size::ExactBytes(6),
         Semantic::PackedCopy128Reg | Semantic::PackedCopy256Reg => {
             crate::encoder_resolved(0, Some(5))

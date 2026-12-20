@@ -3144,6 +3144,9 @@ fn promote_function(
             &mut folded_ext_load_ids,
         ),
     );
+    cleanup::elide_x86_mul_high_round_scale_clamp(function, environment, keys, publication, |v| {
+        post_multi_def.contains(&v)
+    });
     cleanup::fold_scalar_immediates(function, environment, keys, |v| post_multi_def.contains(&v));
     cleanup::fold_boolean_branches(function, environment, |v| post_multi_def.contains(&v));
     cleanup::fold_constant_branches(
@@ -4088,6 +4091,7 @@ pub(crate) fn verify_path_sensitive_vzeroupper(
     vec256_class: RegisterClassId,
     emit_before_return: bool,
     direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
+    call_needs_vzeroupper: &dyn Fn(&SelectedInstructionKind) -> bool,
 ) -> Result<(), VZeroUpperVerificationError> {
     let vec256_vregs = build_vec256_vreg_table(function, vec256_class);
     let block_count = function.blocks.len();
@@ -4179,7 +4183,7 @@ pub(crate) fn verify_path_sensitive_vzeroupper(
                     });
                 }
                 dirty = false;
-            } else if needs_vzeroupper_before_inst(&inst.kind) {
+            } else if call_needs_vzeroupper(&inst.kind) {
                 if dirty {
                     return Err(VZeroUpperVerificationError::DirtyUpperYmmAtCallBoundary {
                         block: block.id,
@@ -4361,15 +4365,59 @@ fn insert_module_late_vzeroupper(
     }
 
     // 3. Emit VZeroUpper path-sensitively only on AVX-dirty paths at actual
-    //    foreign ABI boundaries (and on dirty predecessor edges entering mixed
-    //    merge blocks so non-AVX paths never execute VZeroUpper).
+    //    foreign ABI boundaries, at internal calls to callees that may execute
+    //    legacy non-VEX SSE (including Windows x64 `movups %xmm6..%xmm15`
+    //    prologues/epilogues), and on dirty predecessor edges entering mixed
+    //    merge blocks so non-AVX paths never execute VZeroUpper.
+    let deployment_has_avx = contracts.is_some_and(|c| {
+        c.x86_deployment_features()
+            .contains(target::X86TargetFeature::Avx)
+    });
+    let is_windows_x64 =
+        contracts.is_some_and(|c| c.profile() == Some(target::TargetProfile::WindowsX64));
+    let clean_internal_boundaries = is_windows_x64 || !deployment_has_avx;
+    let gpr_class = environment
+        .constraint(keys.copy_i64)
+        .and_then(|row| row.operands.first())
+        .map(|op| op.class);
+    let callee_may_use_legacy_sse: Vec<bool> = if clean_internal_boundaries {
+        functions
+            .iter()
+            .map(|func| {
+                func.virtual_registers
+                    .iter()
+                    .any(|vr| gpr_class.is_none_or(|gpr| vr.class != gpr))
+            })
+            .collect()
+    } else {
+        vec![false; n]
+    };
     let direct_callee_dirty = |machine: semantic_vocabulary::MachineId| -> bool {
-        lookup_machine(machine).is_some_and(|callee_idx| may_dirty_ymm[callee_idx])
+        if clean_internal_boundaries {
+            // Every dirty callee cleans upper YMM before returning on Dirty
+            // paths, so returning from an internal call leaves upper YMM clean.
+            false
+        } else {
+            lookup_machine(machine).is_some_and(|callee_idx| may_dirty_ymm[callee_idx])
+        }
+    };
+    let call_needs_vzeroupper = |kind: &SelectedInstructionKind| -> bool {
+        if needs_vzeroupper_before_inst(kind) {
+            return true;
+        }
+        if clean_internal_boundaries
+            && let Some(machine) = direct_call_target(kind)
+            && let Some(callee_idx) = lookup_machine(machine)
+        {
+            return callee_may_use_legacy_sse[callee_idx];
+        }
+        false
     };
     for (i, function) in functions.iter_mut().enumerate() {
         if !may_dirty_ymm[i] {
             continue;
         }
+        let emit_before_return = returns_to_foreign[i] || clean_internal_boundaries;
         if insert_late_vzeroupper(
             function,
             UpperYmmState::Clean,
@@ -4377,8 +4425,9 @@ fn insert_module_late_vzeroupper(
             vzeroupper_key,
             vzeroupper_row,
             keys.jump,
-            returns_to_foreign[i],
+            emit_before_return,
             &direct_callee_dirty,
+            &call_needs_vzeroupper,
         ) {
             renumber_function(function);
         }
@@ -4387,8 +4436,9 @@ fn insert_module_late_vzeroupper(
                 function,
                 UpperYmmState::Clean,
                 vec256_class,
-                returns_to_foreign[i],
+                emit_before_return,
                 &direct_callee_dirty,
+                &call_needs_vzeroupper,
             ),
             Ok(()),
             "path-sensitive VZeroUpper invariant violated in function {:?}",
@@ -4407,6 +4457,7 @@ fn insert_late_vzeroupper(
     jump_key: RegisterConstraintKey,
     emit_before_return: bool,
     direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
+    call_needs_vzeroupper: &dyn Fn(&SelectedInstructionKind) -> bool,
 ) -> bool {
     let vec256_vregs = build_vec256_vreg_table(function, vec256_class);
     let mut next_inst_id = function
@@ -4483,7 +4534,7 @@ fn insert_late_vzeroupper(
                     opaque = true;
                     break;
                 }
-                if needs_vzeroupper_before_inst(&inst.kind) {
+                if call_needs_vzeroupper(&inst.kind) {
                     needs_clean_entry[block_index] = true;
                     opaque = true;
                     break;
@@ -4626,7 +4677,7 @@ fn insert_late_vzeroupper(
         for (old_idx, inst) in block.instructions.drain(..).enumerate() {
             if inst.kind == SelectedInstructionKind::VZeroUpper {
                 state = UpperYmmState::Clean;
-            } else if needs_vzeroupper_before_inst(&inst.kind) {
+            } else if call_needs_vzeroupper(&inst.kind) {
                 if state == UpperYmmState::Dirty {
                     if matches!(
                         inst.kind,
@@ -4663,9 +4714,12 @@ fn insert_late_vzeroupper(
                         inserted = true;
                         block_inserted = true;
                     }
-                    // Keep `state = Dirty` after a call entered from a Dirty
-                    // (AVX-proven) path so any subsequent foreign boundary or
-                    // Return conservatively cleans again if needed.
+                    // For foreign/indirect calls entered from a Dirty (AVX-proven)
+                    // path, conservatively keep `state = Dirty`; for internal direct
+                    // calls that clean before returning, upper YMM is now Clean.
+                    if !needs_vzeroupper_before_inst(&inst.kind) {
+                        state = UpperYmmState::Clean;
+                    }
                 }
             } else if instruction_dirties_upper_ymm(&inst, &vec256_vregs, direct_callee_dirty) {
                 state = UpperYmmState::Dirty;
@@ -5437,6 +5491,7 @@ mod cfg_analysis_tests {
             keys.jump,
             true,
             &|_| false,
+            &needs_vzeroupper_before_inst,
         ));
         assert_eq!(
             verify_path_sensitive_vzeroupper(
@@ -5445,6 +5500,7 @@ mod cfg_analysis_tests {
                 vec256_class,
                 true,
                 &|_| false,
+                &needs_vzeroupper_before_inst,
             ),
             Ok(())
         );
@@ -5599,6 +5655,7 @@ mod cfg_analysis_tests {
             keys.jump,
             true,
             &|_| false,
+            &needs_vzeroupper_before_inst,
         ));
         assert_eq!(
             verify_path_sensitive_vzeroupper(
@@ -5607,6 +5664,7 @@ mod cfg_analysis_tests {
                 vec256_class,
                 true,
                 &|_| false,
+                &needs_vzeroupper_before_inst,
             ),
             Ok(())
         );
@@ -5682,6 +5740,7 @@ mod cfg_analysis_tests {
             keys.jump,
             true,
             &|_| false,
+            &needs_vzeroupper_before_inst,
         ));
         assert_eq!(
             verify_path_sensitive_vzeroupper(
@@ -5690,6 +5749,7 @@ mod cfg_analysis_tests {
                 vec256_class,
                 true,
                 &|_| false,
+                &needs_vzeroupper_before_inst,
             ),
             Ok(())
         );
@@ -5730,6 +5790,7 @@ mod cfg_analysis_tests {
                 vec256_class,
                 true,
                 &|_| false,
+                &needs_vzeroupper_before_inst,
             ),
             Err(VZeroUpperVerificationError::VZeroUpperOnNonAvxPath {
                 block: SelectedBlockId(3),
@@ -5747,6 +5808,7 @@ mod cfg_analysis_tests {
                 vec256_class,
                 true,
                 &|_| false,
+                &needs_vzeroupper_before_inst,
             ),
             Err(VZeroUpperVerificationError::DirtyUpperYmmAtReturn {
                 block: SelectedBlockId(3),

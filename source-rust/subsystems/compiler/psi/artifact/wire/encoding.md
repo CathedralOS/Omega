@@ -1439,7 +1439,7 @@ Selectors 150 through 157 interleave the low or high halves of two `u8x16`
 inputs. Each pair selects low then high, with groups of one byte (150, 151),
 two bytes (152, 153), four bytes (154, 155), or eight bytes (156, 157).
 Selectors 158 and 159 compute unsigned saturating addition and subtraction
-over `u8x32`.
+over `u8x32`. Selector 160 concatenates two `i32x4` halves into an `i32x8`.
 These selectors have no immediate operand.
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.

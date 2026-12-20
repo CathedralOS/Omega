@@ -410,6 +410,7 @@ impl Selector<'_> {
                     | BinaryOp::BitAndNotI16x16
                     | BinaryOp::AbsDiffI16x16
                     | BinaryOp::ConcatPairI16x8ToI16x16
+                    | BinaryOp::ConcatPairI32x4ToI32x8
                     | BinaryOp::MulHighI16x16
                     | BinaryOp::MulAddBytesU8x16I8x16SaturatingToI16x8
                     | BinaryOp::MulAddBytesU8x32I8x32SaturatingToI16x16
@@ -703,6 +704,7 @@ impl Selector<'_> {
             | BinaryOp::BitAndNotI16x16
             | BinaryOp::AbsDiffI16x16
             | BinaryOp::ConcatPairI16x8ToI16x16
+            | BinaryOp::ConcatPairI32x4ToI32x8
             | BinaryOp::MulHighI16x16
             | BinaryOp::MulAddBytesU8x16I8x16SaturatingToI16x8
             | BinaryOp::MulAddBytesU8x32I8x32SaturatingToI16x16

@@ -818,6 +818,13 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_sanitize_tbl_indices_u8x16_reg;
             }
             MachineSemanticKind::PackedTblU8x16RawReg => return self.rows.packed_tbl_u8x16_raw_reg,
+            MachineSemanticKind::PackedMulHighRoundScaleI16x8RawReg => {
+                return if self.rows.vzeroupper.is_some() {
+                    self.rows.packed_tbl_u8x16_raw_reg
+                } else {
+                    None
+                };
+            }
             MachineSemanticKind::PackedBitOrU8x16Reg => return self.rows.packed_bit_or_u8x16_reg,
             MachineSemanticKind::PackedCmpEqU8x16Reg => return self.rows.packed_cmpeq_u8x16_reg,
             MachineSemanticKind::PackedCmpGtI8x16Reg => return self.rows.packed_cmpgt_i8x16_reg,
@@ -1055,6 +1062,7 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedBlendHalvesI256Reg
             | MachineSemanticKind::PackedMulI16x16Reg
             | MachineSemanticKind::PackedMulHighI16x16Reg
+            | MachineSemanticKind::PackedMulHighRoundScaleI16x16RawReg
             | MachineSemanticKind::PackedMulAddBytesU8I8SatToI16x16Reg
             | MachineSemanticKind::PackedAlignRightBytesU8x32Reg
             | MachineSemanticKind::PackedPermute2x128I16x16Reg

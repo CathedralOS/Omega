@@ -46,6 +46,7 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::BroadcastPairI16x4ToI16x16
                 | Bin::ConcatPairU8x16ToU8x32
                 | Bin::ConcatPairI16x8ToI16x16
+                | Bin::ConcatPairI32x4ToI32x8
                 | Bin::WrappingMulI16x16
                 | Bin::MulHighI16x16
                 | Bin::MulHighRoundScaleI16x16
@@ -147,9 +148,9 @@ pub(super) fn emit_int256(
             )]
             let (in_bytes, right_role) = match operation {
                 Bin::BroadcastPairI16x4ToI16x16 => (8, PackedArrayRole::RightInput),
-                Bin::ConcatPairU8x16ToU8x32 | Bin::ConcatPairI16x8ToI16x16 => {
-                    (16, PackedArrayRole::RightInput)
-                }
+                Bin::ConcatPairU8x16ToU8x32
+                | Bin::ConcatPairI16x8ToI16x16
+                | Bin::ConcatPairI32x4ToI32x8 => (16, PackedArrayRole::RightInput),
                 _ => (32, PackedArrayRole::RightInput),
             };
             (
@@ -559,7 +560,10 @@ pub(super) fn emit_int256(
                 }
             }
             LegalizedScalarInstructionKind::PackedIntegerBinary {
-                operation: Bin::ConcatPairI16x8ToI16x16 | Bin::ConcatPairU8x16ToU8x32,
+                operation:
+                    Bin::ConcatPairI16x8ToI16x16
+                    | Bin::ConcatPairU8x16ToU8x32
+                    | Bin::ConcatPairI32x4ToI32x8,
                 ..
             } => {
                 // Load each 128-bit half via `PackedLoad128` so `vec128_promotion`
@@ -1586,7 +1590,9 @@ fn emit_integer_chunks_128(
                     emit_store128(builder, vout, dst_off)?;
                 }
             }
-            Bin::ConcatPairU8x16ToU8x32 | Bin::ConcatPairI16x8ToI16x16 => {
+            Bin::ConcatPairU8x16ToU8x32
+            | Bin::ConcatPairI16x8ToI16x16
+            | Bin::ConcatPairI32x4ToI32x8 => {
                 for (input_idx, dst_off) in [(0usize, 0u32), (1usize, 16u32)] {
                     let v = emit_load128(builder, input_ptrs[input_idx], 0)?;
                     emit_store128(builder, v, dst_off)?;

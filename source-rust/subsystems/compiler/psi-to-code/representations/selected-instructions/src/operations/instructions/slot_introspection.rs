@@ -350,6 +350,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedCmpLeF64x2Reg
         | SelectedInstructionKind::PackedMulHighI16x8Reg
         | SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
+        | SelectedInstructionKind::PackedMulHighRoundScaleI16x8RawReg
         | SelectedInstructionKind::PackedAddU64x2Reg
         | SelectedInstructionKind::PackedSubU64x2Reg
         | SelectedInstructionKind::PackedMaxI16x8Reg
@@ -469,6 +470,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedMulI16x16Reg
         | SelectedInstructionKind::PackedMulHighI16x16Reg
         | SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
+        | SelectedInstructionKind::PackedMulHighRoundScaleI16x16RawReg
         | SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg
         | SelectedInstructionKind::PackedAlignRightBytesU8x32Reg { .. }
         | SelectedInstructionKind::PackedPermute2x128I16x16Reg { .. }

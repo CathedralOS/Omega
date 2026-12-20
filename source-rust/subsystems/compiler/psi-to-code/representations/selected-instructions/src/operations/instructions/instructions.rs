@@ -853,6 +853,7 @@ pub enum SelectedInstructionKind {
     PackedCmpLeF64x2Reg,
     PackedMulHighI16x8Reg,
     PackedMulHighRoundScaleI16x8Reg,
+    PackedMulHighRoundScaleI16x8RawReg,
     PackedAddU64x2Reg,
     PackedSubU64x2Reg,
     PackedMaxI16x8Reg,
@@ -1007,6 +1008,7 @@ pub enum SelectedInstructionKind {
     PackedMulI16x16Reg,
     PackedMulHighI16x16Reg,
     PackedMulHighRoundScaleI16x16Reg,
+    PackedMulHighRoundScaleI16x16RawReg,
     PackedMulAddBytesU8I8SatToI16x16Reg,
     PackedAlignRightBytesU8x32Reg { count: u8 },
     PackedPermute2x128I16x16Reg { imm: u8 },
@@ -1827,6 +1829,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedCmpLeF64x2Reg
             | $crate::SelectedInstructionKind::PackedMulHighI16x8Reg
             | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x8RawReg
             | $crate::SelectedInstructionKind::PackedAddU64x2Reg
             | $crate::SelectedInstructionKind::PackedSubU64x2Reg
             | $crate::SelectedInstructionKind::PackedMaxI16x8Reg
@@ -1969,6 +1972,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedMulI16x16Reg
             | $crate::SelectedInstructionKind::PackedMulHighI16x16Reg
             | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16RawReg
             | $crate::SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x16Reg
             | $crate::SelectedInstructionKind::PackedAlignRightBytesU8x32Reg { .. }
             | $crate::SelectedInstructionKind::PackedPermute2x128I16x16Reg { .. }

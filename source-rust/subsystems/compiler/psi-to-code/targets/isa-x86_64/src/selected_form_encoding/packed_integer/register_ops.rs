@@ -839,6 +839,30 @@ pub(super) fn spec(
                 2,
             ))
         }
+        Kind::PackedMulHighRoundScaleI16x8RawReg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedMulHighRoundScaleI16x8RawReg,
+            )?;
+            let &[left, right, result] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let (left, right, result) = (
+                resolve_xmm(physical, left)?,
+                resolve_xmm(physical, right)?,
+                resolve_xmm(physical, result)?,
+            );
+            Ok(pure_spec(
+                vec![Insn::Vpmulhrsw {
+                    destination_xmm: result,
+                    left_xmm: left,
+                    right_xmm: right,
+                }],
+                operands,
+                2,
+            ))
+        }
         Kind::PackedTableLookup2U8x16Reg => {
             const CLOBBERS: &[MachineRegister] = &[
                 MachineRegister::X86Xmm(0),

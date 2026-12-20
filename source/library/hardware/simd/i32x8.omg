@@ -48,19 +48,23 @@ asm machine vextracti128_high_i32x8(
 public machine from_halves(
     lo: @|simd|::Lanes<i32, 4>,
     hi: @|simd|::Lanes<i32, 4>
-) -> |simd|::Lanes<i32, 8> {
-    |simd|::Lanes {
-        values: [
-            lo.values[0],
-            lo.values[1],
-            lo.values[2],
-            lo.values[3],
-            hi.values[0],
-            hi.values[1],
-            hi.values[2],
-            hi.values[3]
-        ]
-    }
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    mutable values: [i32; 8];
+    vinserti128_i32x8(@write values, lo, hi);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vinserti128_i32x8(
+    destination: @write [i32; 8],
+    left: @|simd|::Lanes<i32, 4>,
+    right: @|simd|::Lanes<i32, 4>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    vinserti128_i32x8 $destination, left.values, right.values;
+    ret;
 }
 
 public machine from_le_bytes(
