@@ -1,5 +1,5 @@
 // Canonical static observation profile (`TerminalTraceV1`, wire domain
-// `omega.terminal.observation-profile.v2`) full 6-group derivation, canonical
+// `omega.terminal.observation-profile.v2`) seven-group derivation, canonical
 // wire encoding, and verification over a validated Terminal Psi module
 // (`module_inspection::ModuleSummary` + `ModuleCatalogTables`).
 //
@@ -18,6 +18,7 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/observation_profile.omg as obs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as service_reach;
+use inspection/observation_operations.omg as operations;
 use inspection/module_inspection.omg as mi;
 
 public const PROFILE_OK: u8 = 0u8;
@@ -34,10 +35,6 @@ public const PROFILE_ERR_MISMATCH: u8 = 10u8;
 
 const MAX_MACHINE_VALUES: u64 = 4096u64;
 const MAX_U32_AS_U64: u64 = 4294967295u64;
-
-const TAG_CPU_PAUSE: u16 = 0x0506u16;
-const TAG_PREFETCH_READ: u16 = 0x0507u16;
-const TAG_PREFETCH_READ_STREAMING: u16 = 0x0508u16;
 
 public data ObservationProfileResult [copy] {
     ok: bool;
@@ -77,12 +74,6 @@ data ScalarLookup [copy] {
     ty: |places|::ScalarTypeWire;
 }
 
-data ValueDeclRead [copy] {
-    status: u8;
-    value_id: u64;
-    ty: |places|::ScalarTypeWire;
-}
-
 machine fail_profile(
     status: u8
 ) -> ObservationProfileResult {
@@ -113,30 +104,6 @@ machine is_i32_wire(
     ty: |places|::ScalarTypeWire
 ) -> bool {
     ty.tag == |places|::SCALAR_INTEGER && ty.sub_tag == |places|::INT_WIRE_SIGNED && ty.width_bits == 32u16
-}
-
-machine read_value_declaration(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> ValueDeclRead {
-    let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match id.status != |codec|::CODEC_OK {
-        true -> ValueDeclRead { status: id.status, value_id: 0u64, ty: zero_ty },
-        false -> {
-            let st: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-            match st.status != |codec|::CODEC_OK {
-                true -> ValueDeclRead { status: st.status, value_id: 0u64, ty: zero_ty },
-                false -> {
-                    let quals: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    match quals.status != |codec|::CODEC_OK {
-                        true -> ValueDeclRead { status: quals.status, value_id: 0u64, ty: zero_ty },
-                        false -> ValueDeclRead { status: |codec|::CODEC_OK, value_id: id.value, ty: st.value }
-                    }
-                }
-            }
-        }
-    }
 }
 
 // ============================================================================
@@ -453,8 +420,11 @@ machine encode_inputs_loop(
                         true -> {
                             let scalar_res: |places|::ReadScalarTypeResult = match scalars_are_decls {
                                 true -> {
-                                    let d: ValueDeclRead = read_value_declaration(scalar_reader, semantic);
-                                    |places|::ReadScalarTypeResult { status: d.status, value: d.ty }
+                                    let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(
+                                        scalar_reader,
+                                        semantic
+                                    );
+                                    |places|::ReadScalarTypeResult { status: declaration.status, value: declaration.scalar_type }
                                 },
                                 false -> |places|::decode_scalar_type_wire(scalar_reader, semantic)
                             };
@@ -576,8 +546,8 @@ machine encode_result_from_offset(
         tag.value == |tags|::CALL_RESULT_SCALAR -> {
             let ty_res: |places|::ReadScalarTypeResult = match is_machine_result {
                 true -> {
-                    let d: ValueDeclRead = read_value_declaration(@mutable r, semantic);
-                    |places|::ReadScalarTypeResult { status: d.status, value: d.ty }
+                    let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(@mutable r, semantic);
+                    |places|::ReadScalarTypeResult { status: declaration.status, value: declaration.scalar_type }
                 },
                 false -> {
                     let st: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable r, semantic);
@@ -637,11 +607,11 @@ machine collect_value_decls_loop(
     match remaining == 0u64 {
         true -> PROFILE_OK,
         false -> {
-            let d: ValueDeclRead = read_value_declaration(reader, semantic);
-            match d.status != |codec|::CODEC_OK {
+            let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(reader, semantic);
+            match declaration.status != |codec|::CODEC_OK {
                 true -> PROFILE_ERR_MALFORMED_MODULE,
                 false -> {
-                    let rec_status: u8 = record_value_type(ws, d.value_id, d.ty);
+                    let rec_status: u8 = record_value_type(ws, declaration.identity, declaration.scalar_type);
                     match rec_status != PROFILE_OK {
                         true -> rec_status,
                         false -> collect_value_decls_loop(reader, semantic, ws, remaining - 1u64)
@@ -664,18 +634,6 @@ machine collect_value_decls_list(
     }
 }
 
-machine skip_optional_u32_local(
-    reader: @mutable |wire|::WireReader,
-    semantic: @[u8]
-) -> u8 {
-    let present: |wire|::ReadBoolResult = |wire|::read_bool(reader, semantic);
-    transition {
-        present.status != |codec|::CODEC_OK -> present.status,
-        present.value -> |wire|::read_u32(reader, semantic).status,
-        _ -> |codec|::CODEC_OK
-    }
-}
-
 machine collect_ops_values_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -683,61 +641,19 @@ machine collect_ops_values_loop(
     remaining_ops: u64
 ) -> u8
     terminates by remaining_ops {
-    match remaining_ops == 0u64 {
+    transition remaining_ops == 0 {
         true -> PROFILE_OK,
         false -> {
-            let s0: u8 = |wire|::read_id(reader, semantic).status;
-            let s1: u8 = match s0 == |codec|::CODEC_OK {
-                true -> skip_optional_u32_local(reader, semantic),
-                false -> s0
+            let operation: |operations|::Operation = |operations|::read_operation(reader, semantic);
+            let result: |callable_contract|::ScalarDeclaration = operation.scalar;
+            let status: u8 = match {
+                operation.identity == 0 -> PROFILE_ERR_MALFORMED_MODULE,
+                result.identity == 0 -> PROFILE_OK,
+                _ -> record_value_type(ws, result.identity, result.scalar_type)
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
-                true -> |wire|::read_optional_id(reader, semantic).status,
-                false -> s1
-            };
-            match s2 != |codec|::CODEC_OK {
-                true -> PROFILE_ERR_MALFORMED_MODULE,
-                false -> {
-                    let res_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                    let res_status: u8 = match res_tag.status == |codec|::CODEC_OK {
-                        false -> PROFILE_ERR_MALFORMED_MODULE,
-                        true ->
-                            match res_tag.value {
-                                0u8 -> PROFILE_OK,
-                                1u8 -> {
-                                    let d: ValueDeclRead = read_value_declaration(reader, semantic);
-                                    match d.status != |codec|::CODEC_OK {
-                                        true -> PROFILE_ERR_MALFORMED_MODULE,
-                                        false -> record_value_type(ws, d.value_id, d.ty)
-                                    }
-                                },
-                                2u8 ->
-                                    match |machine_body|::skip_operation_structural_result_pub(reader, semantic) == |codec|::CODEC_OK {
-                                        true -> PROFILE_OK,
-                                        false -> PROFILE_ERR_MALFORMED_MODULE
-                                    },
-                                _ -> PROFILE_ERR_MALFORMED_MODULE
-                            }
-                    };
-                    match res_status != PROFILE_OK {
-                        true -> res_status,
-                        false -> {
-                            let op_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                            let k_status: u8 = match op_tag.status == |codec|::CODEC_OK {
-                                true -> |machine_body|::skip_operation_kind_payload_pub(reader, semantic, op_tag.value),
-                                false -> op_tag.status
-                            };
-                            let tail_status: u8 = match k_status == |codec|::CODEC_OK {
-                                true -> |wire|::read_optional_id(reader, semantic).status,
-                                false -> k_status
-                            };
-                            match tail_status != |codec|::CODEC_OK {
-                                true -> PROFILE_ERR_MALFORMED_MODULE,
-                                false -> collect_ops_values_loop(reader, semantic, ws, remaining_ops - 1u64)
-                            }
-                        }
-                    }
-                }
+            transition status == PROFILE_OK {
+                true -> collect_ops_values_loop(reader, semantic, ws, remaining_ops - 1),
+                false -> status
             }
         }
     }
@@ -1450,13 +1366,6 @@ machine emit_external_completion_row(
 // Pass B: walk operations & terminators and emit rows
 // ============================================================================
 
-machine is_unsupported_op_tag(
-    tag: u8
-) -> bool {
-    tag == 93u8 || tag == 119u8 || tag == 120u8 || tag == 131u8 || tag == 133u8 || tag == 134u8 || tag == 135u8 || tag == 136u8 || tag == 137u8
-        || tag == 154u8
-}
-
 machine skip_value_decls_only_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -1466,9 +1375,9 @@ machine skip_value_decls_only_loop(
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let d: ValueDeclRead = read_value_declaration(reader, semantic);
-            match d.status != |codec|::CODEC_OK {
-                true -> d.status,
+            let declaration: |callable_contract|::ScalarDeclaration = |callable_contract|::decode_value_declaration(reader, semantic);
+            match declaration.status != |codec|::CODEC_OK {
+                true -> declaration.status,
                 false -> skip_value_decls_only_loop(reader, semantic, remaining - 1u64)
             }
         }
@@ -1499,221 +1408,27 @@ machine emit_ops_loop(
     remaining_ops: u64
 ) -> u8
     terminates by remaining_ops {
-    let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
-    match remaining_ops == 0u64 {
+    transition remaining_ops == 0 {
         true -> PROFILE_OK,
         false -> {
-            let op_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            let s1: u8 = match op_id.status == |codec|::CODEC_OK {
-                true -> skip_optional_u32_local(reader, semantic),
-                false -> op_id.status
+            let operation: |operations|::Operation = |operations|::read_operation(reader, semantic);
+            let has_scalar: bool = operation.scalar.identity != 0;
+            let emitted: u8 = match |operations|::classify_operation(operation, semantic) {
+                |operations|::Observation::Malformed -> PROFILE_ERR_MALFORMED_MODULE,
+                |operations|::Observation::Unsupported -> PROFILE_ERR_UNSUPPORTED_OP,
+                |operations|::Observation::Internal -> PROFILE_OK,
+                |operations|::Observation::Boundary { identity } ->
+                    emit_boundary_call_rows(semantic, identities, identity_count, boundaries, machine_id, block_id, operation.identity, identity, ws),
+                |operations|::Observation::PortWrite { service } ->
+                    emit_port_write_row(semantic, identities, identity_count, services, machine_id, block_id, operation.identity, service, ws),
+                |operations|::Observation::TrappingInteger { trap } ->
+                    emit_trapping_integer_row(machine_id, block_id, operation.identity, trap, has_scalar, operation.scalar.scalar_type, ws),
+                |operations|::Observation::TrappingFloat { raw } ->
+                    emit_trapping_float_row(machine_id, block_id, operation.identity, has_scalar, operation.scalar.scalar_type, raw, ws)
             };
-            let s2: u8 = match s1 == |codec|::CODEC_OK {
-                true -> |wire|::read_optional_id(reader, semantic).status,
-                false -> s1
-            };
-            match s2 != |codec|::CODEC_OK {
-                true -> PROFILE_ERR_MALFORMED_MODULE,
-                false -> {
-                    let res_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                    let res_decl: ValueDeclRead = match res_tag.status == |codec|::CODEC_OK {
-                        false -> ValueDeclRead { status: res_tag.status, value_id: 0u64, ty: zero_ty },
-                        true ->
-                            match res_tag.value {
-                                0u8 -> ValueDeclRead { status: |codec|::CODEC_OK, value_id: 0u64, ty: zero_ty },
-                                1u8 -> read_value_declaration(reader, semantic),
-                                2u8 ->
-                                    ValueDeclRead {
-                                        status: |machine_body|::skip_operation_structural_result_pub(reader, semantic),
-                                        value_id: 0u64,
-                                        ty: zero_ty
-                                    },
-                                _ -> ValueDeclRead {
-                                        status: |codec|::CODEC_ERR_INVALID_TAG,
-                                        value_id: 0u64,
-                                        ty: zero_ty
-                                    }
-                            }
-                    };
-                    let has_res_scalar: bool = res_tag.status == |codec|::CODEC_OK && res_tag.value == 1u8;
-                    match res_decl.status != |codec|::CODEC_OK {
-                        true -> PROFILE_ERR_MALFORMED_MODULE,
-                        false -> {
-                            let op_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                            match op_tag.status != |codec|::CODEC_OK {
-                                true -> PROFILE_ERR_MALFORMED_MODULE,
-                                false -> {
-                                    let payload_start: u64 = reader.offset;
-                                    let tag: u8 = op_tag.value;
-                                    let op_status: u8 = match is_unsupported_op_tag(tag) {
-                                        true -> PROFILE_ERR_UNSUPPORTED_OP,
-                                        false ->
-                                            match tag {
-                                                35u8 -> {
-                                                    let b_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-                                                    let em: u8 = match b_id.status == |codec|::CODEC_OK {
-                                                        true ->
-                                                            emit_boundary_call_rows(
-                                                                semantic,
-                                                                identities,
-                                                                identity_count,
-                                                                boundaries,
-                                                                machine_id,
-                                                                block_id,
-                                                                op_id.value,
-                                                                b_id.value,
-                                                                ws
-                                                            ),
-                                                        false -> PROFILE_ERR_MALFORMED_MODULE
-                                                    };
-                                                    reader.offset = payload_start;
-                                                    match em == PROFILE_OK {
-                                                        false -> em,
-                                                        true ->
-                                                            match |machine_body|::skip_operation_kind_payload_pub(reader, semantic, tag) == |codec|::CODEC_OK {
-                                                                true -> PROFILE_OK,
-                                                                false -> PROFILE_ERR_MALFORMED_MODULE
-                                                            }
-                                                    }
-                                                },
-                                                36u8 -> {
-                                                    let svc_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-                                                    let em: u8 = match svc_id.status == |codec|::CODEC_OK {
-                                                        true ->
-                                                            emit_port_write_row(
-                                                                semantic,
-                                                                identities,
-                                                                identity_count,
-                                                                services,
-                                                                machine_id,
-                                                                block_id,
-                                                                op_id.value,
-                                                                svc_id.value,
-                                                                ws
-                                                            ),
-                                                        false -> PROFILE_ERR_MALFORMED_MODULE
-                                                    };
-                                                    reader.offset = payload_start;
-                                                    match em == PROFILE_OK {
-                                                        false -> em,
-                                                        true ->
-                                                            match |machine_body|::skip_operation_kind_payload_pub(reader, semantic, tag) == |codec|::CODEC_OK {
-                                                                true -> PROFILE_OK,
-                                                                false -> PROFILE_ERR_MALFORMED_MODULE
-                                                            }
-                                                    }
-                                                },
-                                                91u8 -> {
-                                                    let trap: |machine_body|::TrappingIntegerRead = |machine_body|::decode_trapping_integer(reader, semantic);
-                                                    match trap.inputs.status == |codec|::CODEC_OK {
-                                                        false -> PROFILE_ERR_MALFORMED_MODULE,
-                                                        true ->
-                                                            emit_trapping_integer_row(machine_id, block_id, op_id.value, trap, has_res_scalar, res_decl.ty, ws)
-                                                    }
-                                                },
-                                                99u8 -> {
-                                                    let pol: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                                                    match pol.status != |codec|::CODEC_OK {
-                                                        true -> PROFILE_ERR_MALFORMED_MODULE,
-                                                        false ->
-                                                            match pol.value {
-                                                                1u8 -> {
-                                                                    let raw: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-                                                                    match raw.status != |codec|::CODEC_OK {
-                                                                        true -> PROFILE_ERR_MALFORMED_MODULE,
-                                                                        false ->
-                                                                            emit_trapping_float_row(
-                                                                                machine_id,
-                                                                                block_id,
-                                                                                op_id.value,
-                                                                                has_res_scalar,
-                                                                                res_decl.ty,
-                                                                                raw.value,
-                                                                                ws
-                                                                            )
-                                                                    }
-                                                                },
-                                                                4u8 -> {
-                                                                    reader.offset = payload_start;
-                                                                    match |machine_body|::skip_operation_kind_payload_pub(reader, semantic, tag) == |codec|::CODEC_OK {
-                                                                        true -> PROFILE_OK,
-                                                                        false -> PROFILE_ERR_MALFORMED_MODULE
-                                                                    }
-                                                                },
-                                                                _ -> PROFILE_ERR_MALFORMED_MODULE
-                                                            }
-                                                    }
-                                                },
-                                                121u8 -> {
-                                                    let svc_status: u8 = |wire|::read_id(reader, semantic).status;
-                                                    let cat: |wire|::ReadU16Result = match svc_status == |codec|::CODEC_OK {
-                                                        true -> |wire|::read_u16(reader, semantic),
-                                                        false -> |wire|::ReadU16Result { status: svc_status, value: 0u16 }
-                                                    };
-                                                    match cat.status != |codec|::CODEC_OK {
-                                                        true -> PROFILE_ERR_MALFORMED_MODULE,
-                                                        false ->
-                                                            match cat.value == TAG_CPU_PAUSE || cat.value == TAG_PREFETCH_READ || cat.value == TAG_PREFETCH_READ_STREAMING {
-                                                                true -> {
-                                                                    reader.offset = payload_start;
-                                                                    match |machine_body|::skip_operation_kind_payload_pub(reader, semantic, tag) == |codec|::CODEC_OK {
-                                                                        true -> PROFILE_OK,
-                                                                        false -> PROFILE_ERR_MALFORMED_MODULE
-                                                                    }
-                                                                },
-                                                                false -> PROFILE_ERR_UNSUPPORTED_OP
-                                                            }
-                                                    }
-                                                },
-                                                126u8 -> {
-                                                    let cat: |wire|::ReadU16Result = |wire|::read_u16(reader, semantic);
-                                                    match cat.status != |codec|::CODEC_OK {
-                                                        true -> PROFILE_ERR_MALFORMED_MODULE,
-                                                        false ->
-                                                            match cat.value == TAG_CPU_PAUSE || cat.value == TAG_PREFETCH_READ || cat.value == TAG_PREFETCH_READ_STREAMING {
-                                                                true -> {
-                                                                    reader.offset = payload_start;
-                                                                    match |machine_body|::skip_operation_kind_payload_pub(reader, semantic, tag) == |codec|::CODEC_OK {
-                                                                        true -> PROFILE_OK,
-                                                                        false -> PROFILE_ERR_MALFORMED_MODULE
-                                                                    }
-                                                                },
-                                                                false -> PROFILE_ERR_UNSUPPORTED_OP
-                                                            }
-                                                    }
-                                                },
-                                                _ ->
-                                                    match |machine_body|::skip_operation_kind_payload_pub(reader, semantic, tag) == |codec|::CODEC_OK {
-                                                        true -> PROFILE_OK,
-                                                        false -> PROFILE_ERR_MALFORMED_MODULE
-                                                    }
-                                            }
-                                    };
-                                    match op_status != PROFILE_OK {
-                                        true -> op_status,
-                                        false ->
-                                            match |wire|::read_optional_id(reader, semantic).status != |codec|::CODEC_OK {
-                                                true -> PROFILE_ERR_MALFORMED_MODULE,
-                                                false ->
-                                                    emit_ops_loop(
-                                                        reader,
-                                                        semantic,
-                                                        identities,
-                                                        identity_count,
-                                                        boundaries,
-                                                        services,
-                                                        machine_id,
-                                                        block_id,
-                                                        ws,
-                                                        remaining_ops - 1u64
-                                                    )
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            transition emitted == PROFILE_OK {
+                true -> emit_ops_loop(reader, semantic, identities, identity_count, boundaries, services, machine_id, block_id, ws, remaining_ops - 1),
+                false -> emitted
             }
         }
     }
