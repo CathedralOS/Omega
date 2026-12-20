@@ -748,6 +748,7 @@ mod tests {
                     parameters: Vec::new(),
                     structural_places: Vec::new(),
                     entry_claims: Vec::new(),
+                    block_entry_claims: Vec::new(),
                     published_service_ceiling: Vec::new(),
                 }),
                 blocks: vec![LegalizedScalarBlock {
@@ -1054,6 +1055,7 @@ mod tests {
                     }],
                     structural_places: Vec::new(),
                     entry_claims: Vec::new(),
+                    block_entry_claims: Vec::new(),
                     published_service_ceiling: Vec::new(),
                 }),
                 blocks: vec![LegalizedScalarBlock {

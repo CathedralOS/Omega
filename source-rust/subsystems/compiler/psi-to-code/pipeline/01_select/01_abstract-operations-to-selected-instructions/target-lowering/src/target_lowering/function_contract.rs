@@ -98,11 +98,13 @@ pub(crate) fn retain(
         }
         let has_storage = target.mixed_structural_scalar_abi.is_some()
             || !target.graph.parameters.is_empty()
-            || !optimized.declared_places.is_empty();
+            || !optimized.declared_places.is_empty()
+            || !source.block_entry_claims.is_empty();
         target.structural_contract = has_storage.then(|| TargetStructuralContract {
             parameters: source.structural_parameters.clone(),
             places: optimized.structural_places.clone(),
             entry_claims: source.entry_claims.clone(),
+            block_entry_claims: source.block_entry_claims.clone(),
             published_service_ceiling: source.published_service_ceiling.clone(),
             result: source.result.structural().cloned(),
         });

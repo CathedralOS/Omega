@@ -753,6 +753,7 @@ fn a_private_call_returns_a_worker_only_with_its_declared_home() {
             parameters: vec![],
             structural_places: vec![],
             entry_claims: vec![],
+            block_entry_claims: Vec::new(),
             published_service_ceiling: vec![],
         }),
     };

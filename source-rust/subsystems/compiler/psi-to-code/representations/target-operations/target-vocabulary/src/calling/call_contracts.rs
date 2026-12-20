@@ -23,6 +23,7 @@ pub struct LegalizedStructuralContract {
     pub parameters: Vec<LegalizedCallUnitParameter>,
     pub structural_places: Vec<StructuralPlaceDeclaration>,
     pub entry_claims: Vec<EntryClaim>,
+    pub block_entry_claims: Vec<EntryClaim>,
     pub published_service_ceiling: Vec<ServiceId>,
 }
 

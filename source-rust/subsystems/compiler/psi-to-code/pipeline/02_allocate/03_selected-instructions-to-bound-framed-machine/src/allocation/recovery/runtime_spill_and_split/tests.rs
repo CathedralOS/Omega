@@ -3843,6 +3843,7 @@ fn entry_result_pointer_tracks_its_surviving_spill_instruction() {
                 parameters: Vec::new(),
                 structural_places: Vec::new(),
                 entry_claims: Vec::new(),
+                block_entry_claims: Vec::new(),
                 published_service_ceiling: Vec::new(),
             });
         selected_instructions::verify_selected_function_invariants(function).unwrap();
@@ -8927,6 +8928,7 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
             }],
             structural_places: Vec::new(),
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         });
         let remat = rematerialize_selected_runtime_value(
@@ -9480,6 +9482,7 @@ fn read_only_packed_load_refuses_loaded_abi_transport_pointer_and_duplicate_work
             }],
             structural_places: Vec::new(),
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         });
     };
@@ -10222,6 +10225,7 @@ fn read_only_packed_load_refuses_non_write_place_writes_and_single_use_work_sett
             }],
             structural_places: Vec::new(),
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         });
     };

@@ -231,6 +231,7 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
                         path: Vec::new(),
                     },
                 ],
+                block_entry_claims: Vec::new(),
                 published_service_ceiling: Vec::new(),
             }),
             entry_block: id(1),

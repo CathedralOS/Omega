@@ -341,6 +341,10 @@ pub fn encode_structural_contract(
     for claim in &function.entry_claims {
         encode_entry_claim(bytes, claim);
     }
+    encode_len(bytes, function.block_entry_claims.len());
+    for claim in &function.block_entry_claims {
+        encode_entry_claim(bytes, claim);
+    }
     encode_ids(
         bytes,
         function

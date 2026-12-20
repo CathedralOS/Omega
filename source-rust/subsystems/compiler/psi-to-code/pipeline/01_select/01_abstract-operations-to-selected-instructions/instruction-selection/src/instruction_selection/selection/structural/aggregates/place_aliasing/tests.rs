@@ -136,6 +136,7 @@ fn analyze_blocks(
             parameters: Vec::new(),
             structural_places: Vec::new(),
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         }),
         blocks,
@@ -602,6 +603,7 @@ fn fragment_eligibility_accepts_direct_reads_and_owned_calls_and_rejects_borrows
                 },
             ],
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         }),
         blocks: vec![LegalizedScalarBlock {
@@ -852,6 +854,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
                 },
             ],
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         }),
         blocks: vec![LegalizedScalarBlock {
@@ -1046,6 +1049,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
                 parameters: Vec::new(),
                 structural_places,
                 entry_claims: Vec::new(),
+                block_entry_claims: Vec::new(),
                 published_service_ceiling: Vec::new(),
             }),
             blocks: vec![LegalizedScalarBlock {
@@ -1237,6 +1241,7 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
                     },
                 ],
                 entry_claims: Vec::new(),
+                block_entry_claims: Vec::new(),
                 published_service_ceiling: Vec::new(),
             }),
             blocks: vec![
@@ -1501,6 +1506,7 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
                 parameters: Vec::new(),
                 structural_places: Vec::new(),
                 entry_claims: Vec::new(),
+                block_entry_claims: Vec::new(),
                 published_service_ceiling: Vec::new(),
             }),
             blocks: vec![LegalizedScalarBlock {

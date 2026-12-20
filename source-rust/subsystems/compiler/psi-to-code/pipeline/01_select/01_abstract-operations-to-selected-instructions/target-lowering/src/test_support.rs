@@ -186,11 +186,13 @@ pub fn target_plan(
             scalar_abi: None,
             mixed_structural_scalar_abi: None,
             structural_contract: (!function.structural_parameters.is_empty()
-                || !unit.functions[0].declared_places.is_empty())
+                || !unit.functions[0].declared_places.is_empty()
+                || !function.block_entry_claims.is_empty())
             .then(|| target_operations::TargetStructuralContract {
                 parameters: function.structural_parameters.clone(),
                 places: unit.functions[0].structural_places.clone(),
                 entry_claims: function.entry_claims.clone(),
+                block_entry_claims: function.block_entry_claims.clone(),
                 published_service_ceiling: function.published_service_ceiling.clone(),
                 result: function.result.structural().cloned(),
             }),

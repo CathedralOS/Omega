@@ -145,6 +145,7 @@ fn fixture(bits: u16) -> LegalizedScalarFunction {
                 },
             }],
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         }),
         entry_block: BlockId::new(1).unwrap(),

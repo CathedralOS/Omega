@@ -215,6 +215,12 @@ impl SelectedFunctionContracts {
             .iter()
             .find(|access| access.instruction == instruction)
     }
+
+    pub fn block_entry_claims(&self) -> &[terminal_psi::EntryClaim] {
+        self.structural
+            .as_ref()
+            .map_or(&[], |structural| structural.block_entry_claims.as_slice())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -586,4 +592,56 @@ macro_rules! conditional_branch_greater_or_equal_pair_pattern {
         $crate::SelectedTerminator::ConditionalBranchI64GreaterOrEqual { $($fields)* }
             | $crate::SelectedTerminator::ConditionalBranchU64GreaterOrEqual { $($fields)* }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_function_contracts_exposes_block_entry_claims_and_identity_distinguishes_them() {
+        let claim = terminal_psi::EntryClaim {
+            claim: semantic_vocabulary::ClaimId::new(4).unwrap(),
+            input: semantic_vocabulary::PlaceId::new(2).unwrap(),
+            path: Vec::new(),
+        };
+        let empty_structural = target_vocabulary::LegalizedStructuralContract {
+            result: None,
+            structural_types: Default::default(),
+            parameters: Vec::new(),
+            structural_places: Vec::new(),
+            entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
+            published_service_ceiling: Vec::new(),
+        };
+        let mut with_claim_structural = empty_structural.clone();
+        with_claim_structural.block_entry_claims.push(claim.clone());
+
+        assert_ne!(
+            empty_structural.canonical_bytes(),
+            with_claim_structural.canonical_bytes()
+        );
+
+        let mut contracts = SelectedFunctionContracts {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: TerminalPsiProvenance {
+                operations: Vec::new(),
+                edges: Vec::new(),
+            },
+            structural: None,
+            structural_block_parameters: Vec::new(),
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers: Vec::new(),
+        };
+        assert!(contracts.block_entry_claims().is_empty());
+
+        contracts.structural = Some(with_claim_structural);
+        assert_eq!(contracts.block_entry_claims(), &[claim]);
+    }
 }

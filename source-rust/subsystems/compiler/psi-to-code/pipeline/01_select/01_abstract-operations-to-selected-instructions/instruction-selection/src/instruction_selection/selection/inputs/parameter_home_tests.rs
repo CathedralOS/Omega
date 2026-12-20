@@ -253,6 +253,7 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
             parameters,
             structural_places: vec![],
             entry_claims: vec![],
+            block_entry_claims: Vec::new(),
             published_service_ceiling: vec![],
         }),
         blocks: vec![
@@ -431,6 +432,7 @@ fn direct_fragment_and_indirect_owned_parameter_reads_skip_local_homes() {
             parameters,
             structural_places: vec![],
             entry_claims: vec![],
+            block_entry_claims: Vec::new(),
             published_service_ceiling: vec![],
         }),
         blocks: vec![LegalizedScalarBlock {

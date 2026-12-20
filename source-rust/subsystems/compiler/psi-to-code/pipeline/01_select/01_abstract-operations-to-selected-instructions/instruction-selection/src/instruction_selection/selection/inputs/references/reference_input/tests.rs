@@ -334,6 +334,7 @@ fn storage_view_function(
                 },
             ],
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         }),
         call_plan,

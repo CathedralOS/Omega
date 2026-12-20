@@ -283,6 +283,7 @@ fn initializer_emits_original_inputs_complete_image_and_typed_outcomes() {
                         parameters,
                         structural_places: vec![],
                         entry_claims: vec![],
+                        block_entry_claims: Vec::new(),
                         published_service_ceiling: vec![],
                     }),
                     entry_block: BlockId::new(7).unwrap(),

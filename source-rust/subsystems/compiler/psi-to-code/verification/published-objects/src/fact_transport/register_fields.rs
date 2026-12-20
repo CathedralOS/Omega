@@ -904,6 +904,7 @@ mod tests {
                 kind: StructuralPlaceKind::Parameter { position: 0 },
             }],
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         };
 
