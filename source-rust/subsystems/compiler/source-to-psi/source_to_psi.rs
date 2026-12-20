@@ -265,35 +265,51 @@ impl PublishedProductSource {
     }
 }
 
+/// The full binding roster is checked together. Only available deployments
+/// contribute physical calling contracts to the shared product.
+pub struct DeploymentTargets<'a> {
+    pub calling: Vec<&'a str>,
+    pub realization: Vec<&'a str>,
+    pub unavailable: Vec<(String, Vec<Diagnostic>)>,
+}
+
+impl<'a> ProductSourceInputs<'a> {
+    pub fn deployment_targets(&self) -> DeploymentTargets<'a> {
+        let mut calling = Vec::new();
+        let mut unavailable = Vec::new();
+        for &name in self.calling_targets {
+            match self.deployment_entry(name) {
+                Ok(()) => calling.push(name),
+                Err(errors) => unavailable.push((name.to_owned(), errors)),
+            }
+        }
+        let realization = self
+            .realization_targets
+            .iter()
+            .copied()
+            .filter(|target| calling.contains(target))
+            .collect();
+        DeploymentTargets {
+            calling,
+            realization,
+            unavailable,
+        }
+    }
+}
+
 pub fn publish_product_source(
     source: StageSource<'_>,
     advisories: Option<&mut Vec<Diagnostic>>,
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut CompileTimings,
 ) -> Result<PublishedProductSource, Vec<Diagnostic>> {
-    let mut calling_targets = Vec::new();
-    let mut unavailable = Vec::new();
-    for &name in source.product.calling_targets {
-        match source.product.deployment_entry(name) {
-            Ok(()) => calling_targets.push(name),
-            Err(errors) => unavailable.push((name.to_owned(), errors)),
-        }
-    }
-    // The full binding roster still undergoes source checking. Only an available
-    // deployment can contribute its physical calling contract to the shared Psi.
-    let realization_targets: Vec<_> = source
-        .product
-        .realization_targets
-        .iter()
-        .copied()
-        .filter(|target| calling_targets.contains(target))
-        .collect();
+    let targets = source.product.deployment_targets();
     let mut publication = publish_product(
         StageSource {
             parsed: source.parsed,
             product: ProductSourceInputs {
-                realization_targets: &realization_targets,
-                calling_targets: &calling_targets,
+                realization_targets: &targets.realization,
+                calling_targets: &targets.calling,
                 ..source.product
             },
         },
@@ -302,7 +318,7 @@ pub fn publish_product_source(
         declaration_usage,
         timings,
     )?;
-    publication.unavailable = unavailable;
+    publication.unavailable = targets.unavailable;
     Ok(publication)
 }
 
