@@ -505,7 +505,7 @@ fn service_surface_for_declaration(
                 ],
             )
         } else {
-            method.requirement_name
+            format!("{surface_owner_text}::{name}")
         };
         let requirement_identity = surface.identities.intern(&requirement_name);
         let parameters = method.parameter_types;
@@ -1303,11 +1303,14 @@ pub fn attach_native_services(
                     });
                 module.interfaces.boundary_machines[boundary_index].identity = closed_callable_id;
             }
-        } else if declaration.source.specialization.is_none()
-            && requirement_text.starts_with("named-callable(")
-        {
+        } else if declaration.source.specialization.is_none() {
+            // An ordinary native boundary has the exact callable in its
+            // service schema. The allocator's local #N only disambiguated
+            // short names before the declaring module was known. Preserve
+            // application ordinals on generic templates as before.
             let suffix = identities
                 .text(declaration.source.callable)
+                .filter(|_| requirement_text.starts_with("named-callable("))
                 .and_then(|text| text.rsplit_once('#'))
                 .filter(|(_, digits)| {
                     !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
