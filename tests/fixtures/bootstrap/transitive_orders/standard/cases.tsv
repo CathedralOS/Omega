@@ -1990,3 +1990,6 @@ pr319_slice_lit_set_wrong_len_bad	refuse	2	0	need_page(@buf[..]) == 6u64
 pr320_param_sum_upper_ok	exit	42
 pr320_param_sum_upper_overflow_bad	refuse	2	0	ensures result <= value + alignment
 pr320_param_sum_upper_strict_bad	refuse	2	0	ensures result < value + alignment
+pr321_let_block_slice_diff_and_param_sum_ok	exit	42
+pr321_let_block_slice_diff_bad	refuse	2	0	let got: u64 = check_tail(before, after, outer.length + 1u64, before.length);
+pr321_param_sum_caller_overflow_bad	refuse	2	0	aligned + 64u64

@@ -2413,7 +2413,43 @@ machine OmegaScalarCompiler::expr_u64_upper(
             0 -> call_field_bound_scalar(best, callee, crow, idx, b, arg)
             1 -> call_field_bound_slice(best, callee, crow, idx, b, arg)
             10 -> call_field_bound_plus(best, callee, crow, idx, b, arg)
+            39 -> call_field_bound_param_sum(best, callee, crow, idx, b, arg)
             _ -> call_field_bounds_next(best, callee, crow, idx + 1)
+        }
+    }
+    machine call_field_bound_param_sum(best: OmegaWordUpper, callee: i32, crow: OmegaCallExpressionSyntax,
+        idx: i32, b: OmegaResultFieldBound, b_arg: i32) {
+        transition (b.outer_field >= 0) && (b.outer_field < crow.argument_count) &&
+            (b.guard_value >= 0) && (b.guard_value <= 3) {
+            true -> call_field_bound_param_sum_a(best, callee, crow, idx, b,
+                self.parser.call_arguments[crow.first_argument + b.outer_field], b_arg)
+            _ -> call_field_bounds_next(best, callee, crow, idx + 1)
+        }
+    }
+    machine call_field_bound_param_sum_a(best: OmegaWordUpper, callee: i32, crow: OmegaCallExpressionSyntax,
+        idx: i32, b: OmegaResultFieldBound, a_arg: i32, b_arg: i32) {
+        transition (b.guard_value & 1) == 1 {
+            true -> call_field_bound_param_sum_b(best, callee, crow, idx, b,
+                self.call_slice_word_upper(source, state_index, before, a_arg, 0, guard, truth, depth - 1), b_arg)
+            _ -> call_field_bound_param_sum_b(best, callee, crow, idx, b,
+                self.call_arg_word_upper(source, state_index, before, a_arg, 0, 0, guard, truth, depth - 1), b_arg)
+        }
+    }
+    machine call_field_bound_param_sum_b(best: OmegaWordUpper, callee: i32, crow: OmegaCallExpressionSyntax,
+        idx: i32, b: OmegaResultFieldBound, a_upper: OmegaWordUpper, b_arg: i32) {
+        transition (b.guard_value & 2) == 2 {
+            true -> call_field_bound_param_sum_apply(best, callee, crow, idx, b, a_upper,
+                self.call_slice_word_upper(source, state_index, before, b_arg, 0, guard, truth, depth - 1))
+            _ -> call_field_bound_param_sum_apply(best, callee, crow, idx, b, a_upper,
+                self.call_arg_word_upper(source, state_index, before, b_arg, 0, 0, guard, truth, depth - 1))
+        }
+    }
+    machine call_field_bound_param_sum_apply(best: OmegaWordUpper, callee: i32, crow: OmegaCallExpressionSyntax,
+        idx: i32, b: OmegaResultFieldBound, a_upper: OmegaWordUpper, b_upper: OmegaWordUpper) {
+        transition true {
+            true -> call_field_bounds_next(omega_word_upper_min(best,
+                omega_word_upper_strict(omega_u64_add_upper(a_upper, b_upper), b.strict)),
+                callee, crow, idx + 1)
         }
     }
     machine call_field_bound_scalar(best: OmegaWordUpper, callee: i32, crow: OmegaCallExpressionSyntax,

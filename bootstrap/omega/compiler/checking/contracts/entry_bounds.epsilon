@@ -11395,7 +11395,7 @@ machine OmegaScalarCompiler::prove_expr_le_slice_minus(
     machine check_fact_le(vsrc: i32, idx: i32) {
         transition idx < self.operand_fact_count {
             true -> check_fact_row(vsrc, idx, self.operand_facts[idx])
-            _ -> check_match(vsrc)
+            _ -> check_edges(vsrc)
         }
     }
     machine check_fact_row(vsrc: i32, idx: i32, fact: OmegaBranchFact) {
@@ -11403,6 +11403,38 @@ machine OmegaScalarCompiler::prove_expr_le_slice_minus(
             (self.guard_proves_le_slice_minus(val_expr, sub_expr, slice_slot, fact.condition, fact.truth, 0) == 1) {
             true -> 1
             _ -> check_fact_le(vsrc, idx + 1)
+        }
+    }
+    machine check_edges(vsrc: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> next_edge(vsrc, body.first_statement, self.enclosing_match_edges[body.first_statement + before], 12)
+            _ -> check_match(vsrc)
+        }
+    }
+    machine next_edge(vsrc: i32, base: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge > 0) {
+            true -> check_edge(vsrc, base, edge - 1, 1, rem - 1)
+            _ -> neg_edge(vsrc, base, edge, rem)
+        }
+    }
+    machine neg_edge(vsrc: i32, base: i32, edge: i32, rem: i32) {
+        transition (rem > 0) && (edge < 0) {
+            true -> check_edge(vsrc, base, -1 - edge, 0, rem - 1)
+            _ -> check_match(vsrc)
+        }
+    }
+    machine check_edge(vsrc: i32, base: i32, test: i32, ctruth: i32, rem: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (cond >= 0) && (self.pure_value(cond) == 1) &&
+            (self.expr_unchanged_between(state_index, test - base, before, cond) == 1) &&
+            (self.expr_unchanged_between(state_index, test - base, before, val_expr) == 1) &&
+            (self.expr_unchanged_between(state_index, test - base, before, sub_expr) == 1) &&
+            ((self.immutable_slice_length_cell(state_index, slice_slot, 8, -1) == 1) ||
+                (self.place_unchanged_between(state_index, test - base, before, slice_slot, 8, 8) == 1)) &&
+            (self.guard_proves_le_slice_minus(val_expr, sub_expr, slice_slot, cond, ctruth, 0) == 1) {
+            true -> 1
+            _ -> next_edge(vsrc, base, self.enclosing_match_edges[test], rem)
         }
     }
     machine check_match(vsrc: i32) {
