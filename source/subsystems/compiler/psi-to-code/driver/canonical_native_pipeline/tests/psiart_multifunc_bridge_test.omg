@@ -438,7 +438,7 @@ public machine test_mutable_record_call_binds_one_address_on_both_sides(
     bufs.publish_input.structural_params[0].access = |selectors|::ACCESS_MUTABLE_BORROW;
     require_ok(compile_helper(bufs));
     let address: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
-    require_ok(address.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && address.local_storage_bytes == 9);
+    require_ok(address.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && address.local_storage_bytes == 16);
     let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
     require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.arguments.count == 1);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == address.result_value_id);
@@ -466,7 +466,7 @@ public machine test_mutable_record_call_binds_one_address_on_both_sides(
     require_ok(bufs.bridge_workspace.input_program.blocks[0].operations_len == 5);
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 1);
     let frame: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
-    require_ok(frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && frame.local_storage_bytes == 9);
+    require_ok(frame.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS && frame.local_storage_bytes == 16);
     let after_jump: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
     require_ok(after_jump.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && after_jump.arguments.count == 1 && after_jump.arguments.start == 0);
     require_ok(bufs.bridge_workspace.input_program.arguments.values[0] == frame.result_value_id);
