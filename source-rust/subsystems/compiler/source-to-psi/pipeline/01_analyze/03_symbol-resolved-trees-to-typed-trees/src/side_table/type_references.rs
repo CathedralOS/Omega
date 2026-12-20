@@ -911,14 +911,30 @@ impl<'input> SideTableTyper<'input> {
                         .iter()
                         .any(|param| param.is_existential && param.param_symbol == Some(symbol))
                     {
+                        let in_callable_alias =
+                            self.active_alias_stack.last().is_some_and(|&alias_sym| {
+                                self.find_alias(alias_sym).is_some_and(|target| {
+                                    matches!(
+                                        self.ast.type_references.type_reference(target),
+                                        TypeReferenceNode::Callable { .. }
+                                    )
+                                })
+                            });
+                        let message = if in_callable_alias {
+                            format!(
+                                "unknown type `{spelling}`: a nested declaration does not inherit its owner's existential `some` witness; runtime callable has no complete structural type identity: callable identity contains an unresolved type or lifetime"
+                            )
+                        } else {
+                            format!(
+                                "unknown type `{spelling}`: a nested declaration does not inherit its owner's existential `some` witness"
+                            )
+                        };
                         self.record_diagnostic(
                             TypeRefusalKind::UndeclaredType,
                             identifier.source_span(),
                             None,
                             None,
-                            format!(
-                                "unknown type `{spelling}`: a nested declaration does not inherit its owner's existential `some` witness"
-                            ),
+                            message,
                         );
                         None
                     } else {
@@ -1615,10 +1631,41 @@ impl<'input> SideTableTyper<'input> {
                         };
                     // A resolved opening names an existing witness. Keep its
                     // type-reference binding, but it supplies no public argument.
-                    if !matches!(
-                        self.ast.type_references.type_reference(argument_ref),
-                        TypeReferenceNode::SomeOpening(_)
-                    ) {
+                    if let TypeReferenceNode::SomeOpening(witness_ident) =
+                        self.ast.type_references.type_reference(argument_ref)
+                    {
+                        let slot_is_existential = self
+                            .generic_params
+                            .iter()
+                            .filter(|param| param.owner_symbol == owner_symbol_id)
+                            .nth(arg_index)
+                            .is_some_and(|param| param.is_existential)
+                            || self.ast.roots.items.iter().any(|&item| {
+                                self.resolved
+                                    .item_symbol(self.dense_index, item)
+                                    .map(SymbolId::raw)
+                                    == Some(owner_symbol_id)
+                                    && matches!(self.ast.items.item(item), Item::Data(data)
+                                    if self
+                                        .ast
+                                        .items
+                                        .type_parameters(data.type_parameters)
+                                        .get(arg_index)
+                                        .is_some_and(|param| matches!(
+                                            param.kind,
+                                            syntax_trees::item::TypeParameterKind::SomeType
+                                        )))
+                            });
+                        if !slot_is_existential {
+                            self.record_diagnostic(
+                                TypeRefusalKind::TypeMismatch,
+                                witness_ident.source_span(),
+                                None,
+                                Some(argument_type),
+                                "a named opening must occupy a declared `some` slot".to_owned(),
+                            );
+                        }
+                    } else {
                         lowered_arguments.push(argument_type.raw());
                     }
                 }

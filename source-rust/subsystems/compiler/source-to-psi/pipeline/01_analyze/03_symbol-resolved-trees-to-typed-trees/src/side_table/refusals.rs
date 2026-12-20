@@ -897,6 +897,13 @@ impl SideTableTyper<'_> {
                 return format!("{place} expects `{required}` but got `{actual}` (TypeMismatch)");
             }
         }
+        if kind == TypeRefusalKind::TypeMismatch && matches!(destination, Destination::Argument) {
+            return if self.receiving.machine.is_empty() {
+                "typing argument types (TypeMismatch)".to_owned()
+            } else {
+                self.receiving.describe("typing argument types".to_owned())
+            };
+        }
         format!("side-table typing refused ({kind:?})")
     }
 

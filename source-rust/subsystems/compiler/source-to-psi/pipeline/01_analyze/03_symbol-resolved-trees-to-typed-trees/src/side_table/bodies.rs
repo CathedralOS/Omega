@@ -931,6 +931,7 @@ impl<'input> SideTableTyper<'input> {
         let saved_scope_depth = self.local_bindings.len();
         let saved_param_lifetimes = std::mem::take(&mut self.state_parameter_lifetimes);
         let saved_binding_type_refs = std::mem::take(&mut self.state_binding_type_refs);
+        let saved_opened_packages = std::mem::take(&mut self.state_opened_packages);
         let saved_return_lifetime = self.state_return_lifetime.take();
         let saved_return_type_ref = self.state_return_type_ref;
         let saved_return_has_declared_lifetime = self.state_return_has_declared_lifetime;
@@ -994,6 +995,7 @@ impl<'input> SideTableTyper<'input> {
             if parameter.type_reference.is_valid() {
                 self.state_binding_type_refs
                     .push((param_name, parameter.type_reference));
+                self.register_opened_package_binding(param_name, parameter.type_reference, None);
             }
             self.local_bindings.push(LocalBindingEntry {
                 symbol_id: None,
@@ -1006,6 +1008,18 @@ impl<'input> SideTableTyper<'input> {
         let return_type = self
             .lower_type_reference(state.return_type, state.name.source_span())
             .unwrap_or(TypeId::UNIT);
+        if state.return_type.is_valid()
+            && !self.state_opened_packages.is_empty()
+            && self.type_ref_mentions_opened_witness(state.return_type)
+        {
+            self.record_diagnostic(
+                TypeRefusalKind::ContractMismatch,
+                state.name.source_span(),
+                None,
+                Some(return_type),
+                "return type exposes a hidden type outside its opened package".to_owned(),
+            );
+        }
 
         let saved_state_equations = self.active_type_equations.len();
         let saved_state_const_equations = self.active_const_equations.len();
@@ -1020,6 +1034,7 @@ impl<'input> SideTableTyper<'input> {
         self.local_bindings.truncate(saved_scope_depth);
         self.state_parameter_lifetimes = saved_param_lifetimes;
         self.state_binding_type_refs = saved_binding_type_refs;
+        self.state_opened_packages = saved_opened_packages;
         self.state_return_lifetime = saved_return_lifetime;
         self.state_return_type_ref = saved_return_type_ref;
         self.state_return_has_declared_lifetime = saved_return_has_declared_lifetime;

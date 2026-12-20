@@ -812,11 +812,125 @@ impl<'input> SideTableTyper<'input> {
                     .intern_generic_instance(owner_symbol_id, lowered_args),
             );
         }
-        Some(substitute_type(
-            &mut self.typed.type_pool,
-            expanded,
-            &bindings,
-        ))
+        let substituted = substitute_type(&mut self.typed.type_pool, expanded, &bindings);
+        if self.typed.type_pool.kind(substituted) == Some(TypeKind::Machine)
+            && self.type_contains_unbound_generic_param(substituted, 0)
+        {
+            self.record_diagnostic(
+                TypeRefusalKind::TypeMismatch,
+                span,
+                None,
+                Some(substituted),
+                "runtime callable has no complete structural type identity: callable identity contains an unresolved type or lifetime".to_owned(),
+            );
+            return None;
+        }
+        Some(substituted)
+    }
+
+    fn type_contains_unbound_generic_param(&self, type_id: TypeId, depth: u8) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        let Some(row) = self.typed.type_pool.row(type_id) else {
+            return false;
+        };
+        match row.kind {
+            TypeKind::GenericParam | TypeKind::Data => {
+                let is_existential_witness = self.generic_params.iter().any(|entry| {
+                    entry.is_existential
+                        && (entry
+                            .param_symbol
+                            .is_some_and(|sym| sym.raw() == row.data_first)
+                            || ((entry
+                                .owner_symbol
+                                .wrapping_mul(1024)
+                                .wrapping_add(entry.param_index + 1)
+                                | 0x4000_0000)
+                                == row.data_first))
+                }) || self.ast.roots.items.iter().any(|&item| {
+                    let Item::Data(data) = self.ast.items.item(item) else {
+                        return false;
+                    };
+                    let owner_raw = self
+                        .resolved
+                        .item_symbol(self.dense_index, item)
+                        .map_or(0, SymbolId::raw);
+                    self.ast
+                        .items
+                        .type_parameters(data.type_parameters)
+                        .iter()
+                        .enumerate()
+                        .any(|(idx, param)| {
+                            matches!(
+                                param.kind,
+                                syntax_trees::item::TypeParameterKind::SomeType
+                                    | syntax_trees::item::TypeParameterKind::Implementation
+                            ) && (self
+                                .resolved
+                                .parameter_symbol(param.name.source_span())
+                                .is_some_and(|sym| sym.raw() == row.data_first)
+                                || (owner_raw != 0
+                                    && ((owner_raw
+                                        .wrapping_mul(1024)
+                                        .wrapping_add(idx as u32 + 1)
+                                        | 0x4000_0000)
+                                        == row.data_first)))
+                        })
+                });
+                is_existential_witness
+                    && !self.active_generic_params.iter().any(|active| {
+                        active
+                            .param_symbol
+                            .is_some_and(|sym| sym.raw() == row.data_first)
+                            || ((active
+                                .owner_symbol
+                                .wrapping_mul(1024)
+                                .wrapping_add(active.param_index + 1)
+                                | 0x4000_0000)
+                                == row.data_first)
+                    })
+            }
+            TypeKind::Reference | TypeKind::Slice | TypeKind::Array => TypeId::new(row.data_first)
+                .is_some_and(|inner| self.type_contains_unbound_generic_param(inner, depth + 1)),
+            TypeKind::GenericInstance | TypeKind::Tuple => {
+                let args: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .to_vec();
+                args.into_iter().any(|arg| {
+                    TypeId::new(arg)
+                        .is_some_and(|t| self.type_contains_unbound_generic_param(t, depth + 1))
+                })
+            }
+            TypeKind::Machine => {
+                let params: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_first, row.data_second)
+                    .to_vec();
+                let in_params = params.into_iter().any(|p| {
+                    TypeId::new(p)
+                        .is_some_and(|t| self.type_contains_unbound_generic_param(t, depth + 1))
+                });
+                let in_ret = TypeId::new(row.data_third)
+                    .is_some_and(|t| self.type_contains_unbound_generic_param(t, depth + 1));
+                in_params || in_ret
+            }
+            TypeKind::Unit
+            | TypeKind::Bool
+            | TypeKind::Never
+            | TypeKind::Str
+            | TypeKind::Int
+            | TypeKind::Float
+            | TypeKind::UntypedInt
+            | TypeKind::UntypedFloat
+            | TypeKind::MathematicalSort
+            | TypeKind::MathematicalInteger
+            | TypeKind::PolicyInteger
+            | TypeKind::ConstInteger => false,
+        }
     }
 
     pub(super) fn expand_alias_instances_in_type(

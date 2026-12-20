@@ -2155,6 +2155,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         && saved.pattern_head.is_valid()
                     {
                         self.resolve_case_index(record_id, saved.pattern_head)?
+                    } else if let Some((pat_expr, pat_case)) = self.active_pattern_case
+                        && member.receiver == pat_expr
+                    {
+                        pat_case
                     } else if let Some(active_case) = self.active_dispatch_case
                         && metadata
                             .case_field_names
@@ -2316,12 +2320,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let mut diverged = false;
                     for stmt_handle in block_stmt_handles {
                         if diverged {
-                            return Err(refuse(
+                            return Err(crate::reject(
                                 self.machine_id,
-                                Construct::Machine,
-                                Unserved::Statement(
-                                    "unreachable trailing statement after diverging crash or transition in block",
-                                ),
+                                source,
+                                "statement after an unconditional arm",
                             ));
                         }
                         let before_len = block_statements.len();
@@ -2340,12 +2342,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     let value = if block.tail.is_valid() {
                         if diverged {
-                            return Err(refuse(
+                            return Err(crate::reject(
                                 self.machine_id,
-                                Construct::Machine,
-                                Unserved::Statement(
-                                    "unreachable trailing value after diverging crash or transition in block",
+                                SourceOrigin::of(
+                                    self.context.syntax.expressions.source_span(block.tail),
                                 ),
+                                "statement after an unconditional arm",
                             ));
                         }
                         Some(Box::new(self.lower_expression(block.tail)?))
