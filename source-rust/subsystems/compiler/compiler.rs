@@ -1547,8 +1547,7 @@ public machine start() { }
         );
         refused(
             source_to_psi::compile(stage, None)
-                .err()
-                .expect("portable publication needs the exact Build occurrence"),
+                .expect_err("portable publication needs the exact Build occurrence"),
         );
     }
 
