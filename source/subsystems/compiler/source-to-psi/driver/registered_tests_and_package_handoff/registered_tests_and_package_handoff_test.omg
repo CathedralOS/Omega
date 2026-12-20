@@ -292,3 +292,29 @@ public machine test_package_handoff_into_exceed_legacy_16_caps()
         }
     }
 }
+
+// #24143 & #24033: Warm declaration handoff cache invalidation and `--emit-psi` output admission.
+public machine test_declaration_handoff_cache_and_driver_output_admission()
+    satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
+    crashes? Trap {
+    let warm_key: |handoff|::DeclarationHandoffCacheKey = |handoff|::DeclarationHandoffCacheKey {
+        source_files_hash: 11u64,
+        roots_hash: 22u64,
+        top_level_imports_hash: 33u64,
+        build_policy_digest: 44u64
+    };
+    let changed_policy: |handoff|::DeclarationHandoffCacheKey = |handoff|::DeclarationHandoffCacheKey {
+        source_files_hash: 11u64,
+        roots_hash: 22u64,
+        top_level_imports_hash: 33u64,
+        build_policy_digest: 99u64
+    };
+    require_true(|handoff|::can_reuse_declaration_handoff_cache(warm_key, warm_key, true));
+    require_true(!|handoff|::can_reuse_declaration_handoff_cache(warm_key, warm_key, false));
+    require_true(!|handoff|::can_reuse_declaration_handoff_cache(warm_key, changed_policy, true));
+
+    require_true(|handoff|::admit_driver_output_publication(|handoff|::OUTPUT_MODE_EMIT_PSI, true, false));
+    require_true(!|handoff|::admit_driver_output_publication(|handoff|::OUTPUT_MODE_EXECUTE, true, false));
+    require_true(|handoff|::admit_driver_output_publication(|handoff|::OUTPUT_MODE_EXECUTE, true, true));
+    require_true(!|handoff|::admit_driver_output_publication(77u8, true, true));
+}

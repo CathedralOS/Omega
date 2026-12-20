@@ -2295,3 +2295,124 @@ public machine test_phase3_compile_handoff_into_exceeds_8_and_16_and_fails_close
     );
     require_ok(cmp_small_adv.status == |compile_phase|::COMPILE_HANDOFF_ERR_ADVISORY_TABLE && cmp_small_adv.detail_code == 2u64);
 }
+
+// #24028, #24033, #24122, #24143, #24158: Top-level `source_to_psi_driver`
+// end-to-end wiring for Build reach, native bindings, applied provider choices,
+// warm handoff-cache invalidation, and `--emit-psi` output admission.
+public machine test_wired_build_reach_native_bindings_provider_choices_and_handoff_admission()
+    satisfies SourceToPsiDriverTests::run
+    crashes? Trap {
+    // 1. Build-stage dependency reach ceilings (#24122).
+    require_ok(|driver|::driver_admit_build_stage_dependency_reach(2u64, "BuildRequestOperations", true, false) == |compile_build|::BUILD_REACH_OK);
+    require_ok(|driver|::driver_admit_build_stage_dependency_reach(2u64, "AuditEffect", true, true) == |compile_build|::BUILD_REACH_OK);
+    require_ok(|driver|::driver_admit_build_stage_dependency_reach(2u64, "AuditEffect", true, false) == |compile_build|::BUILD_REACH_ERR_UNAUTHORIZED_SERVICE);
+
+    // 2. Native binding default-body & canonical package-qualified key admission (#24122 & #24028).
+    let short_req: @[u8] = "Console::write";
+    let exact_path: @[u8] = "main.omg::Console::write";
+    require_ok(|driver|::driver_admit_native_binding_policy_and_key(
+        true,
+        false,
+        true,
+        false,
+        false,
+        "package:abcd1234::main.omg::Console::write",
+        short_req,
+        exact_path
+    ));
+    // Negative twin: local binding targeting default-body requirement fails closed even when uncalled.
+    require_ok(!|driver|::driver_admit_native_binding_policy_and_key(
+        true,
+        true,
+        true,
+        false,
+        false,
+        "package:abcd1234::main.omg::Console::write",
+        short_req,
+        exact_path
+    ));
+    // Negative twin: already-structured `named-callable(...)` key does not match canonical short/path key.
+    require_ok(!|driver|::driver_admit_native_binding_policy_and_key(
+        true,
+        false,
+        true,
+        false,
+        false,
+        "named-callable(path(main.omg::Console::write))",
+        short_req,
+        exact_path
+    ));
+
+    // 3. Applied provider choice const-int suffix, constrained domains, and qualified slot matching (#24143 & #24158).
+    let ok_carriers: [u64; 2] = [17u64, 17u64];
+    let slot_domains_a: [u64; 2] = [5u64, 9u64];
+    let slot_domains_b: [u64; 2] = [5u64, 11u64];
+    require_ok(|driver|::driver_admit_applied_provider_choice(
+        |provider_choices|::CHOICE_INT_U64,
+        |provider_choices|::CHOICE_INT_U64,
+        true,
+        17u64,
+        @ok_carriers[..],
+        2u64,
+        3u64,
+        @slot_domains_a[..],
+        2u64,
+        3u64,
+        @slot_domains_a[..],
+        2u64
+    ));
+    // Negative twin: mismatched const suffix refuses.
+    require_ok(!|driver|::driver_admit_applied_provider_choice(
+        |provider_choices|::CHOICE_INT_U64,
+        |provider_choices|::CHOICE_INT_U32,
+        true,
+        17u64,
+        @ok_carriers[..],
+        2u64,
+        3u64,
+        @slot_domains_a[..],
+        2u64,
+        3u64,
+        @slot_domains_a[..],
+        2u64
+    ));
+    // Negative twin: distinct domain qualifications of the same carrier do not alias.
+    require_ok(!|driver|::driver_admit_applied_provider_choice(
+        |provider_choices|::CHOICE_INT_U64,
+        |provider_choices|::CHOICE_INT_U64,
+        true,
+        17u64,
+        @ok_carriers[..],
+        2u64,
+        3u64,
+        @slot_domains_a[..],
+        2u64,
+        3u64,
+        @slot_domains_b[..],
+        2u64
+    ));
+
+    // 4. Warm declaration handoff-cache reuse and `--emit-psi` output admission (#24143 & #24033).
+    let warm_key: |package_handoff|::DeclarationHandoffCacheKey = |package_handoff|::DeclarationHandoffCacheKey {
+        source_files_hash: 11u64,
+        roots_hash: 22u64,
+        top_level_imports_hash: 33u64,
+        build_policy_digest: 44u64
+    };
+    let stale_policy_key: |package_handoff|::DeclarationHandoffCacheKey = |package_handoff|::DeclarationHandoffCacheKey {
+        source_files_hash: 11u64,
+        roots_hash: 22u64,
+        top_level_imports_hash: 33u64,
+        build_policy_digest: 99u64
+    };
+    require_ok(|driver|::driver_admit_handoff_cache_and_output_publication(warm_key, warm_key, true, |package_handoff|::OUTPUT_MODE_EMIT_PSI, true, false));
+    require_ok(!|driver|::driver_admit_handoff_cache_and_output_publication(warm_key, warm_key, true, |package_handoff|::OUTPUT_MODE_EXECUTE, true, false));
+    require_ok(!|driver|::driver_admit_handoff_cache_and_output_publication(
+        warm_key,
+        stale_policy_key,
+        true,
+        |package_handoff|::OUTPUT_MODE_EMIT_PSI,
+        true,
+        true
+    ));
+}
