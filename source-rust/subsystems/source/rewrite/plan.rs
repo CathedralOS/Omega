@@ -363,25 +363,73 @@ fn is_punct(tok: CodeTok<'_>, kind: PunctuationKind) -> bool {
     tok.kind == TokenKind::Punctuation(kind)
 }
 
-fn is_header_clause_start(tok: CodeTok<'_>) -> bool {
-    tok.kind == TokenKind::Identifier
-        && matches!(
-            tok.text,
-            "requires"
-                | "ensures"
-                | "reaches"
-                | "invokes"
-                | "terminates"
-                | "crashes"
-                | "blocks"
-                | "suspends"
-                | "same_stack"
-                | "registers"
-                | "clobbers"
-                | "outcomes"
-                | "selectors"
-                | "where"
-        )
+fn clause_word_is_an_operand(tokens: &[CodeTok<'_>], token_index: usize) -> bool {
+    let Some(&next) = tokens.get(token_index + 1) else {
+        return false;
+    };
+    if next.kind == TokenKind::Keyword(KeywordKind::As)
+        || (next.kind == TokenKind::Identifier && next.text == "in")
+    {
+        return true;
+    }
+    let TokenKind::Punctuation(punctuation) = next.kind else {
+        return false;
+    };
+    if punctuation == PunctuationKind::Question {
+        return false;
+    }
+    if punctuation == PunctuationKind::LessEqual && tokens[token_index].text == "reaches" {
+        return false;
+    }
+    matches!(
+        punctuation,
+        PunctuationKind::Dot
+            | PunctuationKind::LeftBracket
+            | PunctuationKind::Comma
+            | PunctuationKind::EqualEqual
+            | PunctuationKind::ExclamationEqual
+            | PunctuationKind::Less
+            | PunctuationKind::LessEqual
+            | PunctuationKind::Greater
+            | PunctuationKind::GreaterEqual
+            | PunctuationKind::Plus
+            | PunctuationKind::Minus
+            | PunctuationKind::Asterisk
+            | PunctuationKind::Slash
+            | PunctuationKind::Percent
+            | PunctuationKind::AndAnd
+            | PunctuationKind::PipePipe
+    )
+}
+
+fn is_stack_demand_clause_start(tokens: &[CodeTok<'_>], token_index: usize) -> bool {
+    let tok = tokens[token_index];
+    if !is_ident(tok, "stack") {
+        return false;
+    }
+    let Some(&size_tok) = tokens.get(token_index + 1) else {
+        return false;
+    };
+    let Some(&unit_tok) = tokens.get(token_index + 2) else {
+        return false;
+    };
+    matches!(size_tok.kind, TokenKind::NumericLiteral(_)) && is_ident(unit_tok, "bytes")
+}
+
+fn is_header_clause_start(tokens: &[CodeTok<'_>], token_index: usize) -> bool {
+    let tok = tokens[token_index];
+    if tok.kind != TokenKind::Identifier {
+        return false;
+    }
+    match tok.text {
+        "requires" | "ensures" | "satisfies" | "same_stack" | "registers" | "clobbers"
+        | "outcomes" | "selectors" | "where" => true,
+        "stack" => is_stack_demand_clause_start(tokens, token_index),
+        "reaches" | "invokes" | "terminates" | "crashes" | "blocks" | "suspends" => {
+            !clause_word_is_an_operand(tokens, token_index)
+        }
+        _ => false,
+    }
 }
 
 /// Resolve `suspends`/`suspends?` and/or `blocks`/`blocks?` prefix tokens
@@ -703,15 +751,13 @@ fn scan_header_clause_end(tokens: &[CodeTok<'_>], payload_start_index: usize) ->
     let mut parenthesis_depth = 0usize;
     let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
-    let mut angle_bracket_depth = 0usize;
     for (token_index, token) in tokens.iter().enumerate().skip(payload_start_index) {
         if parenthesis_depth == 0
             && bracket_depth == 0
             && brace_depth == 0
-            && angle_bracket_depth == 0
             && (is_punct(*token, PunctuationKind::LeftBrace)
                 || is_punct(*token, PunctuationKind::Semicolon)
-                || is_header_clause_start(*token))
+                || is_header_clause_start(tokens, token_index))
         {
             return token_index;
         }
@@ -727,10 +773,6 @@ fn scan_header_clause_end(tokens: &[CodeTok<'_>], payload_start_index: usize) ->
             TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace_depth += 1,
             TokenKind::Punctuation(PunctuationKind::RightBrace) => {
                 brace_depth = brace_depth.saturating_sub(1)
-            }
-            TokenKind::Punctuation(PunctuationKind::Less) => angle_bracket_depth += 1,
-            TokenKind::Punctuation(PunctuationKind::Greater) => {
-                angle_bracket_depth = angle_bracket_depth.saturating_sub(1)
             }
             TokenKind::Identifier
             | TokenKind::NumericLiteral(_)

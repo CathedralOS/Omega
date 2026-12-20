@@ -700,3 +700,33 @@ public machine test_transaction_manifest_unbounded_slice_over_legacy_cap(
         }
     }
 }
+
+public machine test_crashes_and_invokes_clause_boundaries_with_comparisons_and_stack(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap
+{
+    let source: [u8; 116] = "machine g(blocks: u64) -> u64\n    satisfies Demo::run\n    crashes? Trap blocks < 4u64\n    stack 4096 bytes\n{\n    1\n}";
+    let expected: [u8; 84] = "machine g(blocks: u64) -> u64\n    satisfies Demo::run\n    stack 4096 bytes\n{\n    1\n}";
+    require_true(|tok|::scan_code_tokens(@source[..], @mutable workspace.stream));
+    let token_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let crashes_pos: u64 = find_substring(@source[..], "crashes");
+    let candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_CRASHES, anchor: make_test_span(crashes_pos, 7u64), strip_suspend: false, strip_block: false }];
+    require_true(|plan|::plan_file_edits(@source[..], @workspace.stream.tokens[0u64..token_count], @candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@source[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(applied.status == |plan|::PLAN_OK && applied.written_length == expected.length);
+    require_true(slice_bytes_equal(@workspace.output[0u64..expected.length], @expected[..]));
+
+    // Following `blocks?` clause still terminates `crashes?` cleanly after `<`.
+    let adjacent: [u8; 67] = "machine c(x: u64) -> u64\n    crashes? Trap x < 10u64\n    blocks?\n{}";
+    let adjacent_expected: [u8; 39] = "machine c(x: u64) -> u64\n    blocks?\n{}";
+    require_true(|tok|::scan_code_tokens(@adjacent[..], @mutable workspace.stream));
+    let adjacent_count: u64 = clamp_token_count(workspace.stream.token_count);
+    let adjacent_pos: u64 = find_substring(@adjacent[..], "crashes");
+    let adjacent_candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_CRASHES, anchor: make_test_span(adjacent_pos, 7u64), strip_suspend: false, strip_block: false }];
+    require_true(|plan|::plan_file_edits(@adjacent[..], @workspace.stream.tokens[0u64..adjacent_count], @adjacent_candidates[..], @mutable workspace.edits) == |plan|::PLAN_OK);
+    let adjacent_applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@adjacent[..], @workspace.edits, @mutable workspace.output[..]);
+    require_true(adjacent_applied.status == |plan|::PLAN_OK && adjacent_applied.written_length == adjacent_expected.length);
+    require_true(slice_bytes_equal(@workspace.output[0u64..adjacent_expected.length], @adjacent_expected[..]));
+}

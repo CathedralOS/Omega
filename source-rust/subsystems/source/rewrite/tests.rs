@@ -220,6 +220,182 @@ machine helper(
     assert!(rewrite_error.contains("guaranteed"), "{rewrite_error}");
 }
 
+#[test]
+fn crashes_and_invokes_clause_scanning_handles_comparisons_operands_and_stack_boundaries() {
+    // 1. `<` in a `crashes?` proof fact must not swallow the machine body or following clauses,
+    //    and a contextual word (`blocks`) in operand position (`blocks < 4u64`) stays inside the
+    //    `crashes?` clause while `requires` and the machine body remain intact.
+    let source = "\
+machine guarded(
+    blocks: u64
+) -> u64
+    crashes? Trap blocks < 4u64
+    requires blocks <= 10u64
+{
+    blocks
+}
+machine untouched() -> u64 {
+    1u64
+}
+";
+    let crashes_pos = source.find("crashes").unwrap();
+    let edits = plan_file_edits(
+        source,
+        &[RewriteCandidate {
+            rule: RewriteRule::RedundantEffectClauses,
+            target: RewriteTarget::MachineCrashesOptOut {
+                keyword_span: Span {
+                    start: crashes_pos,
+                    end: crashes_pos + 7,
+                },
+            },
+            description: "redundant `crashes? Trap blocks < 4u64`".to_owned(),
+        }],
+    )
+    .expect("plan crashes clause with comparison and operand keyword");
+    let updated = apply_edits(source, &edits).expect("apply crashes rewrite");
+    assert_eq!(
+        updated,
+        "\
+machine guarded(
+    blocks: u64
+) -> u64
+    requires blocks <= 10u64
+{
+    blocks
+}
+machine untouched() -> u64 {
+    1u64
+}
+"
+    );
+
+    // 2. Removing `crashes?` or `invokes handler` on a boundary requirement stops before
+    //    `stack N bytes` instead of swallowing the stack clause.
+    let boundary_source = "\
+public boundary trait Ops {
+    machine run(x: u64) -> u64
+        reaches none
+        crashes? Trap x < 10u64
+        stack 4096 bytes;
+    machine call()
+        reaches none
+        invokes handler
+        stack 2048 bytes;
+}
+";
+    let boundary_crashes_pos = boundary_source.find("crashes").unwrap();
+    let boundary_invokes_pos = boundary_source.find("invokes").unwrap();
+    let boundary_edits = plan_file_edits(
+        boundary_source,
+        &[
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineCrashesOptOut {
+                    keyword_span: Span {
+                        start: boundary_crashes_pos,
+                        end: boundary_crashes_pos + 7,
+                    },
+                },
+                description: "redundant `crashes?` before `stack 4096 bytes`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantInvokes,
+                target: RewriteTarget::MachineInvokesClause {
+                    clause_span: Span {
+                        start: boundary_invokes_pos,
+                        end: boundary_invokes_pos + 7,
+                    },
+                },
+                description: "redundant `invokes handler` before `stack 2048 bytes`".to_owned(),
+            },
+        ],
+    )
+    .expect("plan crashes and invokes before stack");
+    let boundary_updated = apply_edits(boundary_source, &boundary_edits).expect("apply boundary");
+    assert_eq!(
+        boundary_updated,
+        "\
+public boundary trait Ops {
+    machine run(x: u64) -> u64
+        reaches none
+        stack 4096 bytes;
+    machine call()
+        reaches none
+        stack 2048 bytes;
+}
+"
+    );
+
+    // 3. A `crashes?` fact containing `<` directly before `{` must not eat the body.
+    let direct_body_source = "\
+machine check(x: u64) -> u64
+    crashes? Trap x < 10u64
+{
+    x
+}
+";
+    let direct_pos = direct_body_source.find("crashes").unwrap();
+    let direct_edits = plan_file_edits(
+        direct_body_source,
+        &[RewriteCandidate {
+            rule: RewriteRule::RedundantEffectClauses,
+            target: RewriteTarget::MachineCrashesOptOut {
+                keyword_span: Span {
+                    start: direct_pos,
+                    end: direct_pos + 7,
+                },
+            },
+            description: "redundant `crashes?` before body".to_owned(),
+        }],
+    )
+    .expect("plan crashes before body");
+    assert_eq!(
+        apply_edits(direct_body_source, &direct_edits).expect("apply direct body"),
+        "\
+machine check(x: u64) -> u64
+{
+    x
+}
+"
+    );
+
+    // 3. A real following `blocks?` clause still terminates `crashes?` cleanly.
+    let adjacent_source = "\
+machine check(x: u64) -> u64
+    crashes? Trap x < 10u64
+    blocks?
+{
+    x
+}
+";
+    let adjacent_crashes_pos = adjacent_source.find("crashes").unwrap();
+    let adjacent_edits = plan_file_edits(
+        adjacent_source,
+        &[RewriteCandidate {
+            rule: RewriteRule::RedundantEffectClauses,
+            target: RewriteTarget::MachineCrashesOptOut {
+                keyword_span: Span {
+                    start: adjacent_crashes_pos,
+                    end: adjacent_crashes_pos + 7,
+                },
+            },
+            description: "redundant `crashes?` before `blocks?`".to_owned(),
+        }],
+    )
+    .expect("plan crashes before blocks?");
+    assert_eq!(
+        apply_edits(adjacent_source, &adjacent_edits).expect("apply adjacent"),
+        "\
+machine check(x: u64) -> u64
+    blocks?
+{
+    x
+}
+"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn transaction_replaces_only_the_selected_name_and_preserves_permissions() {
