@@ -91,18 +91,28 @@ public machine rw_write_option_u64(
     match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
-            let tag: u8 = match some {
-                true -> 1u8,
-                false -> 0u8
+            let needed: u64 = match some {
+                true -> 9u64,
+                false -> 1u64
             };
-            let tag_status: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
-            let final_status: |lim|::RecordStatus = match tag_status.code == |lim|::REC_OK {
-                false -> tag_status,
-                true ->
-                    match some {
-                        true -> |wr|::rw_write_u64(w, buf, value),
-                        false -> tag_status
+            let room: |lim|::RecordStatus = |wr|::rw_check_bytes(w, buf.length, needed);
+            let final_status: |lim|::RecordStatus = match room.code == |lim|::REC_OK {
+                false -> room,
+                true -> {
+                    let tag: u8 = match some {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    let tag_status: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
+                    match tag_status.code == |lim|::REC_OK {
+                        false -> tag_status,
+                        true ->
+                            match some {
+                                true -> |wr|::rw_write_u64(w, buf, value),
+                                false -> tag_status
+                            }
                     }
+                }
             };
             |wr|::rw_leave_record(w);
             final_status
@@ -160,18 +170,28 @@ public machine rw_write_result_u64_u32(
     match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
-            let tag: u8 = match is_ok {
-                true -> 0u8,
-                false -> 1u8
+            let needed: u64 = match is_ok {
+                true -> 9u64,
+                false -> 5u64
             };
-            let tag_status: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
-            let final_status: |lim|::RecordStatus = match tag_status.code == |lim|::REC_OK {
-                false -> tag_status,
-                true ->
-                    match is_ok {
-                        true -> |wr|::rw_write_u64(w, buf, ok_value),
-                        false -> |wr|::rw_write_u32(w, buf, err_value)
+            let room: |lim|::RecordStatus = |wr|::rw_check_bytes(w, buf.length, needed);
+            let final_status: |lim|::RecordStatus = match room.code == |lim|::REC_OK {
+                false -> room,
+                true -> {
+                    let tag: u8 = match is_ok {
+                        true -> 0u8,
+                        false -> 1u8
+                    };
+                    let tag_status: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, tag);
+                    match tag_status.code == |lim|::REC_OK {
+                        false -> tag_status,
+                        true ->
+                            match is_ok {
+                                true -> |wr|::rw_write_u64(w, buf, ok_value),
+                                false -> |wr|::rw_write_u32(w, buf, err_value)
+                            }
                     }
+                }
             };
             |wr|::rw_leave_record(w);
             final_status
@@ -240,10 +260,16 @@ public machine rw_write_range_u64(
     start: u64,
     end: u64
 ) -> |lim|::RecordStatus {
-    let start_status: |lim|::RecordStatus = |wr|::rw_write_u64(w, buf, start);
-    match start_status.code == |lim|::REC_OK {
-        true -> |wr|::rw_write_u64(w, buf, end),
-        false -> start_status
+    let room: |lim|::RecordStatus = |wr|::rw_check_bytes(w, buf.length, 16u64);
+    match room.code == |lim|::REC_OK {
+        false -> room,
+        true -> {
+            let start_status: |lim|::RecordStatus = |wr|::rw_write_u64(w, buf, start);
+            match start_status.code == |lim|::REC_OK {
+                true -> |wr|::rw_write_u64(w, buf, end),
+                false -> start_status
+            }
+        }
     }
 }
 
@@ -267,10 +293,27 @@ public machine rw_write_fixed_bytes(
     buf: @mutable [u8],
     data: @[u8]
 ) -> |lim|::RecordStatus {
-    let sequence_status: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, data.length);
-    match sequence_status.code == |lim|::REC_OK {
-        true -> |wr|::rw_extend(w, buf, data),
-        false -> sequence_status
+    match data.length <= w.remaining_elements {
+        false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos),
+        true -> {
+            let hdr_len: u64 = |wr|::rw_var_u64_len(data.length);
+            match hdr_len <= 18446744073709551615u64 - data.length {
+                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                true -> {
+                    let room: |lim|::RecordStatus = |wr|::rw_check_bytes(w, buf.length, hdr_len + data.length);
+                    match room.code == |lim|::REC_OK {
+                        false -> room,
+                        true -> {
+                            let sequence_status: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, data.length);
+                            match sequence_status.code == |lim|::REC_OK {
+                                true -> |wr|::rw_extend(w, buf, data),
+                                false -> sequence_status
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -300,23 +343,40 @@ public machine rw_write_unix_os_str(
     buf: @mutable [u8],
     path_bytes: @[u8]
 ) -> |lim|::RecordStatus {
-    let tag_status: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, 0u8);
-    match tag_status.code == |lim|::REC_OK {
-        false -> tag_status,
+    let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
+    match enter.code == |lim|::REC_OK {
+        false -> enter,
         true -> {
-            let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
-            match enter.code == |lim|::REC_OK {
-                false -> enter,
+            let final_status: |lim|::RecordStatus = match path_bytes.length <= w.remaining_elements {
+                false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos),
                 true -> {
-                    let sequence_status: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, path_bytes.length);
-                    let final_status: |lim|::RecordStatus = match sequence_status.code == |lim|::REC_OK {
-                        true -> |wr|::rw_extend(w, buf, path_bytes),
-                        false -> sequence_status
-                    };
-                    |wr|::rw_leave_record(w);
-                    final_status
+                    let hdr_len: u64 = |wr|::rw_var_u64_len(path_bytes.length);
+                    match hdr_len <= 18446744073709551614u64 && 1u64 + hdr_len <= 18446744073709551615u64 - path_bytes.length {
+                        false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                        true -> {
+                            let room: |lim|::RecordStatus = |wr|::rw_check_bytes(w, buf.length, 1u64 + hdr_len + path_bytes.length);
+                            match room.code == |lim|::REC_OK {
+                                false -> room,
+                                true -> {
+                                    let tag_status: |lim|::RecordStatus = |wr|::rw_write_u8(w, buf, 0u8);
+                                    match tag_status.code == |lim|::REC_OK {
+                                        false -> tag_status,
+                                        true -> {
+                                            let sequence_status: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, path_bytes.length);
+                                            match sequence_status.code == |lim|::REC_OK {
+                                                true -> |wr|::rw_extend(w, buf, path_bytes),
+                                                false -> sequence_status
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            }
+            };
+            |wr|::rw_leave_record(w);
+            final_status
         }
     }
 }
@@ -888,26 +948,39 @@ public machine rw_write_u32_slice(
     match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
-            let seq_st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, items.length);
-            let final_st: |lim|::RecordStatus = match seq_st.code == |lim|::REC_OK {
-                false -> seq_st,
+            let final_st: |lim|::RecordStatus = match items.length <= w.remaining_elements {
+                false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos),
                 true ->
                     match items.length <= 4611686018427387903u64 {
                         false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
                         true -> {
-                            let needed: u64 = items.length * 4u64;
-                            let base: u64 = w.pos;
-                            match base <= w.limits.bytes && needed <= w.limits.bytes - base {
-                                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, base),
-                                true ->
-                                    match base <= buf.length && needed <= buf.length - base {
-                                        false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, base),
+                            let hdr_len: u64 = |wr|::rw_var_u64_len(items.length);
+                            let payload_bytes: u64 = items.length * 4u64;
+                            match hdr_len <= 18446744073709551615u64 - payload_bytes {
+                                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                                true -> {
+                                    let room: |lim|::RecordStatus = |wr|::rw_check_bytes(w, buf.length, hdr_len + payload_bytes);
+                                    match room.code == |lim|::REC_OK {
+                                        false -> room,
                                         true -> {
-                                            let next_pos: u64 = write_u32_direct_loop(buf, items, 0u64, base);
-                                            w.pos = next_pos;
-                                            |lim|::status_ok(next_pos)
+                                            let seq_st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, items.length);
+                                            match seq_st.code == |lim|::REC_OK {
+                                                false -> seq_st,
+                                                true -> {
+                                                    let base: u64 = w.pos;
+                                                    match base <= buf.length && payload_bytes <= buf.length - base {
+                                                        false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, base),
+                                                        true -> {
+                                                            let next_pos: u64 = write_u32_direct_loop(buf, items, 0u64, base);
+                                                            w.pos = next_pos;
+                                                            |lim|::status_ok(next_pos)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
+                                }
                             }
                         }
                     }
@@ -1022,26 +1095,39 @@ public machine rw_write_u64_slice(
     match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
-            let seq_st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, items.length);
-            let final_st: |lim|::RecordStatus = match seq_st.code == |lim|::REC_OK {
-                false -> seq_st,
+            let final_st: |lim|::RecordStatus = match items.length <= w.remaining_elements {
+                false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos),
                 true ->
                     match items.length <= 2305843009213693951u64 {
                         false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
                         true -> {
-                            let needed: u64 = items.length * 8u64;
-                            let base: u64 = w.pos;
-                            match base <= w.limits.bytes && needed <= w.limits.bytes - base {
-                                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, base),
-                                true ->
-                                    match base <= buf.length && needed <= buf.length - base {
-                                        false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, base),
+                            let hdr_len: u64 = |wr|::rw_var_u64_len(items.length);
+                            let payload_bytes: u64 = items.length * 8u64;
+                            match hdr_len <= 18446744073709551615u64 - payload_bytes {
+                                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                                true -> {
+                                    let room: |lim|::RecordStatus = |wr|::rw_check_bytes(w, buf.length, hdr_len + payload_bytes);
+                                    match room.code == |lim|::REC_OK {
+                                        false -> room,
                                         true -> {
-                                            let next_pos: u64 = write_u64_direct_loop(buf, items, 0u64, base);
-                                            w.pos = next_pos;
-                                            |lim|::status_ok(next_pos)
+                                            let seq_st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, items.length);
+                                            match seq_st.code == |lim|::REC_OK {
+                                                false -> seq_st,
+                                                true -> {
+                                                    let base: u64 = w.pos;
+                                                    match base <= buf.length && payload_bytes <= buf.length - base {
+                                                        false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, base),
+                                                        true -> {
+                                                            let next_pos: u64 = write_u64_direct_loop(buf, items, 0u64, base);
+                                                            w.pos = next_pos;
+                                                            |lim|::status_ok(next_pos)
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
+                                }
                             }
                         }
                     }
@@ -1148,22 +1234,35 @@ public machine rw_write_bool_slice(
     match enter.code == |lim|::REC_OK {
         false -> enter,
         true -> {
-            let seq_st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, items.length);
-            let final_st: |lim|::RecordStatus = match seq_st.code == |lim|::REC_OK {
-                false -> seq_st,
+            let final_st: |lim|::RecordStatus = match items.length <= w.remaining_elements {
+                false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos),
                 true -> {
-                    let base: u64 = w.pos;
-                    match base <= w.limits.bytes && items.length <= w.limits.bytes - base {
-                        false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, base),
-                        true ->
-                            match base <= buf.length && items.length <= buf.length - base {
-                                false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, base),
+                    let hdr_len: u64 = |wr|::rw_var_u64_len(items.length);
+                    match hdr_len <= 18446744073709551615u64 - items.length {
+                        false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                        true -> {
+                            let room: |lim|::RecordStatus = |wr|::rw_check_bytes(w, buf.length, hdr_len + items.length);
+                            match room.code == |lim|::REC_OK {
+                                false -> room,
                                 true -> {
-                                    write_bool_direct_loop(buf, base, items, 0u64);
-                                    w.pos = base + items.length;
-                                    |lim|::status_ok(w.pos)
+                                    let seq_st: |lim|::RecordStatus = |wr|::rw_sequence(w, buf, items.length);
+                                    match seq_st.code == |lim|::REC_OK {
+                                        false -> seq_st,
+                                        true -> {
+                                            let base: u64 = w.pos;
+                                            match base <= buf.length && items.length <= buf.length - base {
+                                                false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, base),
+                                                true -> {
+                                                    write_bool_direct_loop(buf, base, items, 0u64);
+                                                    w.pos = base + items.length;
+                                                    |lim|::status_ok(w.pos)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                        }
                     }
                 }
             };
@@ -1173,32 +1272,45 @@ public machine rw_write_bool_slice(
     }
 }
 
-machine read_bool_direct_loop(
+machine validate_bool_bytes_loop(
+    bytes: @[u8],
+    base: u64,
+    count: u64,
+    idx: u64
+) -> |lim|::RecordStatus
+    requires idx <= count
+    requires base <= bytes.length && count <= bytes.length - base
+    terminates by count - idx {
+    match idx < count {
+        false -> |lim|::status_ok(base + count),
+        true ->
+            match bytes[base + idx] > 1u8 {
+                true -> |lim|::status_err(|lim|::REC_ERR_INVALID_BOOL, (base + idx) + 1u64),
+                false -> validate_bool_bytes_loop(bytes, base, count, idx + 1u64)
+            }
+    }
+}
+
+machine copy_bool_direct_loop(
     bytes: @[u8],
     base: u64,
     out: @mutable [bool],
     count: u64,
     idx: u64
-) -> |lim|::RecordStatus
+)
     requires idx <= count && count <= out.length
     requires base <= bytes.length && count <= bytes.length - base
     terminates by count - idx {
     match idx < count {
-        false -> |lim|::status_ok(base + count),
+        false -> {},
         true -> {
-            let b: u8 = bytes[base + idx];
-            match b > 1u8 {
-                true -> |lim|::status_err(|lim|::REC_ERR_INVALID_BOOL, (base + idx) + 1u64),
-                false -> {
-                    out[idx] = b != 0u8;
-                    read_bool_direct_loop(bytes, base, out, count, idx + 1u64)
-                }
-            }
+            out[idx] = bytes[base + idx] != 0u8;
+            copy_bool_direct_loop(bytes, base, out, count, idx + 1u64)
         }
     }
 }
 
-// Mirrors `Vec<bool>::read` with upfront availability check, exact error position, and single cursor advance.
+// Mirrors `Vec<bool>::read` with upfront validation, exact error position, atomic `out`, and single cursor advance.
 public machine rr_read_bool_slice(
     r: @mutable |rd|::RecordReader,
     bytes: @[u8],
@@ -1225,13 +1337,15 @@ public machine rr_read_bool_slice(
                                         count: 0u64
                                     },
                                 true -> {
-                                    let st: |lim|::RecordStatus = read_bool_direct_loop(bytes, base, out, seq.value, 0u64);
+                                    let st: |lim|::RecordStatus = validate_bool_bytes_loop(bytes, base, seq.value, 0u64);
                                     r.position = st.position;
-                                    let read_count: u64 = match st.code == |lim|::REC_OK {
-                                        true -> seq.value,
-                                        false -> 0u64
-                                    };
-                                    ReadSliceLenRes { status: st, count: read_count }
+                                    match st.code == |lim|::REC_OK {
+                                        true -> {
+                                            copy_bool_direct_loop(bytes, base, out, seq.value, 0u64);
+                                            ReadSliceLenRes { status: st, count: seq.value }
+                                        },
+                                        false -> ReadSliceLenRes { status: st, count: 0u64 }
+                                    }
                                 }
                             }
                         }

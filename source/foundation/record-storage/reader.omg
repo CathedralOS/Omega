@@ -174,22 +174,27 @@ public machine rr_init_beside_slice(
     external_value_id: u64
 ) -> |lim|::RecordStatus
     reaches none {
-    let st: |lim|::RecordStatus = rr_init_header(h, bytes_len, limits);
-    match st.code == |lim|::REC_OK {
-        true ->
+    match bytes_len > limits.bytes {
+        true -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, 0u64),
+        _ ->
             match shared_slots.length > 0u64 {
+                false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, 0u64),
                 true -> {
-                    shared_slots[0u64] = SharedSlot {
-                        state: SLOT_FILLED,
-                        type_tag: external_type_tag,
-                        value_id: external_value_id
-                    };
-                    h.shared_count = 1u64;
-                    st
-                },
-                _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, 0u64)
-            },
-        _ -> st
+                    let st: |lim|::RecordStatus = rr_init_header(h, bytes_len, limits);
+                    match st.code == |lim|::REC_OK {
+                        true -> {
+                            shared_slots[0u64] = SharedSlot {
+                                state: SLOT_FILLED,
+                                type_tag: external_type_tag,
+                                value_id: external_value_id
+                            };
+                            h.shared_count = 1u64;
+                            st
+                        },
+                        _ -> st
+                    }
+                }
+            }
     }
 }
 
@@ -551,13 +556,16 @@ machine charge_sequence(
         elem_size: u64
     ) -> ReadU64Res {
         match len <= r.remaining_elements {
-            true -> {
-                r.remaining_elements = r.remaining_elements - len;
+            true ->
                 match elem_size {
-                    0u64 -> ReadU64Res { status: |lim|::status_ok(r.position), value: len },
+                    0u64 -> {
+                        r.remaining_elements = r.remaining_elements - len;
+                        ReadU64Res { status: |lim|::status_ok(r.position), value: len }
+                    },
                     1u64 ->
                         match len <= r.remaining_allocation {
                             true -> {
+                                r.remaining_elements = r.remaining_elements - len;
                                 r.remaining_allocation = r.remaining_allocation - len;
                                 ReadU64Res { status: |lim|::status_ok(r.position), value: len }
                             },
@@ -567,8 +575,7 @@ machine charge_sequence(
                                 }
                         },
                     _ -> charge_alloc(r, len, elem_size)
-                }
-            },
+                },
             _ -> ReadU64Res {
                     status: |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, r.position),
                     value: 0
@@ -581,7 +588,7 @@ machine charge_sequence(
         len: u64,
         elem_size: u64
     ) -> ReadU64Res
-        requires elem_size > 0 {
+        requires elem_size > 0 && len <= r.remaining_elements {
         match len <= r.remaining_allocation / elem_size {
             true -> {
                 let lw: u64 in |numeric_policy|::Wrapping = len as + |numeric_policy|::Wrapping;
@@ -590,7 +597,10 @@ machine charge_sequence(
                 let bytes_cost: u64 = bw as - |numeric_policy|::Wrapping;
                 let st: |lim|::RecordStatus = rr_allocate(r, bytes_cost);
                 match st.code == |lim|::REC_OK {
-                    true -> ReadU64Res { status: st, value: len },
+                    true -> {
+                        r.remaining_elements = r.remaining_elements - len;
+                        ReadU64Res { status: st, value: len }
+                    },
                     _ -> ReadU64Res { status: st, value: 0 }
                 }
             },
@@ -719,10 +729,10 @@ public machine rr_begin_shared_slice(
         true ->
             match h.remaining_elements > 0u64 {
                 true -> {
-                    h.remaining_elements = h.remaining_elements - 1u64;
                     let ast: |lim|::RecordStatus = rr_allocate_header(h, 16u64);
                     match ast.code == |lim|::REC_OK {
                         true -> {
+                            h.remaining_elements = h.remaining_elements - 1u64;
                             let slot_index: u64 = h.shared_count;
                             shared_slots[slot_index] = SharedSlot { state: SLOT_RESERVED, type_tag: 0u64, value_id: 0u64 };
                             h.shared_count = slot_index + 1u64;

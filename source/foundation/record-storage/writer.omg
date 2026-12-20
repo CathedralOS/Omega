@@ -139,9 +139,10 @@ public machine rw_init_beside_slice(
     external_ptr_id: u64
 ) -> |lim|::RecordStatus
     reaches none {
-    rw_init_header(h, limits);
     match shared_keys.length > 0u64 {
+        false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, 0u64),
         true -> {
+            rw_init_header(h, limits);
             shared_keys[0u64] = SharedKeyEntry {
                 type_tag: external_type_tag,
                 ptr_id: external_ptr_id,
@@ -153,8 +154,7 @@ public machine rw_init_beside_slice(
             h.external_type_tag = external_type_tag;
             h.external_ptr_id = external_ptr_id;
             |lim|::status_ok(0u64)
-        },
-        _ -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, 0u64)
+        }
     }
 }
 
@@ -405,6 +405,47 @@ public machine rw_fixed_u64_sequence(
     write_sequence_length(w, out, length, true)
 }
 
+// Returns the exact encoded unsigned LEB128 byte length of `value` (1..=10).
+public machine rw_var_u64_len(
+    value: u64
+) -> u64
+    reaches none {
+    count(value, 0u64)
+
+    machine count(
+        remaining: u64,
+        byte_count: u64
+    ) -> u64
+        requires byte_count <= 10u64
+        reaches none
+        terminates by 10u64 - byte_count {
+        let next_val: u64 = remaining >> 7u64;
+        transition {
+            byte_count >= 10u64 -> 10u64,
+            next_val == 0u64 -> byte_count + 1u64,
+            _ -> count(next_val, byte_count + 1u64)
+        }
+    }
+}
+
+// Verifies `needed` bytes fit within both `w.limits.bytes` and `out_len` without mutating `w`.
+public machine rw_check_bytes(
+    w: @RecordWriter,
+    out_len: u64,
+    needed: u64
+) -> |lim|::RecordStatus
+    reaches none {
+    let base: u64 = w.pos;
+    match base <= w.limits.bytes && needed <= w.limits.bytes - base {
+        false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, base),
+        true ->
+            match base <= out_len && needed <= out_len - base {
+                false -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, base),
+                true -> |lim|::status_ok(base)
+            }
+    }
+}
+
 machine write_sequence_length(
     writer: @mutable RecordWriter,
     output: @mutable [u8],
@@ -413,10 +454,17 @@ machine write_sequence_length(
 ) -> |lim|::RecordStatus {
     transition length <= writer.remaining_elements {
         true -> {
-            writer.remaining_elements = writer.remaining_elements - length;
-            match fixed {
+            let next_remaining: u64 = writer.remaining_elements - length;
+            let st: |lim|::RecordStatus = match fixed {
                 true -> rw_write_u64(writer, output, length),
                 _ -> rw_write_var_u64(writer, output, length)
+            };
+            match st.code == |lim|::REC_OK {
+                true -> {
+                    writer.remaining_elements = next_remaining;
+                    st
+                },
+                _ -> st
             }
         },
         _ -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, writer.pos)
@@ -496,10 +544,27 @@ public machine rw_write_str(
     out: @mutable [u8],
     text: @[u8]
 ) -> |lim|::RecordStatus {
-    let sequence_status: |lim|::RecordStatus = rw_sequence(w, out, text.length);
-    match sequence_status.code == |lim|::REC_OK {
-        true -> rw_extend(w, out, text),
-        _ -> sequence_status
+    match text.length <= w.remaining_elements {
+        false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos),
+        true -> {
+            let hdr_len: u64 = rw_var_u64_len(text.length);
+            match hdr_len <= 18446744073709551615u64 - text.length {
+                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                true -> {
+                    let room: |lim|::RecordStatus = rw_check_bytes(w, out.length, hdr_len + text.length);
+                    match room.code == |lim|::REC_OK {
+                        false -> room,
+                        true -> {
+                            let sequence_status: |lim|::RecordStatus = rw_sequence(w, out, text.length);
+                            match sequence_status.code == |lim|::REC_OK {
+                                true -> rw_extend(w, out, text),
+                                _ -> sequence_status
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -508,10 +573,25 @@ public machine rw_write_fixed_u64_str(
     out: @mutable [u8],
     text: @[u8]
 ) -> |lim|::RecordStatus {
-    let sequence_status: |lim|::RecordStatus = rw_fixed_u64_sequence(w, out, text.length);
-    match sequence_status.code == |lim|::REC_OK {
-        true -> rw_extend(w, out, text),
-        _ -> sequence_status
+    match text.length <= w.remaining_elements {
+        false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, w.pos),
+        true ->
+            match text.length <= 18446744073709551607u64 {
+                false -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, w.pos),
+                true -> {
+                    let room: |lim|::RecordStatus = rw_check_bytes(w, out.length, 8u64 + text.length);
+                    match room.code == |lim|::REC_OK {
+                        false -> room,
+                        true -> {
+                            let sequence_status: |lim|::RecordStatus = rw_fixed_u64_sequence(w, out, text.length);
+                            match sequence_status.code == |lim|::REC_OK {
+                                true -> rw_extend(w, out, text),
+                                _ -> sequence_status
+                            }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -523,10 +603,16 @@ public machine rw_write_duration(
 ) -> |lim|::RecordStatus {
     match nanos < 1000000000u32 {
         true -> {
-            let seconds_status: |lim|::RecordStatus = rw_write_u64(w, out, secs);
-            match seconds_status.code == |lim|::REC_OK {
-                true -> rw_write_u32(w, out, nanos),
-                _ -> seconds_status
+            let room: |lim|::RecordStatus = rw_check_bytes(w, out.length, 12u64);
+            match room.code == |lim|::REC_OK {
+                false -> room,
+                true -> {
+                    let seconds_status: |lim|::RecordStatus = rw_write_u64(w, out, secs);
+                    match seconds_status.code == |lim|::REC_OK {
+                        true -> rw_write_u32(w, out, nanos),
+                        _ -> seconds_status
+                    }
+                }
             }
         },
         _ -> |lim|::status_err(|lim|::REC_ERR_INVALID_DURATION, w.pos)
@@ -778,10 +864,34 @@ public machine rw_shared_table_rehash(
     reaches none {
     transition new_slots.length < 2u64 || !is_pow2_slots(new_slots.length) {
         true -> false,
-        false -> {
-            zero_new_slots(new_slots, 0u64);
-            let mask: u64 = new_slots.length - 1u64;
-            rehash_loop(old_slots, new_slots, mask, 0u64)
+        false ->
+            match count_live(old_slots, 0u64, 0u64) <= new_slots.length {
+                false -> false,
+                true -> {
+                    zero_new_slots(new_slots, 0u64);
+                    let mask: u64 = new_slots.length - 1u64;
+                    rehash_loop(old_slots, new_slots, mask, 0u64)
+                }
+            }
+    }
+
+    machine count_live(
+        slots: @[SharedKeyEntry],
+        idx: u64,
+        live: u64
+    ) -> u64
+        requires idx <= slots.length && live <= idx
+        reaches none
+        terminates by slots.length - idx {
+        transition idx < slots.length {
+            false -> live,
+            true -> {
+                let next_live: u64 = match slots[idx].identity != 0u64 {
+                    true -> live + 1u64,
+                    false -> live
+                };
+                count_live(slots, idx + 1u64, next_live)
+            }
         }
     }
 
