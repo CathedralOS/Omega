@@ -2186,3 +2186,326 @@ public machine test_activation_storage_unbounded_slices()
     );
     expect_true(!tiny_overflow.established && tiny_overflow.status == |act|::ACTIVATION_CAPACITY_EXCEEDED);
 }
+
+public machine test_activation_storage_capacity_failure_atomicity()
+    satisfies InterpreterMemoryPrimitivesExtraTests::run
+    crashes? Trap {
+    let no_retired: [u64; 1] = [0u64];
+
+    // 1. Standalone ledger split on a full claim slice must preserve the original claim intact.
+    mutable full_header: |act|::ActivationLedgerHeader = |act|::activation_ledger_header_init(1u64, 7u64, 64u64, 11u64, 12u64);
+    mutable full_claims: [|act|::ActivationClaimRecord; 2];
+    let first_claim: |act|::ReserveClaimOutcome = |mpe|::mp_activation_ledger_reserve_claim_slice(@mutable full_header, @mutable full_claims[..], 10u64);
+    let second_claim: |act|::ReserveClaimOutcome = |mpe|::mp_activation_ledger_reserve_claim_slice(@mutable full_header, @mutable full_claims[..], 6u64);
+    expect_true(first_claim.established && second_claim.established);
+    let next_id_before_split: u64 = full_header.next_claim_id;
+
+    let failed_ledger_split: |act|::SplitClaimOutcome = |mpe|::mp_activation_ledger_split_claim_slice(
+        @mutable full_header,
+        @mutable full_claims[..],
+        first_claim.claim_id,
+        4u64
+    );
+    expect_true(!failed_ledger_split.succeeded && failed_ledger_split.status == |act|::ACTIVATION_CAPACITY_EXCEEDED);
+    expect_true(full_header.committed_units == 16u64 && full_header.next_claim_id == next_id_before_split);
+    expect_true(full_claims[0u64].active && full_claims[0u64].claim_id == first_claim.claim_id && full_claims[0u64].storage_units == 10u64);
+    expect_true(|mpe|::mp_activation_ledger_retire_claim_slice(@mutable full_header, @mutable full_claims[..], first_claim.claim_id));
+    expect_true(|mpe|::mp_activation_ledger_retire_claim_slice(@mutable full_header, @mutable full_claims[..], second_claim.claim_id));
+    expect_true(|mpe|::mp_activation_ledger_is_empty_slice(@full_header, @full_claims[..]));
+
+    // 2. Establish failing on grant or descriptor capacity must not leak a ledger claim.
+    mutable est_header: |act|::RuntimeActivationStorageHeader = |act|::runtime_activation_storage_header_new();
+    mutable est_ledgers: [|act|::ActivationLedgerHeader; 2];
+    mutable est_claims: [|act|::ActivationLedgerClaimEntry; 4];
+    mutable est_grants: [|act|::ActivationGrantRecord; 1];
+    mutable est_descriptors: [|act|::ClaimDescriptorRecord; 4];
+    mutable est_byte_loans: [|act|::RetainedByteLoan; 1];
+    mutable est_ref_loans: [|act|::LiveReferenceLoan; 1];
+
+    let est_ok: |act|::EstablishActivationOutcome = |mpe|::mp_establish_activation_storage_slices(
+        @mutable est_header,
+        @mutable est_ledgers[..],
+        @mutable est_claims[..],
+        @mutable est_grants[..],
+        @mutable est_descriptors[..],
+        1u64,
+        10u64,
+        100u64,
+        64u64,
+        20u64,
+        1u64,
+        11u64,
+        12u64
+    );
+    expect_true(est_ok.established && est_ok.status == |act|::ACTIVATION_OK);
+
+    let est_grant_full: |act|::EstablishActivationOutcome = |mpe|::mp_establish_activation_storage_slices(
+        @mutable est_header,
+        @mutable est_ledgers[..],
+        @mutable est_claims[..],
+        @mutable est_grants[..],
+        @mutable est_descriptors[..],
+        1u64,
+        10u64,
+        101u64,
+        64u64,
+        12u64,
+        2u64,
+        11u64,
+        12u64
+    );
+    expect_true(!est_grant_full.established && est_grant_full.status == |act|::ACTIVATION_CAPACITY_EXCEEDED);
+    expect_true(est_ledgers[0u64].committed_units == 20u64);
+    expect_true(|mpe|::mp_execute_release_activation_claim_slices(
+        @est_header,
+        @mutable est_ledgers[..],
+        @mutable est_claims[..],
+        @mutable est_grants[..],
+        @mutable est_descriptors[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        est_ok.home_id,
+        @no_retired[..],
+        0u64
+    ) == |act|::ACTIVATION_OK);
+    expect_true(|mpe|::mp_complete_activation_storage_slices(@est_header, @mutable est_ledgers[..], @est_claims[..], 1u64, 10u64) == |act|::ACTIVATION_OK);
+
+    // 3. Split failing on tight claims, grants, or descriptors preserves the source grant and descriptor.
+    mutable tight_claims_header: |act|::RuntimeActivationStorageHeader = |act|::runtime_activation_storage_header_new();
+    mutable tight_claims_ledgers: [|act|::ActivationLedgerHeader; 1];
+    mutable tight_claims_pool: [|act|::ActivationLedgerClaimEntry; 1];
+    mutable tight_claims_grants: [|act|::ActivationGrantRecord; 2];
+    mutable tight_claims_descs: [|act|::ClaimDescriptorRecord; 2];
+    mutable tight_claims_links: [|act|::SplitChildLink; 1];
+
+    let tight_claim_grant: |act|::EstablishActivationOutcome = |mpe|::mp_establish_activation_storage_slices(
+        @mutable tight_claims_header,
+        @mutable tight_claims_ledgers[..],
+        @mutable tight_claims_pool[..],
+        @mutable tight_claims_grants[..],
+        @mutable tight_claims_descs[..],
+        1u64,
+        20u64,
+        200u64,
+        64u64,
+        24u64,
+        3u64,
+        11u64,
+        12u64
+    );
+    expect_true(tight_claim_grant.established);
+    let tight_claim_split: |act|::SplitActivationOutcome = |mpe|::mp_execute_split_activation_claim_slices(
+        @mutable tight_claims_header,
+        @mutable tight_claims_ledgers[..],
+        @mutable tight_claims_pool[..],
+        @mutable tight_claims_grants[..],
+        @mutable tight_claims_descs[..],
+        @mutable tight_claims_links[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        tight_claim_grant.home_id,
+        8u64,
+        21u64,
+        22u64,
+        4u64,
+        5u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(!tight_claim_split.covered && tight_claim_split.status == |act|::ACTIVATION_CAPACITY_EXCEEDED);
+    expect_true(|mpe|::mp_is_live_activation_descriptor_slice(@tight_claims_descs[..], tight_claims_header.descriptor_count, tight_claim_grant.descriptor_id));
+    expect_true(tight_claims_pool[0u64].active && tight_claims_pool[0u64].claim_id == tight_claim_grant.claim_id && tight_claims_pool[0u64].storage_units == 24u64);
+    expect_true(|mpe|::mp_execute_release_activation_claim_slices(
+        @tight_claims_header,
+        @mutable tight_claims_ledgers[..],
+        @mutable tight_claims_pool[..],
+        @mutable tight_claims_grants[..],
+        @mutable tight_claims_descs[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        tight_claim_grant.home_id,
+        @no_retired[..],
+        0u64
+    ) == |act|::ACTIVATION_OK);
+    expect_true(|mpe|::mp_complete_activation_storage_slices(@tight_claims_header, @mutable tight_claims_ledgers[..], @tight_claims_pool[..], 1u64, 20u64) == |act|::ACTIVATION_OK);
+
+    // 4. Split failing on tight grants or descriptors leaves ledger and source grant intact.
+    mutable tight_desc_header: |act|::RuntimeActivationStorageHeader = |act|::runtime_activation_storage_header_new();
+    mutable tight_desc_ledgers: [|act|::ActivationLedgerHeader; 1];
+    mutable tight_desc_claims: [|act|::ActivationLedgerClaimEntry; 2];
+    mutable tight_desc_grants: [|act|::ActivationGrantRecord; 2];
+    mutable tight_desc_descs: [|act|::ClaimDescriptorRecord; 1];
+    mutable tight_desc_links: [|act|::SplitChildLink; 1];
+
+    let tight_desc_grant: |act|::EstablishActivationOutcome = |mpe|::mp_establish_activation_storage_slices(
+        @mutable tight_desc_header,
+        @mutable tight_desc_ledgers[..],
+        @mutable tight_desc_claims[..],
+        @mutable tight_desc_grants[..],
+        @mutable tight_desc_descs[..],
+        1u64,
+        21u64,
+        201u64,
+        64u64,
+        16u64,
+        6u64,
+        11u64,
+        12u64
+    );
+    expect_true(tight_desc_grant.established);
+    let tight_desc_split: |act|::SplitActivationOutcome = |mpe|::mp_execute_split_activation_claim_slices(
+        @mutable tight_desc_header,
+        @mutable tight_desc_ledgers[..],
+        @mutable tight_desc_claims[..],
+        @mutable tight_desc_grants[..],
+        @mutable tight_desc_descs[..],
+        @mutable tight_desc_links[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        tight_desc_grant.home_id,
+        8u64,
+        21u64,
+        22u64,
+        7u64,
+        8u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(!tight_desc_split.covered && tight_desc_split.status == |act|::ACTIVATION_CAPACITY_EXCEEDED);
+    expect_true(|mpe|::mp_is_live_activation_descriptor_slice(@tight_desc_descs[..], tight_desc_header.descriptor_count, tight_desc_grant.descriptor_id));
+    expect_true(|mpe|::mp_execute_release_activation_claim_slices(
+        @tight_desc_header,
+        @mutable tight_desc_ledgers[..],
+        @mutable tight_desc_claims[..],
+        @mutable tight_desc_grants[..],
+        @mutable tight_desc_descs[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        tight_desc_grant.home_id,
+        @no_retired[..],
+        0u64
+    ) == |act|::ACTIVATION_OK);
+    expect_true(|mpe|::mp_complete_activation_storage_slices(@tight_desc_header, @mutable tight_desc_ledgers[..], @tight_desc_claims[..], 1u64, 21u64) == |act|::ACTIVATION_OK);
+
+    // 5. Split-child link slot is reused across repeated split/merge cycles on a 1-slot link slice.
+    mutable reuse_header: |act|::RuntimeActivationStorageHeader = |act|::runtime_activation_storage_header_new();
+    mutable reuse_ledgers: [|act|::ActivationLedgerHeader; 1];
+    mutable reuse_claims: [|act|::ActivationLedgerClaimEntry; 2];
+    mutable reuse_grants: [|act|::ActivationGrantRecord; 2];
+    mutable reuse_descs: [|act|::ClaimDescriptorRecord; 2];
+    mutable reuse_links: [|act|::SplitChildLink; 1];
+
+    let reuse_grant: |act|::EstablishActivationOutcome = |mpe|::mp_establish_activation_storage_slices(
+        @mutable reuse_header,
+        @mutable reuse_ledgers[..],
+        @mutable reuse_claims[..],
+        @mutable reuse_grants[..],
+        @mutable reuse_descs[..],
+        1u64,
+        22u64,
+        202u64,
+        64u64,
+        32u64,
+        9u64,
+        11u64,
+        12u64
+    );
+    expect_true(reuse_grant.established);
+    let first_split: |act|::SplitActivationOutcome = |mpe|::mp_execute_split_activation_claim_slices(
+        @mutable reuse_header,
+        @mutable reuse_ledgers[..],
+        @mutable reuse_claims[..],
+        @mutable reuse_grants[..],
+        @mutable reuse_descs[..],
+        @mutable reuse_links[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        reuse_grant.home_id,
+        10u64,
+        21u64,
+        22u64,
+        10u64,
+        11u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(first_split.covered && first_split.status == |act|::ACTIVATION_OK);
+    let first_merge: |act|::MergeActivationOutcome = |mpe|::mp_execute_merge_activation_claim_slices(
+        @mutable reuse_header,
+        @mutable reuse_ledgers[..],
+        @mutable reuse_claims[..],
+        @mutable reuse_grants[..],
+        @mutable reuse_descs[..],
+        @mutable reuse_links[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        first_split.lower_home_id,
+        first_split.upper_home_id,
+        31u64,
+        32u64,
+        12u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(first_merge.covered && first_merge.status == |act|::ACTIVATION_OK && first_merge.merged_home_id == reuse_grant.home_id);
+    let second_split: |act|::SplitActivationOutcome = |mpe|::mp_execute_split_activation_claim_slices(
+        @mutable reuse_header,
+        @mutable reuse_ledgers[..],
+        @mutable reuse_claims[..],
+        @mutable reuse_grants[..],
+        @mutable reuse_descs[..],
+        @mutable reuse_links[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        first_merge.merged_home_id,
+        12u64,
+        21u64,
+        22u64,
+        13u64,
+        14u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(second_split.covered && second_split.status == |act|::ACTIVATION_OK);
+    let second_merge: |act|::MergeActivationOutcome = |mpe|::mp_execute_merge_activation_claim_slices(
+        @mutable reuse_header,
+        @mutable reuse_ledgers[..],
+        @mutable reuse_claims[..],
+        @mutable reuse_grants[..],
+        @mutable reuse_descs[..],
+        @mutable reuse_links[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        second_split.lower_home_id,
+        second_split.upper_home_id,
+        31u64,
+        32u64,
+        15u64,
+        @no_retired[..],
+        0u64
+    );
+    expect_true(second_merge.covered && second_merge.status == |act|::ACTIVATION_OK && second_merge.merged_home_id == reuse_grant.home_id);
+    expect_true(|mpe|::mp_execute_release_activation_claim_slices(
+        @reuse_header,
+        @mutable reuse_ledgers[..],
+        @mutable reuse_claims[..],
+        @mutable reuse_grants[..],
+        @mutable reuse_descs[..],
+        @est_byte_loans[..],
+        @est_ref_loans[..],
+        1u64,
+        second_merge.merged_home_id,
+        @no_retired[..],
+        0u64
+    ) == |act|::ACTIVATION_OK);
+    expect_true(|mpe|::mp_complete_activation_storage_slices(@reuse_header, @mutable reuse_ledgers[..], @reuse_claims[..], 1u64, 22u64) == |act|::ACTIVATION_OK);
+}
