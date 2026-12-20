@@ -41,15 +41,41 @@ public data FieldBytes [copy] {
     byte_size: u32;
 }
 
+const MAX_RECORD_FIELDS: u64 = 320u64;
+
 public data RecordHome [copy] {
     reference: bool;
     address: u64;
     count: u64;
     slot: u32;
     alignment: u16;
-    written: [bool; 64];
+    written: [u64; 5];
     tracked_count: u64;
     tracked: [|forwarding|::TrackedLocalValue; 64];
+}
+
+machine is_written_bit(
+    words: [u64; 5],
+    position: u64
+) -> bool {
+    let word: u64 = position / 64u64;
+    transition word < 5u64 {
+        true -> (words[word] & (1u64 << (position % 64u64))) != 0u64,
+        false -> false
+    }
+}
+
+machine set_written_bit(
+    words: @mutable [u64; 5],
+    position: u64
+) {
+    let word: u64 = position / 64u64;
+    match word < 5u64 {
+        true -> {
+            words[word] = words[word] | (1u64 << (position % 64u64));
+        },
+        false -> {}
+    }
 }
 
 public data LocalFields {
@@ -57,7 +83,7 @@ public data LocalFields {
     next_register: u64;
     layout: |body|::FieldLayout;
     known_zero_ext: [u8; |ir|::MAX_ABSTRACT_VREGS];
-    fields: [FieldBytes; 64];
+    fields: [FieldBytes; MAX_RECORD_FIELDS];
     homes: [RecordHome; |sets|::CAPACITY];
     arrays: [ArrayHome; |sets|::CAPACITY];
 }
@@ -74,7 +100,7 @@ machine field_at(
 ) -> LocalField {
     transition {
         place == 0 || place > locals.homes.length || place > locals.layout.first.length -> LocalField { .. },
-        position >= locals.homes[place - 1].count || position >= 64 -> LocalField { .. },
+        position >= locals.homes[place - 1].count || position >= MAX_RECORD_FIELDS -> LocalField { .. },
         _ -> {
             let index: u64 = (locals.layout.first[place - 1] as u64) +| position;
             transition index < locals.fields.length {
@@ -88,7 +114,7 @@ machine field_at(
                         byte_offset: locals.fields[index].byte_offset,
                         byte_size: locals.fields[index].byte_size,
                         shared: false,
-                        written: locals.homes[place - 1].written[position]
+                        written: is_written_bit(locals.homes[place - 1].written, position)
                     }
             }
         }
@@ -115,15 +141,22 @@ machine establish(
     count: u64
 ) -> bool {
     transition {
-        place == 0 || place > locals.homes.length || place > locals.layout.first.length || count == 0 || count > 64 -> false,
+        place == 0 || place > locals.homes.length || place > locals.layout.first.length || count == 0 || count > MAX_RECORD_FIELDS -> false,
         locals.homes[place - 1].count != 0 -> false,
         _ -> {
             let base: u64 = locals.layout.first[place - 1] as u64;
-            mutable leaves: [|zeroed|::ZeroedLeafSpec; 64];
-            mutable stores: [|zeroed|::ZeroedStoreOp; 64];
+            mutable leaves: [|zeroed|::ZeroedLeafSpec; MAX_RECORD_FIELDS];
+            mutable stores: [|zeroed|::ZeroedStoreOp; MAX_RECORD_FIELDS];
             let alignment: u16 = describe(@locals.layout, place, @mutable leaves[..], count, 0u64, 0u64, 1);
             let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..count], @mutable stores[..]);
-            transition alignment != 0 && plan.valid && plan.store_count == count && base <= 64 - count && install(locals, @stores[..], place, base, count, 0u64) {
+            transition alignment != 0 && plan.valid && plan.store_count == count && base <= MAX_RECORD_FIELDS - count && install(
+                    locals,
+                    @stores[..],
+                    place,
+                    base,
+                    count,
+                    0u64
+                ) {
                 false -> false,
                 true -> {
                     locals.homes[place - 1].alignment = alignment;
@@ -178,7 +211,7 @@ machine establish(
         count: u64,
         index: u64
     ) -> bool
-        requires index <= count && count <= stores.length && count <= 64u64 && base <= 64u64 - count
+        requires index <= count && count <= stores.length && count <= MAX_RECORD_FIELDS && base <= MAX_RECORD_FIELDS - count
         requires place > 0 && place <= |sets|::CAPACITY
         terminates by count - index {
         transition index < count {
@@ -189,7 +222,7 @@ machine establish(
             },
             true -> {
                 let store: |zeroed|::ZeroedStoreOp = stores[index];
-                transition base < 64u64 && index < 64u64 - base && store.width_bytes > 0 && store.width_bytes <= 8 && store.byte_offset <= 512 - store.width_bytes {
+                transition base < MAX_RECORD_FIELDS && index < MAX_RECORD_FIELDS - base && store.width_bytes > 0 && store.width_bytes <= 8 && store.byte_offset <= 512 - store.width_bytes {
                     false -> false,
                     true -> {
                         locals.fields[base + index] = FieldBytes {
@@ -214,7 +247,8 @@ machine establish_record_array(
 ) -> bool {
     transition {
         place == 0 || place > locals.homes.length || place > locals.layout.first.length -> false,
-        count == 0 || count > 64 || fields_per_element == 0 || fields_per_element > count || count % fields_per_element != 0 -> false,
+        count == 0 || count > MAX_RECORD_FIELDS || fields_per_element == 0 || fields_per_element > 64 || fields_per_element > count || count % fields_per_element != 0 ->
+            false,
         locals.homes[place - 1].count != 0 -> false,
         _ -> {
             let base: u64 = locals.layout.first[place - 1] as u64;
@@ -238,7 +272,7 @@ machine establish_record_array(
                 false -> |zeroed|::compute_aligned_stride(elem_end, alignment as u64)
             };
             transition {
-                alignment == 0 || element_stride == 0 || element_stride > 512 || extent > 512 / element_stride || base > 64 - count -> false,
+                alignment == 0 || element_stride == 0 || element_stride > 512 || extent > 512 / element_stride || base > MAX_RECORD_FIELDS - count -> false,
                 _ -> {
                     transition install_elements(locals, @elem_offsets[..], @elem_widths[..], place, base, count, fields_per_element, element_stride, 0u64) {
                         false -> false,
@@ -301,7 +335,7 @@ machine establish_record_array(
         element_stride: u64,
         index: u64
     ) -> bool
-        requires index <= count && count <= 64u64 && base <= 64u64 - count
+        requires index <= count && count <= MAX_RECORD_FIELDS && base <= MAX_RECORD_FIELDS - count
         requires fields_per_element > 0 && fields_per_element <= offsets.length && fields_per_element <= widths.length
         requires place > 0 && place <= |sets|::CAPACITY
         terminates by count - index {
@@ -316,7 +350,7 @@ machine establish_record_array(
                 let field_index: u64 = index % fields_per_element;
                 let byte_offset: u64 = (element_index *| element_stride) +| offsets[field_index];
                 let width: u64 = widths[field_index];
-                transition base < 64u64 && index < 64u64 - base && width > 0 && width <= 8 && byte_offset <= 512 && byte_offset <= 512 - width {
+                transition base < MAX_RECORD_FIELDS && index < MAX_RECORD_FIELDS - base && width > 0 && width <= 8 && byte_offset <= 512 && byte_offset <= 512 - width {
                     false -> false,
                     true -> {
                         locals.fields[base + index] = FieldBytes { byte_offset: byte_offset as u32, byte_size: width as u32 };
@@ -335,7 +369,7 @@ machine store_field(
 ) -> bool {
     let home: u64 = field.place -| 1;
     transition {
-        field.place == 0 || home >= locals.homes.length || field.position >= 64 -> false,
+        field.place == 0 || home >= locals.homes.length || field.position >= MAX_RECORD_FIELDS -> false,
         _ -> {
             let count: u64 = locals.homes[home].tracked_count;
             // A narrow integer store proves only its low bytes. Keep the
@@ -366,7 +400,7 @@ machine store_field(
                                 false -> 8
                             };
                             locals.homes[home].tracked_count = kept + 1u64;
-                            locals.homes[home].written[field.position] = true;
+                            set_written_bit(@mutable locals.homes[home].written, field.position);
                             true
                         }
                     }
