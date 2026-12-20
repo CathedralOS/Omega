@@ -758,10 +758,6 @@ public machine analyze_module_padding(
     external_seeds: @[u64],
     external_seed_count: u64,
     identity_count: u64,
-    unique_source_paths: @[|analysis_model|::TextSlice],
-    unique_path_count: u64,
-    machine_metas: @[|analysis_driver|::MachineDedupMeta],
-    machine_meta_count: u64,
     text_pool: @[u8],
     text_pool_used: u32,
     records_scratch: @mutable [|analysis_layout|::MeasuredRecord],
@@ -781,9 +777,7 @@ public machine analyze_module_padding(
     requires declaration_count <= constraint_nodes.length
     requires external_seed_count <= external_seeds.length
     requires declaration_count <= visited_scratch.length
-    requires identity_count <= constrained_scratch.length
-    requires unique_path_count <= unique_source_paths.length
-    requires machine_meta_count <= machine_metas.length {
+    requires identity_count <= constrained_scratch.length {
     |analysis_driver|::analyze_padding_module(
         target_family,
         target_name,
@@ -800,10 +794,6 @@ public machine analyze_module_padding(
         external_seeds,
         external_seed_count,
         identity_count,
-        unique_source_paths,
-        unique_path_count,
-        machine_metas,
-        machine_meta_count,
         text_pool,
         text_pool_used,
         records_scratch,
