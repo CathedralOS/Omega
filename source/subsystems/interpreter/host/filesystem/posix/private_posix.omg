@@ -758,7 +758,7 @@ public machine translate_linux_errno_to_darwin(
         39i64 -> DARWIN_ERRNO_ENOTEMPTY, // LINUX_ERRNO_ENOTEMPTY
         40i64 -> DARWIN_ERRNO_ELOOP, // LINUX_ERRNO_ELOOP
         _ ->
-            match linux_errno >= -2147483648i64 && linux_errno <= 2147483647i64 {
+            match linux_errno > 0i64 && linux_errno <= 2147483647i64 {
                 true -> linux_errno as i32,
                 false -> 22i32
             }
@@ -905,7 +905,7 @@ public machine evaluate_private_realpath_result(
             let mapped_errno: i32 = match is_darwin {
                 true -> translate_linux_errno_to_darwin(linux_error_errno),
                 false ->
-                    match linux_error_errno >= -2147483648i64 && linux_error_errno <= 2147483647i64 {
+                    match linux_error_errno > 0i64 && linux_error_errno <= 2147483647i64 {
                         true -> linux_error_errno as i32,
                         false -> 22i32
                     }

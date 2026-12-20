@@ -885,3 +885,95 @@ public machine test_wired_all_filesystem_entrypoints()
     let tr: |win_mapped|::WindowsHandleTranslateResult = |fs_ep|::fs_translate_windows_guest_handle(@slots[..], 1u64, |win_mapped|::FIRST_GUEST_WINDOWS_HANDLE);
     require_true(tr.status == |win_mapped|::HANDLE_TRANSLATE_OK);
 }
+
+public machine test_hardened_tombstones_corrupt_slots_atomic_utf16_and_errno()
+    satisfies InterpreterHostFilesystemTests::run
+    crashes? Trap {
+    // 1. Guest descriptor table: reject invalid native descriptors, preserve uncertain tombstones,
+    //    and normalize corrupt open/unknown slots to uncertain on lookup.
+    mutable fd_slots: [|fs_core|::GuestDescriptorSlot; 4];
+    let empty_fd_state: |fs_core|::GuestDescriptorTableState = |fs_core|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let bad_neg_acq: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, -1i64);
+    require_true(!bad_neg_acq.succeeded && bad_neg_acq.guest_descriptor == -1i64 && bad_neg_acq.table_state.active_length == 0u64);
+    let bad_hi_acq: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, 2147483648i64);
+    require_true(!bad_hi_acq.succeeded && bad_hi_acq.guest_descriptor == -1i64 && bad_hi_acq.table_state.active_length == 0u64);
+
+    let ok_acq: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable fd_slots[..], empty_fd_state, 19i64);
+    require_true(ok_acq.succeeded && ok_acq.guest_descriptor == 3i64 && ok_acq.table_state.active_length == 1u64);
+    |fs_core|::mark_guest_descriptor_uncertain(@mutable fd_slots[..], ok_acq.table_state.active_length, 3i64);
+    let after_tombstone_close: |fs_core|::GuestDescriptorTableState = |fs_core|::close_guest_descriptor_succeeded(
+        @mutable fd_slots[..],
+        ok_acq.table_state,
+        3i64
+    );
+    require_true(after_tombstone_close.first_free_slot == ok_acq.table_state.first_free_slot);
+    let tombstone_lookup: |fs_core|::GuestDescriptorLookupResult = |fs_core|::lookup_guest_descriptor(@fd_slots[..], after_tombstone_close.active_length, 3i64);
+    require_true(tombstone_lookup.found && tombstone_lookup.state == |fs_core|::DESCRIPTOR_SLOT_UNCERTAIN);
+    let next_acq: |fs_core|::GuestDescriptorAcquireResult = |fs_core|::acquire_guest_descriptor(@mutable fd_slots[..], after_tombstone_close, 23i64);
+    require_true(next_acq.succeeded && next_acq.guest_descriptor == 4i64);
+
+    // Corrupt open slot with negative native descriptor and corrupt unknown state tag both normalize to uncertain.
+    fd_slots[2u64] = |fs_core|::GuestDescriptorSlot {
+        state: |fs_core|::DESCRIPTOR_SLOT_OPEN,
+        native_descriptor: -7i64
+    };
+    fd_slots[3u64] = |fs_core|::GuestDescriptorSlot { state: 77u8, native_descriptor: 5i64 };
+    let bad_open_lookup: |fs_core|::GuestDescriptorLookupResult = |fs_core|::lookup_guest_descriptor(@fd_slots[..], 4u64, 5i64);
+    require_true(bad_open_lookup.found && bad_open_lookup.state == |fs_core|::DESCRIPTOR_SLOT_UNCERTAIN && bad_open_lookup.native_descriptor == -1i64);
+    let bad_tag_lookup: |fs_core|::GuestDescriptorLookupResult = |fs_core|::lookup_guest_descriptor(@fd_slots[..], 4u64, 6i64);
+    require_true(bad_tag_lookup.found && bad_tag_lookup.state == |fs_core|::DESCRIPTOR_SLOT_UNCERTAIN && bad_tag_lookup.native_descriptor == -1i64);
+
+    // 2. Windows handle table: preserve uncertain tombstones on close_succeeded and reject sentinel/corrupt slots.
+    mutable win_slots: [|win_mapped|::WindowsHandleSlot; 4];
+    let empty_win_state: |win_mapped|::WindowsHandleTableState = |win_mapped|::WindowsHandleTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let w_acq: |win_mapped|::WindowsHandleAcquireResult = |win_mapped|::acquire_windows_guest_handle(@mutable win_slots[..], empty_win_state, 100i64);
+    require_true(w_acq.succeeded && w_acq.guest_handle == |win_mapped|::FIRST_GUEST_WINDOWS_HANDLE);
+    let w_mark: |win_mapped|::WindowsMarkUncertainResult = |win_mapped|::mark_windows_handle_uncertain(
+        @mutable win_slots[..],
+        w_acq.table_state,
+        w_acq.guest_handle
+    );
+    require_true(w_mark.succeeded);
+    let w_after_close: |win_mapped|::WindowsHandleTableState = |win_mapped|::close_windows_handle_succeeded(
+        @mutable win_slots[..],
+        w_mark.table_state,
+        w_acq.guest_handle
+    );
+    require_true(w_after_close.first_free_slot == w_mark.table_state.first_free_slot);
+    require_true(|win_mapped|::translate_windows_guest_handle(@win_slots[..], w_after_close.active_length, w_acq.guest_handle).status == |win_mapped|::HANDLE_TRANSLATE_UNCERTAIN);
+    let w_next_acq: |win_mapped|::WindowsHandleAcquireResult = |win_mapped|::acquire_windows_guest_handle(@mutable win_slots[..], w_after_close, 200i64);
+    require_true(w_next_acq.succeeded && w_next_acq.guest_handle == |win_mapped|::FIRST_GUEST_WINDOWS_HANDLE + 1i64);
+
+    win_slots[2u64] = |win_mapped|::WindowsHandleSlot { state: |win_mapped|::HANDLE_SLOT_OPEN, native_handle: -1i64 };
+    win_slots[3u64] = |win_mapped|::WindowsHandleSlot { state: 88u8, native_handle: 300i64 };
+    require_true(|win_mapped|::translate_windows_guest_handle(@win_slots[..], 4u64, |win_mapped|::FIRST_GUEST_WINDOWS_HANDLE + 2i64).status == |win_mapped|::HANDLE_TRANSLATE_UNCERTAIN);
+    require_true(|win_mapped|::translate_windows_guest_handle(@win_slots[..], 4u64, |win_mapped|::FIRST_GUEST_WINDOWS_HANDLE + 3i64).status == |win_mapped|::HANDLE_TRANSLATE_UNCERTAIN);
+
+    // 3. Atomic extract_sorted_utf16_path_units: failed or unsorted inputs leave output untouched.
+    let truncated_entries: [|win_mapped|::SortedUtf16Entry; 2] = [
+        |win_mapped|::SortedUtf16Entry { element_index: 0u64, code_unit: 65u16 },
+        |win_mapped|::SortedUtf16Entry { element_index: 1u64, code_unit: 66u16 }
+    ];
+    mutable preserved_units: [u16; 3] = [900u16, 901u16, 902u16];
+    require_true(!|win_mapped|::extract_sorted_utf16_path_units(@truncated_entries[..], 2u64, 3u64, @mutable preserved_units[..]));
+    require_true(preserved_units[0u64] == 900u16 && preserved_units[1u64] == 901u16 && preserved_units[2u64] == 902u16);
+
+    let unsorted_entries: [|win_mapped|::SortedUtf16Entry; 3] = [
+        |win_mapped|::SortedUtf16Entry { element_index: 0u64, code_unit: 65u16 },
+        |win_mapped|::SortedUtf16Entry { element_index: 2u64, code_unit: 67u16 },
+        |win_mapped|::SortedUtf16Entry { element_index: 1u64, code_unit: 66u16 }
+    ];
+    require_true(!|win_mapped|::extract_sorted_utf16_path_units(@unsorted_entries[..], 3u64, 2u64, @mutable preserved_units[..]));
+    require_true(preserved_units[0u64] == 900u16 && preserved_units[1u64] == 901u16 && preserved_units[2u64] == 902u16);
+
+    // 4. Non-positive errno fails closed to EINVAL (22) on both Darwin and Linux realpath paths.
+    require_true(|fs_priv|::translate_linux_errno_to_darwin(0i64) == 22i32);
+    require_true(|fs_priv|::translate_linux_errno_to_darwin(-5i64) == 22i32);
+    require_true(|fs_priv|::translate_linux_errno_to_darwin(2i64) == 2i32);
+    let rp_zero_linux: |fs_priv|::PrivatePosixRealpathResult = |fs_priv|::evaluate_private_realpath_result(false, false, 0u64, 64u64, 0i64);
+    require_true(rp_zero_linux.updated_errno && rp_zero_linux.errno_value == 22i32);
+    let rp_neg_linux: |fs_priv|::PrivatePosixRealpathResult = |fs_priv|::evaluate_private_realpath_result(false, false, 0u64, 64u64, -13i64);
+    require_true(rp_neg_linux.updated_errno && rp_neg_linux.errno_value == 22i32);
+    let rp_pos_linux: |fs_priv|::PrivatePosixRealpathResult = |fs_priv|::evaluate_private_realpath_result(false, false, 0u64, 64u64, 13i64);
+    require_true(rp_pos_linux.updated_errno && rp_pos_linux.errno_value == 13i32);
+}
