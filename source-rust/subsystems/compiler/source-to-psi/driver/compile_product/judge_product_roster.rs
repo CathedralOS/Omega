@@ -57,6 +57,11 @@ pub fn prepare_roster_from_side_tables(
     default_providers: &[SideTableProviderSelection],
     all_default_providers: &[SideTableProviderSelection],
     native_supplies: &[SideTableNativeBuildSupply],
+    native_export_roots: &[(
+        semantic_vocabulary::source_selections::ProductTarget,
+        SymbolId,
+    )],
+    callback_roots: &[SymbolId],
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     targets: &[super::entries::source_targets::SourceTarget],
     calling_targets: &[&str],
@@ -122,6 +127,28 @@ pub fn prepare_roster_from_side_tables(
             });
             if !overridden {
                 ensure_scope(&mut layout_scopes, target_name)?;
+            }
+        }
+    }
+    for &(target, symbol) in native_export_roots {
+        let target_name = target.canonical_name();
+        ensure_scope(&mut layout_scopes, target_name)?;
+        if let Some(scope) = layout_scopes
+            .iter_mut()
+            .find(|scope| scope.target == target_name)
+            && !scope.entry_declarations.contains(&symbol)
+        {
+            scope.entry_declarations.push(symbol);
+        }
+    }
+    if !callback_roots.is_empty() {
+        for scope in &mut layout_scopes {
+            if !scope.entry_declarations.is_empty() {
+                for &symbol in callback_roots {
+                    if !scope.entry_declarations.contains(&symbol) {
+                        scope.entry_declarations.push(symbol);
+                    }
+                }
             }
         }
     }

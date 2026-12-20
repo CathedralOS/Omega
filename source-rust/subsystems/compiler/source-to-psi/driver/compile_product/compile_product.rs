@@ -315,6 +315,19 @@ pub fn prepare_product_from_side_tables(
         names,
         &program_entry_requests,
     )?;
+    let mut native_export_roots = Vec::with_capacity(
+        policy.native_export_machines.len() + policy.native_export_constants.len(),
+    );
+    for export in &policy.native_export_machines {
+        native_export_roots.push((export.target, export.symbol));
+    }
+    for export in &policy.native_export_constants {
+        native_export_roots.push((export.target, export.symbol));
+    }
+    let callback_roots: Vec<symbol_resolved_trees::side_table::SymbolId> = callback_bindings
+        .iter()
+        .map(|binding| binding.implementation_symbol)
+        .collect();
     let primary_target = inputs.realization_targets.first().copied();
     let roster = prepare_roster_from_side_tables(
         syntax,
@@ -326,6 +339,8 @@ pub fn prepare_product_from_side_tables(
         &default_providers,
         &all_default_providers,
         &native_supplies,
+        &native_export_roots,
+        &callback_roots,
         inputs.subject,
         inputs.targets,
         inputs.calling_targets,
@@ -5090,6 +5105,19 @@ fn collect_demanded_layout_storage_types_for_scope(
                             && let Some(ty) = typed.typed.type_reference_type(slot)
                         {
                             enqueue_type(ty, &mut visited_types, &mut type_worklist);
+                        }
+                        let init = const_def.value();
+                        if init.is_valid()
+                            && let Some(init_sym) =
+                                typed.resolved.expression_symbol(&typed.dense_index, init)
+                        {
+                            enqueue_symbol(
+                                init_sym.raw(),
+                                &mut visited_symbols,
+                                &mut symbol_worklist,
+                                &mut visited_specs,
+                                &mut spec_worklist,
+                            );
                         }
                         break;
                     }
