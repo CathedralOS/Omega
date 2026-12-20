@@ -6,6 +6,7 @@ use {omega_record_storage}/limits.omg as lim;
 use {omega_record_storage}/writer.omg as rw;
 use {omega_record_storage}/reader.omg as rr;
 use evaluation_config.omg as cfg;
+use {omega}/language/core/collections/byte_observation.omg as tag_bytes;
 
 public const PROVIDER_SUBJECT_TRAIT: u8 = 0u8;
 public const PROVIDER_SUBJECT_REQUIREMENT: u8 = 1u8;
@@ -132,8 +133,7 @@ machine validate_expectations_entries_loop(
 ) -> |lim|::RecordStatus
     requires count <= entries.length
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> |lim|::status_ok(err_pos),
         true -> {
@@ -219,8 +219,7 @@ machine write_expectations_loop(
 ) -> |lim|::RecordStatus
     requires count <= entries.length
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         true -> {
             let st: |lim|::RecordStatus = write_one_file_expectation(w, out, pool, entries[entry_index]);
@@ -362,8 +361,7 @@ machine probe_expectations_loop(
     entry_index: u64
 ) -> |lim|::RecordStatus
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         true -> {
             mutable item: TestFileExpectationEntry;
@@ -386,8 +384,7 @@ machine read_expectations_loop(
 ) -> |lim|::RecordStatus
     requires count <= out_entries.length
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         true -> {
             mutable item: TestFileExpectationEntry;
@@ -461,5 +458,134 @@ public machine read_test_file_expectations(
             }
         },
         false -> ReadExpectationsResult { status: enter, count: 0u64 }
+    }
+}
+
+// TestGroupConfiguration begins with a Boolean and a sequence of UTF-8
+// strings. Even a group with no tags writes its sequence length.
+public data ReadTestGroupHeader [copy] {
+    status: |lim|::RecordStatus;
+    disabled: bool;
+    tag_count: u64;
+}
+
+public machine write_test_group_header(
+    w: @mutable |rw|::RecordWriter,
+    out: @mutable [u8],
+    disabled: bool,
+    pool: @[u8],
+    tags: @[ByteRange]
+) -> |lim|::RecordStatus {
+    let flag: |lim|::RecordStatus = |rw|::rw_write_bool(w, out, disabled);
+    transition flag.code != |lim|::REC_OK {
+        true -> flag,
+        false -> {
+            let enter: |lim|::RecordStatus = |rw|::rw_enter_record(w);
+            transition enter.code != |lim|::REC_OK {
+                true -> enter,
+                false -> {
+                    let size: |lim|::RecordStatus = |rw|::rw_sequence(w, out, tags.length);
+                    let written: |lim|::RecordStatus = match size.code == |lim|::REC_OK {
+                        true -> write_tags(w, out, pool, tags, 0),
+                        false -> size
+                    };
+                    |rw|::rw_leave_record(w);
+                    written
+                }
+            }
+        }
+    }
+
+    machine write_tags(
+        w: @mutable |rw|::RecordWriter,
+        out: @mutable [u8],
+        pool: @[u8],
+        tags: @[ByteRange],
+        i: u64
+    ) -> |lim|::RecordStatus
+        requires i <= tags.length
+        terminates by tags.length - i {
+        transition i < tags.length {
+            false -> |lim|::status_ok(w.pos),
+            true -> {
+                let tag: ByteRange = tags[i];
+                transition {
+                    tag.offset > pool.length || tag.len > pool.length - tag.offset -> |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, w.pos),
+                    tag.len == 0 || !|tag_bytes|::no_nul(@pool[tag.offset..tag.offset + tag.len]) -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, w.pos),
+                    !|lim|::is_valid_utf8(pool, tag.offset, tag.offset + tag.len) -> |lim|::status_err(|lim|::REC_ERR_INVALID_UTF8, w.pos),
+                    _ -> {
+                        let status: |lim|::RecordStatus = |rw|::rw_write_str(w, out, @pool[tag.offset..tag.offset + tag.len]);
+                        transition status.code == |lim|::REC_OK {
+                            true -> write_tags(w, out, pool, tags, i + 1),
+                            false -> status
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine read_test_group_header(
+    r: @mutable |rr|::RecordReader,
+    bytes: @[u8],
+    tags: @mutable [ByteRange]
+) -> ReadTestGroupHeader {
+    let flag: |rr|::ReadBoolRes = |rr|::rr_read_bool(r, bytes);
+    transition flag.status.code != |lim|::REC_OK {
+        true -> ReadTestGroupHeader { status: flag.status, .. },
+        false -> {
+            let enter: |lim|::RecordStatus = |rr|::rr_enter_record(r);
+            transition enter.code != |lim|::REC_OK {
+                true -> ReadTestGroupHeader { status: enter, .. },
+                false -> {
+                    // Match the record reader's allocation charge for a Rust String.
+                    let count: |rr|::ReadU64Res = |rr|::rr_sequence(r, bytes, 24);
+                    let parsed: ReadTestGroupHeader = match {
+                        count.status.code != |lim|::REC_OK -> ReadTestGroupHeader { status: count.status, .. },
+                        count.value > tags.length ->
+                            ReadTestGroupHeader {
+                                status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, r.position),
+                                tag_count: count.value,
+                                ..
+                            },
+                        _ -> {
+                            let status: |lim|::RecordStatus = read_tags(r, bytes, @mutable tags[..count.value], 0);
+                            match status.code == |lim|::REC_OK {
+                                true -> ReadTestGroupHeader { status: status, disabled: flag.value, tag_count: count.value },
+                                false -> ReadTestGroupHeader { status: status, .. }
+                            }
+                        }
+                    };
+                    |rr|::rr_leave_record(r);
+                    parsed
+                }
+            }
+        }
+    }
+
+    machine read_tags(
+        r: @mutable |rr|::RecordReader,
+        bytes: @[u8],
+        tags: @mutable [ByteRange],
+        i: u64
+    ) -> |lim|::RecordStatus
+        requires i <= tags.length
+        terminates by tags.length - i {
+        transition i < tags.length {
+            false -> |lim|::status_ok(r.position),
+            true -> {
+                let text: |rr|::TakeResult = |rr|::rr_read_str(r, bytes);
+                transition {
+                    text.status.code != |lim|::REC_OK -> text.status,
+                    text.start > text.end || text.end > bytes.length -> |lim|::status_err(|lim|::REC_ERR_TRUNCATED, r.position),
+                    text.start == text.end || !|tag_bytes|::no_nul(@bytes[text.start..text.end]) -> |lim|::status_err(|lim|::REC_ERR_INVALID_TAG, r.position),
+                    _ -> {
+                        tags[i] = ByteRange { offset: text.start, len: text.end - text.start };
+                        read_tags(r, bytes, tags, i + 1)
+                    }
+                }
+            }
+        }
     }
 }

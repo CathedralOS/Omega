@@ -1,27 +1,12 @@
-/*
-Custody-verified bundled build store envelope/key derivation and local project preparation policy.
-
-1:1 port of:
-  - `project/bundled_store.rs` (`backing_is_empty`, `is_eligible_bundled_child`,
-    `compute_bundled_store_key` via `DomainSha256`, `payload_digest`, `OMGBUND2`
-    envelope encode/decode verification, `entry_file_name`, `retain_in_memory`)
-  - `dependencies/prepare_project/prepare_project.rs` (`begin_local_project_preparation`
-    single-vs-multi-target error policy, `PreparedLocalProject::policy_targets`,
-    `source_acquisitions` root/target checks, `complete` concurrent file edit checks)
-
-Zero `terminates?`: every traversal uses a proved `terminates by` bound.
-*/
-
+// Bundled child eligibility, capture identity, retention and project
+// preparation. bundled_build_store.omg owns the persisted envelope.
 use {wire}/hashes/digest_encoder.omg as dde;
-use {wire}/hashes/sha256.omg as sha;
 
 public const PURPOSE_PRODUCT: u8 = 1;
 public const PURPOSE_BUILD: u8 = 2;
 
 public const STORE_OK: u8 = 0;
 public const ERR_INVALID_HEADER: u8 = 1;
-public const ERR_KEY_MISMATCH: u8 = 2;
-public const ERR_PAYLOAD_DIGEST_MISMATCH: u8 = 3;
 public const ERR_CAPACITY: u8 = 4;
 public const ERR_INVALID_LENGTH: u8 = 5;
 public const ERR_VERIFICATION_FAILED: u8 = 6;
@@ -42,85 +27,6 @@ public const ERR_ALL_TARGETS_REJECTED: u8 = 13;
 public const ERR_CONCURRENT_BUILD_EDIT: u8 = 14;
 public const ERR_CONCURRENT_LOCK_EDIT: u8 = 15;
 public const ERR_MISSING_ROOT_CUSTODY: u8 = 16;
-
-public const HEADER_LEN: u64 = 72; // 8 ("OMGBUND2") + 32 (key) + 32 (payload digest)
-public const MAX_STORE_TARGETS: u64 = 8;
-public const MAX_RETAINED: u64 = 16;
-
-// =========================================================================
-// 1. DomainSha256 (`source-acquisition/bundled_store.rs`)
-// =========================================================================
-
-machine put_u64_le(
-    dst: @mutable [u8; 8],
-    v: u64
-) {
-    dst[0] = (v & 255u64) as u8;
-    dst[1] = ((v >> 8u8) & 255u64) as u8;
-    dst[2] = ((v >> 16u8) & 255u64) as u8;
-    dst[3] = ((v >> 24u8) & 255u64) as u8;
-    dst[4] = ((v >> 32u8) & 255u64) as u8;
-    dst[5] = ((v >> 40u8) & 255u64) as u8;
-    dst[6] = ((v >> 48u8) & 255u64) as u8;
-    dst[7] = ((v >> 56u8) & 255u64) as u8;
-}
-
-public machine domain_sha256_init(
-    h: @mutable |sha|::Sha256,
-    domain: @[u8]
-) {
-    |sha|::sha256_init(h);
-    mutable len_buf: [u8; 8];
-    put_u64_le(@mutable len_buf, domain.length);
-    |sha|::sha256_update(h, @len_buf[..]);
-    |sha|::sha256_update(h, domain);
-}
-
-public machine domain_sha256_update_bytes(
-    h: @mutable |sha|::Sha256,
-    bytes: @[u8]
-) {
-    mutable len_buf: [u8; 8];
-    put_u64_le(@mutable len_buf, bytes.length);
-    |sha|::sha256_update(h, @len_buf[..]);
-    |sha|::sha256_update(h, bytes);
-}
-
-public machine domain_sha256_update_u64(
-    h: @mutable |sha|::Sha256,
-    v: u64
-) {
-    mutable buf: [u8; 8];
-    put_u64_le(@mutable buf, v);
-    |sha|::sha256_update(h, @buf[..]);
-}
-
-public machine domain_sha256_update_bool(
-    h: @mutable |sha|::Sha256,
-    v: bool
-) {
-    mutable buf: [u8; 1];
-    buf[0] = match v {
-        true -> 1u8,
-        false -> 0u8
-    };
-    |sha|::sha256_update(h, @buf[..]);
-}
-
-public machine domain_sha256_finish(
-    h: @mutable |sha|::Sha256
-) -> [u8; 32] {
-    |sha|::sha256_finalize(h)
-}
-
-public machine payload_digest(
-    h: @mutable |sha|::Sha256,
-    payload: @[u8]
-) -> [u8; 32] {
-    domain_sha256_init(h, "omega-bundled-store-payload-v1");
-    domain_sha256_update_bytes(h, payload);
-    domain_sha256_finish(h)
-}
 
 machine hex_nibble(
     n: u8
@@ -168,7 +74,7 @@ public machine format_entry_file_name(
 }
 
 // =========================================================================
-// 2. Eligibility, canonical targets, and OMGBUND2 envelope (`bundled_store.rs`)
+// 2. Eligibility and canonical targets (`bundled_store.rs`)
 // =========================================================================
 
 public data BackingSummary [copy] {
@@ -234,208 +140,9 @@ public data StoreCountResult [copy] {
     len: u64;
 }
 
-machine shift_targets_right_slice(
-    out: @mutable [u32],
-    pos: u64,
-    cur: u64
-)
-    requires pos <= cur, cur < out.length
-    terminates by cur - pos {
-    transition cur > pos {
-        true -> {
-            out[cur] = out[cur - 1u64];
-            shift_targets_right_slice(out, pos, cur - 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine insert_sorted_target_slice(
-    out: @mutable [u32],
-    cur_len: u64,
-    val: u32,
-    idx: u64
-) -> StoreCountResult
-    requires cur_len <= out.length, idx <= cur_len
-    ensures result.len <= out.length
-    terminates by cur_len - idx {
-    transition idx < cur_len {
-        true -> {
-            let cur: u32 = out[idx];
-            match cur == val {
-                true -> StoreCountResult { ok: true, len: cur_len },
-                false -> {
-                    match cur > val {
-                        true -> {
-                            transition cur_len < out.length {
-                                true -> {
-                                    shift_targets_right_slice(out, idx, cur_len);
-                                    out[idx] = val;
-                                    StoreCountResult { ok: true, len: cur_len + 1u64 }
-                                },
-                                false -> StoreCountResult { ok: false, len: cur_len }
-                            }
-                        },
-                        false -> insert_sorted_target_slice(out, cur_len, val, idx + 1u64)
-                    }
-                }
-            }
-        },
-        false -> {
-            transition cur_len < out.length {
-                true -> {
-                    out[cur_len] = val;
-                    StoreCountResult { ok: true, len: cur_len + 1u64 }
-                },
-                false -> StoreCountResult { ok: false, len: cur_len }
-            }
-        }
-    }
-}
-
-machine canonicalize_targets_slice_loop(
-    targets: @[u32],
-    idx: u64,
-    out: @mutable [u32],
-    out_len: u64
-) -> StoreCountResult
-    requires idx <= targets.length, out_len <= out.length
-    ensures result.len <= out.length
-    terminates by targets.length - idx {
-    transition idx < targets.length {
-        true -> {
-            let step: StoreCountResult = insert_sorted_target_slice(out, out_len, targets[idx], 0u64);
-            match step.ok {
-                true -> canonicalize_targets_slice_loop(targets, idx + 1u64, out, step.len),
-                false -> StoreCountResult { ok: false, len: step.len }
-            }
-        },
-        false -> StoreCountResult { ok: true, len: out_len }
-    }
-}
-
-public machine canonicalize_targets_into(
-    targets: @[u32],
-    out: @mutable [u32]
-) -> StoreCountResult
-    ensures result.len <= out.length {
-    canonicalize_targets_slice_loop(targets, 0u64, out, 0u64)
-}
-
-public machine canonicalize_targets(
-    targets: @[u32],
-    len: u64,
-    out: @mutable [u32; 8]
-) -> StoreCountResult
-    requires len <= targets.length
-    ensures result.len <= MAX_STORE_TARGETS {
-    canonicalize_targets_into(@targets[0u64..len], @mutable out[..])
-}
-
-machine copy_bytes_into_slice(
-    src: @[u8],
-    dst: @mutable [u8],
-    idx: u64
-)
-    requires src.length == dst.length, idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
-        true -> {
-            dst[idx] = src[idx];
-            copy_bytes_into_slice(src, dst, idx + 1u64)
-        },
-        false -> {}
-    }
-}
-
-machine eq_bytes_offset_loop(
-    buf: @[u8],
-    offset: u64,
-    expected: @[u8],
-    idx: u64
-) -> bool
-    requires offset <= buf.length, expected.length <= buf.length - offset, idx <= expected.length
-    terminates by expected.length - idx {
-    transition idx < expected.length {
-        true -> {
-            match buf[offset + idx] == expected[idx] {
-                true -> eq_bytes_offset_loop(buf, offset, expected, idx + 1u64),
-                false -> false
-            }
-        },
-        false -> true
-    }
-}
-
-public data EnvelopeEncodeResult [copy] {
-    err: u8;
-    total_len: u64;
-}
-
-// Encodes `OMGBUND2 || key[32] || DomainSha256(PAYLOAD_DOMAIN, payload)[32] || payload` into an unbounded caller slice.
-public machine encode_verified_envelope_into(
-    h: @mutable |sha|::Sha256,
-    key: @[u8; 32],
-    payload: @[u8],
-    out: @mutable [u8]
-) -> EnvelopeEncodeResult
-    ensures result.total_len <= out.length {
-    transition out.length >= HEADER_LEN && payload.length <= out.length - HEADER_LEN {
-        false -> EnvelopeEncodeResult { err: ERR_CAPACITY, total_len: 0 },
-        true -> {
-            let dig: [u8; 32] = payload_digest(h, payload);
-            copy_bytes_into_slice("OMGBUND2", @mutable out[0u64..8u64], 0u64);
-            copy_bytes_into_slice(@key[..], @mutable out[8u64..40u64], 0u64);
-            copy_bytes_into_slice(@dig[..], @mutable out[40u64..72u64], 0u64);
-            copy_bytes_into_slice(payload, @mutable out[HEADER_LEN..HEADER_LEN + payload.length], 0u64);
-            EnvelopeEncodeResult { err: STORE_OK, total_len: HEADER_LEN + payload.length }
-        }
-    }
-}
-
-// Fixed-256 compatibility wrapper delegating to `encode_verified_envelope_into`.
-public machine encode_verified_envelope(
-    h: @mutable |sha|::Sha256,
-    key: @[u8; 32],
-    payload: @[u8],
-    out: @mutable [u8; 256]
-) -> EnvelopeEncodeResult {
-    encode_verified_envelope_into(h, key, payload, @mutable out[..])
-}
-
-public machine verify_envelope(
-    h: @mutable |sha|::Sha256,
-    expected_key: @[u8; 32],
-    envelope: @[u8],
-    envelope_len: u64
-) -> u8
-    requires envelope_len <= envelope.length {
-    transition envelope_len < HEADER_LEN {
-        true -> ERR_INVALID_HEADER,
-        false -> {
-            match !eq_bytes_offset_loop(envelope, 0u64, "OMGBUND2", 0u64) {
-                true -> ERR_INVALID_HEADER,
-                false -> {
-                    match !eq_bytes_offset_loop(envelope, 8u64, @expected_key[..], 0u64) {
-                        true -> ERR_KEY_MISMATCH,
-                        false -> {
-                            let payload: @[u8] = @envelope[HEADER_LEN..envelope_len];
-                            let actual_dig: [u8; 32] = payload_digest(h, payload);
-                            match eq_bytes_offset_loop(envelope, 40u64, @actual_dig[..], 0u64) {
-                                true -> STORE_OK,
-                                false -> ERR_PAYLOAD_DIGEST_MISMATCH
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 // Flat sorted in-memory retention table (`RetainedEntries`, `load_record`, `retain_in_memory`).
 public data RetainedEntry [copy] {
-    key_tag: u64;
+    key: [u8; 32];
     revision: u64;
 }
 
@@ -444,11 +151,28 @@ public data RetainedLookup [copy] {
     revision: u64;
 }
 
+// Retained records are indexed by the same complete key as the envelope.
+// Compare in byte order, matching Rust's [u8; 32] ordering.
+machine compare_key(
+    a: @[u8; 32],
+    b: @[u8; 32],
+    i: u64
+) -> i8
+    requires i <= 32
+    terminates by 32 - i {
+    transition {
+        i == 32 -> 0i8,
+        a[i] < b[i] -> -1i8,
+        a[i] > b[i] -> 1i8,
+        _ -> compare_key(a, b, i + 1)
+    }
+}
+
 machine lower_bound_retained(
     entries: @[RetainedEntry],
     lo: u64,
     span: u64,
-    key_tag: u64
+    key: [u8; 32]
 ) -> u64
     requires lo <= entries.length
     requires span <= entries.length - lo
@@ -462,16 +186,16 @@ machine lower_bound_retained(
             match half <= span_m1 && half < entries.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    match entries[mid].key_tag < key_tag {
+                    match compare_key(@entries[mid].key, @key, 0) < 0i8 {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             let rem: u64 = span_m1 - half;
                             match next_lo <= entries.length && rem <= entries.length - next_lo {
-                                true -> lower_bound_retained(entries, next_lo, rem, key_tag),
+                                true -> lower_bound_retained(entries, next_lo, rem, key),
                                 false -> entries.length
                             }
                         },
-                        false -> lower_bound_retained(entries, lo, half, key_tag)
+                        false -> lower_bound_retained(entries, lo, half, key)
                     }
                 },
                 false -> lo
@@ -483,7 +207,7 @@ machine lower_bound_retained(
 machine lower_bound_retained_fast(
     entries: @[RetainedEntry],
     len: u64,
-    key_tag: u64
+    key: [u8; 32]
 ) -> u64
     requires len <= entries.length
     ensures result <= entries.length {
@@ -491,23 +215,23 @@ machine lower_bound_retained_fast(
         true -> 0u64,
         false -> {
             let last_index: u64 = len - 1u64;
-            let last_key: u64 = entries[last_index].key_tag;
-            match last_key < key_tag {
+            let last: i8 = compare_key(@entries[last_index].key, @key, 0);
+            match last < 0i8 {
                 true -> len,
                 false -> {
-                    match last_key == key_tag {
+                    match last == 0i8 {
                         true -> last_index,
                         false -> {
                             match last_index == 0u64 {
                                 true -> 0u64,
                                 false -> {
-                                    let first_key: u64 = entries[0u64].key_tag;
-                                    match first_key >= key_tag {
+                                    let first: i8 = compare_key(@entries[0].key, @key, 0);
+                                    match first >= 0i8 {
                                         true -> 0u64,
                                         false -> {
                                             match last_index == 1u64 {
                                                 true -> 1u64,
-                                                false -> lower_bound_retained(entries, 1u64, last_index - 1u64, key_tag)
+                                                false -> lower_bound_retained(entries, 1u64, last_index - 1u64, key)
                                             }
                                         }
                                     }
@@ -538,16 +262,16 @@ machine shift_retained_right_slice(
     }
 }
 
-public machine load_retained_revision_slice(
+public machine load_retained_revision(
     entries: @[RetainedEntry],
     len: u64,
-    key_tag: u64
+    key: [u8; 32]
 ) -> RetainedLookup
     requires len <= entries.length {
-    let slot: u64 = lower_bound_retained_fast(entries, len, key_tag);
+    let slot: u64 = lower_bound_retained_fast(entries, len, key);
     transition slot < len {
         true -> {
-            match entries[slot].key_tag == key_tag {
+            match compare_key(@entries[slot].key, @key, 0) == 0i8 {
                 true -> RetainedLookup { found: true, revision: entries[slot].revision },
                 false -> RetainedLookup { found: false, revision: 0u64 }
             }
@@ -556,64 +280,28 @@ public machine load_retained_revision_slice(
     }
 }
 
-public machine load_retained_revision(
-    entries: @[RetainedEntry; 16],
-    len: u64,
-    key_tag: u64
-) -> RetainedLookup
-    requires len <= MAX_RETAINED {
-    load_retained_revision_slice(@entries[..], len, key_tag)
-}
-
-public machine retain_in_memory_slice(
+public machine retain_in_memory(
     entries: @mutable [RetainedEntry],
     len: u64,
-    key_tag: u64,
+    key: [u8; 32],
     revision: u64
 ) -> StoreCountResult
     requires len <= entries.length
     ensures result.len <= entries.length {
-    let slot: u64 = lower_bound_retained_fast(@entries[..], len, key_tag);
-    transition slot < len {
-        true -> {
-            match entries[slot].key_tag == key_tag {
-                true -> {
-                    entries[slot] = RetainedEntry { key_tag: key_tag, revision: revision };
-                    StoreCountResult { ok: true, len: len }
-                },
-                false -> {
-                    transition len < entries.length {
-                        true -> {
-                            shift_retained_right_slice(entries, len, slot);
-                            entries[slot] = RetainedEntry { key_tag: key_tag, revision: revision };
-                            StoreCountResult { ok: true, len: len + 1u64 }
-                        },
-                        false -> StoreCountResult { ok: false, len: len }
-                    }
-                }
-            }
+    let slot: u64 = lower_bound_retained_fast(@entries[..], len, key);
+    let entry: RetainedEntry = RetainedEntry { key: key, revision: revision };
+    transition {
+        slot < len && compare_key(@entries[slot].key, @key, 0) == 0i8 -> {
+            entries[slot] = entry;
+            StoreCountResult { ok: true, len: len }
         },
-        false -> {
-            transition len < entries.length {
-                true -> {
-                    entries[len] = RetainedEntry { key_tag: key_tag, revision: revision };
-                    StoreCountResult { ok: true, len: len + 1u64 }
-                },
-                false -> StoreCountResult { ok: false, len: len }
-            }
+        len == entries.length || slot > len -> StoreCountResult { ok: false, len: len },
+        _ -> {
+            shift_retained_right_slice(entries, len, slot);
+            entries[slot] = entry;
+            StoreCountResult { ok: true, len: len + 1 }
         }
     }
-}
-
-public machine retain_in_memory(
-    entries: @mutable [RetainedEntry; 16],
-    len: u64,
-    key_tag: u64,
-    revision: u64
-) -> StoreCountResult
-    requires len <= MAX_RETAINED
-    ensures result.len <= MAX_RETAINED {
-    retain_in_memory_slice(@mutable entries[..], len, key_tag, revision)
 }
 
 // =========================================================================
@@ -699,27 +387,6 @@ public machine begin_preparation_targets_into(
             }
         }
     }
-}
-
-public machine begin_preparation_targets(
-    req_targets: @[u32],
-    req_len: u64,
-    has_lock: bool,
-    lock_targets: @[u32],
-    lock_compilers: @[u64],
-    lock_len: u64,
-    current_compiler: u64,
-    rows_out: @mutable [TargetPrepRow; 8]
-) -> u8
-    requires req_len <= req_targets.length, lock_len <= lock_targets.length, lock_len <= lock_compilers.length {
-    begin_preparation_targets_into(
-        @req_targets[0u64..req_len],
-        has_lock,
-        @lock_targets[0u64..lock_len],
-        @lock_compilers[0u64..lock_len],
-        current_compiler,
-        @mutable rows_out[..]
-    )
 }
 
 machine any_row_ok_loop(
@@ -866,18 +533,6 @@ public machine collect_policy_targets_into(
     }
 }
 
-public machine collect_policy_targets(
-    req_targets: @[u32],
-    req_len: u64,
-    lock_targets: @[u32],
-    lock_len: u64,
-    out: @mutable [u32; 8]
-) -> StoreCountResult
-    requires req_len <= req_targets.length, req_len <= MAX_STORE_TARGETS, lock_len <= lock_targets.length
-    ensures result.len <= MAX_STORE_TARGETS {
-    collect_policy_targets_into(@req_targets[0u64..req_len], @lock_targets[0u64..lock_len], @mutable out[..])
-}
-
 // =========================================================================
 // 4. Bundled catalog row uniqueness (`dependencies/source/bundled.rs`)
 // =========================================================================
@@ -1011,8 +666,8 @@ public machine should_isolate_bundled_product_catalogue(
 }
 
 // =========================================================================
-// 4. #21572 OMGBUND4 BLAKE3 DomainDigestEncoder v2, capture commitment,
-//    key-bound payload verification, and handoff identity validation
+// 6. Capture commitment
+//    and handoff identity validation
 // =========================================================================
 
 public data CapturedTreeEntry [copy] {
@@ -1030,10 +685,10 @@ public data BundledHandoffIdentity [copy] {
     target: u32;
 }
 
-/// 1:1 port of `#21572` `hash_capture`: commits a canonical `CapturedSourceTree`
+/// `hash_capture`: commits a canonical `CapturedSourceTree`
 /// (directories, empty/non-empty files with executable flag, and symlinks) into
 /// a BLAKE3 `DomainDigestEncoder`. Fails closed on unknown node kinds or OOB spans.
-public machine hash_capture_v4(
+public machine hash_capture(
     enc: @mutable |dde|::DomainDigestEncoder,
     entries: @[CapturedTreeEntry],
     pool: @[u8]
@@ -1103,8 +758,8 @@ public machine hash_capture_v4(
     }
 }
 
-/// 1:1 port of `#21572` `compilation_inputs_digest` (`omega-bundled-compilation-inputs-v2\0`).
-public machine compilation_inputs_digest_v4(
+/// `compilation_inputs_digest` (`omega-bundled-compilation-inputs-v2\0`).
+public machine compilation_inputs_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     serialized_inputs: @[u8]
 ) -> [u8; 32] {
@@ -1114,75 +769,7 @@ public machine compilation_inputs_digest_v4(
     |dde|::dde_finish(enc)
 }
 
-/// 1:1 port of `#21572` key-bound `payload_digest(magic, key, payload)`
-/// (`omega-bundled-store-payload-v2\0`).
-public machine payload_digest_v4(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    magic: @[u8],
-    key: @[u8; 32],
-    payload: @[u8]
-) -> [u8; 32] {
-    |dde|::dde_init(enc, "omega-bundled-store-payload-v2");
-    |dde|::dde_byte(enc, 0u8);
-    |dde|::dde_bytes(enc, magic);
-    |dde|::dde_raw(enc, @key[..]);
-    |dde|::dde_bytes(enc, payload);
-    |dde|::dde_finish(enc)
-}
-
-/// 1:1 port of `#21572` `encode_verified_entry` envelope framing:
-/// `OMGBUND4 || key[32] || payload_digest_v4("OMGBUND4", key, payload)[32] || payload`.
-public machine encode_verified_envelope_v4_into(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    key: @[u8; 32],
-    payload: @[u8],
-    out: @mutable [u8]
-) -> EnvelopeEncodeResult
-    ensures result.total_len <= out.length {
-    transition out.length >= HEADER_LEN && payload.length <= out.length - HEADER_LEN && payload.length <= MAXIMUM_ENTRY_BYTES - HEADER_LEN {
-        false -> EnvelopeEncodeResult { err: ERR_CAPACITY, total_len: 0u64 },
-        true -> {
-            let dig: [u8; 32] = payload_digest_v4(enc, "OMGBUND4", key, payload);
-            let total: u64 = HEADER_LEN + payload.length;
-            copy_bytes_into_slice("OMGBUND4", @mutable out[0u64..8u64], 0u64);
-            copy_bytes_into_slice(@key[..], @mutable out[8u64..40u64], 0u64);
-            copy_bytes_into_slice(@dig[..], @mutable out[40u64..72u64], 0u64);
-            copy_bytes_into_slice(payload, @mutable out[HEADER_LEN..total], 0u64);
-            EnvelopeEncodeResult { err: STORE_OK, total_len: total }
-        }
-    }
-}
-
-/// 1:1 port of `#21572` `decode_verified_entry` header, bounds, key, and key-bound
-/// BLAKE3 digest verification (`OMGBUND4`).
-public machine verify_envelope_v4(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    expected_key: @[u8; 32],
-    envelope: @[u8],
-    envelope_len: u64
-) -> u8
-    requires envelope_len <= envelope.length {
-    transition envelope_len < HEADER_LEN || envelope_len > MAXIMUM_ENTRY_BYTES {
-        true -> ERR_INVALID_LENGTH,
-        false -> {
-            let magic: @[u8] = @envelope[0u64..8u64];
-            let payload: @[u8] = @envelope[HEADER_LEN..envelope_len];
-            let key_matches: bool = eq_bytes_offset_loop(envelope, 8u64, @expected_key[..], 0u64);
-            let actual_dig: [u8; 32] = payload_digest_v4(enc, magic, expected_key, payload);
-            let digest_matches: bool = eq_bytes_offset_loop(envelope, 40u64, @actual_dig[..], 0u64);
-            transition !key_matches || !digest_matches {
-                true -> ERR_VERIFICATION_FAILED,
-                false ->
-                    match eq_bytes_offset_loop(envelope, 0u64, "OMGBUND4", 0u64) {
-                        true -> STORE_OK,
-                        false -> ERR_INVALID_HEADER
-                    }
-            }
-        }
-    }
-}
-
-/// 1:1 port of `#21572` `BundledStoreRecord::read` handoff validation: rejects
+/// `BundledStoreRecord::read` handoff validation: rejects
 /// mismatched handoff owners, targets, or purposes.
 public machine validate_bundled_handoff_identity(
     root_package_id: u64,

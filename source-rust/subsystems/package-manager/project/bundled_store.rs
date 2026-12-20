@@ -22,9 +22,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
 use wire::digest_encoder::DomainDigestEncoder;
 
-const RECORD_MAGIC: &[u8; 8] = b"OMGBUND4";
+const RECORD_MAGIC: &[u8; 8] = b"OMGBUND5";
 
-const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v2\0";
+const KEY_DOMAIN: &[u8] = b"omega-bundled-build-store-v3\0";
 const INPUTS_DOMAIN: &[u8] = b"omega-bundled-compilation-inputs-v2\0";
 const PAYLOAD_DOMAIN: &[u8] = b"omega-bundled-store-payload-v2\0";
 const MAXIMUM_ENTRY_BYTES: usize = 64 * 1024 * 1024;
@@ -790,6 +790,34 @@ fn retain_in_memory(key: [u8; 32], record: Arc<BundledStoreRecord>) {
 #[cfg(test)]
 mod bundled_child_stack_tests {
     use super::*;
+
+    #[test]
+    fn current_envelope_binds_version_and_rejects_a_valid_previous_envelope() {
+        let mut key = [0; 32];
+        key[0] = 0x11;
+        key[31] = 0x22;
+        let payload = b"bundled-v5-entry";
+        let digest = payload_digest(RECORD_MAGIC, &key, payload);
+        // Same envelope vector as the Omega bundled store.
+        assert_eq!(
+            digest,
+            [
+                241, 133, 184, 9, 36, 226, 204, 148, 196, 159, 10, 106, 151, 54, 160, 14, 48, 69,
+                133, 108, 218, 56, 67, 112, 23, 18, 208, 220, 105, 105, 141, 3
+            ]
+        );
+        let old_digest = payload_digest(b"OMGBUND4", &key, payload);
+        assert_ne!(digest, old_digest);
+        let mut stale = b"OMGBUND4".to_vec();
+        stale.extend_from_slice(&key);
+        stale.extend_from_slice(&old_digest);
+        stale.extend_from_slice(payload);
+        let tree = CapturedSourceTree::new([]).unwrap();
+        let Err(error) = decode_verified_entry(key, &stale, &tree) else {
+            panic!("prior bundled format admitted");
+        };
+        assert_eq!(error, "bundled store entry has invalid header");
+    }
 
     #[test]
     fn capture_commitment_distinguishes_contents_paths_modes_and_boundaries() {

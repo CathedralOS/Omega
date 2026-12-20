@@ -13,15 +13,13 @@ public trait BuildEvaluationResultTests {
 }
 
 machine fail()
-    crashes? Trap
-{
+    crashes? Trap {
     crash Trap;
 }
 
 public machine test_compile_failure_and_observation_equivalence()
     satisfies BuildEvaluationResultTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let consent: |cf|::CompileFailureSummary = |cf|::failure_from_consent_required(77u64, 2u64, 0u64);
     let kept: |cf|::CompileFailureSummary = |cf|::with_source_completion_accounting(consent, 3u64);
     match kept.kind == |cf|::FAILURE_CONSENT_REQUIRED {
@@ -175,8 +173,7 @@ public machine test_compile_failure_and_observation_equivalence()
 
 public machine test_bundled_record_streaming_expectations()
     satisfies BuildEvaluationResultTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 15] = "a.txtb.txthello";
     let entries: [|br|::TestFileExpectationEntry; 3] = [
         |br|::TestFileExpectationEntry {
@@ -386,8 +383,7 @@ public machine test_bundled_record_streaming_expectations()
 // plus toolchain-default, Product-scope, non-machine symbol, and missing-callable-ID negative twins.
 public machine test_source_free_executed_build_entry_rejoin()
     satisfies BuildEvaluationResultTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let anon_source: |cfg|::SourceCaptureDescriptor = |cfg|::SourceCaptureDescriptor {
         source_id: 1u64,
         path_hash: 100u64,
@@ -551,8 +547,7 @@ public machine test_source_free_executed_build_entry_rejoin()
 
 public machine test_wired_all_evaluation_result_entrypoints()
     satisfies BuildEvaluationResultTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bundled_record_codec.omg (positive tag <= max_tag vs fail-closed tag > max_tag)
     mutable w: |rw|::RecordWriter;
     |rw|::rw_init(@mutable w, |lim|::record_limits_default());
@@ -586,4 +581,76 @@ public machine test_wired_all_evaluation_result_entrypoints()
         true -> {},
         false -> fail()
     };
+}
+
+public machine test_bundled_test_group_header()
+    satisfies BuildEvaluationResultTests::run
+    crashes? Trap {
+    let limits: |lim|::RecordLimits = |lim|::record_limits_default();
+    mutable writer: |rw|::RecordWriter;
+    mutable wire: [u8; 32];
+    mutable reader: |rr|::RecordReader;
+    mutable parsed: [|br|::ByteRange; 2];
+    let tags: [|br|::ByteRange; 2] = [
+        |br|::ByteRange { offset: 0, len: 4 },
+        |br|::ByteRange { offset: 4, len: 7 }
+    ];
+    |rw|::rw_init(@mutable writer, limits);
+    require_ok(|br|::write_test_group_header(@mutable writer, @mutable wire[..], true, "", @tags[..0]).code == |lim|::REC_OK);
+    require_ok(writer.pos == 2 && wire[0] == 1u8 && wire[1] == 0u8);
+    require_ok(|rr|::rr_init(@mutable reader, 2, limits).code == |lim|::REC_OK);
+    let empty: |br|::ReadTestGroupHeader = |br|::read_test_group_header(@mutable reader, @wire[..2], @mutable parsed[..0]);
+    require_ok(empty.status.code == |lim|::REC_OK && empty.disabled && empty.tag_count == 0 && reader.position == 2);
+
+    |rw|::rw_init(@mutable writer, limits);
+    require_ok(|br|::write_test_group_header(@mutable writer, @mutable wire[..], false, "unitstreams", @tags[..]).code == |lim|::REC_OK);
+    let expected: [u8; 15] = "\x00\x02\x04unit\x07streams";
+    require_ok(writer.pos == 15 && same_bytes(@wire[..15], @expected[..], 0));
+    require_ok(|rr|::rr_init(@mutable reader, 15, limits).code == |lim|::REC_OK);
+    let complete: |br|::ReadTestGroupHeader = |br|::read_test_group_header(@mutable reader, @wire[..15], @mutable parsed[..]);
+    require_ok(complete.status.code == |lim|::REC_OK && !complete.disabled && complete.tag_count == 2 && reader.position == 15);
+    require_ok(parsed[0].offset == 3 && parsed[0].len == 4 && parsed[1].offset == 8 && parsed[1].len == 7);
+    parsed[0].offset = 91;
+    require_ok(|rr|::rr_init(@mutable reader, 15, limits).code == |lim|::REC_OK);
+    let short: |br|::ReadTestGroupHeader = |br|::read_test_group_header(@mutable reader, @wire[..15], @mutable parsed[..1]);
+    require_ok(short.status.code == |lim|::REC_ERR_BUFFER_CAP && short.tag_count == 2 && parsed[0].offset == 91);
+    require_ok(|rr|::rr_init(@mutable reader, 14, limits).code == |lim|::REC_OK);
+    require_ok(|br|::read_test_group_header(@mutable reader, @wire[..14], @mutable parsed[..]).status.code != |lim|::REC_OK);
+    wire[0] = 2u8;
+    require_ok(|rr|::rr_init(@mutable reader, 15, limits).code == |lim|::REC_OK);
+    require_ok(|br|::read_test_group_header(@mutable reader, @wire[..15], @mutable parsed[..]).status.code == |lim|::REC_ERR_INVALID_BOOL);
+    wire[0] = 0u8;
+    wire[14] = 0u8;
+    require_ok(|rr|::rr_init(@mutable reader, 15, limits).code == |lim|::REC_OK);
+    require_ok(|br|::read_test_group_header(@mutable reader, @wire[..15], @mutable parsed[..]).status.code == |lim|::REC_ERR_INVALID_TAG);
+    wire[14] = 255u8;
+    require_ok(|rr|::rr_init(@mutable reader, 15, limits).code == |lim|::REC_OK);
+    require_ok(|br|::read_test_group_header(@mutable reader, @wire[..15], @mutable parsed[..]).status.code == |lim|::REC_ERR_INVALID_UTF8);
+
+    machine same_bytes(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= a.length && a.length == b.length
+        terminates by a.length - i {
+        transition i < a.length {
+            false -> true,
+            true ->
+                match a[i] == b[i] {
+                    true -> same_bytes(a, b, i + 1),
+                    false -> false
+                }
+        }
+    }
+
+    machine require_ok(
+        ok: bool
+    )
+        crashes? Trap {
+        transition ok {
+            true -> {},
+            false -> fail()
+        }
+    }
 }
