@@ -1894,6 +1894,8 @@ machine emit_projection(
                     emit_element_view(typed, verdict, program, root, state, workspace, slot, @path),
                 write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && |storage|::fixed_storage_scalar(inst.type_id) != |typed_table|::TYPE_NONE ->
                     emit_projected_element_view_write(typed, verdict, program, root, slot, @path, state, workspace),
+                !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && !workspace.needs_value[slot] && aggregate ->
+                    state,
                 place == 0 || (membership && member == 0) -> invalid,
                 !write && !workspace.needs_value[slot] && aggregate -> state,
                 !write && workspace.value_places[root].access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
@@ -2291,34 +2293,128 @@ machine emit_measured_write(
     }
 }
 
+data ProjectedUseFrame [copy] {
+    root_slot: u64;
+    scan_slot: u64;
+    found_count: u64;
+}
+
 machine has_projected_scalar_field_use(
+    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
-    root_slot: u64,
-    scan_slot: u64,
-    found_count: u64
+    root_slot: u64
 ) -> bool
-    requires root_slot < |lowered_ir|::MAX_LOWERED_INSTS && scan_slot <= |lowered_ir|::MAX_LOWERED_INSTS
-    terminates by |lowered_ir|::MAX_LOWERED_INSTS - scan_slot {
-    let target_id: u32 = (root_slot + 1u64) as u32;
-    transition scan_slot >= (program.inst_count as u64) || scan_slot >= program.insts.length || scan_slot >= |lowered_ir|::MAX_LOWERED_INSTS {
-        true -> found_count > 0u64,
-        false -> {
-            let row: |lowered_ir|::LoweredInst = program.insts[scan_slot];
-            let uses_root: bool = row.arg_a == target_id || row.arg_b == target_id;
-            transition !uses_root {
-                true -> has_projected_scalar_field_use(program, root_slot, scan_slot + 1u64, found_count),
-                false ->
-                    match (row.op == |lowered_ir|::OP_FIELD_READ || row.op == |lowered_ir|::OP_FIELD_WRITE) && row.arg_a == target_id && row.arg_b != target_id
-                            && |storage|::fixed_storage_scalar(row.type_id) != |typed_table|::TYPE_NONE {
-                        true -> has_projected_scalar_field_use(program, root_slot, scan_slot + 1u64, found_count +| 1u64),
-                        false -> false
+    requires root_slot < |lowered_ir|::MAX_LOWERED_INSTS {
+    mutable stack: [ProjectedUseFrame; 8];
+    let start: ProjectedUseFrame = ProjectedUseFrame {
+        root_slot: root_slot,
+        scan_slot: root_slot + 1u64,
+        found_count: 0u64
+    };
+    let budget: u64 = (|lowered_ir|::MAX_LOWERED_INSTS *| 8u64) +| 16u64;
+    walk(typed, program, @mutable stack[..], 0u64, start, budget)
+
+    machine walk(
+        typed: @|typed_table|::TypedSyntaxSideTable,
+        program: @|lowered_ir|::LoweredProgram,
+        stack: @mutable [ProjectedUseFrame],
+        depth: u64,
+        current: ProjectedUseFrame,
+        budget: u64
+    ) -> bool
+        requires depth < 8u64 && stack.length == 8u64 && current.root_slot < |lowered_ir|::MAX_LOWERED_INSTS
+        terminates by budget {
+        let target_id: u32 = (current.root_slot + 1u64) as u32;
+        transition {
+            current.scan_slot >= (program.inst_count as u64) || current.scan_slot >= program.insts.length || current.scan_slot >= |lowered_ir|::MAX_LOWERED_INSTS -> {
+                transition {
+                    current.found_count == 0u64 -> false,
+                    depth == 0u64 -> true,
+                    budget == 0u64 -> false,
+                    _ -> {
+                        let parent: ProjectedUseFrame = stack[depth - 1u64];
+                        transition parent.root_slot >= |lowered_ir|::MAX_LOWERED_INSTS {
+                            true -> false,
+                            false ->
+                                walk(
+                                    typed,
+                                    program,
+                                    stack,
+                                    depth - 1u64,
+                                    ProjectedUseFrame {
+                                        root_slot: parent.root_slot,
+                                        scan_slot: parent.scan_slot,
+                                        found_count: parent.found_count +| 1u64
+                                    },
+                                    budget - 1u64
+                                )
+                        }
                     }
+                }
+            },
+            budget == 0u64 -> false,
+            _ -> {
+                let row: |lowered_ir|::LoweredInst = program.insts[current.scan_slot];
+                let uses_root: bool = row.arg_a == target_id || row.arg_b == target_id;
+                transition !uses_root {
+                    true ->
+                        walk(
+                            typed,
+                            program,
+                            stack,
+                            depth,
+                            ProjectedUseFrame {
+                                root_slot: current.root_slot,
+                                scan_slot: current.scan_slot + 1u64,
+                                found_count: current.found_count
+                            },
+                            budget - 1u64
+                        ),
+                    false -> {
+                        transition {
+                            (row.op == |lowered_ir|::OP_FIELD_READ || row.op == |lowered_ir|::OP_FIELD_WRITE) && row.arg_a == target_id && row.arg_b != target_id && |storage|::fixed_storage_scalar(row.type_id) != |typed_table|::TYPE_NONE ->
+                                walk(
+                                    typed,
+                                    program,
+                                    stack,
+                                    depth,
+                                    ProjectedUseFrame {
+                                        root_slot: current.root_slot,
+                                        scan_slot: current.scan_slot + 1u64,
+                                        found_count: current.found_count +| 1u64
+                                    },
+                                    budget - 1u64
+                                ),
+                            row.op == |lowered_ir|::OP_FIELD_READ && row.arg_a == target_id && row.arg_b != target_id && depth + 1u64 < 8u64 && |projection|::nominal(@typed.pool, row.type_id) -> {
+                                stack[depth] = ProjectedUseFrame {
+                                    root_slot: current.root_slot,
+                                    scan_slot: current.scan_slot + 1u64,
+                                    found_count: current.found_count
+                                };
+                                walk(
+                                    typed,
+                                    program,
+                                    stack,
+                                    depth + 1u64,
+                                    ProjectedUseFrame {
+                                        root_slot: current.scan_slot,
+                                        scan_slot: current.scan_slot + 1u64,
+                                        found_count: 0u64
+                                    },
+                                    budget - 1u64
+                                )
+                            },
+                            _ -> false
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 machine should_defer_record_projection(
+    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     read: bool,
@@ -2331,15 +2427,15 @@ machine should_defer_record_projection(
         false -> false,
         true ->
             workspace.input.structural_types[record - 1].multiplicity == |declaration|::MULTIPLICITY_AFFINE || has_projected_scalar_field_use(
+                typed,
                 program,
-                slot,
-                slot + 1u64,
-                0u64
+                slot
             )
     }
 }
 
 machine defer_record_element_projection(
+    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     record: u64,
@@ -2347,7 +2443,7 @@ machine defer_record_element_projection(
     workspace: @mutable CanonicalPsiPublishWorkspace
 ) -> MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
-    match has_projected_scalar_field_use(program, slot, slot + 1u64, 0u64) {
+    match has_projected_scalar_field_use(typed, program, slot) {
         false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         true -> {
             workspace.value_places[slot] = |projection|::Place {
@@ -2782,8 +2878,8 @@ machine emit_element_view(
                                             invalid,
                                         // A field read or write on a record element projects directly
                                         // through the checked element view without copying the record.
-                                        should_defer_record_projection(program, slot, read, projected, record, workspace) ->
-                                            defer_record_element_projection(program, slot, record, work_state, workspace),
+                                        should_defer_record_projection(typed, program, slot, read, projected, record, workspace) ->
+                                            defer_record_element_projection(typed, program, slot, record, work_state, workspace),
                                         length -> emit_measure(slot, source, tag, work_state, workspace),
                                         !|collection_views|::measure_with_access(@mutable workspace.input, source, measure_access, tag, work_state.next_op_id, measured) ->
                                             block_state_error(CANONICAL_PUB_CAPACITY),
