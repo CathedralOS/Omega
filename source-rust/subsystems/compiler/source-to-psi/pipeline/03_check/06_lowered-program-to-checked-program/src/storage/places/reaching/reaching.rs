@@ -811,6 +811,11 @@ pub(crate) struct Reaching {
     pub(super) remaining: usize, // Remaining copy-chain recursion budget; decremented per nested walk.
     pub(super) min_remaining: usize, // Lowest `remaining` observed; used to bound cached `SolvedInitialization` depth.
     pub(super) context_dependent: bool, // Set when referent crossings, runtime indices, or cleanup disqualify caching.
+    // A moved source is checked immediately before its own log row. Nested
+    // whole-aggregate checks can revisit that same row via every back edge.
+    // Keep only completed results from this query, separated by remaining
+    // shortcut depth. The ordinary leaf walk still decides at the limit.
+    pub(super) partial_writes: std::collections::BTreeMap<(usize, u8), bool>,
     pub(super) partial_write_depth: u8, // Caps recursive whole-array partial-write checks at 8 levels.
     pub(super) crossed_entries: CrossedEntries,
     // Entries whose current selector evaluations justify a reaching store.
@@ -872,6 +877,7 @@ impl Reaching {
             remaining: reaching_budget,
             min_remaining: reaching_budget,
             context_dependent: false,
+            partial_writes: Default::default(),
             partial_write_depth: 0,
             crossed_entries: CrossedEntries::new(block_count),
             selector_entries: Vec::new(),
@@ -912,6 +918,7 @@ impl Reaching {
         self.remaining = reaching_budget;
         self.min_remaining = reaching_budget;
         self.context_dependent = false;
+        self.partial_writes.clear();
         self.partial_write_depth = 0;
         self.crossed_entries.reset(block_count);
         if !self.selector_entries.is_empty() {
