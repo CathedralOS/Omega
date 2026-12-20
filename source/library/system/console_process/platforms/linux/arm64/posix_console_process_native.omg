@@ -65,7 +65,7 @@ boundary trait PosixConsoleProcessLinuxArm64: |abi|::Calling<|byte_views|::Linux
     machine execve(
         path: @[u8; 4096],
         argv: @[u64; 129],
-        envp: @[u64; 65]
+        envp: @[u64; 513]
     ) -> i32
         reaches |authority|::ProgramLaunch;
 
@@ -181,7 +181,7 @@ public LinuxArm64PosixConsoleProcessIo satisfies |linux_cp|::LinuxPosixConsolePr
     machine execve(
         path: @[u8; 4096],
         argv: @[u64; 129],
-        envp: @[u64; 65]
+        envp: @[u64; 513]
     ) -> i32
         reaches |authority|::ProgramLaunch {
         PosixConsoleProcessLinuxArm64::execve(path, argv, envp)

@@ -2,117 +2,51 @@ use filesystem/filesystem.omg;
 use filesystem/platforms/linux/filesystem.omg as linux_fs;
 use filesystem/platforms/posix/filesystem_adapter.omg as adapter;
 use filesystem/platforms/posix/filesystem_host.omg as raw_fs;
-use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/c_layout.omg;
 
 // Linux x86-64 ABI facts; shared Linux constants live in `filesystem/platforms/linux/filesystem.omg`.
 
-StatLayout satisfies |layout|::Layout<StatRecord> {
-    machine plan(
-        schema: |layout|::Schema,
-        target: |layout|::LayoutTarget
-    ) -> |layout|::LayoutPlan
-        reaches none {
-        mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry {
-            key: schema.fields[0].key,
-            representation: |layout|::FieldPlan::At { offset: 0 }
-        };
-        entries[1] = |layout|::FieldEntry {
-            key: schema.fields[1].key,
-            representation: |layout|::FieldPlan::At { offset: 24 }
-        };
-        entries[2] = |layout|::FieldEntry {
-            key: schema.fields[2].key,
-            representation: |layout|::FieldPlan::At { offset: 16 }
-        };
-        entries[3] = |layout|::FieldEntry {
-            key: schema.fields[3].key,
-            representation: |layout|::FieldPlan::At { offset: 8 }
-        };
-        entries[4] = |layout|::FieldEntry {
-            key: schema.fields[4].key,
-            representation: |layout|::FieldPlan::At { offset: 28 }
-        };
-        entries[5] = |layout|::FieldEntry {
-            key: schema.fields[5].key,
-            representation: |layout|::FieldPlan::At { offset: 32 }
-        };
-        entries[6] = |layout|::FieldEntry {
-            key: schema.fields[6].key,
-            representation: |layout|::FieldPlan::At { offset: 40 }
-        };
-        entries[7] = |layout|::FieldEntry {
-            key: schema.fields[7].key,
-            representation: |layout|::FieldPlan::At { offset: 72 }
-        };
-        entries[8] = |layout|::FieldEntry {
-            key: schema.fields[8].key,
-            representation: |layout|::FieldPlan::At { offset: 88 }
-        };
-        entries[9] = |layout|::FieldEntry {
-            key: schema.fields[9].key,
-            representation: |layout|::FieldPlan::At { offset: 104 }
-        };
-        entries[10] = |layout|::FieldEntry {
-            key: schema.fields[10].key,
-            representation: |layout|::FieldPlan::At { offset: 48 }
-        };
-        entries[11] = |layout|::FieldEntry {
-            key: schema.fields[11].key,
-            representation: |layout|::FieldPlan::At { offset: 64 }
-        };
-        entries[12] = |layout|::FieldEntry {
-            key: schema.fields[12].key,
-            representation: |layout|::FieldPlan::At { offset: 56 }
-        };
-        |layout|::LayoutPlan {
-            entries: entries,
-            entry_count: 13,
-            size_fixed: 144,
-            size_is_dynamic: false,
-            align: 8
-        }
-    }
-}
-
-data StatRecord {
+data StatRecord [copy] {
     dev: u64;
-    mode: u32;
-    nlink: u64;
     ino: u64;
+    nlink: u64;
+    mode: u32;
     uid: u32;
     gid: u32;
+    pad0: u32;
     rdev: u64;
-    atime: i64;
-    mtime: i64;
-    ctime: i64;
     size: i64;
-    blocks: i64;
     blksize: i64;
+    blocks: i64;
+    atime: i64;
+    atime_nsec: i64;
+    mtime: i64;
+    mtime_nsec: i64;
+    ctime: i64;
+    ctime_nsec: i64;
+    reserved: [i64; 3];
 }
 
-data StatView {
-    value: |layout|::LayoutStorage<StatRecord, StatLayout>;
-}
+data StatView = |c_layout|::CLayout<StatRecord>;
 
 machine linux_x86_64_posix_decode_metadata(
     filesystem: @mutable |adapter|::PosixFilesystem
 ) -> |filesystem|::MetadataResult satisfies |raw_fs|::PosixFilesystemTarget::decode_metadata {
     let stat: @StatView = @filesystem.stat_buf as @StatView;
     |linux_fs|::linux_posix_decode_metadata_fields(
-        stat.value.mode,
-        stat.value.nlink,
-        stat.value.ino,
-        stat.value.dev,
-        stat.value.uid,
-        stat.value.gid,
-        stat.value.rdev,
-        stat.value.blocks,
-        stat.value.blksize,
-        stat.value.size,
-        stat.value.mtime,
-        stat.value.atime,
-        stat.value.ctime
+        stat.mode,
+        stat.nlink,
+        stat.ino,
+        stat.dev,
+        stat.uid,
+        stat.gid,
+        stat.rdev,
+        stat.blocks,
+        stat.blksize,
+        stat.size,
+        stat.mtime,
+        stat.atime,
+        stat.ctime
     )
 }
 
@@ -120,14 +54,14 @@ machine linux_x86_64_posix_permission_bits(
     filesystem: @|adapter|::PosixFilesystem
 ) -> u32 satisfies |raw_fs|::PosixFilesystemTarget::permission_bits {
     let stat: @StatView = @filesystem.stat_buf as @StatView;
-    stat.value.mode & 4095
+    stat.mode & 4095
 }
 
 machine linux_x86_64_posix_decode_directory_kind(
     filesystem: @mutable |adapter|::PosixFilesystem
 ) -> |adapter|::PosixDirectoryKind satisfies |raw_fs|::PosixFilesystemTarget::decode_directory_kind {
     let stat: @StatView = @filesystem.stat_buf as @StatView;
-    |linux_fs|::linux_posix_directory_kind_from_mode(stat.value.mode)
+    |linux_fs|::linux_posix_directory_kind_from_mode(stat.mode)
 }
 
 machine linux_x86_64_posix_directory_open_flags(

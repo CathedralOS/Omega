@@ -2,103 +2,40 @@ use filesystem/filesystem.omg;
 use filesystem/platforms/linux/filesystem.omg as linux_fs;
 use filesystem/platforms/posix/filesystem_adapter.omg as adapter;
 use filesystem/platforms/posix/filesystem_host.omg as raw_fs;
-use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/memory/c_layout.omg;
 
 // Linux AArch64 ABI facts for the shared POSIX portable service. The kernel's
 // asm-generic/stat.h record is 128 bytes, aligned to 8: nlink and blksize are
 // 32-bit fields, unlike x86-64. Shared Linux constants live in `filesystem/platforms/linux/filesystem.omg`.
 
-data LinuxArm64StatRecord {
+data LinuxArm64StatRecord [copy] {
     dev: u64;
+    ino: u64;
     mode: u32;
     nlink: u32;
-    ino: u64;
     uid: u32;
     gid: u32;
     rdev: u64;
-    atime: i64;
-    mtime: i64;
-    ctime: i64;
+    pad1: u64;
     size: i64;
-    blocks: i64;
     blksize: i32;
+    pad2: i32;
+    blocks: i64;
+    atime: i64;
+    atime_nsec: i64;
+    mtime: i64;
+    mtime_nsec: i64;
+    ctime: i64;
+    ctime_nsec: i64;
+    unused: [u32; 2];
 }
 
 // The portable scratch slot is 144 bytes; only its first 128 bytes are the
 // native stat record. Retain the remaining bytes in this private whole-slot
 // view without changing the native record's selected layout.
-data LinuxArm64StatView {
-    value: |layout|::LayoutStorage<LinuxArm64StatRecord, LinuxArm64StatLayout>;
+data LinuxArm64StatView [copy] {
+    value: |c_layout|::CLayout<LinuxArm64StatRecord>;
     scratch_tail: [u8; 16];
-}
-
-LinuxArm64StatLayout satisfies |layout|::Layout<LinuxArm64StatRecord> {
-    machine plan(
-        schema: |layout|::Schema,
-        target: |layout|::LayoutTarget
-    ) -> |layout|::LayoutPlan
-        reaches none {
-        mutable entries: [|layout|::FieldEntry; 64];
-        entries[0] = |layout|::FieldEntry {
-            key: schema.fields[0].key,
-            representation: |layout|::FieldPlan::At { offset: 0 }
-        };
-        entries[1] = |layout|::FieldEntry {
-            key: schema.fields[1].key,
-            representation: |layout|::FieldPlan::At { offset: 16 }
-        };
-        entries[2] = |layout|::FieldEntry {
-            key: schema.fields[2].key,
-            representation: |layout|::FieldPlan::At { offset: 20 }
-        };
-        entries[3] = |layout|::FieldEntry {
-            key: schema.fields[3].key,
-            representation: |layout|::FieldPlan::At { offset: 8 }
-        };
-        entries[4] = |layout|::FieldEntry {
-            key: schema.fields[4].key,
-            representation: |layout|::FieldPlan::At { offset: 24 }
-        };
-        entries[5] = |layout|::FieldEntry {
-            key: schema.fields[5].key,
-            representation: |layout|::FieldPlan::At { offset: 28 }
-        };
-        entries[6] = |layout|::FieldEntry {
-            key: schema.fields[6].key,
-            representation: |layout|::FieldPlan::At { offset: 32 }
-        };
-        entries[7] = |layout|::FieldEntry {
-            key: schema.fields[7].key,
-            representation: |layout|::FieldPlan::At { offset: 72 }
-        };
-        entries[8] = |layout|::FieldEntry {
-            key: schema.fields[8].key,
-            representation: |layout|::FieldPlan::At { offset: 88 }
-        };
-        entries[9] = |layout|::FieldEntry {
-            key: schema.fields[9].key,
-            representation: |layout|::FieldPlan::At { offset: 104 }
-        };
-        entries[10] = |layout|::FieldEntry {
-            key: schema.fields[10].key,
-            representation: |layout|::FieldPlan::At { offset: 48 }
-        };
-        entries[11] = |layout|::FieldEntry {
-            key: schema.fields[11].key,
-            representation: |layout|::FieldPlan::At { offset: 64 }
-        };
-        entries[12] = |layout|::FieldEntry {
-            key: schema.fields[12].key,
-            representation: |layout|::FieldPlan::At { offset: 56 }
-        };
-        |layout|::LayoutPlan {
-            entries: entries,
-            entry_count: 13,
-            size_fixed: 128,
-            size_is_dynamic: false,
-            align: 8
-        }
-    }
 }
 
 machine linux_arm64_posix_decode_metadata(
