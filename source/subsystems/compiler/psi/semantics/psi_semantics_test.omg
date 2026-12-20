@@ -6,23 +6,12 @@ use {psi_semantics_byte_operations}/byte_carriers.omg as carriers;
 use {psi_semantics_module_analyses}/module_analyses.omg as analyses;
 use {access_referent}/access_referent.omg as ar;
 use {control_graph}/control_graph.omg as cg;
-use {sync_model}/sync_model.omg as sm;
+use {sync_model}/token_wait.omg as tw;
+use {psi_semantics_sync_linear}/verdict.omg as sync_verdict;
+use {psi_semantics_sync_linear}/linear.omg as sync_linear;
 use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
 use {psi_dataflow_and_cells_verifier}/pillars/descriptor_dataflow_verifier.omg as dfv;
-use {psi_dataflow_and_cells_verifier}/pillars/private_cells_verifier.omg as pcv;
-use {psi_dataflow_and_cells_verifier}/pillars/spin_termination_verifier.omg as stv;
 use {psi_semantics_descriptor_loan_choices}/loan_choices.omg as dlc;
-use {private_cells_activation_and_scalar_access}/private_cells_activation.omg as pca;
-use {private_cells_storage_location}/private_cells_storage_location.omg as pcsl;
-use {psi_semantics_private_cell_effect_calls_and_guards}/private_cell_effect_calls_and_guards.omg as pceg;
-use {psi_semantics_private_cell_waits_and_continuations}/continuation_and_readiness.omg as pccr;
-use {psi_semantics_private_cell_waits_and_continuations}/private_wait_classification.omg as pcwc;
-use {psi_semantics_private_storage_locations_and_lock_checks}/storage_locations.omg as psl;
-use {spin_conditions}/spin_conditions.omg as scond;
-use {psi_semantics_spin_observations_and_helpers}/retry_observation_region.omg as sror;
-use {psi_semantics_spin_orbits_and_subjects}/spin_updates_and_orbits.omg as suo;
-use {psi_semantics_spin_predicates_and_resident_custody}/observation_predicate_dag.omg as spdag;
-use {spin_trace_and_cycles}/spin_trace_and_cycles.omg as stc;
 
 public trait PsiSemanticsTests {
     machine run()
@@ -69,9 +58,9 @@ public machine test_default_integer_layouts_closed_host_widths()
     require_true(rej_ok && valid_ok);
 }
 
-machine valid_dataflow_cells_spin_request(
-) -> |dcv|::DataflowCellsSpinRequest {
-    |dcv|::DataflowCellsSpinRequest {
+machine valid_dataflow_gate_request(
+) -> |dcv|::DataflowVerificationRequest {
+    |dcv|::DataflowVerificationRequest {
         dataflow: |dfv|::DescriptorDataflowRequest {
             read_depth: 4u64,
             summary_paths_match: true,
@@ -133,113 +122,24 @@ machine valid_dataflow_cells_spin_request(
             return_expected_type_id: 12u32,
             handback_exclusive_borrow: true,
             handback_ends_with_unknown_segment: true
-        },
-        private_cells: |pcv|::PrivateCellsRequest {
-            active_machine_id: 1u64,
-            callee_machine_id: 2u64,
-            callee_terminates: true,
-            bound_upper_limit: 64u64,
-            scalar_op_kind: |pca|::SCALAR_OP_PRIMITIVE_READ,
-            scalar_location_includes_shared: false,
-            arrival_prior_visits: 1u64,
-            arrival_machine_terminates: true,
-            aggregate_all_paths_valid: true,
-            opaque_reference_outputs_empty: true,
-            opaque_local_root_intros_empty: true,
-            opaque_may_suspend_or_block: false,
-            window_start: 2u64,
-            window_end: 8u64,
-            window_literal_offset: 3u64,
-            extent_min_len: 4u64,
-            extent_max_len: 16u64,
-            computed_targets_resolved: true,
-            cell_allocation_kind: |pcsl|::ALLOC_PRIVATE,
-            cell_allocation_id: 5u64,
-            other_write_field_id: 2u64,
-            frontier_linear_steps: 4u64,
-            incoming_guard_answer: true,
-            cas_expected_value: 0u64,
-            cas_observed_value: 0u64,
-            effect_branch_status: |pceg|::BRANCH_OK,
-            guard_destructor_access: |pceg|::ACCESS_OWNED,
-            guard_destructor_type_matches: true,
-            guard_ctor_borrow_access: |pceg|::ACCESS_SHARED_BORROW,
-            guard_while_blocks_replacement: true,
-            wait_observation_kind: |pcwc|::OBS_KNOWN_FALSE,
-            wait_orbit_stuck: false,
-            continuation_cycle_status: |pccr|::CYCLE_SHARED_PARAMS,
-            continuation_shared_args_mask: 1u64,
-            paused_site_returns_without_authority: true,
-            boundary_empty_ref_outputs: true,
-            boundary_may_block: false,
-            private_candidate_used_place: 99u64,
-            lock_guard_pos_mask: 1u64,
-            lock_guard_neg_mask: 0u64,
-            home_alloc_kind: |psl|::ALLOC_PRIVATE,
-            home_range_count: 0u64
-        },
-        spin: |stv|::SpinTerminationRequest {
-            spin_pivot: 0u64,
-            spin_order: |scond|::ORDER_EQUAL,
-            spin_positive: true,
-            spin_observed_value: 0u64,
-            update_replacement_value: 1u64,
-            obs_entry_term_kind: |sror|::TERM_COND,
-            obs_entry_cleanup_empty: true,
-            expr_apply_can_trap: false,
-            helper_is_local_machine: true,
-            helper_structural_arg_count: 0u64,
-            subject_index_value: 2u64,
-            subject_index_extent: 8u64,
-            orbit_rmw_op: |suo|::RMW_ADD,
-            orbit_step: 1u64,
-            orbit_initial_value: 0u64,
-            predicate_leaf_obs: |spdag|::OBS_FALSE,
-            stable_min_value: 5u64,
-            stable_max_value: 10u64,
-            resident_slot_vacant: false,
-            resident_target_exclusive: true,
-            resident_value_copyable: true,
-            resident_settled: true,
-            resident_nominal_ancestors_ok: true,
-            resident_expose_vacant: false,
-            cycle_machine_terminates: true,
-            cycle_has_backedge: false,
-            cycle_tainted_is_private: false,
-            trace_equal_completion: |stc|::COMPLETION_RETRIES,
-            trace_different_completion: |stc|::COMPLETION_RETURNS
         }
     }
 }
 
-public machine test_dataflow_cells_and_spin_verifier()
+public machine test_descriptor_dataflow_verifier()
     satisfies PsiSemanticsTests::run
     crashes? Trap {
-    let base_req: |dcv|::DataflowCellsSpinRequest = valid_dataflow_cells_spin_request();
-
-    let admitted: |dcv|::DataflowCellsSpinVerdict = |dcv|::verify_dataflow_private_cells_and_spin(@base_req);
+    let base_req: |dcv|::DataflowVerificationRequest = valid_dataflow_gate_request();
+    let admitted: |dcv|::DataflowVerificationVerdict = |dcv|::verify_descriptor_dataflow_gate(@base_req);
     require_true(admitted.admitted && admitted.failing_stage == |dcv|::VERIFIER_STAGE_NONE && admitted.refusal_code == |dcv|::VERIFIER_ADMITTED);
 
-    // Negative 1: excessive descriptor read depth fails closed at stage 1 (`VERIFIER_STAGE_DESCRIPTOR_DATAFLOW`).
-    mutable bad_dataflow: |dcv|::DataflowCellsSpinRequest = base_req;
+    mutable bad_dataflow: |dcv|::DataflowVerificationRequest = base_req;
     bad_dataflow.dataflow.read_depth = 128u64;
-    let df_refused: |dcv|::DataflowCellsSpinVerdict = |dcv|::verify_dataflow_private_cells_and_spin(@bad_dataflow);
+    let df_refused: |dcv|::DataflowVerificationVerdict = |dcv|::verify_descriptor_dataflow_gate(@bad_dataflow);
     require_true(!df_refused.admitted && df_refused.failing_stage == |dcv|::VERIFIER_STAGE_DESCRIPTOR_DATAFLOW && df_refused.refusal_code == |dfv|::DATAFLOW_REFUSED_ENGINE_DEPTH_OR_SUMMARY);
-
-    // Negative 2: private-parameter escape in private cells fails closed at stage 2 (`VERIFIER_STAGE_PRIVATE_CELLS`).
-    mutable bad_cells: |dcv|::DataflowCellsSpinRequest = base_req;
-    bad_cells.private_cells.private_candidate_used_place = 10u64;
-    let cells_refused: |dcv|::DataflowCellsSpinVerdict = |dcv|::verify_dataflow_private_cells_and_spin(@bad_cells);
-    require_true(!cells_refused.admitted && cells_refused.failing_stage == |dcv|::VERIFIER_STAGE_PRIVATE_CELLS && cells_refused.refusal_code == |pcv|::PRIVATE_CELLS_REFUSED_PRIVATE_PARAMETER_ESCAPE);
-
-    // Negative 3: stalled zero-step RMW orbit in spin termination fails closed at stage 3 (`VERIFIER_STAGE_SPIN_TERMINATION`).
-    mutable bad_spin: |dcv|::DataflowCellsSpinRequest = base_req;
-    bad_spin.spin.orbit_step = 0u64;
-    let spin_refused: |dcv|::DataflowCellsSpinVerdict = |dcv|::verify_dataflow_private_cells_and_spin(@bad_spin);
-    require_true(!spin_refused.admitted && spin_refused.failing_stage == |dcv|::VERIFIER_STAGE_SPIN_TERMINATION && spin_refused.refusal_code == |stv|::SPIN_REFUSED_ORBIT_STALLED_OR_SUBJECT);
 }
 
-public machine test_control_graph_module_analyses_and_sync_model()
+public machine test_control_graph_module_analyses_and_linear_sync()
     satisfies PsiSemanticsTests::run
     crashes? Trap {
     let block_ids: [u64; 2] = [10u64, 20u64];
@@ -254,12 +154,46 @@ public machine test_control_graph_module_analyses_and_sync_model()
     require_true(|analyses|::reusable_analyses_compatible(8u64, 8u64, 16u64, 16u64));
     require_true(!|analyses|::reusable_analyses_compatible(8u64, 9u64, 16u64, 16u64));
 
-    // A constant store proves equality but cannot establish an unknown predicate.
-    let eff: |sm|::WriteEffectRow = |sm|::WriteEffectRow { kind: |sm|::EFF_STORE_CONST, value: 7u64 };
-    let pred_ok: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: |sm|::PRED_EQ, mask: 0u64, value: 7u64 };
-    let pred_bad: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: |sm|::PRED_UNKNOWN, mask: 0u64, value: 7u64 };
-    require_true(|sm|::write_effect_implies(eff, pred_ok));
-    require_true(!|sm|::write_effect_implies(eff, pred_bad));
+    // Linear Token-Wait DAG admits acyclic Guard -> Wait and refuses cyclic Guard <-> Obligation.
+    let projections: [|tw|::Projection; 0] = [];
+    let no_handlers: [|tw|::PlacePath; 0] = [];
+    let p_a: |tw|::PlacePath = |tw|::PlacePath { root: 10u64, start: 0u64, length: 0u64 };
+    let p_b: |tw|::PlacePath = |tw|::PlacePath { root: 11u64, start: 0u64, length: 0u64 };
+    mutable edges: [|tw|::WaitEdge; 4] = [
+        |tw|::WaitEdge { held: p_a, target: p_b, incoming: 0u64, removed: false },
+        |tw|::WaitEdge { held: p_a, target: p_b, incoming: 0u64, removed: false },
+        |tw|::WaitEdge { held: p_a, target: p_b, incoming: 0u64, removed: false },
+        |tw|::WaitEdge { held: p_a, target: p_b, incoming: 0u64, removed: false }
+    ];
+    let ok_tokens: [|tw|::LiveToken; 1] = [|tw|::LiveToken { point: 1u64, kind: |tw|::GUARD, held: p_a, recoverable_crash: false, unranked_back_edge: false, stored_shared: false, passed_foreign: false, may_block: false, may_suspend: false, internal_wait: true, target: p_b }];
+    let ok_sites: [|sync_linear|::TokenSiteMeta; 1] = [|sync_linear|::TokenSiteMeta { machine_id: 1u64, operation_id: 2u64, is_callback: false, is_unknown_callback: false, is_missing_import: false }];
+    require_true(!|sync_linear|::verify_token_summary(@ok_tokens[..], @ok_sites[..], @projections[..], @no_handlers[..], @mutable edges[..]).failed);
+
+    let cyc_tokens: [|tw|::LiveToken; 2] = [
+        ok_tokens[0u64],
+        |tw|::LiveToken {
+            point: 2u64,
+            kind: |tw|::OBLIGATION,
+            held: p_b,
+            recoverable_crash: false,
+            unranked_back_edge: false,
+            stored_shared: false,
+            passed_foreign: false,
+            may_block: false,
+            may_suspend: false,
+            internal_wait: true,
+            target: p_a
+        }
+    ];
+    let cyc_sites: [|sync_linear|::TokenSiteMeta; 2] = [ok_sites[0u64], ok_sites[0u64]];
+    let cyc: |sync_verdict|::PrivateWaitFailure = |sync_linear|::verify_token_summary(
+        @cyc_tokens[..],
+        @cyc_sites[..],
+        @projections[..],
+        @no_handlers[..],
+        @mutable edges[..]
+    );
+    require_true(cyc.failed && cyc.cause == |sync_verdict|::FAIL_LOCK_ORDER_CYCLE);
 }
 
 public machine test_access_interval_literal_and_layout_limits()
