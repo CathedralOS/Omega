@@ -3,6 +3,36 @@
 use super::*;
 
 impl<'input> SideTableTyper<'input> {
+    // A callback binder may rename its own generic parameters. Compare
+    // their positions under identical reference modes, preserving all
+    // concrete types exactly (including array lengths and Never).
+    fn callback_type_matches(&self, mut formal: TypeId, mut supplied: TypeId) -> bool {
+        while formal != supplied {
+            let pool = &self.typed.type_pool;
+            let (Some(expected), Some(actual)) = (pool.row(formal), pool.row(supplied)) else {
+                return false;
+            };
+            if expected.kind != actual.kind || expected.data_second != actual.data_second {
+                return false;
+            }
+            if expected.kind == TypeKind::GenericParam {
+                return true;
+            }
+            if expected.kind != TypeKind::Reference {
+                return false;
+            }
+            let (Some(left), Some(right)) = (
+                TypeId::new(expected.data_first),
+                TypeId::new(actual.data_first),
+            ) else {
+                return false;
+            };
+            formal = left;
+            supplied = right;
+        }
+        true
+    }
+
     /// A static value must match its instantiated carrier even if the body never reads it.
     pub(super) fn check_const_trait_arguments(
         &mut self,
@@ -102,6 +132,21 @@ impl<'input> SideTableTyper<'input> {
                 let Some(actual_sig) = self.symbol_type(supplied) else {
                     continue;
                 };
+                let Some(arguments) =
+                    self.lower_conformance_application_arguments(supplied, argument, span)
+                else {
+                    self.record_refusal(
+                        TypeRefusalKind::ContractMismatch,
+                        span,
+                        Some(expected_sig),
+                        Some(actual_sig),
+                    );
+                    continue;
+                };
+                let supplied_bindings =
+                    generic_bindings_for_owner(&self.generic_params, supplied.raw(), &arguments);
+                let actual_sig =
+                    substitute_type(&mut self.typed.type_pool, actual_sig, &supplied_bindings);
                 let (Some(exp_row), Some(act_row)) = (
                     self.typed.type_pool.row(expected_sig),
                     self.typed.type_pool.row(actual_sig),
@@ -141,10 +186,7 @@ impl<'input> SideTableTyper<'input> {
                     .unwrap_or("machine");
                 let exp_ret = TypeId::new(exp_row.data_third).unwrap_or(TypeId::UNIT);
                 let act_ret = TypeId::new(act_row.data_third).unwrap_or(TypeId::UNIT);
-                let ret_is_generic = self.typed.type_pool.kind(exp_ret)
-                    == Some(TypeKind::GenericParam)
-                    || self.typed.type_pool.kind(act_ret) == Some(TypeKind::GenericParam);
-                if !ret_is_generic && exp_ret != act_ret {
+                if !self.callback_type_matches(exp_ret, act_ret) {
                     self.record_diagnostic(
                         TypeRefusalKind::ContractMismatch,
                         span,
@@ -164,13 +206,11 @@ impl<'input> SideTableTyper<'input> {
                         .type_pool
                         .arguments_slice(act_row.data_first, act_row.data_second);
                     let params_match = exp_params.len() == act_params.len()
-                        && exp_params.iter().zip(act_params).all(|(&e, &a)| {
-                            e == a
-                                || TypeId::new(e).is_some_and(|t| {
-                                    self.typed.type_pool.kind(t) == Some(TypeKind::GenericParam)
-                                })
-                                || TypeId::new(a).is_some_and(|t| {
-                                    self.typed.type_pool.kind(t) == Some(TypeKind::GenericParam)
+                        && exp_params.iter().zip(act_params).all(|(expected, actual)| {
+                            TypeId::new(*expected)
+                                .zip(TypeId::new(*actual))
+                                .is_some_and(|(formal, supplied)| {
+                                    self.callback_type_matches(formal, supplied)
                                 })
                         });
                     if !params_match {
@@ -1891,7 +1931,7 @@ impl<'input> SideTableTyper<'input> {
                     method.generic_owner_symbol,
                     Some((call.receiver, receiver_type)),
                     argument_handles,
-                    bindings,
+                    &mut bindings,
                     span,
                 );
             }
@@ -1928,7 +1968,7 @@ impl<'input> SideTableTyper<'input> {
                     None,
                     None,
                     argument_handles,
-                    bindings,
+                    &mut bindings,
                     span,
                 );
             }
@@ -2741,24 +2781,23 @@ impl<'input> SideTableTyper<'input> {
             .or(direct_generic_owner);
         let explicit_args =
             self.lower_explicit_call_type_arguments(handle, call, generic_owner, span);
+        let static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
+            &call.machine_arguments
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name {
+                application: Some(app),
+                ..
+            } = self.ast.expressions.expression(call.callee)
+        {
+            &app.arguments
+        } else {
+            &[]
+        };
         if let Some(owner) = generic_owner {
-            let static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
-                &call.machine_arguments
-            } else if call.callee.is_valid()
-                && let ExpressionNode::Name {
-                    application: Some(app),
-                    ..
-                } = self.ast.expressions.expression(call.callee)
-            {
-                &app.arguments
-            } else {
-                &[]
-            };
+            let call_bindings =
+                generic_bindings_for_owner(&self.generic_params, owner, &explicit_args);
             if !static_args.is_empty() {
-                let call_bindings =
-                    generic_bindings_for_owner(&self.generic_params, owner, &explicit_args);
                 self.check_boolean_arguments(owner, static_args, &call_bindings, span);
-                self.check_const_trait_arguments(owner, static_args, &call_bindings, span);
                 let requirements: Vec<_> = self
                     .const_param_callable_requirements
                     .iter()
@@ -2874,8 +2913,16 @@ impl<'input> SideTableTyper<'input> {
                                 })
                                 .map(|parameter| parameter.param_name.as_str())
                                 .expect("registered callback parameter");
-                            self.record_diagnostic(TypeRefusalKind::ContractMismatch, name.source_span(), None, None,
-                                format!("callback `{}` must satisfy the exact requirement of `{parameter}`", name.as_str(self.ast)));
+                            self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            name.source_span(),
+                            None,
+                            None,
+                            format!(
+                                "callback `{}` must satisfy the exact requirement of `{parameter}`",
+                                name.as_str(self.ast)
+                            ),
+                        );
                         }
                     }
                 }
@@ -2957,32 +3004,28 @@ impl<'input> SideTableTyper<'input> {
                         );
                     }
                 }
-                let static_args: &[StaticMachineArgument] = if !call.machine_arguments.is_empty() {
-                    &call.machine_arguments
-                } else if call.callee.is_valid()
-                    && let ExpressionNode::Name {
-                        application: Some(app),
-                        ..
-                    } = self.ast.expressions.expression(call.callee)
-                {
-                    &app.arguments
-                } else {
-                    &[]
-                };
                 if !static_args.is_empty() {
                     self.check_const_callable_ensures_for_signature(sig_handle, static_args, span);
                 }
             }
         }
-        self.check_signature_call(
+        let result = self.check_signature_call(
             handle,
             signature_type,
             generic_owner,
             None,
             argument_handles,
-            bindings,
+            &mut bindings,
             span,
-        )
+        );
+        // Value arguments can infer parameters used inside a callback binder.
+        // Compare both signatures only after those substitutions are known.
+        if let Some(owner) = generic_owner
+            && !static_args.is_empty()
+        {
+            self.check_const_trait_arguments(owner, static_args, &bindings, span);
+        }
+        result
     }
 
     pub(super) fn check_signature_call(
@@ -2992,7 +3035,7 @@ impl<'input> SideTableTyper<'input> {
         generic_owner: Option<u32>,
         receiver: Option<(ExpressionHandle, TypeId)>,
         argument_handles: &[ExpressionHandle],
-        mut bindings: Vec<(u32, TypeId)>,
+        bindings: &mut Vec<(u32, TypeId)>,
         span: SourceSpan,
     ) -> Option<TypeId> {
         // Unwrap callable type aliases (e.g. `data StepFn<S> = machine(...)`)
@@ -3051,7 +3094,7 @@ impl<'input> SideTableTyper<'input> {
 
         let arg_offset = if let Some((recv_handle, recv_ty)) = receiver {
             if let Some(raw_formal) = parameter_raw_types.first().copied().and_then(TypeId::new) {
-                let formal = self.substitute_and_expand_aliases(raw_formal, &bindings, span);
+                let formal = self.substitute_and_expand_aliases(raw_formal, bindings, span);
                 // Allow auto-borrow (value T passed to @T / @mutable T) in addition to standard coercions.
                 let formal_peeled = self.typed.type_pool.peel_references(formal);
                 let recv_peeled = self.typed.type_pool.peel_references(recv_ty);
@@ -3078,7 +3121,7 @@ impl<'input> SideTableTyper<'input> {
                 .copied()
                 .and_then(TypeId::new);
             let substituted_formal =
-                raw_formal.map(|ty| self.substitute_and_expand_aliases(ty, &bindings, span));
+                raw_formal.map(|ty| self.substitute_and_expand_aliases(ty, bindings, span));
 
             if has_generic_params {
                 // Inference can defer most arguments, but record literals need
@@ -3103,12 +3146,12 @@ impl<'input> SideTableTyper<'input> {
                             owner,
                             formal_ty,
                             actual_ty,
-                            &mut bindings,
+                            bindings,
                         );
                     }
                     if let Some(formal_ty) = raw_formal {
                         let expected =
-                            self.substitute_and_expand_aliases(formal_ty, &bindings, span);
+                            self.substitute_and_expand_aliases(formal_ty, bindings, span);
                         if self.typed.type_pool.kind(expected) != Some(TypeKind::GenericParam) {
                             let _ = self.apply_at_destination(
                                 argument_handle,
@@ -3160,7 +3203,7 @@ impl<'input> SideTableTyper<'input> {
                         .copied()
                         .and_then(TypeId::new)
                 {
-                    let formal = self.substitute_and_expand_aliases(raw_formal, &bindings, span);
+                    let formal = self.substitute_and_expand_aliases(raw_formal, bindings, span);
                     self.check_binding_domains(
                         formal,
                         param_ref,
@@ -3175,13 +3218,13 @@ impl<'input> SideTableTyper<'input> {
 
         // A forwarded slice can become the inferred payload of a nested
         // call. Stage 04 has a read-only pool when it closes that application.
-        for &(_, argument) in &bindings {
+        for &(_, argument) in bindings.iter() {
             if self.typed.type_pool.kind(argument) != Some(TypeKind::GenericParam) {
                 self.typed.type_pool.intern_slice(argument);
             }
         }
         let raw_return = TypeId::new(signature_row.data_third)?;
-        Some(self.substitute_and_expand_aliases(raw_return, &bindings, span))
+        Some(self.substitute_and_expand_aliases(raw_return, bindings, span))
     }
 
     fn lookup_operator_machine_return(

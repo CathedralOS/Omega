@@ -525,7 +525,7 @@ impl<'input> SideTableTyper<'input> {
                             Some(symbol.raw()),
                             call_span,
                         );
-                        let bindings = generic_bindings_for_owner(
+                        let mut bindings = generic_bindings_for_owner(
                             &self.generic_params,
                             symbol.raw(),
                             &arguments,
@@ -537,7 +537,7 @@ impl<'input> SideTableTyper<'input> {
                             Some(symbol.raw()),
                             None,
                             self.ast.expressions.expression_handles(call.arguments),
-                            bindings,
+                            &mut bindings,
                             call_span,
                         );
                         if self.typed.refusals().len() != before {
