@@ -1167,7 +1167,11 @@ pub(super) fn project(
         ),
 
         (
-            !module.interfaces.external_providers.is_empty(),
+            module
+                .interfaces
+                .external_providers
+                .iter()
+                .any(|row| external_provider_applies_to_target(row, target.target_name())),
             "external providers",
         ),
         (
@@ -2799,5 +2803,122 @@ fn mathematical_type_canonical(
         | TypeReferenceNode::ConstExpression(_)
         | TypeReferenceNode::SomeOpening(_)
         | TypeReferenceNode::Unit => Err(incomplete()),
+    }
+}
+
+// Target-family sealed intrinsics (Wasm and FixedImage) are published for
+// targets outside the reviewed target; skip them here just like native
+// admission (`plan_realization.rs`), while staying fail-closed on their own
+// target families and on every Hosted or unsealed external provider row.
+fn external_provider_applies_to_target(
+    row: &terminal_psi::ExternalProviderConformance,
+    target: &str,
+) -> bool {
+    if row
+        .target
+        .as_deref()
+        .is_some_and(|declared| declared != target)
+    {
+        return false;
+    }
+    match row.sealed_intrinsic {
+        Some(terminal_psi::TerminalSealedNativeIntrinsic::Wasm(_)) => {
+            language_core::sealed_intrinsics::WasmOperation::is_wasm_target(target)
+        }
+        Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(_)) => {
+            target == language_core::sealed_intrinsics::FixedImageOperation::TARGET
+        }
+        Some(terminal_psi::TerminalSealedNativeIntrinsic::Hosted(_)) | None => true,
+    }
+}
+
+#[cfg(test)]
+mod external_provider_target_tests {
+    use super::external_provider_applies_to_target;
+
+    #[test]
+    fn external_provider_inventory_filters_target_family_sealed_intrinsics() {
+        let placeholder = terminal_psi::TerminalIdentityIndex(0);
+        let row =
+            |target: Option<&str>, sealed_intrinsic| terminal_psi::ExternalProviderConformance {
+                requirement: terminal_psi::NominalDeclarationIdentity::new(placeholder),
+                requirement_identity: placeholder,
+                requirement_package: None,
+                numeric_intrinsic: None,
+                sealed_intrinsic,
+                requirement_schema: None,
+                target: target.map(str::to_owned),
+                realization: terminal_psi::CheckedMachineDeclaration {
+                    crypto_round: None,
+                    machine: terminal_psi::NominalDeclarationIdentity::new(placeholder),
+                    state: terminal_psi::NominalDeclarationIdentity::new(placeholder),
+                    semantic_declaration: placeholder,
+                    parameter_types: Vec::new(),
+                    callable: placeholder,
+                    result_type: placeholder,
+                    contract: [1; 32],
+                    published_may_suspend: false,
+                    published_may_block: false,
+                    specialization: None,
+                },
+                realization_package: None,
+                provider: None,
+                binding: semantic_vocabulary::ExternalBindingIdentity::CompilerIntrinsic,
+            };
+
+        let wasm_row = row(
+            None,
+            Some(terminal_psi::TerminalSealedNativeIntrinsic::Wasm(
+                language_core::sealed_intrinsics::WasmOperation::MemoryGrow,
+            )),
+        );
+        assert!(external_provider_applies_to_target(
+            &wasm_row,
+            "wasm32_wasi"
+        ));
+        assert!(external_provider_applies_to_target(
+            &wasm_row,
+            "wasm64_freestanding"
+        ));
+        assert!(!external_provider_applies_to_target(
+            &wasm_row,
+            "windows_x86_64"
+        ));
+
+        let fixed_image_row = row(
+            None,
+            Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(
+                language_core::sealed_intrinsics::FixedImageOperation::ProgramStorageEntry,
+            )),
+        );
+        assert!(external_provider_applies_to_target(
+            &fixed_image_row,
+            language_core::sealed_intrinsics::FixedImageOperation::TARGET
+        ));
+        assert!(!external_provider_applies_to_target(
+            &fixed_image_row,
+            "windows_x86_64"
+        ));
+
+        let hosted_row = row(
+            None,
+            Some(terminal_psi::TerminalSealedNativeIntrinsic::Hosted(
+                language_core::sealed_intrinsics::HostedOperation::ProcessExit,
+            )),
+        );
+        assert!(external_provider_applies_to_target(
+            &hosted_row,
+            "windows_x86_64"
+        ));
+
+        let pinned_row = row(Some("linux_x86_64"), None);
+        assert!(external_provider_applies_to_target(
+            &pinned_row,
+            "linux_x86_64"
+        ));
+        assert!(!external_provider_applies_to_target(
+            &pinned_row,
+            "windows_x86_64"
+        ));
     }
 }
