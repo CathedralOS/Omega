@@ -1159,16 +1159,35 @@ public machine analyze_complexity_program(
     )
 }
 
+machine report_is_complete_for_review(
+    report: @ComplexityReport
+) -> bool {
+    transition !report.has_entry || report.status != |work_algebra|::STATUS_OK {
+        true -> false,
+        false -> {
+            transition report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC {
+                true -> report.bound.has_maximum && report.conclusion.maximum == report.bound.maximum,
+                false -> report.conclusion.kind == |work_algebra|::CONCLUSION_SYMBOLIC && !report.bound.has_maximum
+            }
+        }
+    }
+}
+
 // Mirrors `complexity.rs::Report::review_against` over structured evidence
 // (ignoring exploration step counts and rendered prose).
 public machine review_complexity_reports(
     current: @ComplexityReport,
     baseline: @ComplexityReport
 ) -> u8 {
-    let budget_equal: bool = current.has_budget == baseline.has_budget && (!current.has_budget || current.budget == baseline.budget);
-    let evidence_equal: bool = current.schedule_marker == baseline.schedule_marker && current.has_entry == baseline.has_entry && current.entry_machine_id == baseline.entry_machine_id
-        && budget_equal && current.cleanup_call_notes == baseline.cleanup_call_notes && |work_algebra|::bound_equal(current.bound, baseline.bound);
-    |work_algebra|::review_against(current.conclusion, baseline.conclusion, evidence_equal)
+    transition !report_is_complete_for_review(current) || !report_is_complete_for_review(baseline) {
+        true -> |work_algebra|::REVIEW_INCOMPLETE,
+        false -> {
+            let budget_equal: bool = current.has_budget == baseline.has_budget && (!current.has_budget || current.budget == baseline.budget);
+            let evidence_equal: bool = current.schedule_marker == baseline.schedule_marker && current.has_entry == baseline.has_entry && current.entry_machine_id == baseline.entry_machine_id
+                && budget_equal && current.cleanup_call_notes == baseline.cleanup_call_notes && |work_algebra|::bound_equal(current.bound, baseline.bound);
+            |work_algebra|::review_against(current.conclusion, baseline.conclusion, evidence_equal)
+        }
+    }
 }
 
 public machine failure_status_message(
@@ -1229,13 +1248,19 @@ machine append_bytes_loop(
 machine append_bytes(
     out: @mutable [u8],
     cursor: WriteCursor,
-    text: @[u8]
+    text: @[u8],
+    write_output: bool
 ) -> WriteCursor
     requires cursor.written <= out.length
     ensures result.written <= out.length {
     transition !cursor.ok || text.length > out.length - cursor.written {
         true -> WriteCursor { ok: false, written: cursor.written },
-        false -> append_bytes_loop(out, cursor.written, text, 0u64)
+        false -> {
+            transition write_output {
+                true -> append_bytes_loop(out, cursor.written, text, 0u64),
+                false -> WriteCursor { ok: true, written: cursor.written + text.length }
+            }
+        }
     }
 }
 
@@ -1283,7 +1308,8 @@ machine write_reversed_digits_loop(
 machine append_u64(
     out: @mutable [u8],
     cursor: WriteCursor,
-    value: u64
+    value: u64,
+    write_output: bool
 ) -> WriteCursor
     requires cursor.written <= out.length
     ensures result.written <= out.length {
@@ -1291,13 +1317,18 @@ machine append_u64(
         true -> cursor,
         false -> {
             transition value == 0u64 {
-                true -> append_bytes(out, cursor, "0"),
+                true -> append_bytes(out, cursor, "0", write_output),
                 false -> {
                     mutable digits: [u8; 20];
                     let count: u64 = format_u64_digits_loop(value, @mutable digits, 0u64);
                     transition count > out.length - cursor.written {
                         true -> WriteCursor { ok: false, written: cursor.written },
-                        false -> write_reversed_digits_loop(out, cursor.written, @digits, count)
+                        false -> {
+                            transition write_output {
+                                true -> write_reversed_digits_loop(out, cursor.written, @digits, count),
+                                false -> WriteCursor { ok: true, written: cursor.written + count }
+                            }
+                        }
                     }
                 }
             }
@@ -1312,7 +1343,8 @@ machine append_entry_identity(
     machine_id: u64,
     name_bytes: @[u8],
     name_starts: @[u64],
-    name_lengths: @[u64]
+    name_lengths: @[u64],
+    write_output: bool
 ) -> WriteCursor
     requires cursor.written <= out.length
     ensures result.written <= out.length {
@@ -1322,32 +1354,33 @@ machine append_entry_identity(
             let byte_length: u64 = name_lengths[machine_index];
             let end_offset: u64 = start_offset +| byte_length;
             match start_offset <= end_offset && end_offset <= name_bytes.length && end_offset - start_offset == byte_length {
-                true -> append_bytes(out, cursor, @name_bytes[start_offset..end_offset]),
+                true -> append_bytes(out, cursor, @name_bytes[start_offset..end_offset], write_output),
                 false -> cursor
             }
         },
         false -> cursor
     };
-    let after_bracket: WriteCursor = append_bytes(out, after_name, "[m");
-    let after_id: WriteCursor = append_u64(out, after_bracket, machine_id);
-    append_bytes(out, after_id, "]")
+    let after_bracket: WriteCursor = append_bytes(out, after_name, "[m", write_output);
+    let after_id: WriteCursor = append_u64(out, after_bracket, machine_id, write_output);
+    append_bytes(out, after_id, "]", write_output)
 }
 
 machine append_bound_expression(
     out: @mutable [u8],
     cursor: WriteCursor,
-    bound: |work_algebra|::WorkBound
+    bound: |work_algebra|::WorkBound,
+    write_output: bool
 ) -> WriteCursor
     requires cursor.written <= out.length
     ensures result.written <= out.length {
     transition |work_algebra|::bound_is_constant(bound) {
-        true -> append_u64(out, cursor, bound.offset),
+        true -> append_u64(out, cursor, bound.offset, write_output),
         false -> {
-            let after_sym: WriteCursor = append_bytes(out, cursor, "symbolic");
+            let after_sym: WriteCursor = append_bytes(out, cursor, "symbolic", write_output);
             transition bound.offset > 0u64 {
                 true -> {
-                    let after_plus: WriteCursor = append_bytes(out, after_sym, " + ");
-                    append_u64(out, after_plus, bound.offset)
+                    let after_plus: WriteCursor = append_bytes(out, after_sym, " + ", write_output);
+                    append_u64(out, after_plus, bound.offset, write_output)
                 },
                 false -> after_sym
             }
@@ -1363,7 +1396,8 @@ machine append_partial_helpers_loop(
     helper_index: u64,
     name_bytes: @[u8],
     name_starts: @[u64],
-    name_lengths: @[u64]
+    name_lengths: @[u64],
+    write_output: bool
 ) -> WriteCursor
     requires cursor.written <= out.length
     requires helper_count <= partial_helpers.length
@@ -1374,29 +1408,176 @@ machine append_partial_helpers_loop(
         true -> cursor,
         false -> {
             let entry: PartialHelperEntry = partial_helpers[helper_index];
-            let c1: WriteCursor = append_bytes(out, cursor, "  ");
-            let c2: WriteCursor = append_entry_identity(out, c1, entry.machine_index, entry.machine_id, name_bytes, name_starts, name_lengths);
+            let c1: WriteCursor = append_bytes(out, cursor, "  ", write_output);
+            let c2: WriteCursor = append_entry_identity(out, c1, entry.machine_index, entry.machine_id, name_bytes, name_starts, name_lengths, write_output);
             let c_done: WriteCursor = match entry.outcome_kind == PARTIAL_OUTCOME_NUMERIC {
                 true -> {
-                    let c3: WriteCursor = append_bytes(out, c2, " \xE2\x89\xA4 ");
-                    let c4: WriteCursor = append_u64(out, c3, entry.bound.maximum);
-                    append_bytes(out, c4, " units\n")
+                    let c3: WriteCursor = append_bytes(out, c2, " \xE2\x89\xA4 ", write_output);
+                    let c4: WriteCursor = append_u64(out, c3, entry.bound.maximum, write_output);
+                    append_bytes(out, c4, " units\n", write_output)
                 },
                 false ->
                     match entry.outcome_kind == PARTIAL_OUTCOME_SYMBOLIC {
                         true -> {
-                            let c3: WriteCursor = append_bytes(out, c2, " symbolic \xE2\x89\xA4 ");
-                            let c4: WriteCursor = append_bound_expression(out, c3, entry.bound);
-                            append_bytes(out, c4, " units (missing input bound)\n")
+                            let c3: WriteCursor = append_bytes(out, c2, " symbolic \xE2\x89\xA4 ", write_output);
+                            let c4: WriteCursor = append_bound_expression(out, c3, entry.bound, write_output);
+                            append_bytes(out, c4, " units (missing input bound)\n", write_output)
                         },
                         false -> {
-                            let c3: WriteCursor = append_bytes(out, c2, " \xC2\xB7 ");
-                            let c4: WriteCursor = append_bytes(out, c3, failure_status_message(entry.failure_status));
-                            append_bytes(out, c4, "\n")
+                            let c3: WriteCursor = append_bytes(out, c2, " \xC2\xB7 ", write_output);
+                            let c4: WriteCursor = append_bytes(out, c3, failure_status_message(entry.failure_status), write_output);
+                            append_bytes(out, c4, "\n", write_output)
                         }
                     }
             };
-            append_partial_helpers_loop(out, c_done, partial_helpers, helper_count, helper_index + 1u64, name_bytes, name_starts, name_lengths)
+            append_partial_helpers_loop(out, c_done, partial_helpers, helper_count, helper_index + 1u64, name_bytes, name_starts, name_lengths, write_output)
+        }
+    }
+}
+
+machine render_complexity_report_inner(
+    report: @ComplexityReport,
+    name_bytes: @[u8],
+    name_starts: @[u64],
+    name_lengths: @[u64],
+    partial_helpers: @[PartialHelperEntry],
+    out: @mutable [u8],
+    write_output: bool
+) -> RenderedReport
+    ensures result.written_length <= out.length {
+    let bounded_helper_count: u64 = match report.partial_helper_count <= partial_helpers.length {
+        true -> report.partial_helper_count,
+        false -> partial_helpers.length
+    };
+    let start_cursor: WriteCursor = WriteCursor { ok: true, written: 0u64 };
+    let c1: WriteCursor = append_bytes(out, start_cursor, "Advisory Psi logical work \xC2\xB7 schedule ", write_output);
+    let c2: WriteCursor = append_u64(out, c1, report.schedule_marker, write_output);
+    let c3: WriteCursor = append_bytes(out, c2, " \xC2\xB7 units per invocation under checked entry requirements\n", write_output);
+    transition !report.has_entry {
+        true -> {
+            let final_cursor: WriteCursor = append_bytes(out, c3, "Unknown: no executable entry. Select --machine.\n", write_output);
+            transition !final_cursor.ok {
+                true -> RenderedReport {
+                        ok: false,
+                        written_length: 0u64,
+                        selection_start: 0u64,
+                        selection_end: 0u64
+                    },
+                false -> RenderedReport {
+                        ok: true,
+                        written_length: final_cursor.written,
+                        selection_start: 0u64,
+                        selection_end: 0u64
+                    }
+            }
+        },
+        false -> {
+            let entry_label: WriteCursor = append_bytes(out, c3, "Entry ", write_output);
+            let identity: WriteCursor = append_entry_identity(
+                out,
+                entry_label,
+                report.entry_machine_index,
+                report.entry_machine_id,
+                name_bytes,
+                name_starts,
+                name_lengths,
+                write_output
+            );
+            let c6: WriteCursor = append_bytes(out, identity, "\n", write_output);
+            let c_body: WriteCursor = match report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC {
+                true -> {
+                    let cb1: WriteCursor = append_bytes(out, c6, "Work ceiling \xE2\x89\xA4 ", write_output);
+                    let cb2: WriteCursor = append_bound_expression(out, cb1, report.bound, write_output);
+                    let cb3: WriteCursor = append_bytes(out, cb2, " units (at maxima: ", write_output);
+                    let cb4: WriteCursor = append_u64(out, cb3, report.bound.maximum, write_output);
+                    let cb5: WriteCursor = append_bytes(out, cb4, ")\n", write_output);
+                    match report.has_budget {
+                        false -> cb5,
+                        true -> {
+                            let cb6: WriteCursor = append_bytes(out, cb5, "Budget ", write_output);
+                            let cb7: WriteCursor = append_u64(out, cb6, report.budget, write_output);
+                            let verdict_text: @[u8] = match |work_algebra|::compare_budget(report.bound.maximum, report.budget) == |work_algebra|::BUDGET_COVERED {
+                                true -> " units \xC2\xB7 covered by ceiling\n",
+                                false -> " units \xC2\xB7 ceiling above budget, overrun not established\n"
+                            };
+                            append_bytes(out, cb7, verdict_text, write_output)
+                        }
+                    }
+                },
+                false ->
+                    match report.conclusion.kind == |work_algebra|::CONCLUSION_SYMBOLIC {
+                        true -> {
+                            let cb1: WriteCursor = append_bytes(
+                                out,
+                                c6,
+                                "Unknown maximum: missing input bound or capacity. Symbolic work \xE2\x89\xA4 ",
+                                write_output
+                            );
+                            let cb2: WriteCursor = append_bound_expression(out, cb1, report.bound, write_output);
+                            append_bytes(out, cb2, " units\n", write_output)
+                        },
+                        false -> {
+                            let cf1: WriteCursor = append_bytes(out, c6, failure_status_message(report.status), write_output);
+                            let cf2: WriteCursor = append_bytes(out, cf1, " at ", write_output);
+                            let cf3: WriteCursor = append_entry_identity(
+                                out,
+                                cf2,
+                                report.entry_machine_index,
+                                report.entry_machine_id,
+                                name_bytes,
+                                name_starts,
+                                name_lengths,
+                                write_output
+                            );
+                            let cf4: WriteCursor = append_bytes(out, cf3, "\n", write_output);
+                            match bounded_helper_count > 0u64 || report.partial_helpers_truncated {
+                                false -> cf4,
+                                true -> {
+                                    let cf5: WriteCursor = append_bytes(
+                                        out,
+                                        cf4,
+                                        "Partial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n",
+                                        write_output
+                                    );
+                                    let cf6: WriteCursor = append_partial_helpers_loop(
+                                        out,
+                                        cf5,
+                                        partial_helpers,
+                                        bounded_helper_count,
+                                        0u64,
+                                        name_bytes,
+                                        name_starts,
+                                        name_lengths,
+                                        write_output
+                                    );
+                                    match report.partial_helpers_truncated || bounded_helper_count < report.partial_helper_count {
+                                        true -> append_bytes(out, cf6, "  further helpers omitted\n", write_output),
+                                        false -> cf6
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            let cs1: WriteCursor = append_bytes(out, c_body, "Analysis steps ", write_output);
+            let cs2: WriteCursor = append_u64(out, cs1, report.steps_used, write_output);
+            let cs3: WriteCursor = append_bytes(out, cs2, " of ", write_output);
+            let cs4: WriteCursor = append_u64(out, cs3, report.step_limit, write_output);
+            let cs5: WriteCursor = append_bytes(out, cs4, "\n", write_output);
+            transition !cs5.ok {
+                true -> RenderedReport {
+                        ok: false,
+                        written_length: 0u64,
+                        selection_start: 0u64,
+                        selection_end: 0u64
+                    },
+                false -> RenderedReport {
+                        ok: true,
+                        written_length: cs5.written,
+                        selection_start: entry_label.written,
+                        selection_end: identity.written
+                    }
+            }
         }
     }
 }
@@ -1411,113 +1592,39 @@ public machine render_complexity_report(
     out: @mutable [u8]
 ) -> RenderedReport
     ensures result.written_length <= out.length {
-    let bounded_helper_count: u64 = match report.partial_helper_count <= partial_helpers.length {
-        true -> report.partial_helper_count,
-        false -> partial_helpers.length
-    };
-    let start_cursor: WriteCursor = WriteCursor { ok: true, written: 0u64 };
-    let c1: WriteCursor = append_bytes(out, start_cursor, "Advisory Psi logical work \xC2\xB7 schedule ");
-    let c2: WriteCursor = append_u64(out, c1, report.schedule_marker);
-    let c3: WriteCursor = append_bytes(out, c2, " \xC2\xB7 units per invocation under checked entry requirements\n");
-    transition !report.has_entry {
-        true -> {
-            let final_cursor: WriteCursor = append_bytes(out, c3, "Unknown: no executable entry. Select --machine.\n");
-            RenderedReport {
-                ok: final_cursor.ok,
-                written_length: final_cursor.written,
-                selection_start: 0,
-                selection_end: 0
-            }
-        },
+    let preflight: RenderedReport = render_complexity_report_inner(report, name_bytes, name_starts, name_lengths, partial_helpers, out, false);
+    transition !preflight.ok {
+        true -> RenderedReport {
+                ok: false,
+                written_length: 0u64,
+                selection_start: 0u64,
+                selection_end: 0u64
+            },
+        false -> render_complexity_report_inner(report, name_bytes, name_starts, name_lengths, partial_helpers, out, true)
+    }
+}
+
+machine render_complexity_review_line_inner(
+    review_code: u8,
+    out: @mutable [u8],
+    write_output: bool
+) -> RenderOutcome
+    ensures result.written_length <= out.length {
+    transition review_code > |work_algebra|::REVIEW_EVIDENCE_CHANGED {
+        true -> RenderOutcome { ok: false, written_length: 0u64 },
         false -> {
-            let entry_label: WriteCursor = append_bytes(out, c3, "Entry ");
-            let identity: WriteCursor = append_entry_identity(
-                out,
-                entry_label,
-                report.entry_machine_index,
-                report.entry_machine_id,
-                name_bytes,
-                name_starts,
-                name_lengths
-            );
-            let c6: WriteCursor = append_bytes(out, identity, "\n");
-            let c_body: WriteCursor = match report.conclusion.kind == |work_algebra|::CONCLUSION_NUMERIC {
-                true -> {
-                    let cb1: WriteCursor = append_bytes(out, c6, "Work ceiling \xE2\x89\xA4 ");
-                    let cb2: WriteCursor = append_bound_expression(out, cb1, report.bound);
-                    let cb3: WriteCursor = append_bytes(out, cb2, " units (at maxima: ");
-                    let cb4: WriteCursor = append_u64(out, cb3, report.bound.maximum);
-                    let cb5: WriteCursor = append_bytes(out, cb4, ")\n");
-                    match report.has_budget {
-                        false -> cb5,
-                        true -> {
-                            let cb6: WriteCursor = append_bytes(out, cb5, "Budget ");
-                            let cb7: WriteCursor = append_u64(out, cb6, report.budget);
-                            let verdict_text: @[u8] = match |work_algebra|::compare_budget(report.bound.maximum, report.budget) == |work_algebra|::BUDGET_COVERED {
-                                true -> " units \xC2\xB7 covered by ceiling\n",
-                                false -> " units \xC2\xB7 ceiling above budget, overrun not established\n"
-                            };
-                            append_bytes(out, cb7, verdict_text)
-                        }
-                    }
-                },
-                false ->
-                    match report.conclusion.kind == |work_algebra|::CONCLUSION_SYMBOLIC {
-                        true -> {
-                            let cb1: WriteCursor = append_bytes(out, c6, "Unknown maximum: missing input bound or capacity. Symbolic work \xE2\x89\xA4 ");
-                            let cb2: WriteCursor = append_bound_expression(out, cb1, report.bound);
-                            append_bytes(out, cb2, " units\n")
-                        },
-                        false -> {
-                            let cf1: WriteCursor = append_bytes(out, c6, failure_status_message(report.status));
-                            let cf2: WriteCursor = append_bytes(out, cf1, " at ");
-                            let cf3: WriteCursor = append_entry_identity(
-                                out,
-                                cf2,
-                                report.entry_machine_index,
-                                report.entry_machine_id,
-                                name_bytes,
-                                name_starts,
-                                name_lengths
-                            );
-                            let cf4: WriteCursor = append_bytes(out, cf3, "\n");
-                            match bounded_helper_count > 0u64 || report.partial_helpers_truncated {
-                                false -> cf4,
-                                true -> {
-                                    let cf5: WriteCursor = append_bytes(
-                                        out,
-                                        cf4,
-                                        "Partial evidence \xC2\xB7 published helpers per independent invocation \xC2\xB7 reachability and call counts unknown\n"
-                                    );
-                                    let cf6: WriteCursor = append_partial_helpers_loop(
-                                        out,
-                                        cf5,
-                                        partial_helpers,
-                                        bounded_helper_count,
-                                        0u64,
-                                        name_bytes,
-                                        name_starts,
-                                        name_lengths
-                                    );
-                                    match report.partial_helpers_truncated || bounded_helper_count < report.partial_helper_count {
-                                        true -> append_bytes(out, cf6, "  further helpers omitted\n"),
-                                        false -> cf6
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let start_cursor: WriteCursor = WriteCursor { ok: true, written: 0u64 };
+            let final_cursor: WriteCursor = match review_code == |work_algebra|::REVIEW_UNCHANGED {
+                true -> append_bytes(out, start_cursor, "Unchanged advisory evidence\n", write_output),
+                false -> {
+                    let c1: WriteCursor = append_bytes(out, start_cursor, "Review required \xC2\xB7 ", write_output);
+                    let c2: WriteCursor = append_bytes(out, c1, review_reason_text(review_code), write_output);
+                    append_bytes(out, c2, "\n", write_output)
+                }
             };
-            let cs1: WriteCursor = append_bytes(out, c_body, "Analysis steps ");
-            let cs2: WriteCursor = append_u64(out, cs1, report.steps_used);
-            let cs3: WriteCursor = append_bytes(out, cs2, " of ");
-            let cs4: WriteCursor = append_u64(out, cs3, report.step_limit);
-            let cs5: WriteCursor = append_bytes(out, cs4, "\n");
-            RenderedReport {
-                ok: cs5.ok,
-                written_length: cs5.written,
-                selection_start: entry_label.written,
-                selection_end: identity.written
+            transition !final_cursor.ok {
+                true -> RenderOutcome { ok: false, written_length: 0u64 },
+                false -> RenderOutcome { ok: true, written_length: final_cursor.written }
             }
         }
     }
@@ -1528,14 +1635,9 @@ public machine render_complexity_review_line(
     out: @mutable [u8]
 ) -> RenderOutcome
     ensures result.written_length <= out.length {
-    let start_cursor: WriteCursor = WriteCursor { ok: true, written: 0u64 };
-    let final_cursor: WriteCursor = match review_code == |work_algebra|::REVIEW_UNCHANGED {
-        true -> append_bytes(out, start_cursor, "Unchanged advisory evidence\n"),
-        false -> {
-            let c1: WriteCursor = append_bytes(out, start_cursor, "Review required \xC2\xB7 ");
-            let c2: WriteCursor = append_bytes(out, c1, review_reason_text(review_code));
-            append_bytes(out, c2, "\n")
-        }
-    };
-    RenderOutcome { ok: final_cursor.ok, written_length: final_cursor.written }
+    let preflight: RenderOutcome = render_complexity_review_line_inner(review_code, out, false);
+    transition !preflight.ok {
+        true -> RenderOutcome { ok: false, written_length: 0u64 },
+        false -> render_complexity_review_line_inner(review_code, out, true)
+    }
 }
