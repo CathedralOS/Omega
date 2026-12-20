@@ -1677,6 +1677,11 @@ data OmegaBuildFileStart {
     traits: i32;
     records: i32;
     constants: i32;
+    aliases: i32;
+    services: i32;
+    primitives: i32;
+    implementations: i32;
+    domains: i32;
 }
 
 data OmegaParser {
