@@ -37,6 +37,19 @@ fn anonymous_pipe_drains_before_eof_without_program_launch() {
 
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn mapped_file_checks_bounds_and_outlives_descriptor() {
+    let build = include_str!("../../fixtures/filesystem/run/mapped_file/build.omg");
+    let main = include_str!("../../fixtures/filesystem/run/mapped_file/main.omg");
+    let directory = program::project::stage(
+        "mapped-file",
+        &[("build.omg", build), ("main.omg", main)],
+    );
+    let result = program::project::build_and_run(directory.path(), &["build.omg"]);
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn directory_change_wakes_after_idle_probe_and_stays_signalled() {
     let build = include_str!("../../fixtures/filesystem/run/directory_changes/build.omg");
     let main = include_str!("../../fixtures/filesystem/run/directory_changes/main.omg");

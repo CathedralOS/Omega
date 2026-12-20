@@ -1,0 +1,44 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/filesystem/mapping.omg;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/filesystem/filesystem_host.omg as paths;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
+use {omega}/language/core/process/process_exit.omg as exit;
+
+machine exercise(
+    file: |fs|::File
+) -> bool
+    blocks?
+    reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery {
+    let mapped: |mapping|::MapResult = blocks? |mapping|::map(file);
+    let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+    transition mapped {
+        |mapping|::MapResult::Ok { mapping } -> {
+            mutable bytes: [u8; 3];
+            let count: u64 = |mapping|::length(@mapping);
+            let valid: bool = blocks? |mapping|::read(@mapping, 2, @mutable bytes[..]);
+            let overflow: bool = blocks? |mapping|::read(@mapping, 3, @mutable bytes[..]);
+            let far: bool = blocks? |mapping|::read(@mapping, 18446744073709551615u64, @mutable bytes[..]);
+            let released: bool = blocks? |mapping|::unmap(mapping);
+            (closed in |fs|::UnitResult::Ok) && count == 5 && valid && !overflow && !far && bytes[0] == 101 && bytes[1] == 103 && bytes[2] == 97
+                && released
+        },
+        _ -> false
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |exit|::ProcessExit + |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+    let written: |fs|::UnitResult = blocks? |fs|::Filesystem::write_all("mapped.bin" as + |paths|::Path, "omega");
+    let worked: bool = match blocks? |fs|::Filesystem::open("mapped.bin" as + |paths|::Path) {
+        |fs|::OpenResult::Ok { file } -> blocks? exercise(file),
+        _ -> false
+    };
+    let removed: |fs|::UnitResult = blocks? |fs|::Filesystem::remove("mapped.bin" as + |paths|::Path);
+    transition worked && (written in |fs|::UnitResult::Ok) && (removed in |fs|::UnitResult::Ok) {
+        true -> |exit|::ProcessExit::exit_process(0),
+        false -> |exit|::ProcessExit::exit_process(1)
+    }
+}

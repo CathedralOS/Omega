@@ -6,7 +6,7 @@ Use the platform directory directly when you need a native API.
 
 | Service | Public interface | Native implementation |
 | --- | --- | --- |
-| Files and directories | [Filesystem](filesystem/filesystem.omg), [paths](filesystem/filesystem_host.omg) and [directory changes](filesystem/watch.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
+| Files and directories | [Filesystem](filesystem/filesystem.omg), [paths](filesystem/filesystem_host.omg) [file mappings](filesystem/mapping.omg) and [directory changes](filesystem/watch.omg) | [POSIX adapter](filesystem/platforms/posix/filesystem_adapter.omg), [Windows operations](filesystem/platforms/windows/raw/README.md) |
 | Random bytes | [Random](random/random.omg) | [Linux](random/platforms/linux/random.omg), [macOS](random/platforms/darwin/random.omg), [Windows](random/platforms/windows/random.omg) |
 | Network | [Streams and datagrams](network/network.omg), [socket readiness](network/readiness.omg) | [Linux bindings](network/platforms/linux/bindings.omg), [Winsock bindings](network/platforms/windows/bindings.omg) |
 | Child processes | [Spawn, pipes and wait](console_process/console_process.omg) | [POSIX](console_process/platforms/posix/console_process_adapter.omg), [Windows](console_process/platforms/windows/console_process_native.omg) |
@@ -57,6 +57,19 @@ without starting a child or requiring `ProgramLaunch`. Use `write_pipe` and
 after draining the remaining bytes, then close the reader. Pipe capacity is
 finite: arrange a concurrent reader before making a potentially blocking write
 that might fill the pipe.
+
+### Mapping a file
+
+Use `map(file)` on a nonempty regular file. The read-only mapping keeps its
+own OS reference; the file may close immediately. `length` reports the size
+at mapping time. `read` copies a range into the caller's buffer, checking the
+offset and full length before calling the OS. A failed read may change a
+prefix of the destination. The mapping isn't a snapshot or a stable slice.
+Consume it with `unmap` and check the result.
+
+The [example](../../../source-rust/application/tests/fixtures/filesystem/run/mapped_file/main.omg)
+uses `OsPageMemory`, `FilesystemMetadataQuery` and `FilesystemContentRead` for
+the mapping, plus the permissions needed to create and remove its test file.
 
 ### Watching a directory
 
