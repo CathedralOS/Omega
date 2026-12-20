@@ -1895,7 +1895,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine conditional_order_record_flag(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
-        let is_bool: i32 = bound.minimum < 0;
+        let is_bool: i32 = bound.minimum == -1;
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
         transition self.record_arg_satisfies_cond(source, state_index, before, flag_arg,
             bound.maximum, bound.ceiling_high, is_bool, flag_want, gval, guard, truth, 4) {
@@ -1905,9 +1905,39 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine conditional_order_plain_flag(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
-        transition bound.minimum < 0 {
+        transition bound.minimum == -1 {
             true -> conditional_order_bool_flag(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+            _ -> conditional_order_plain_flag_max(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+        }
+    }
+    machine conditional_order_plain_flag_max(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
+        transition bound.minimum == -2 {
+            true -> conditional_order_u64_max_flag(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
             _ -> conditional_order_plain_nonbool(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+        }
+    }
+    machine conditional_order_u64_max_flag(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
+        let src: i32 = self.immutable_value_source(flag_arg);
+        transition (flag_want == 0) && (src >= 0) {
+            true -> conditional_order_u64_max_src(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict, src)
+            _ -> conditional_order_direct(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+        }
+    }
+    machine conditional_order_u64_max_src(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32, src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::WideLiteral ->
+                conditional_order_u64_max_bits(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict, src)
+            _ -> conditional_order_direct(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
+        }
+    }
+    machine conditional_order_u64_max_bits(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32, src: i32) {
+        transition (self.value_payloads[src] == -1) && (self.wide_literal_highs[src] == -1) {
+            true -> requirement(index + 1)
+            _ -> conditional_order_direct(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
         }
     }
     machine conditional_order_plain_nonbool(index: i32, bound: OmegaEntryBound, x_arg: i32,
@@ -1998,7 +2028,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine conditional_order_direct_const_upper_inh(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, flag_want: i32, cap: i32) {
-        let is_bool: i32 = bound.minimum < 0;
+        let is_bool: i32 = bound.minimum == -1;
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
         transition (cap >= 0) &&
             (self.entry_implies_conditional_order_target(state_index, before, flag_arg, bound.maximum,
@@ -2078,7 +2108,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine conditional_order_direct_nonzero_inh(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, flag_want: i32) {
-        let is_bool: i32 = bound.minimum < 0;
+        let is_bool: i32 = bound.minimum == -1;
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
         transition self.entry_implies_conditional_order_target(state_index, before, flag_arg, bound.maximum,
             is_bool, flag_want, gval, x_arg, bound.offset, bound.field, -1, 0, 3) {
@@ -2163,7 +2193,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine conditional_order_inherited_slot(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32, limit_slot: i32) {
-        let is_bool: i32 = bound.minimum < 0;
+        let is_bool: i32 = bound.minimum == -1;
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
         transition (limit_slot >= 0) &&
             (self.entry_implies_conditional_order_target(state_index, before, flag_arg, bound.maximum,
@@ -2174,7 +2204,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine conditional_order_assumed(index: i32, bound: OmegaEntryBound, x_arg: i32,
         flag_arg: i32, limit_arg: i32, flag_want: i32, bound_strict: i32) {
-        transition (bound.maximum < 0) && (bound.field < 0) && (bound.minimum < 0) && (self.pure_value(flag_arg) == 1) {
+        transition (bound.maximum < 0) && (bound.field < 0) && (bound.minimum == -1) && (self.pure_value(flag_arg) == 1) {
             true -> conditional_order_branch(index, bound, x_arg, flag_arg, limit_arg, flag_want, bound_strict)
             _ -> conditional_order_assumed_slice_nonzero(index, bound, x_arg, flag_arg, flag_want, bound_strict)
         }
@@ -2261,7 +2291,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine cond_se_record_flag(index: i32, bound: OmegaEntryBound, argument: i32, flag_arg: i32,
         flag_want: i32, term: i32, relation: OmegaSumRelation, width: i32) {
-        let is_bool: i32 = bound.minimum < 0;
+        let is_bool: i32 = bound.minimum == -1;
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
         transition self.record_arg_satisfies_cond(source, state_index, before, flag_arg,
             bound.maximum, bound.ceiling_high, is_bool, flag_want, gval, guard, truth, 4) {
@@ -2271,7 +2301,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine cond_se_plain_flag(index: i32, bound: OmegaEntryBound, argument: i32, flag_arg: i32,
         flag_want: i32, term: i32, relation: OmegaSumRelation, width: i32) {
-        transition bound.minimum < 0 {
+        transition bound.minimum == -1 {
             true -> cond_se_bool_flag(index, bound, argument, flag_arg, flag_want, term, relation, width)
             _ -> cond_se_scalar_flag(index, bound, argument, flag_arg, flag_want, term, relation, width)
         }
@@ -2306,7 +2336,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine cond_se_branch(index: i32, bound: OmegaEntryBound, argument: i32, flag_arg: i32,
         flag_want: i32, term: i32, relation: OmegaSumRelation, width: i32) {
-        transition (flag_want < 2) && (bound.maximum < 0) && (bound.minimum < 0) && (self.pure_value(flag_arg) == 1) {
+        transition (flag_want < 2) && (bound.maximum < 0) && (bound.minimum == -1) && (self.pure_value(flag_arg) == 1) {
             true -> cond_se_branch_run(index, bound, argument, flag_arg, flag_want, term, relation, width)
             _ -> unsupported()
         }
@@ -5698,6 +5728,13 @@ machine OmegaScalarCompiler::resolve_entry_cond_guard(
         transition (self.resolve_exit_const_word(source, state_index, cexpr, kind) == 1) &&
             (self.literal_high == 0) && (self.literal_value >= 0) {
             true -> OmegaEntryCondGuard::Match(slot, field, offset, is_ne, self.literal_value)
+            _ -> scalar_const_u64_max(slot, field, offset, kind, cexpr, is_ne, other, retry)
+        }
+    }
+    machine scalar_const_u64_max(slot: i32, field: i32, offset: i32, kind: i32, cexpr: i32, is_ne: i32, other: i32, retry: i32) {
+        transition (kind == 64) && (self.resolve_exit_const_word(source, state_index, cexpr, kind) == 1) &&
+            (self.literal_high == -1) && (self.literal_value == -1) {
+            true -> OmegaEntryCondGuard::Match(slot, field, offset, is_ne, -2)
             _ -> scalar_retry(other, cexpr, is_ne, retry)
         }
     }
@@ -5967,8 +6004,8 @@ machine OmegaScalarCompiler::entry_implies_conditional_order_target(
                 check_match(fslot, xslot, idx,
                     (flag_slot == fslot) && (row.maximum == gfield) &&
                     ((gfield < 0) || (row.ceiling_high == self.cond_field_offset(gfield))) &&
-                    (((is_bool == 1) && (row.minimum < 0) && (flag_want == guard_val)) ||
-                     ((is_bool == 0) && (row.minimum >= 0) && (flag_want == guard_is_ne) && (row.minimum == guard_val))) &&
+                    (((is_bool == 1) && (row.minimum == -1) && (flag_want == guard_val)) ||
+                     ((is_bool == 0) && ((row.minimum >= 0) || (row.minimum == -2)) && (flag_want == guard_is_ne) && (row.minimum == guard_val))) &&
                     (row.root == xslot) && (row.offset == (((xfield >= 0) * self.cond_field_offset(xfield)) + ((xfield < 0) * x_off))) && (row.field == xfield) &&
                     (row.right_field < 0) &&
                     (((strict == 3) && (bound_strict == 3)) ||
