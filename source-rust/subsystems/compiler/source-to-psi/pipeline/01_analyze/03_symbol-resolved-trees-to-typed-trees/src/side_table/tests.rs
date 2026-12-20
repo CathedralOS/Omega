@@ -5202,6 +5202,27 @@ fn contextual_comparison_destinations_do_not_select_operands() {
 }
 
 #[test]
+fn contextual_comparison_keeps_the_selected_operator_result() {
+    for (declared, destination, accepted) in [
+        ("bool1", "bool1", true),
+        ("bool1", "bool8", false),
+        ("bool", "bool8", false),
+    ] {
+        let source = format!(
+            "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> {declared} {{ false }} machine compare(left: f64 in Marked, right: f64 in Marked) -> {destination} {{ left == right }}"
+        );
+        let program = parse_resolve_and_type(&source);
+        assert!(program.resolved.is_ok(), "{source}");
+        assert_eq!(
+            program.typed.is_ok(),
+            accepted,
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+    }
+}
+
+#[test]
 fn contextual_boolean_literals_use_the_destination_width() {
     for (source, width) in [
         ("machine ready() -> bool24 { true }", 24),
