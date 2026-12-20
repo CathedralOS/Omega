@@ -1,0 +1,9 @@
+const CAP: u64 = 8u64;
+const BAD_CAP: u64 = 7u64;
+machine eq_len(source: @[u64], dest: @mutable [u64])
+    requires source.length == dest.length {}
+machine bad(src: @[u64; CAP], dst: @mutable [u64; CAP], n: u64)
+    requires n <= BAD_CAP {
+    eq_len(@src[BAD_CAP - n..], @mutable dst[0..n]);
+}
+public machine main() -> u8 { 42u8 }

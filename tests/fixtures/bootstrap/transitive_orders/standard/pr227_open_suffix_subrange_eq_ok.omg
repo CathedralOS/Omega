@@ -1,0 +1,48 @@
+const CAP: u64 = 8u64;
+data Handles [copy] { arguments: [u64; CAP]; argument_count: u64; }
+data Pending [copy] { handles: Handles; invoke_count: u64; }
+data TypeRefs [copy] { arguments: [u64; CAP]; argument_count: u64; }
+data Table [copy] { type_references: TypeRefs; }
+
+machine publish_invokes(source: @[u64], dest: @mutable [u64], idx: u64)
+    requires source.length == dest.length, idx <= source.length
+    terminates by source.length - idx {
+    transition idx < source.length {
+        false -> {},
+        true -> {
+            dest[idx] = source[source.length - 1 - idx];
+            publish_invokes(source, dest, idx + 1)
+        }
+    }
+}
+
+machine publish_pair(pending: @mutable Pending, table: @mutable Table) -> bool {
+    let reaches: u64 = pending.handles.argument_count;
+    let invokes: u64 = pending.invoke_count;
+    let first: u64 = table.type_references.argument_count;
+    let capacity: u64 = table.type_references.arguments.length;
+    transition {
+        first > capacity || reaches > capacity || invokes > capacity -> false,
+        first + reaches + invokes > capacity -> false,
+        _ -> {
+            let invoke_start: u64 = first + reaches;
+            let end: u64 = invoke_start + invokes;
+            publish_invokes(@pending.handles.arguments[capacity - invokes..], @mutable table.type_references.arguments[invoke_start..end], 0);
+            true
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable pending: Pending = Pending {
+        handles: Handles { arguments: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 10u64, 42u64], argument_count: 1u64 },
+        invoke_count: 2u64
+    };
+    mutable table: Table = Table {
+        type_references: TypeRefs { arguments: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64], argument_count: 0u64 }
+    };
+    match publish_pair(@mutable pending, @mutable table) && table.type_references.arguments[1] == 42u64 && table.type_references.arguments[2] == 10u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

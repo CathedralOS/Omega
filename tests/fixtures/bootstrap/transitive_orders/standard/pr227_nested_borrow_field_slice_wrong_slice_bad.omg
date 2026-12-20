@@ -1,0 +1,11 @@
+data Lists [copy] { pending_count: u64; }
+data Parser [copy] { lists: Lists; }
+machine fv(lists: @mutable Lists, pending: @[u64]) -> u64
+    requires lists.pending_count <= pending.length { 0u64 }
+machine caller(parser: @mutable Parser, a: @[u64], b: @[u64]) -> u64 {
+    transition parser.lists.pending_count <= a.length {
+        true -> fv(@mutable parser.lists, b),
+        false -> 0u64
+    }
+}
+public machine main() -> u8 { 42u8 }
