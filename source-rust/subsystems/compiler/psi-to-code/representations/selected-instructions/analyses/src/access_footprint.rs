@@ -1330,6 +1330,22 @@ fn classify_memory_instruction(instruction: &SelectedInstruction) -> Option<Memo
                 byte_offset: i64::from(byte_offset),
             },
         }),
+        SelectedInstructionKind::PackedLoad256Frame { slot, byte_offset } => Some(MemoryOpInfo {
+            access: AccessKind::Read,
+            width: 32,
+            addressing: MemoryAddressing::FrameSlot {
+                slot,
+                byte_offset: i64::from(byte_offset),
+            },
+        }),
+        SelectedInstructionKind::PackedLoad512Frame { slot, byte_offset } => Some(MemoryOpInfo {
+            access: AccessKind::Read,
+            width: 64,
+            addressing: MemoryAddressing::FrameSlot {
+                slot,
+                byte_offset: i64::from(byte_offset),
+            },
+        }),
         SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset } => Some(MemoryOpInfo {
             access: AccessKind::Read,
             width: 16,
@@ -1366,6 +1382,22 @@ fn classify_memory_instruction(instruction: &SelectedInstruction) -> Option<Memo
         | SelectedInstructionKind::StoreFloat64Frame { slot, byte_offset } => Some(MemoryOpInfo {
             access: AccessKind::Write,
             width: 8,
+            addressing: MemoryAddressing::FrameSlot {
+                slot,
+                byte_offset: i64::from(byte_offset),
+            },
+        }),
+        SelectedInstructionKind::PackedStore256Frame { slot, byte_offset } => Some(MemoryOpInfo {
+            access: AccessKind::Write,
+            width: 32,
+            addressing: MemoryAddressing::FrameSlot {
+                slot,
+                byte_offset: i64::from(byte_offset),
+            },
+        }),
+        SelectedInstructionKind::PackedStore512Frame { slot, byte_offset } => Some(MemoryOpInfo {
+            access: AccessKind::Write,
+            width: 64,
             addressing: MemoryAddressing::FrameSlot {
                 slot,
                 byte_offset: i64::from(byte_offset),

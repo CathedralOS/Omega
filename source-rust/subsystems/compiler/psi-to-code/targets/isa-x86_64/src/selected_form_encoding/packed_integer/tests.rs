@@ -531,7 +531,7 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             Kind::PackedLoad128 { byte_offset: 64 },
             Family::PackedLoad128,
             &["r12", "xmm31"],
-            &[0x62, 0x41, 0x7e, 0x08, 0x6f, 0xbc, 0x24, 64, 0, 0, 0],
+            &[0x62, 0x41, 0x7e, 0x08, 0x6f, 0x7c, 0x24, 4],
         ),
         (
             Kind::PackedInsertHigh256Of512Reg,

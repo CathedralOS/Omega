@@ -484,7 +484,15 @@ impl Instruction {
                 bytes[6] = 0x24;
                 length = 7;
             }
-            if displacement != 0 {
+            // Full-vector tuples compress only exact signed multiples of the vector size.
+            let scale = 16 << (control >> 5);
+            let quotient = displacement / scale;
+            if displacement != 0 && displacement % scale == 0 && quotient >= -128 && quotient <= 127
+            {
+                bytes[5] |= 0x40;
+                bytes[length as usize] = quotient as u8;
+                length += 1;
+            } else if displacement != 0 {
                 bytes[5] |= 0x80;
                 let encoded = displacement.to_le_bytes();
                 let mut index = 0;
@@ -521,11 +529,11 @@ impl Instruction {
         let register = (!extensions & 16) | ((!extensions >> 4) & 8) | ((operands >> 3) & 7);
         let first_source = ((!source >> 3) & 15) | ((!vector_control & 8) << 1);
         let operand = ((!extensions >> 2) & 16) | ((!extensions >> 2) & 8) | (operands & 7);
-        let displacement = if operands >> 6 == 2 {
-            let start = if operand & 7 == 4 { 7 } else { 6 };
-            i32::from_le_bytes(bytes.get(start..start + 4)?.try_into().ok()?)
-        } else {
-            0
+        let start = if operand & 7 == 4 { 7 } else { 6 };
+        let displacement = match operands >> 6 {
+            1 => i32::from(*bytes.get(start)? as i8) * (16 << (vector_control >> 5)),
+            2 => i32::from_le_bytes(bytes.get(start..start + 4)?.try_into().ok()?),
+            _ => 0,
         };
         let map = extensions & 7;
         let instruction = if vector_control < 0x40 {

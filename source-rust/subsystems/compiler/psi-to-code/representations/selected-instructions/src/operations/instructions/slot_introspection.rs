@@ -712,6 +712,20 @@ impl SelectedInstructionKind {
                     access: FrameSlotAccessKind::Load { byte_width: 8 },
                 }))
             }
+            Self::PackedLoad256Frame { slot, byte_offset } => {
+                Some(InstructionSlotRef::Frame(FrameSlotAccess {
+                    slot,
+                    byte_offset,
+                    access: FrameSlotAccessKind::Load { byte_width: 32 },
+                }))
+            }
+            Self::PackedLoad512Frame { slot, byte_offset } => {
+                Some(InstructionSlotRef::Frame(FrameSlotAccess {
+                    slot,
+                    byte_offset,
+                    access: FrameSlotAccessKind::Load { byte_width: 64 },
+                }))
+            }
             Self::PackedLoad128Frame { slot, byte_offset } => {
                 Some(InstructionSlotRef::Frame(FrameSlotAccess {
                     slot,
@@ -759,6 +773,20 @@ impl SelectedInstructionKind {
                     slot,
                     byte_offset,
                     access: FrameSlotAccessKind::Store { byte_width: 8 },
+                }))
+            }
+            Self::PackedStore256Frame { slot, byte_offset } => {
+                Some(InstructionSlotRef::Frame(FrameSlotAccess {
+                    slot,
+                    byte_offset,
+                    access: FrameSlotAccessKind::Store { byte_width: 32 },
+                }))
+            }
+            Self::PackedStore512Frame { slot, byte_offset } => {
+                Some(InstructionSlotRef::Frame(FrameSlotAccess {
+                    slot,
+                    byte_offset,
+                    access: FrameSlotAccessKind::Store { byte_width: 64 },
                 }))
             }
             Self::PackedStore128Frame { slot, byte_offset } => {
@@ -836,6 +864,16 @@ impl SelectedInstructionKind {
                 byte_offset,
                 FrameSlotAccessKind::Load { byte_width: 8 },
             ),
+            Self::PackedLoad256Frame { slot, byte_offset } => visit_frame(
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Load { byte_width: 32 },
+            ),
+            Self::PackedLoad512Frame { slot, byte_offset } => visit_frame(
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Load { byte_width: 64 },
+            ),
             Self::PackedLoad128Frame { slot, byte_offset } => visit_frame(
                 slot,
                 byte_offset,
@@ -870,6 +908,16 @@ impl SelectedInstructionKind {
                 slot,
                 byte_offset,
                 FrameSlotAccessKind::Store { byte_width: 8 },
+            ),
+            Self::PackedStore256Frame { slot, byte_offset } => visit_frame(
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Store { byte_width: 32 },
+            ),
+            Self::PackedStore512Frame { slot, byte_offset } => visit_frame(
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Store { byte_width: 64 },
             ),
             Self::PackedStore128Frame { slot, byte_offset } => visit_frame(
                 slot,
@@ -925,6 +973,16 @@ impl SelectedInstructionKind {
                 byte_offset,
                 FrameSlotAccessKind::Load { byte_width: 8 },
             )),
+            Self::PackedLoad256Frame { slot, byte_offset } => Some((
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Load { byte_width: 32 },
+            )),
+            Self::PackedLoad512Frame { slot, byte_offset } => Some((
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Load { byte_width: 64 },
+            )),
             Self::PackedLoad128Frame { slot, byte_offset } => Some((
                 slot,
                 byte_offset,
@@ -959,6 +1017,16 @@ impl SelectedInstructionKind {
                 slot,
                 byte_offset,
                 FrameSlotAccessKind::Store { byte_width: 8 },
+            )),
+            Self::PackedStore256Frame { slot, byte_offset } => Some((
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Store { byte_width: 32 },
+            )),
+            Self::PackedStore512Frame { slot, byte_offset } => Some((
+                slot,
+                byte_offset,
+                FrameSlotAccessKind::Store { byte_width: 64 },
             )),
             Self::PackedStore128Frame { slot, byte_offset } => Some((
                 slot,

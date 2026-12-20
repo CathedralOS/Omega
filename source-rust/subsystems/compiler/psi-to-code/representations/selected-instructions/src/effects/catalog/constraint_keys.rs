@@ -767,7 +767,11 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::Store8Frame => return self.rows.store8_frame,
             MachineSemanticKind::Store16Frame => return self.rows.store16_frame,
             MachineSemanticKind::Store32Frame => return self.rows.store32_frame,
+            MachineSemanticKind::PackedLoad256Frame => return self.rows.packed_load_256_frame,
+            MachineSemanticKind::PackedLoad512Frame => return self.rows.packed_load_512_frame,
             MachineSemanticKind::PackedLoad128Frame => return self.rows.packed_load_128_frame,
+            MachineSemanticKind::PackedStore256Frame => return self.rows.packed_store_256_frame,
+            MachineSemanticKind::PackedStore512Frame => return self.rows.packed_store_512_frame,
             MachineSemanticKind::PackedStore128Frame => return self.rows.packed_store_128_frame,
             MachineSemanticKind::PackedLoad128FramePair => {
                 return self.rows.packed_load_128_frame_pair;

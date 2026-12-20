@@ -543,6 +543,10 @@ impl Expected {
                 | Kind::Store8Frame { .. }
                 | Kind::Store16Frame { .. }
                 | Kind::Store32Frame { .. }
+                | Kind::PackedLoad256Frame { .. }
+                | Kind::PackedStore256Frame { .. }
+                | Kind::PackedLoad512Frame { .. }
+                | Kind::PackedStore512Frame { .. }
                 | Kind::PackedLoad128Frame { .. }
                 | Kind::PackedStore128Frame { .. }
                 | Kind::PackedLoad128FramePair { .. }
@@ -1318,6 +1322,10 @@ impl Expected {
                 | Kind::Store8Frame { .. }
                 | Kind::Store16Frame { .. }
                 | Kind::Store32Frame { .. }
+                | Kind::PackedLoad256Frame { .. }
+                | Kind::PackedStore256Frame { .. }
+                | Kind::PackedLoad512Frame { .. }
+                | Kind::PackedStore512Frame { .. }
                 | Kind::PackedLoad128Frame { .. }
                 | Kind::PackedStore128Frame { .. }
                 | Kind::PackedLoad128FramePair { .. }

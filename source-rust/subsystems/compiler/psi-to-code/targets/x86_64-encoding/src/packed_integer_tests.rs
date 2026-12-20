@@ -2177,7 +2177,7 @@ fn evex_integer_opcodes_pin_high_register_forms() {
             base: 4,
             displacement: 128
         }),
-        [0x62, 0x61, 0xfe, 0x48, 0x6f, 0xbc, 0x24, 128, 0, 0, 0]
+        [0x62, 0x61, 0xfe, 0x48, 0x6f, 0x7c, 0x24, 2]
     );
     assert_eq!(
         encode_check(VmovupsYmmStore {
@@ -2185,9 +2185,7 @@ fn evex_integer_opcodes_pin_high_register_forms() {
             base: 4,
             disp: -64
         }),
-        [
-            0x62, 0xe1, 0x7e, 0x28, 0x7f, 0x84, 0x24, 0xc0, 0xff, 0xff, 0xff
-        ]
+        [0x62, 0xe1, 0x7e, 0x28, 0x7f, 0x44, 0x24, 0xfe]
     );
     assert_eq!(encode_check(Vzeroupper), [0xc5, 0xf8, 0x77]);
     // VZEROALL also clears the low halves and is not a cleanup substitute.
@@ -2396,9 +2394,7 @@ fn evex_zmm_forms_match_gnu_objdump() {
                 base: 12,
                 displacement: -64,
             },
-            &[
-                0x62, 0xc1, 0x7c, 0x48, 0x10, 0x84, 0x24, 0xc0, 0xff, 0xff, 0xff,
-            ],
+            &[0x62, 0xc1, 0x7c, 0x48, 0x10, 0x44, 0x24, 0xff],
         ),
         (
             VmovupsLoadZmm {
@@ -2552,5 +2548,85 @@ fn wave2_sse_and_avx2_instructions_round_trip() {
         },
     ] {
         let _ = encode_check(instruction);
+    }
+}
+
+#[test]
+fn wide_moves_round_trip_stack_and_frame_displacements() {
+    for base in [4, 5, 12, 13] {
+        for displacement in [
+            i32::MIN,
+            -8256,
+            -8192,
+            -8191,
+            -129,
+            -128,
+            -64,
+            -1,
+            0,
+            1,
+            63,
+            64,
+            127,
+            128,
+            8128,
+            8129,
+            8192,
+            i32::MAX,
+        ] {
+            let compressed = displacement % 64 == 0 && i8::try_from(displacement / 64).is_ok();
+            for instruction in [
+                LoadIntegerZmm {
+                    lane: ZmmLane::Qword,
+                    destination_zmm: 31,
+                    base,
+                    displacement,
+                },
+                StoreIntegerZmm {
+                    lane: ZmmLane::Qword,
+                    source_zmm: 8,
+                    base,
+                    displacement,
+                },
+            ] {
+                let bytes = encode_check(instruction);
+                let mode = if displacement == 0 && base & 7 != 5 {
+                    0
+                } else if compressed {
+                    1
+                } else {
+                    2
+                };
+                assert_eq!(bytes[5] >> 6, mode);
+                if mode == 1 {
+                    assert_eq!(bytes.last().copied(), Some((displacement / 64) as u8));
+                }
+                if mode == 2 {
+                    assert!(bytes.ends_with(&displacement.to_le_bytes()));
+                }
+            }
+            for instruction in [
+                VmovdquYmmLoad {
+                    destination_ymm: 15,
+                    base,
+                    disp: displacement,
+                },
+                VmovdquYmmStore {
+                    source_ymm: 8,
+                    base,
+                    disp: displacement,
+                },
+            ] {
+                let bytes = encode_check(instruction);
+                let mode = if displacement == 0 && base & 7 != 5 {
+                    0
+                } else if i8::try_from(displacement).is_ok() {
+                    1
+                } else {
+                    2
+                };
+                assert_eq!(bytes[if bytes[0] == 0xc5 { 3 } else { 4 }] >> 6, mode);
+            }
+        }
     }
 }

@@ -1916,6 +1916,30 @@ fn validate_non_return_effects(
                 }
         }
         (
+            SelectedInstructionKind::PackedLoad256Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 32, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 32,
+                }
+        }
+        (
+            SelectedInstructionKind::PackedLoad512Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 64, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::LoadFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 64,
+                }
+        }
+        (
             SelectedInstructionKind::PackedLoad128Frame { slot, byte_offset },
             MachineEncodedMemoryEffect::ReadFrameStorageV1 { byte_count: 16, .. },
             Some(address),
@@ -1985,6 +2009,30 @@ fn validate_non_return_effects(
                     slot,
                     byte_offset,
                     byte_size: 4,
+                }
+        }
+        (
+            SelectedInstructionKind::PackedStore256Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 32, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 32,
+                }
+        }
+        (
+            SelectedInstructionKind::PackedStore512Frame { slot, byte_offset },
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 { byte_count: 64, .. },
+            Some(address),
+        ) => {
+            address.symbolic
+                == post_allocation_machine::PhysicalAddressOperation::StoreFrame {
+                    slot,
+                    byte_offset,
+                    byte_size: 64,
                 }
         }
         (
@@ -2111,12 +2159,16 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::Load16Frame { .. }
                 | SelectedInstructionKind::Load32Frame { .. }
                 | SelectedInstructionKind::Load64Frame { .. }
+                | SelectedInstructionKind::PackedLoad256Frame { .. }
+                | SelectedInstructionKind::PackedLoad512Frame { .. }
                 | SelectedInstructionKind::PackedLoad128Frame { .. }
                 | SelectedInstructionKind::PackedLoad128FramePair { .. }
                 | SelectedInstructionKind::LoadFloat64Frame { .. }
                 | SelectedInstructionKind::Store8Frame { .. }
                 | SelectedInstructionKind::Store16Frame { .. }
                 | SelectedInstructionKind::Store32Frame { .. }
+                | SelectedInstructionKind::PackedStore256Frame { .. }
+                | SelectedInstructionKind::PackedStore512Frame { .. }
                 | SelectedInstructionKind::PackedStore128Frame { .. }
                 | SelectedInstructionKind::PackedStore128FramePair { .. }
                 | SelectedInstructionKind::StoreFloat64Frame { .. }

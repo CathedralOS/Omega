@@ -12,7 +12,7 @@ use selected_instructions::VirtualRegister;
 /// Exhaustive transfer contract for spilling and reloading a virtual register
 /// across `(TargetArch × RegisterClass × SpillWidth)`. Every allocatable
 /// register class on x86-64 (`GPR64`, scalar `Float32`/`Float64` in `VECTOR128`,
-/// packed `VECTOR128`, packed `VECTOR256`) and AArch64 (`GPR64`, `FLOAT32`,
+/// packed `VECTOR128`, packed `VECTOR256` and `VECTOR512`) and AArch64 (`GPR64`, `FLOAT32`,
 /// `FLOAT64`, `VECTOR128`) resolves to one explicit variant with zero wildcard
 /// catch-alls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,13 +28,8 @@ pub(crate) enum SpillTransferKind {
     FloatWordCarrierDirectFrame,
     /// 32-bit or 64-bit IEEE float converted through a GPR carrier with indirect `Load64` reload.
     FloatWordCarrierIndirectLoad,
-    /// 128-bit vector via direct stack-relative `PackedLoad128Frame` / `PackedStore128Frame`.
-    Packed128DirectFrame,
-    /// 128-bit vector via `FrameAddress` + `PackedLoad128` / `PackedStore128`.
-    Packed128Indirect,
-    /// 256-bit vector (x86-64 AVX2 `ymm`) via `FrameAddress` + `PackedLoad256` / `PackedStore256`.
-    Packed256Indirect,
-    Packed512Indirect,
+    PackedDirectFrame(SpillWidth),
+    PackedIndirect(SpillWidth),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,34 +65,17 @@ impl SpillTransferKind {
                 direct_frame_store: true,
                 direct_float_frame: true,
             },
-            Self::Packed128DirectFrame => SpillSlotDescriptor {
-                byte_size: 16,
-                alignment: 16,
-                direct_frame_load: true,
-                direct_frame_store: true,
-                direct_float_frame: false,
-            },
-            Self::Packed128Indirect => SpillSlotDescriptor {
-                byte_size: 16,
-                alignment: 16,
-                direct_frame_load: false,
-                direct_frame_store: false,
-                direct_float_frame: false,
-            },
-            Self::Packed256Indirect => SpillSlotDescriptor {
-                byte_size: 32,
-                alignment: 16,
-                direct_frame_load: false,
-                direct_frame_store: false,
-                direct_float_frame: false,
-            },
-            Self::Packed512Indirect => SpillSlotDescriptor {
-                byte_size: 64,
-                alignment: 16,
-                direct_frame_load: false,
-                direct_frame_store: false,
-                direct_float_frame: false,
-            },
+            Self::PackedDirectFrame(width) | Self::PackedIndirect(width) => {
+                let (byte_size, alignment) = width.slot_shape();
+                let direct = matches!(self, Self::PackedDirectFrame(_));
+                SpillSlotDescriptor {
+                    byte_size,
+                    alignment,
+                    direct_frame_load: direct,
+                    direct_frame_store: direct,
+                    direct_float_frame: false,
+                }
+            }
         }
     }
 }
@@ -116,6 +94,23 @@ pub(crate) struct SpillAccessConstraints<'source> {
     pub store_clobbers: Vec<RegisterUnitId>,
     pub store_cost: usize, // Budget-step weight per emitted spill store.
     pub has_access_clobbers: bool,
+}
+
+// A split must use the same addressing convention on both sides.
+fn packed_keys<Key>(
+    frame_load: Option<Key>,
+    frame_store: Option<Key>,
+    load: Option<Key>,
+    store: Option<Key>,
+) -> Result<(Key, Key, bool), RuntimeSpillError> {
+    match (frame_load, frame_store) {
+        (Some(load), Some(store)) => Ok((load, store, true)),
+        (None, None) => load
+            .zip(store)
+            .map(|(load, store)| (load, store, false))
+            .ok_or(RuntimeSpillError::UnsupportedValue),
+        (Some(_), None) | (None, Some(_)) => Err(RuntimeSpillError::ConstraintMismatch),
+    }
 }
 
 pub(crate) fn verify_spill_constraints<'source>(
@@ -164,58 +159,49 @@ pub(crate) fn verify_spill_constraints<'source>(
     } else {
         None
     };
-    let (load_key, store_key, direct_packed_load, direct_packed_store, direct_float_frame) =
-        match width {
-            SpillWidth::Word => {
-                if let Some((load, store)) = direct_float_keys {
-                    (load, store, false, false, true)
-                } else {
-                    (
-                        keys.load64_frame
-                            .or(keys.load64)
-                            .ok_or(RuntimeSpillError::ConstraintMismatch)?,
-                        keys.store64.ok_or(RuntimeSpillError::ConstraintMismatch)?,
-                        false,
-                        false,
-                        false,
-                    )
-                }
-            }
-            // Prefer direct stack-relative 128-bit frame loads/stores when the target
-            // exposes them, avoiding an extra `FrameAddress` instruction per spill/reload.
-            SpillWidth::Packed128 => match (
-                keys.packed_load_128_frame.or(keys.packed_load_128),
-                keys.packed_store_128_frame.or(keys.packed_store_128),
-            ) {
-                (Some(load), Some(store)) => (
-                    load,
-                    store,
-                    keys.packed_load_128_frame.is_some(),
-                    keys.packed_store_128_frame.is_some(),
+    let direct_float_frame = direct_float_keys.is_some();
+    let (load_key, store_key, direct_packed) = match width {
+        SpillWidth::Word => {
+            if let Some((load, store)) = direct_float_keys {
+                (load, store, false)
+            } else {
+                (
+                    keys.load64_frame
+                        .or(keys.load64)
+                        .ok_or(RuntimeSpillError::ConstraintMismatch)?,
+                    keys.store64.ok_or(RuntimeSpillError::ConstraintMismatch)?,
                     false,
-                ),
-                (None, _) | (_, None) => return Err(RuntimeSpillError::UnsupportedValue),
-            },
-            // A target without 256-bit packed moves cannot spill a 256-bit packed vector.
-            SpillWidth::Packed256 => match (keys.packed_load_256, keys.packed_store_256) {
-                (Some(load), Some(store)) => (load, store, false, false, false),
-                (None, _) | (_, None) => return Err(RuntimeSpillError::UnsupportedValue),
-            },
-            SpillWidth::Packed512 => match (keys.packed_load_512, keys.packed_store_512) {
-                (Some(load), Some(store)) => (load, store, false, false, false),
-                (None, _) | (_, None) => return Err(RuntimeSpillError::UnsupportedValue),
-            },
-        };
+                )
+            }
+        }
+        SpillWidth::Packed128 => packed_keys(
+            keys.packed_load_128_frame,
+            keys.packed_store_128_frame,
+            keys.packed_load_128,
+            keys.packed_store_128,
+        )?,
+        SpillWidth::Packed256 => packed_keys(
+            keys.packed_load_256_frame,
+            keys.packed_store_256_frame,
+            keys.packed_load_256,
+            keys.packed_store_256,
+        )?,
+        SpillWidth::Packed512 => packed_keys(
+            keys.packed_load_512_frame,
+            keys.packed_store_512_frame,
+            keys.packed_load_512,
+            keys.packed_store_512,
+        )?,
+    };
     let load = environment
         .constraint(load_key)
         .ok_or(RuntimeSpillError::ConstraintMismatch)?;
     let store = environment
         .constraint(store_key)
         .ok_or(RuntimeSpillError::ConstraintMismatch)?;
-    let direct_frame_load = (!packed && !direct_float_frame && load.operands.len() == 1)
-        || direct_packed_load
-        || direct_float_frame;
-    let direct_frame_store = !packed || direct_packed_store || direct_float_frame;
+    let direct_frame_load =
+        (!packed && load.operands.len() == 1) || direct_packed || direct_float_frame;
+    let direct_frame_store = !packed || direct_packed;
     let transfer_kind = match width {
         SpillWidth::Word => {
             if direct_float_frame {
@@ -232,15 +218,13 @@ pub(crate) fn verify_spill_constraints<'source>(
                 SpillTransferKind::FloatWordCarrierIndirectLoad
             }
         }
-        SpillWidth::Packed128 => {
-            if direct_packed_load && direct_packed_store {
-                SpillTransferKind::Packed128DirectFrame
+        SpillWidth::Packed128 | SpillWidth::Packed256 | SpillWidth::Packed512 => {
+            if direct_packed {
+                SpillTransferKind::PackedDirectFrame(width)
             } else {
-                SpillTransferKind::Packed128Indirect
+                SpillTransferKind::PackedIndirect(width)
             }
         }
-        SpillWidth::Packed256 => SpillTransferKind::Packed256Indirect,
-        SpillWidth::Packed512 => SpillTransferKind::Packed512Indirect,
     };
     let descriptor = transfer_kind.descriptor();
     debug_assert_eq!(
@@ -536,7 +520,7 @@ fn packed_rows_fit(
     }
     let load_shape: &[(register_model::RegisterOperandAccess, RegisterClassId)] =
         if direct_frame_load {
-            if load.operands.len() == 2 {
+            if expected_bits == 128 && load.operands.len() == 2 {
                 &[(Def, victim.class), (Def, pointer_class)]
             } else {
                 &[(Def, victim.class)]
@@ -546,7 +530,7 @@ fn packed_rows_fit(
         };
     let store_shape: &[(register_model::RegisterOperandAccess, RegisterClassId)] =
         if direct_frame_store {
-            if store.operands.len() == 2 {
+            if expected_bits == 128 && store.operands.len() == 2 {
                 &[(Use, victim.class), (Def, pointer_class)]
             } else {
                 &[(Use, victim.class)]

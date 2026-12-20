@@ -1,0 +1,165 @@
+use {hardware}/x86_64/avx.omg;
+use {hardware}/x86_64/avx512.omg;
+use {hardware}/x86_64/x86_64.omg as reg;
+
+public trait WideChecks {
+    machine compare()
+        crashes? Trap;
+}
+
+public machine main()
+    crashes? Trap {
+    pressure_ymm();
+    pressure_zmm();
+}
+
+// Consume the chain in reverse so every intermediate remains live at the peak.
+public machine pressure_ymm()
+    satisfies WideChecks::compare
+    crashes? Trap {
+    let value1: |reg|::M256 = |reg|::M256 {
+        lanes: [1.0f32, 2.0f32, 3.0f32, 4.0f32, 5.0f32, 6.0f32, 7.0f32, 8.0f32]
+    };
+    let value2: |reg|::M256 = |avx|::mm256_add_ps(@value1, @value1);
+    let value3: |reg|::M256 = |avx|::mm256_add_ps(@value2, @value1);
+    let value4: |reg|::M256 = |avx|::mm256_add_ps(@value3, @value1);
+    let value5: |reg|::M256 = |avx|::mm256_add_ps(@value4, @value1);
+    let value6: |reg|::M256 = |avx|::mm256_add_ps(@value5, @value1);
+    let value7: |reg|::M256 = |avx|::mm256_add_ps(@value6, @value1);
+    let value8: |reg|::M256 = |avx|::mm256_add_ps(@value7, @value1);
+    let value9: |reg|::M256 = |avx|::mm256_add_ps(@value8, @value1);
+    let value10: |reg|::M256 = |avx|::mm256_add_ps(@value9, @value1);
+    let value11: |reg|::M256 = |avx|::mm256_add_ps(@value10, @value1);
+    let value12: |reg|::M256 = |avx|::mm256_add_ps(@value11, @value1);
+    let value13: |reg|::M256 = |avx|::mm256_add_ps(@value12, @value1);
+    let value14: |reg|::M256 = |avx|::mm256_add_ps(@value13, @value1);
+    let value15: |reg|::M256 = |avx|::mm256_add_ps(@value14, @value1);
+    let value16: |reg|::M256 = |avx|::mm256_add_ps(@value15, @value1);
+    let value17: |reg|::M256 = |avx|::mm256_add_ps(@value16, @value1);
+    let value18: |reg|::M256 = |avx|::mm256_add_ps(@value17, @value1);
+    let sum17: |reg|::M256 = |avx|::mm256_add_ps(@value18, @value17);
+    let sum16: |reg|::M256 = |avx|::mm256_add_ps(@sum17, @value16);
+    let sum15: |reg|::M256 = |avx|::mm256_add_ps(@sum16, @value15);
+    let sum14: |reg|::M256 = |avx|::mm256_add_ps(@sum15, @value14);
+    let sum13: |reg|::M256 = |avx|::mm256_add_ps(@sum14, @value13);
+    let sum12: |reg|::M256 = |avx|::mm256_add_ps(@sum13, @value12);
+    let sum11: |reg|::M256 = |avx|::mm256_add_ps(@sum12, @value11);
+    let sum10: |reg|::M256 = |avx|::mm256_add_ps(@sum11, @value10);
+    let sum9: |reg|::M256 = |avx|::mm256_add_ps(@sum10, @value9);
+    let sum8: |reg|::M256 = |avx|::mm256_add_ps(@sum9, @value8);
+    let sum7: |reg|::M256 = |avx|::mm256_add_ps(@sum8, @value7);
+    let sum6: |reg|::M256 = |avx|::mm256_add_ps(@sum7, @value6);
+    let sum5: |reg|::M256 = |avx|::mm256_add_ps(@sum6, @value5);
+    let sum4: |reg|::M256 = |avx|::mm256_add_ps(@sum5, @value4);
+    let sum3: |reg|::M256 = |avx|::mm256_add_ps(@sum4, @value3);
+    let sum2: |reg|::M256 = |avx|::mm256_add_ps(@sum3, @value2);
+    let sum1: |reg|::M256 = |avx|::mm256_add_ps(@sum2, @value1);
+    transition sum1.lanes[0] == 171.0f32 && sum1.lanes[1] == 342.0f32 && sum1.lanes[2] == 513.0f32 && sum1.lanes[3] == 684.0f32 && sum1.lanes[4] == 855.0f32
+            && sum1.lanes[5] == 1026.0f32 && sum1.lanes[6] == 1197.0f32 && sum1.lanes[7] == 1368.0f32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Consume the chain in reverse so every intermediate remains live at the peak.
+public machine pressure_zmm()
+    satisfies WideChecks::compare
+    crashes? Trap {
+    let value1: |reg|::M512 = |reg|::M512 {
+        lanes: [
+            1.0f32,
+            2.0f32,
+            3.0f32,
+            4.0f32,
+            5.0f32,
+            6.0f32,
+            7.0f32,
+            8.0f32,
+            9.0f32,
+            10.0f32,
+            11.0f32,
+            12.0f32,
+            13.0f32,
+            14.0f32,
+            15.0f32,
+            16.0f32
+        ]
+    };
+    let value2: |reg|::M512 = |avx512|::mm512_add_ps(@value1, @value1);
+    let value3: |reg|::M512 = |avx512|::mm512_add_ps(@value2, @value1);
+    let value4: |reg|::M512 = |avx512|::mm512_add_ps(@value3, @value1);
+    let value5: |reg|::M512 = |avx512|::mm512_add_ps(@value4, @value1);
+    let value6: |reg|::M512 = |avx512|::mm512_add_ps(@value5, @value1);
+    let value7: |reg|::M512 = |avx512|::mm512_add_ps(@value6, @value1);
+    let value8: |reg|::M512 = |avx512|::mm512_add_ps(@value7, @value1);
+    let value9: |reg|::M512 = |avx512|::mm512_add_ps(@value8, @value1);
+    let value10: |reg|::M512 = |avx512|::mm512_add_ps(@value9, @value1);
+    let value11: |reg|::M512 = |avx512|::mm512_add_ps(@value10, @value1);
+    let value12: |reg|::M512 = |avx512|::mm512_add_ps(@value11, @value1);
+    let value13: |reg|::M512 = |avx512|::mm512_add_ps(@value12, @value1);
+    let value14: |reg|::M512 = |avx512|::mm512_add_ps(@value13, @value1);
+    let value15: |reg|::M512 = |avx512|::mm512_add_ps(@value14, @value1);
+    let value16: |reg|::M512 = |avx512|::mm512_add_ps(@value15, @value1);
+    let value17: |reg|::M512 = |avx512|::mm512_add_ps(@value16, @value1);
+    let value18: |reg|::M512 = |avx512|::mm512_add_ps(@value17, @value1);
+    let value19: |reg|::M512 = |avx512|::mm512_add_ps(@value18, @value1);
+    let value20: |reg|::M512 = |avx512|::mm512_add_ps(@value19, @value1);
+    let value21: |reg|::M512 = |avx512|::mm512_add_ps(@value20, @value1);
+    let value22: |reg|::M512 = |avx512|::mm512_add_ps(@value21, @value1);
+    let value23: |reg|::M512 = |avx512|::mm512_add_ps(@value22, @value1);
+    let value24: |reg|::M512 = |avx512|::mm512_add_ps(@value23, @value1);
+    let value25: |reg|::M512 = |avx512|::mm512_add_ps(@value24, @value1);
+    let value26: |reg|::M512 = |avx512|::mm512_add_ps(@value25, @value1);
+    let value27: |reg|::M512 = |avx512|::mm512_add_ps(@value26, @value1);
+    let value28: |reg|::M512 = |avx512|::mm512_add_ps(@value27, @value1);
+    let value29: |reg|::M512 = |avx512|::mm512_add_ps(@value28, @value1);
+    let value30: |reg|::M512 = |avx512|::mm512_add_ps(@value29, @value1);
+    let value31: |reg|::M512 = |avx512|::mm512_add_ps(@value30, @value1);
+    let value32: |reg|::M512 = |avx512|::mm512_add_ps(@value31, @value1);
+    let value33: |reg|::M512 = |avx512|::mm512_add_ps(@value32, @value1);
+    let value34: |reg|::M512 = |avx512|::mm512_add_ps(@value33, @value1);
+    let sum33: |reg|::M512 = |avx512|::mm512_add_ps(@value34, @value33);
+    let sum32: |reg|::M512 = |avx512|::mm512_add_ps(@sum33, @value32);
+    let sum31: |reg|::M512 = |avx512|::mm512_add_ps(@sum32, @value31);
+    let sum30: |reg|::M512 = |avx512|::mm512_add_ps(@sum31, @value30);
+    let sum29: |reg|::M512 = |avx512|::mm512_add_ps(@sum30, @value29);
+    let sum28: |reg|::M512 = |avx512|::mm512_add_ps(@sum29, @value28);
+    let sum27: |reg|::M512 = |avx512|::mm512_add_ps(@sum28, @value27);
+    let sum26: |reg|::M512 = |avx512|::mm512_add_ps(@sum27, @value26);
+    let sum25: |reg|::M512 = |avx512|::mm512_add_ps(@sum26, @value25);
+    let sum24: |reg|::M512 = |avx512|::mm512_add_ps(@sum25, @value24);
+    let sum23: |reg|::M512 = |avx512|::mm512_add_ps(@sum24, @value23);
+    let sum22: |reg|::M512 = |avx512|::mm512_add_ps(@sum23, @value22);
+    let sum21: |reg|::M512 = |avx512|::mm512_add_ps(@sum22, @value21);
+    let sum20: |reg|::M512 = |avx512|::mm512_add_ps(@sum21, @value20);
+    let sum19: |reg|::M512 = |avx512|::mm512_add_ps(@sum20, @value19);
+    let sum18: |reg|::M512 = |avx512|::mm512_add_ps(@sum19, @value18);
+    let sum17: |reg|::M512 = |avx512|::mm512_add_ps(@sum18, @value17);
+    let sum16: |reg|::M512 = |avx512|::mm512_add_ps(@sum17, @value16);
+    let sum15: |reg|::M512 = |avx512|::mm512_add_ps(@sum16, @value15);
+    let sum14: |reg|::M512 = |avx512|::mm512_add_ps(@sum15, @value14);
+    let sum13: |reg|::M512 = |avx512|::mm512_add_ps(@sum14, @value13);
+    let sum12: |reg|::M512 = |avx512|::mm512_add_ps(@sum13, @value12);
+    let sum11: |reg|::M512 = |avx512|::mm512_add_ps(@sum12, @value11);
+    let sum10: |reg|::M512 = |avx512|::mm512_add_ps(@sum11, @value10);
+    let sum9: |reg|::M512 = |avx512|::mm512_add_ps(@sum10, @value9);
+    let sum8: |reg|::M512 = |avx512|::mm512_add_ps(@sum9, @value8);
+    let sum7: |reg|::M512 = |avx512|::mm512_add_ps(@sum8, @value7);
+    let sum6: |reg|::M512 = |avx512|::mm512_add_ps(@sum7, @value6);
+    let sum5: |reg|::M512 = |avx512|::mm512_add_ps(@sum6, @value5);
+    let sum4: |reg|::M512 = |avx512|::mm512_add_ps(@sum5, @value4);
+    let sum3: |reg|::M512 = |avx512|::mm512_add_ps(@sum4, @value3);
+    let sum2: |reg|::M512 = |avx512|::mm512_add_ps(@sum3, @value2);
+    let sum1: |reg|::M512 = |avx512|::mm512_add_ps(@sum2, @value1);
+    transition sum1.lanes[0] == 595.0f32 && sum1.lanes[1] == 1190.0f32 && sum1.lanes[2] == 1785.0f32 && sum1.lanes[3] == 2380.0f32 && sum1.lanes[4] == 2975.0f32
+            && sum1.lanes[5] == 3570.0f32 && sum1.lanes[6] == 4165.0f32 && sum1.lanes[7] == 4760.0f32 && sum1.lanes[8] == 5355.0f32 && sum1.lanes[9] == 5950.0f32
+            && sum1.lanes[10] == 6545.0f32 && sum1.lanes[11] == 7140.0f32 && sum1.lanes[12] == 7735.0f32 && sum1.lanes[13] == 8330.0f32 && sum1.lanes[14] == 8925.0f32
+            && sum1.lanes[15] == 9520.0f32 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

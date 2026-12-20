@@ -426,6 +426,62 @@ fn encode_memory_signed(
         return Err(X86_64FrameProtocolError::PhysicalRegisterModelMismatch);
     }
     let mut bytes = Vec::with_capacity(12);
+    if matches!(byte_size, 32 | 64) {
+        use crate::x86_64_encoding::packed_integer::{Instruction, ZmmLane};
+        use target_x86_64::X86VectorBank;
+        let bank = if byte_size == 32 {
+            X86VectorBank::Ymm
+        } else {
+            X86VectorBank::Zmm
+        };
+        let vector = bank
+            .encoding(model, view)
+            .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?;
+        let transfer = match (byte_size, load) {
+            (32, true) if vector < 16 => Instruction::VmovdquYmmLoad {
+                destination_ymm: vector,
+                base,
+                disp: displacement,
+            },
+            (32, false) if vector < 16 => Instruction::VmovdquYmmStore {
+                source_ymm: vector,
+                base,
+                disp: displacement,
+            },
+            // High YMM views use the existing EVEX.VL VMOVDQU32 encoding.
+            (32, true) => Instruction::VmovupsYmmLoad {
+                destination_ymm: vector,
+                base,
+                disp: displacement,
+            },
+            (32, false) => Instruction::VmovupsYmmStore {
+                source_ymm: vector,
+                base,
+                disp: displacement,
+            },
+            (64, true) => Instruction::LoadIntegerZmm {
+                lane: ZmmLane::Qword,
+                destination_zmm: vector,
+                base,
+                displacement,
+            },
+            (64, false) => Instruction::StoreIntegerZmm {
+                lane: ZmmLane::Qword,
+                source_zmm: vector,
+                base,
+                displacement,
+            },
+            _ => {
+                return Err(X86_64FrameProtocolError::UnsupportedTransferWidth(
+                    byte_size,
+                ));
+            }
+        };
+        transfer
+            .encode(&mut bytes)
+            .ok_or(X86_64FrameProtocolError::UnknownOrUnsupportedView(view))?;
+        return Ok(bytes);
+    }
     if let Some(number) = xmm_register_code(model, view)? {
         if number >= 16 {
             use crate::x86_64_encoding::packed_integer::Instruction;

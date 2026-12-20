@@ -2528,6 +2528,46 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             32,
             &[0xf2, 0x44, 0x0f, 0x11, 0x44, 0x24, 0x20],
         ),
+        (
+            Kind::PackedLoad256Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::PackedLoad256Frame,
+            &["ymm0"],
+            127,
+            &[0xc5, 0xfe, 0x6f, 0x44, 0x24, 0x7f],
+        ),
+        (
+            Kind::PackedStore256Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::PackedStore256Frame,
+            &["ymm8"],
+            128,
+            &[0xc5, 0x7e, 0x7f, 0x84, 0x24, 0x80, 0, 0, 0],
+        ),
+        (
+            Kind::PackedLoad512Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::PackedLoad512Frame,
+            &["zmm31"],
+            -8192,
+            &[0x62, 0x61, 0xfe, 0x48, 0x6f, 0x7c, 0x24, 0x80],
+        ),
+        (
+            Kind::PackedStore512Frame {
+                slot: local,
+                byte_offset: 0,
+            },
+            Family::PackedStore512Frame,
+            &["zmm0"],
+            48,
+            &[0x62, 0xf1, 0xfe, 0x48, 0x7f, 0x84, 0x24, 48, 0, 0, 0],
+        ),
         // Packed XMM spills use unaligned MOVUPS even on an SSE-only host.
         (
             Kind::PackedLoad128Frame {
@@ -2576,6 +2616,39 @@ fn direct_frame_loads_and_stores_encode_compact_rsp_forms_and_reject_overlong() 
             enc
         );
     }
+
+    let wide = Kind::PackedLoad512Frame {
+        slot: local,
+        byte_offset: 0,
+    };
+    let key = Key {
+        family: Family::PackedLoad512Frame,
+        variant: 0,
+    };
+    for (names, offset, alignment) in [
+        (&["ymm0"][..], 0, 1),
+        (&["zmm0", "rax"], 0, 1),
+        (&["zmm0"], 0, 64),
+        (&["zmm0"], i64::from(i32::MAX) + 1, 1),
+        (&["zmm0"], i64::from(i32::MIN) - 1, 1),
+    ] {
+        assert!(
+            encode_x86_64_selected_frame_form(p, wide, key, &views(p, names), offset, alignment)
+                .is_err()
+        );
+    }
+    assert!(
+        validate_x86_64_selected_frame_form(
+            p,
+            wide,
+            key,
+            &views(p, &["zmm0"]),
+            48,
+            1,
+            &[0x62, 0xf1, 0xfe, 0x48, 0x6f, 0x44, 0x24, 48]
+        )
+        .is_err()
+    );
 
     // Over-aligned slots first form the aligned address. XMM transfers use
     // r13 as scratch, which requires a disp8 byte even at offset zero.

@@ -180,7 +180,11 @@ pub fn validate_row(
         | SelectedInstructionKind::Store8Frame { .. }
         | SelectedInstructionKind::Store16Frame { .. }
         | SelectedInstructionKind::Store32Frame { .. }
+        | SelectedInstructionKind::PackedLoad256Frame { .. }
+        | SelectedInstructionKind::PackedLoad512Frame { .. }
         | SelectedInstructionKind::PackedLoad128Frame { .. }
+        | SelectedInstructionKind::PackedStore256Frame { .. }
+        | SelectedInstructionKind::PackedStore512Frame { .. }
         | SelectedInstructionKind::PackedStore128Frame { .. }
         | SelectedInstructionKind::PackedLoad128FramePair { .. }
         | SelectedInstructionKind::PackedStore128FramePair { .. }
@@ -277,7 +281,11 @@ pub fn validate_row(
                                 | SelectedInstructionKind::Store8Frame { .. }
                                 | SelectedInstructionKind::Store16Frame { .. }
                                 | SelectedInstructionKind::Store32Frame { .. }
+                                | SelectedInstructionKind::PackedLoad256Frame { .. }
+                                | SelectedInstructionKind::PackedLoad512Frame { .. }
                                 | SelectedInstructionKind::PackedLoad128Frame { .. }
+                                | SelectedInstructionKind::PackedStore256Frame { .. }
+                                | SelectedInstructionKind::PackedStore512Frame { .. }
                                 | SelectedInstructionKind::PackedStore128Frame { .. }
                                 | SelectedInstructionKind::LoadFloat64Frame { .. }
                                 | SelectedInstructionKind::StoreFloat64Frame { .. }
@@ -568,6 +576,16 @@ pub fn admits_address_operation(
                 byte_size: 8,
             }
         }
+        Kind::PackedLoad256Frame { slot, byte_offset } => Operation::LoadFrame {
+            slot,
+            byte_offset,
+            byte_size: 32,
+        },
+        Kind::PackedLoad512Frame { slot, byte_offset } => Operation::LoadFrame {
+            slot,
+            byte_offset,
+            byte_size: 64,
+        },
         Kind::PackedLoad128Frame { slot, byte_offset } => Operation::LoadFrame {
             slot,
             byte_offset,
@@ -597,6 +615,16 @@ pub fn admits_address_operation(
             slot,
             byte_offset,
             byte_size: 8,
+        },
+        Kind::PackedStore256Frame { slot, byte_offset } => Operation::StoreFrame {
+            slot,
+            byte_offset,
+            byte_size: 32,
+        },
+        Kind::PackedStore512Frame { slot, byte_offset } => Operation::StoreFrame {
+            slot,
+            byte_offset,
+            byte_size: 64,
         },
         Kind::PackedStore128Frame { slot, byte_offset } => Operation::StoreFrame {
             slot,

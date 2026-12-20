@@ -730,7 +730,11 @@ fn may_preserve_clobbers_family(family: selected_instructions::MachineAlternativ
             | selected_instructions::MachineAlternativeFamily::Store16Frame
             | selected_instructions::MachineAlternativeFamily::Store32Frame
             | selected_instructions::MachineAlternativeFamily::Store64
+            | selected_instructions::MachineAlternativeFamily::PackedLoad256Frame
+            | selected_instructions::MachineAlternativeFamily::PackedLoad512Frame
             | selected_instructions::MachineAlternativeFamily::PackedLoad128Frame
+            | selected_instructions::MachineAlternativeFamily::PackedStore256Frame
+            | selected_instructions::MachineAlternativeFamily::PackedStore512Frame
             | selected_instructions::MachineAlternativeFamily::PackedStore128Frame
             | selected_instructions::MachineAlternativeFamily::PackedLoad128FramePair
             | selected_instructions::MachineAlternativeFamily::PackedStore128FramePair

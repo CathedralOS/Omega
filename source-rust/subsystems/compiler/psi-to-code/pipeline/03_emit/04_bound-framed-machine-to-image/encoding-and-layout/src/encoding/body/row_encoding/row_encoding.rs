@@ -192,7 +192,11 @@ fn route_of(kind: SelectedInstructionKind) -> RowRoute {
         | Kind::Store8Frame { .. }
         | Kind::Store16Frame { .. }
         | Kind::Store32Frame { .. }
+        | Kind::PackedLoad256Frame { .. }
+        | Kind::PackedLoad512Frame { .. }
         | Kind::PackedLoad128Frame { .. }
+        | Kind::PackedStore256Frame { .. }
+        | Kind::PackedStore512Frame { .. }
         | Kind::PackedStore128Frame { .. }
         | Kind::PackedLoad128FramePair { .. }
         | Kind::PackedStore128FramePair { .. }

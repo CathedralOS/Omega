@@ -307,6 +307,8 @@ impl SelectedInstructionKind {
             | Self::Store8Frame { .. }
             | Self::Store16Frame { .. }
             | Self::Store32Frame { .. }
+            | Self::PackedStore256Frame { .. }
+            | Self::PackedStore512Frame { .. }
             | Self::PackedStore128Frame { .. }
             | Self::PackedStore128FramePair { .. }
             | Self::StoreFloat64Frame { .. } => InstructionEffect {
@@ -725,6 +727,8 @@ impl SelectedInstructionKind {
             | Self::Load16Frame { .. }
             | Self::Load32Frame { .. }
             | Self::Load64Frame { .. }
+            | Self::PackedLoad256Frame { .. }
+            | Self::PackedLoad512Frame { .. }
             | Self::PackedLoad128Frame { .. }
             | Self::PackedLoad128FramePair { .. }
             | Self::LoadFloat64Frame { .. } => InstructionEffect {
@@ -1776,7 +1780,11 @@ impl SelectedInstructionKind {
             | Self::Store8Frame { .. }
             | Self::Store16Frame { .. }
             | Self::Store32Frame { .. }
+            | Self::PackedLoad256Frame { .. }
+            | Self::PackedLoad512Frame { .. }
             | Self::PackedLoad128Frame { .. }
+            | Self::PackedStore256Frame { .. }
+            | Self::PackedStore512Frame { .. }
             | Self::PackedStore128Frame { .. }
             | Self::PackedLoad128FramePair { .. }
             | Self::PackedStore128FramePair { .. }

@@ -219,7 +219,11 @@ macro_rules! declared_semantics {
             | Semantic::Store8Frame
             | Semantic::Store16Frame
             | Semantic::Store32Frame
+            | Semantic::PackedLoad256Frame
+            | Semantic::PackedLoad512Frame
             | Semantic::PackedLoad128Frame
+            | Semantic::PackedStore256Frame
+            | Semantic::PackedStore512Frame
             | Semantic::PackedStore128Frame
             | Semantic::LoadFloat64Frame
             | Semantic::StoreFloat64Frame
@@ -1249,6 +1253,28 @@ pub(super) fn declaration(
             },
             crate::encoder_resolved(4, Some(28)),
         ),
+        Semantic::PackedLoad256Frame => (
+            MachineMemoryEffect::ReadFrameStorageV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![],
+            vec![0],
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count: 32,
+            },
+            crate::encoder_resolved(5, Some(11)),
+        ),
+        Semantic::PackedLoad512Frame => (
+            MachineMemoryEffect::ReadFrameStorageV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![],
+            vec![0],
+            MachineEncodedMemoryEffect::ReadFrameStorageV1 {
+                stack_pointer,
+                byte_count: 64,
+            },
+            crate::encoder_resolved(7, Some(11)),
+        ),
         Semantic::PackedLoad128Frame => (
             MachineMemoryEffect::ReadFrameStorageV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
@@ -1259,6 +1285,28 @@ pub(super) fn declaration(
                 byte_count: 16,
             },
             crate::encoder_resolved(4, Some(30)),
+        ),
+        Semantic::PackedStore256Frame => (
+            MachineMemoryEffect::WriteFrameStorageV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![],
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count: 32,
+            },
+            crate::encoder_resolved(5, Some(11)),
+        ),
+        Semantic::PackedStore512Frame => (
+            MachineMemoryEffect::WriteFrameStorageV1,
+            MachineTrapBehavior::MayArchitecturalFaultV1,
+            vec![0],
+            vec![],
+            MachineEncodedMemoryEffect::WriteFrameStorageV1 {
+                stack_pointer,
+                byte_count: 64,
+            },
+            crate::encoder_resolved(7, Some(11)),
         ),
         Semantic::PackedStore128Frame => (
             MachineMemoryEffect::WriteFrameStorageV1,

@@ -330,3 +330,97 @@ fn host_x86_64_colors_large_aggregates_across_calls_and_disjoint_arms() {
         "expected simultaneous_big to keep both simultaneously live 4 KiB aggregates disjoint (>= 12,288 B); frames={non_zero_frames:?}"
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wide_vector_pressure_emits_direct_stack_spills_and_agrees_with_psi() {
+    let scratch = ScratchDir::create("wide-vector-spills");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = manifest.join("../../../../").canonicalize().unwrap();
+    let compiler = resolve_omega_binary(&root);
+    let fixture = manifest.join("tests/fixtures/simd/positive/wide_spills/build.omg");
+    let build = || {
+        let mut command = Command::new(&compiler);
+        command
+            .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+            .args(["build", "--target", "linux_x86_64", "--build-dir"])
+            .arg(scratch.path());
+        command
+    };
+    checked(build().arg("--every-validator").arg(&fixture));
+    let image = scratch.path().join("omega-program");
+    let assembly = checked(
+        Command::new("objdump")
+            .args([
+                "-D",
+                "-b",
+                "binary",
+                "-m",
+                "i386:x86-64",
+                "-Mintel",
+                "--no-show-raw-insn",
+            ])
+            .arg(&image),
+    );
+    let text = String::from_utf8(assembly.stdout).unwrap();
+    // Match full-width transfers at the same stack displacement. A move via
+    // a materialized pointer cannot satisfy either side of the pair.
+    for (mnemonic, bank) in [("vmovdqu", "ymm"), ("vmovdqu64", "zmm")] {
+        let mut stores = Vec::new();
+        let mut paired = 0;
+        for line in text.lines() {
+            let Some((_, instruction)) = line.split_once(':') else {
+                continue;
+            };
+            let Some((opcode, operands)) = instruction.trim().split_once(char::is_whitespace)
+            else {
+                continue;
+            };
+            if !stores.is_empty() {
+                assert_ne!(
+                    opcode, "lea",
+                    "address materialized inside {bank} spill interval: {line}"
+                );
+            }
+            if opcode != mnemonic {
+                continue;
+            }
+            let Some((destination, source)) = operands.trim().split_once(',') else {
+                continue;
+            };
+            if source.starts_with(bank) && destination.contains("[rsp") {
+                stores.push(destination);
+            }
+            if destination.starts_with(bank) && source.contains("[rsp") {
+                let position = stores
+                    .iter()
+                    .position(|slot| *slot == source)
+                    .expect("reload matches a previous spill");
+                stores.swap_remove(position);
+                paired += 1;
+            }
+        }
+        assert!(
+            paired >= 2 && stores.is_empty(),
+            "expected two or more direct {bank} spill pairs, found {paired}, unmatched {stores:?}"
+        );
+    }
+    if std::arch::is_x86_feature_detected!("avx512f") {
+        let output = checked(&mut Command::new(&image));
+        assert!(output.stdout.is_empty() && output.stderr.is_empty());
+        let comparison = checked(build().arg("--compare-tests").arg(&fixture));
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&comparison.stdout),
+            String::from_utf8_lossy(&comparison.stderr)
+        );
+        for name in ["pressure_ymm", "pressure_zmm"] {
+            assert!(
+                report.lines().any(
+                    |line| line.contains(name) && line.contains("native/Psi comparison agrees")
+                ),
+                "{report}"
+            );
+        }
+    }
+}

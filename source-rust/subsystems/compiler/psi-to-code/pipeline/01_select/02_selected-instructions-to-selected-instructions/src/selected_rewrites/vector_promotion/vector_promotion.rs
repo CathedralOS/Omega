@@ -4017,6 +4017,8 @@ fn wide_vector_operation(kind: SelectedInstructionKind) -> bool {
             | Kind::StreamingCopy
             | Kind::PackedLoad512 { .. }
             | Kind::PackedStore512 { .. }
+            | Kind::PackedLoad512Frame { .. }
+            | Kind::PackedStore512Frame { .. }
             | Kind::PackedLoadInteger512 { .. }
             | Kind::PackedStoreInteger512 { .. }
             | Kind::PackedCopy512Reg

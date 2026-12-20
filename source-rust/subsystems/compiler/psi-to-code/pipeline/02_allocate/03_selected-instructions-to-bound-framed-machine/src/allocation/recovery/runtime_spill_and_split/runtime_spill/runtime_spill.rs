@@ -164,17 +164,75 @@ pub(crate) enum SpillWidth {
     /// An 8-byte `Store64`/`Load64` pair, through a general-purpose carrier
     /// when the value lives in another class.
     Word,
-    /// A 16-byte `PackedStore128`/`PackedLoad128` pair through a `FrameAddress`
-    /// pointer, for a 128-bit value that fills its vector register.
     Packed128,
-    /// A 32-byte `PackedStore256`/`PackedLoad256` pair through a `FrameAddress`
-    /// pointer, for a 256-bit value that fills its vector register.
     Packed256,
     Packed512,
 }
 
 impl SpillWidth {
-    /// Whether this spill moves a packed vector through a `FrameAddress` pointer.
+    pub(crate) fn indirect_load(self) -> selected_instructions::SelectedInstructionKind {
+        use selected_instructions::SelectedInstructionKind;
+        match self {
+            Self::Packed128 => SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            Self::Packed256 => SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            Self::Packed512 => SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
+            Self::Word => SelectedInstructionKind::Load64 { byte_offset: 0 },
+        }
+    }
+    pub(crate) fn indirect_store(self) -> selected_instructions::SelectedInstructionKind {
+        use selected_instructions::SelectedInstructionKind;
+        match self {
+            Self::Packed128 => SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+            Self::Packed256 => SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+            Self::Packed512 => SelectedInstructionKind::PackedStore512 { byte_offset: 0 },
+            Self::Word => unreachable!("word stores always address the frame directly"),
+        }
+    }
+
+    pub(crate) fn frame_load(
+        self,
+        slot: selected_instructions::FrameStorageSlotId,
+    ) -> selected_instructions::SelectedInstructionKind {
+        use selected_instructions::SelectedInstructionKind;
+        match self {
+            Self::Packed128 => SelectedInstructionKind::PackedLoad128Frame {
+                slot,
+                byte_offset: 0,
+            },
+            Self::Packed256 => SelectedInstructionKind::PackedLoad256Frame {
+                slot,
+                byte_offset: 0,
+            },
+            Self::Packed512 => SelectedInstructionKind::PackedLoad512Frame {
+                slot,
+                byte_offset: 0,
+            },
+            Self::Word => unreachable!("expected packed transfer"),
+        }
+    }
+    pub(crate) fn frame_store(
+        self,
+        slot: selected_instructions::FrameStorageSlotId,
+    ) -> selected_instructions::SelectedInstructionKind {
+        use selected_instructions::SelectedInstructionKind;
+        match self {
+            Self::Packed128 => SelectedInstructionKind::PackedStore128Frame {
+                slot,
+                byte_offset: 0,
+            },
+            Self::Packed256 => SelectedInstructionKind::PackedStore256Frame {
+                slot,
+                byte_offset: 0,
+            },
+            Self::Packed512 => SelectedInstructionKind::PackedStore512Frame {
+                slot,
+                byte_offset: 0,
+            },
+            Self::Word => unreachable!("expected packed transfer"),
+        }
+    }
+
+    /// Packed spills transfer the entire register.
     pub(crate) fn is_packed(self) -> bool {
         matches!(
             self,
@@ -183,8 +241,8 @@ impl SpillWidth {
     }
 
     /// The private slot's size and alignment: one naturally aligned word,
-    /// 16-byte vector, or 32-byte vector.
-    pub(crate) fn slot_shape(self) -> (u32, u16) {
+    /// or a full vector with 16-byte stack alignment.
+    pub(crate) const fn slot_shape(self) -> (u32, u16) {
         match self {
             SpillWidth::Word => (8, 8),
             SpillWidth::Packed128 => (16, 16),
