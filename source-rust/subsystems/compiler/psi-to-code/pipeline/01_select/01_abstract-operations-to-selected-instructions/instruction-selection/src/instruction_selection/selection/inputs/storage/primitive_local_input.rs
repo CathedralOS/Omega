@@ -57,7 +57,7 @@ pub(crate) fn local<'input>(
             .is_some_and(|declaration| {
                 declaration.shape == StructuralTypeShape::PrimitiveScalar(value.scalar_type)
             })
-        || calling_conventions::terminal_layout::register_storage_shape(value.scalar_type)
+        || calling_conventions::terminal_layout::scalar_shape(value.scalar_type).ok()
             != Some(*shape)
     {
         return None;

@@ -1,0 +1,12 @@
+public data Token [linear] dropped by retire { word: u13; }
+public machine retire(token: Token) { let Token { word as _ } = move token; }
+data Pair { left: Token; right: Token; }
+machine consume<T>(value: T) -> T reaches none { move value }
+machine main() crashes? Trap {
+    let pair: Pair = Pair { left: Token { word: 8191u13 }, right: Token { word: 42u13 } };
+    let first: Token = consume::<Token>(move pair.left);
+    let sibling: u13 = pair.right.word;
+    transition first.word +% 1u13 == 0u13 && sibling == 42u13 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

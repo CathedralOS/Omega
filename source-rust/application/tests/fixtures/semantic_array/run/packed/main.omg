@@ -1,0 +1,33 @@
+use {omega}/language/core/memory/layout.omg;
+
+domain u3::Mode requires self >= 5u3;
+data Flags [copy] { mode: u3 in Mode; code: u5; }
+Compact satisfies |layout|::Layout<Flags> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::Bits {
+                container: 0, container_width: 8, destination_lsb: 0, source_lsb: 0, width: 3
+            }
+        };
+        entries[1] = |layout|::FieldEntry {
+            key: schema.fields[1].key,
+            representation: |layout|::FieldPlan::Bits {
+                container: 0, container_width: 8, destination_lsb: 3, source_lsb: 0, width: 5
+            }
+        };
+        |layout|::LayoutPlan {
+            entries: entries, entry_count: 2, size_fixed: 1, size_is_dynamic: false, align: 1
+        }
+    }
+}
+machine main() crashes? Trap {
+    mutable flags: |layout|::LayoutStorage<Flags, Compact>;
+    flags.mode = 5u3 as +Mode;
+    flags.code = 17u5;
+    let bytes: @[u8; 1] = @flags as @[u8; 1];
+    transition bytes[0] == 141u8 && (flags.mode as -Mode) == 5u3 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

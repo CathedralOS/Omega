@@ -1,0 +1,8 @@
+data Bit [copy] { sign: i1; }
+machine flip(value: @Bit) -> i1 { value.sign +% -1i1 }
+machine main() crashes? Trap {
+    let value: Bit = Bit { sign: -1i1 };
+    transition flip(@value) == 0i1 { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

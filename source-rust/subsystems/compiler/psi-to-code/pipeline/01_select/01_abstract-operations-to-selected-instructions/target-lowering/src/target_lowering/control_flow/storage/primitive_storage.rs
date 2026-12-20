@@ -51,7 +51,8 @@ pub(crate) fn shape(
 }
 
 pub(crate) fn native_shape(scalar: ScalarType) -> Option<ValueShape> {
-    calling_conventions::terminal_layout::register_storage_shape(scalar)
+    // A local occupies its full memory layout, including multiword integers.
+    calling_conventions::terminal_layout::scalar_shape(scalar).ok()
 }
 
 fn unsigned(function: &AbstractFunction, bits: u16) -> Result<ScalarType, LoweringError> {
