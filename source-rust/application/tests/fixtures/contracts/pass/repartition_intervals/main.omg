@@ -1,6 +1,6 @@
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/proof/foundation.omg as proof;
-use {omega}/language/core/memory/content.omg as content;
+use {omega}/language/core/memory/measure.omg as content;
 use {omega}/language/core/math/nat.omg as nat;
 
 data Pieces {
@@ -12,8 +12,8 @@ requires
     left.base == 0, left.length == 4u64,
     right.base == 4, right.length == 4u64
 ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
-    separate(|extent|::Granted::content(old(@left)), |extent|::Granted::content(old(@right))),
-    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))
+    separate(|extent|::Granted::measure(old(@left)), |extent|::Granted::measure(old(@right))),
+    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))
 {
     let { base as left_base, length as left_length } = left;
     let { base as right_base, length as right_length } = right;

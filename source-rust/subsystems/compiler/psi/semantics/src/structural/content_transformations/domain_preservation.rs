@@ -450,9 +450,7 @@ fn visit_projection_fields(
     mut field: impl FnMut(&[String]) -> Option<()>,
 ) -> Option<()> {
     match expression {
-        ContentProjectionExpression::CountedQuantity(scalar) => {
-            visit_scalar_fields(scalar, &mut field, 0)
-        }
+        ContentProjectionExpression::Quantity(scalar) => visit_scalar_fields(scalar, &mut field, 0),
         ContentProjectionExpression::IntervalSet(intervals) => {
             intervals.iter().try_for_each(|(start, end)| {
                 visit_scalar_fields(start, &mut field, 0)?;

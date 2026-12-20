@@ -1,4 +1,4 @@
-// Forms structural-domain content-projection expressions (`CountedQuantity`
+// Forms structural-domain content-projection expressions (`Quantity`
 // and `IntervalSet`) and proves their natural-number and ordering obligations.
 
 use super::{
@@ -31,8 +31,8 @@ pub(super) fn form<'a>(
             || !matches!(
                 (expression, projection.algebra.kind),
                 (
-                    ContentProjectionExpression::CountedQuantity(_),
-                    ContentAlgebraKind::CountedQuantity
+                    ContentProjectionExpression::Quantity(_),
+                    ContentAlgebraKind::Quantity
                 ) | (
                     ContentProjectionExpression::IntervalSet(_),
                     ContentAlgebraKind::IntervalSet
@@ -61,7 +61,7 @@ pub(super) fn form<'a>(
         );
         let check = |scope: &mut Scope<'_, '_>| -> Result<(), BindingError> {
             match expression {
-                ContentProjectionExpression::CountedQuantity(value) => {
+                ContentProjectionExpression::Quantity(value) => {
                     natural(scope, domain.carrier, subject, value)?;
                 }
                 ContentProjectionExpression::IntervalSet(members) => {

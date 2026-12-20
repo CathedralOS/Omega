@@ -358,11 +358,11 @@ fn deep_content_scalars_clone_compare_order_hash_and_fingerprint_on_one_megabyte
         assert_eq!(s3.cmp(&s1), std::cmp::Ordering::Greater);
         assert_eq!(hash_of(&s1), hash_of(&s2));
         let algebra = ContentAlgebra {
-            kind: ContentAlgebraKind::CountedQuantity,
+            kind: ContentAlgebraKind::Quantity,
             parameter: "Byte".into(),
         };
-        let e1 = ContentProjectionExpression::CountedQuantity(s1);
-        let e2 = ContentProjectionExpression::CountedQuantity(s2);
+        let e1 = ContentProjectionExpression::Quantity(s1);
+        let e2 = ContentProjectionExpression::Quantity(s2);
         assert_eq!(
             e1.report_fingerprint(&algebra),
             e2.report_fingerprint(&algebra)

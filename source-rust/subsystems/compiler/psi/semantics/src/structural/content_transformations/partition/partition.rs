@@ -678,12 +678,11 @@ mod tests {
         let carrier_id: StructuralTypeId = id(1);
         let domain_id: StructuralDomainId = id(1);
         let algebra = ContentAlgebra {
-            kind: ContentAlgebraKind::CountedQuantity,
+            kind: ContentAlgebraKind::Quantity,
             parameter: "Bytes".into(),
         };
-        let expression = ContentProjectionExpression::CountedQuantity(
-            ContentProjectionScalar::Natural("1".into()),
-        );
+        let expression =
+            ContentProjectionExpression::Quantity(ContentProjectionScalar::Natural("1".into()));
         let projection = ContentProjectionIdentity {
             domain: id(1),
             projection_report_fingerprint: expression.report_fingerprint(&algebra),

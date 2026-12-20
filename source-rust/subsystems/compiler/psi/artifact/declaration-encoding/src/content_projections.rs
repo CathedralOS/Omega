@@ -20,7 +20,7 @@ pub fn encode_content_projection_expression(
                 encode_capacity_scalar(writer, end)?;
             }
         }
-        ContentProjectionExpression::CountedQuantity(magnitude) => {
+        ContentProjectionExpression::Quantity(magnitude) => {
             writer.u8(2);
             encode_capacity_scalar(writer, magnitude)?;
         }
@@ -129,7 +129,7 @@ pub fn decode_content_projection_expression(
                 ))
             },
         )?)),
-        2 => Ok(ContentProjectionExpression::CountedQuantity(
+        2 => Ok(ContentProjectionExpression::Quantity(
             decode_capacity_scalar(reader)?,
         )),
         tag => Err(CodecError::InvalidTag("ContentProjectionExpression", tag)),

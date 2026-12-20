@@ -362,9 +362,9 @@ machine put_domain_counted_projection(
     put_bool(writer, target, true); // content_projection = Some(...)
     put_id(writer, target, 9u64); // ContentDomainId(9)
     put_u64(writer, target, 42u64); // projection_report_fingerprint
-    put_u8(writer, target, 2u8); // ContentAlgebraKind::CountedQuantity
+    put_u8(writer, target, 2u8); // ContentAlgebraKind::Quantity
     put_string(writer, target, "p\"q\\r\ns");
-    put_u8(writer, target, 2u8); // ContentProjectionExpression::CountedQuantity
+    put_u8(writer, target, 2u8); // ContentProjectionExpression::Quantity
     // Subtract(Successor(SubjectField(["items"])), Natural("1"))
     put_u32(writer, target, 4u32);
     put_u8(writer, target, 1u8);
@@ -1834,7 +1834,7 @@ machine verify_content_projection_and_sync_report(
     expect_segment(
         actual,
         @mutable pos,
-        "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=Some(StructuralContentProjection { identity: ContentProjectionIdentity { domain: ContentDomainId(9), projection_report_fingerprint: 42 }, algebra: ContentAlgebra { kind: CountedQuantity, parameter: \"p\\\"q\\\\r\\ns\" }, expression: CountedQuantity(Subtract(Successor(SubjectField([\"items\"])), Natural(\"1\"))) })\n"
+        "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=Some(StructuralContentProjection { identity: ContentProjectionIdentity { domain: ContentDomainId(9), projection_report_fingerprint: 42 }, algebra: ContentAlgebra { kind: Quantity, parameter: \"p\\\"q\\\\r\\ns\" }, expression: Quantity(Subtract(Successor(SubjectField([\"items\"])), Natural(\"1\"))) })\n"
     );
     expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
     expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
@@ -1889,7 +1889,7 @@ public machine test_module_report_content_projection_and_sync_layout(
             let fp: [u8; 32] = summary.identity.program_fingerprint;
 
             // Positive twin: `inspect_non_scalar` renders full `StructuralContentProjection`
-            // (`IntervalSet` matching `floor` `domain:2` and `CountedQuantity` with string
+            // (`IntervalSet` matching `floor` `domain:2` and `Quantity` with string
             // escaping) plus `psisync-v6.1` with direct call callee `1:0:2,2:3`.
             let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(
                 @bufs.artifact[0u64..art_len],

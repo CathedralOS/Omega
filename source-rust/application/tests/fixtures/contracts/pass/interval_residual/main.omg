@@ -1,6 +1,6 @@
 use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/proof/foundation.omg as proof;
-use {omega}/language/core/memory/content.omg as content;
+use {omega}/language/core/memory/measure.omg as content;
 use {omega}/language/core/math/nat.omg as nat;
 
 data Pieces {
@@ -11,8 +11,8 @@ data Pieces {
 machine cut(whole: |extent|::Extent in |extent|::Extent::Granted) -> Pieces
 requires whole.base == 0, whole.length == 8u64
 ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
-    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),
-    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))
+    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),
+    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))
 {
     let { base as start, length as previous_length } = whole;
     Pieces {

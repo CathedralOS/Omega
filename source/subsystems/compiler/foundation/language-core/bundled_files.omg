@@ -12,7 +12,7 @@ public const BF_CORE_ATOMIC: u8 = 5u8;
 public const BF_CORE_BYTE_OBSERVATION: u8 = 6u8;
 public const BF_CORE_CODE_LAYOUT: u8 = 7u8;
 public const BF_CORE_CODE_SEGMENT: u8 = 8u8;
-public const BF_CORE_CONTENT: u8 = 9u8;
+public const BF_CORE_MEASURE: u8 = 9u8;
 public const BF_CORE_DATA_SEGMENT: u8 = 10u8;
 public const BF_CORE_EQUALITY: u8 = 11u8;
 public const BF_CORE_EXTENT: u8 = 12u8;
@@ -117,7 +117,7 @@ public machine bundled_file_core_relative_path(
         6u8 -> "collections/byte_observation.omg",
         7u8 -> "hardware/code_layout.omg",
         8u8 -> "hardware/code_segment.omg",
-        9u8 -> "memory/content.omg",
+        9u8 -> "memory/measure.omg",
         10u8 -> "hardware/data_segment.omg",
         11u8 -> "proof/equality.omg",
         12u8 -> "memory/extent.omg",
@@ -261,7 +261,7 @@ public machine bundled_file_from_core_relative_path(
                             _ -> none
                         }
                     },
-                    18u64 -> match_bundled(path, BF_CORE_CONTENT),
+                    18u64 -> match_bundled(path, BF_CORE_MEASURE),
                     25u64 -> match_bundled(path, BF_CORE_REPRESENTATION),
                     27u64 -> match_bundled(path, BF_CORE_NATURAL_PROJECTION),
                     _ -> none

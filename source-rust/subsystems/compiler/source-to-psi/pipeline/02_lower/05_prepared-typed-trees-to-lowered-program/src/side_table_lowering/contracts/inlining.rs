@@ -1811,7 +1811,7 @@ pub(super) fn try_lower_identity_call(
             .and_then(|symbol| context.resolved.intrinsic(symbol.raw()));
         if matches!(
             intrinsic,
-            Some(IntrinsicDeclaration::IntervalSet | IntrinsicDeclaration::CountedQuantity)
+            Some(IntrinsicDeclaration::IntervalSet | IntrinsicDeclaration::Quantity)
         ) {
             return Ok(None);
         }

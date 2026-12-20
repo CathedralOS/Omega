@@ -448,7 +448,7 @@ public machine test_domain_content_projections_and_establishment_routes()
     write_route(@mutable writer, @mutable buffer[..], |domain_catalog|::ROUTE_BOUNDARY_REQUIREMENT, 15u32, 16u32);
     require_ok(|wire|::write_bool(@mutable writer, @mutable buffer[..], false));
 
-    // Domain 2: CountedQuantity content projection + present empty routes list.
+    // Domain 2: Quantity content projection + present empty routes list.
     let second_start: u64 = writer.offset;
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 2u64));
     require_ok(|wire|::write_id(@mutable writer, @mutable buffer[..], 12u64));

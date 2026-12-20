@@ -1,4 +1,4 @@
-// Translates closed content projections (`CountedQuantity`, `IntervalSet`) and conservation identities into Stage 06 `ContentEquation` obligations.
+// Translates closed content projections (`Quantity`, `IntervalSet`) and conservation identities into Stage 06 `ContentEquation` obligations.
 use super::*;
 use crate::body::{ContentEquation, ProjectedContent};
 use semantic_vocabulary::{
@@ -237,27 +237,27 @@ fn read_projection(
     let symbol = context
         .resolved
         .type_symbol(context.dense_index, state.return_type)
-        .ok_or("core Content requires IntervalSet<Space> or CountedQuantity<Unit>")?;
+        .ok_or("core Measure requires IntervalSet<Space> or Quantity<Unit>")?;
     let constructor = context
         .resolved
         .intrinsic(symbol.raw())
         .filter(|intrinsic| {
             matches!(
                 intrinsic,
-                IntrinsicDeclaration::CountedQuantity | IntrinsicDeclaration::IntervalSet
+                IntrinsicDeclaration::Quantity | IntrinsicDeclaration::IntervalSet
             )
         })
-        .ok_or("core Content requires IntervalSet<Space> or CountedQuantity<Unit>")?;
+        .ok_or("core Measure requires IntervalSet<Space> or Quantity<Unit>")?;
     let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
         syntax.type_references.type_reference(state.return_type)
     else {
-        return Err("core Content requires IntervalSet<Space> or CountedQuantity<Unit>");
+        return Err("core Measure requires IntervalSet<Space> or Quantity<Unit>");
     };
     let [unit] = syntax.type_references.type_reference_handles(*arguments) else {
-        return Err("core Content requires IntervalSet<Space> or CountedQuantity<Unit>");
+        return Err("core Measure requires IntervalSet<Space> or Quantity<Unit>");
     };
     let algebra_parameter = carrier_name_for_type_reference(context, *unit)
-        .ok_or("core Content requires IntervalSet<Space> or CountedQuantity<Unit>")?;
+        .ok_or("core Measure requires IntervalSet<Space> or Quantity<Unit>")?;
     let [statement] = items.statements(state.statements) else {
         return Err("unresolved content projection body");
     };
@@ -291,9 +291,9 @@ fn read_projection(
         return Err("unresolved content projection body");
     }
     let (kind, expression) = match constructor {
-        IntrinsicDeclaration::CountedQuantity if fields.len() == 1 => (
-            ContentAlgebraKind::CountedQuantity,
-            Projection::CountedQuantity(field("magnitude")?),
+        IntrinsicDeclaration::Quantity if fields.len() == 1 => (
+            ContentAlgebraKind::Quantity,
+            Projection::Quantity(field("magnitude")?),
         ),
         IntrinsicDeclaration::IntervalSet if fields.len() == 2 => {
             let lower = field("start")?;
@@ -337,8 +337,8 @@ pub(crate) fn is_projection_in_resolved(
                 syntax,
                 resolved,
                 std::slice::from_ref(&clause.trait_name),
-                &["language", "core", "memory", "content"],
-                "Content",
+                &["language", "core", "memory", "measure"],
+                "Measure",
             ) && clause
                 .requirement
                 .as_ref()
@@ -388,11 +388,11 @@ fn term(
         return Ok(None);
     };
     let arguments = expressions.expression_handles(call.arguments);
-    if intrinsic_expression(context, handle) == Some(IntrinsicDeclaration::Residual) {
+    if intrinsic_expression(context, handle) == Some(IntrinsicDeclaration::Remainder) {
         return Err(crate::reject(
             scope.machine_id,
             crate::SourceOrigin::of(expressions.source_span(handle)),
-            "nested residual requires an independent containment proof",
+            "nested remainder requires an independent containment proof",
         ));
     }
     if intrinsic_expression(context, handle) == Some(IntrinsicDeclaration::Snapshot) {
@@ -518,40 +518,40 @@ pub(super) fn equation(
     else {
         return Ok(None);
     };
-    // residual(whole, kept) = rest iff whole = separate(kept, rest), and
-    // nested residual(residual(whole, a), b) = c iff whole = separate(a, b, c).
+    // remainder(whole, kept) = rest iff whole = separate(kept, rest), and
+    // nested remainder(remainder(whole, a), b) = c iff whole = separate(a, b, c).
     // The existing conservation obligation proves containment and disjointness.
     let mut left = *left;
     let mut right = *right;
-    let is_residual = |expr: ExpressionHandle| {
+    let is_remainder = |expr: ExpressionHandle| {
         matches!(
             context.syntax.expressions.expression(expr),
             ExpressionNode::Call(_)
-        ) && intrinsic_expression(context, expr) == Some(IntrinsicDeclaration::Residual)
+        ) && intrinsic_expression(context, expr) == Some(IntrinsicDeclaration::Remainder)
     };
-    if !is_residual(left) && is_residual(right) {
+    if !is_remainder(left) && is_remainder(right) {
         std::mem::swap(&mut left, &mut right);
     }
     let mut kept_parts = Vec::new();
-    while is_residual(left) {
-        let ExpressionNode::Call(residual) = context.syntax.expressions.expression(left) else {
+    while is_remainder(left) {
+        let ExpressionNode::Call(remainder) = context.syntax.expressions.expression(left) else {
             break;
         };
         let [whole, part] = context
             .syntax
             .expressions
-            .expression_handles(residual.arguments)
+            .expression_handles(remainder.arguments)
         else {
             return Ok(None);
         };
         left = *whole;
         kept_parts.push(*part);
     }
-    if !kept_parts.is_empty() && is_residual(right) {
+    if !kept_parts.is_empty() && is_remainder(right) {
         return Err(crate::reject(
             scope.machine_id,
             crate::SourceOrigin::of(context.syntax.expressions.source_span(handle)),
-            "residual on both sides requires an independent containment proof",
+            "remainder on both sides requires an independent containment proof",
         ));
     }
     let Some((algebra, left)) = term(context, scope, left, 0)? else {

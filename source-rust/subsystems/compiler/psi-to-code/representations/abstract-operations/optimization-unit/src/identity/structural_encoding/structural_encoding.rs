@@ -496,7 +496,7 @@ pub(super) fn encode_claim_projection(
 pub(super) fn encode_content_algebra(bytes: &mut CanonicalBytes, algebra: &ContentAlgebra) {
     bytes.u8(match algebra.kind {
         ContentAlgebraKind::IntervalSet => 1,
-        ContentAlgebraKind::CountedQuantity => 2,
+        ContentAlgebraKind::Quantity => 2,
     });
     bytes.string(&algebra.parameter);
 }

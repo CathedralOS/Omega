@@ -2215,7 +2215,7 @@ fn source_content_and_source_integer_theories() {
         .carrier(
             &mut arena,
             &mut decls,
-            ContentAlgebraKind::CountedQuantity,
+            ContentAlgebraKind::Quantity,
             p0,
             Level::Constant(0),
         )
@@ -2640,7 +2640,7 @@ fn connectives_disjunctions_content_conservation_and_equality_transport() {
     )
     .unwrap();
     let alg = ContentAlgebra {
-        kind: ContentAlgebraKind::CountedQuantity,
+        kind: ContentAlgebraKind::Quantity,
         parameter: "items".into(),
     };
     let cterm = |field: &str| ContentTerm::Projection {

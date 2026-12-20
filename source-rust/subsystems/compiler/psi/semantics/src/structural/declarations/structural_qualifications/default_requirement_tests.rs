@@ -359,11 +359,10 @@ fn a_partial_write_preserves_constant_content_and_still_owes_its_predicate() {
     let input = &mut machine.structural_parameters[0];
     input.qualifications.push(owner.id);
     let algebra = ContentAlgebra {
-        kind: ContentAlgebraKind::CountedQuantity,
+        kind: ContentAlgebraKind::Quantity,
         parameter: "Bytes".into(),
     };
-    let value =
-        ContentProjectionExpression::CountedQuantity(ContentProjectionScalar::Natural("2".into()));
+    let value = ContentProjectionExpression::Quantity(ContentProjectionScalar::Natural("2".into()));
     owner.content_projection = Some(terminal_psi::StructuralContentProjection {
         identity: ContentProjectionIdentity {
             domain: ContentDomainId::new(owner.semantic_domain.get()).unwrap(),
@@ -389,7 +388,7 @@ fn a_partial_write_preserves_constant_content_and_still_owes_its_predicate() {
             .is_err()
     );
     let projection = domains[0].content_projection.as_mut().unwrap();
-    projection.expression = ContentProjectionExpression::CountedQuantity(
+    projection.expression = ContentProjectionExpression::Quantity(
         ContentProjectionScalar::RuntimeScalarEmbedding(vec!["length".into()]),
     );
     projection.identity.projection_report_fingerprint = projection
@@ -420,11 +419,10 @@ fn a_whole_stored_value_delivers_the_content_domain_its_destination_displays() {
         .qualifications
         .push(owner.id);
     let algebra = ContentAlgebra {
-        kind: ContentAlgebraKind::CountedQuantity,
+        kind: ContentAlgebraKind::Quantity,
         parameter: "Bytes".into(),
     };
-    let value =
-        ContentProjectionExpression::CountedQuantity(ContentProjectionScalar::Natural("2".into()));
+    let value = ContentProjectionExpression::Quantity(ContentProjectionScalar::Natural("2".into()));
     owner.content_projection = Some(terminal_psi::StructuralContentProjection {
         identity: ContentProjectionIdentity {
             domain: ContentDomainId::new(owner.semantic_domain.get()).unwrap(),
@@ -969,11 +967,10 @@ fn zero_initialization_skips_inactive_sum_variant_wildcard_qualifications() {
     let mut content_domain = domain(payload_id);
     content_domain.predicate.as_mut().unwrap().proposition = Proposition::Truth;
     let algebra = ContentAlgebra {
-        kind: ContentAlgebraKind::CountedQuantity,
+        kind: ContentAlgebraKind::Quantity,
         parameter: "Bytes".into(),
     };
-    let value =
-        ContentProjectionExpression::CountedQuantity(ContentProjectionScalar::Natural("1".into()));
+    let value = ContentProjectionExpression::Quantity(ContentProjectionScalar::Natural("1".into()));
     content_domain.content_projection = Some(terminal_psi::StructuralContentProjection {
         identity: ContentProjectionIdentity {
             domain: ContentDomainId::new(content_domain.semantic_domain.get()).unwrap(),
@@ -1082,12 +1079,11 @@ fn exclusive_call_honors_callee_membership_ensures_and_reference_display() {
         decl.identity = TerminalIdentityIndex(id as u32);
         decl.predicate.as_mut().unwrap().proposition = Proposition::Truth;
         let algebra = ContentAlgebra {
-            kind: ContentAlgebraKind::CountedQuantity,
+            kind: ContentAlgebraKind::Quantity,
             parameter: "Bytes".into(),
         };
-        let value = ContentProjectionExpression::CountedQuantity(ContentProjectionScalar::Natural(
-            "1".into(),
-        ));
+        let value =
+            ContentProjectionExpression::Quantity(ContentProjectionScalar::Natural("1".into()));
         decl.content_projection = Some(terminal_psi::StructuralContentProjection {
             identity: ContentProjectionIdentity {
                 domain: ContentDomainId::new(id).unwrap(),

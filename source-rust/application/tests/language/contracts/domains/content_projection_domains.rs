@@ -1,13 +1,13 @@
-// Verifies core `Content` resource algebras (`IntervalSet` and `CountedQuantity`),
+// Verifies core `Content` resource algebras (`IntervalSet` and `Quantity`),
 // conservation laws, residuals, and boundary content guarantees across Psi and checking.
 
 use super::program;
 
-const ARBITRARY_ALGEBRA: &str = r#"use {omega}/language/core/memory/content.omg as algebra;
+const ARBITRARY_ALGEBRA: &str = r#"use {omega}/language/core/memory/measure.omg as algebra;
 data Region { length: u64; }
 domain Region::Owned;
 machine Owned::measure(subject: @Region) -> u64
-satisfies |algebra|::Content<Region, u64>::project { subject.length }
+satisfies |algebra|::Measure<Region, u64>::project { subject.length }
 machine retain(input: Region in Owned) -> Region in Owned { input }
 machine main() {}"#;
 
@@ -16,7 +16,7 @@ fn a_declaring_package_cannot_choose_an_arbitrary_content_algebra() {
     let (output, report) = program::invoke(ARBITRARY_ALGEBRA, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("core Content requires IntervalSet<Space> or CountedQuantity<Unit>"),
+        report.contains("core Measure requires IntervalSet<Space> or Quantity<Unit>"),
         "{report}"
     );
 }
@@ -25,21 +25,21 @@ fn a_declaring_package_cannot_choose_an_arbitrary_content_algebra() {
 fn a_user_content_trait_keeps_its_declared_algebra() {
     let source = ARBITRARY_ALGEBRA
         .replace(
-            "use {omega}/language/core/memory/content.omg as algebra;",
-            "trait Content<Owner, A> { machine project(subject: @Owner) -> A; }",
+            "use {omega}/language/core/memory/measure.omg as algebra;",
+            "trait Measure<Owner, A> { machine project(subject: @Owner) -> A; }",
         )
-        .replace("|algebra|::Content", "Content");
+        .replace("|algebra|::Measure", "Measure");
     program::assert_silent_return(&source);
 }
 
-const FIELD_PROJECTION: &str = r#"use {omega}/language/core/memory/content.omg as algebra;
+const FIELD_PROJECTION: &str = r#"use {omega}/language/core/memory/measure.omg as algebra;
 use {omega}/language/core/math/nat.omg as nat;
 data Bytes {}
 data Region { length: u64; }
 domain Region::Owned;
-machine Owned::measure(subject: @Region) -> |algebra|::CountedQuantity<Bytes>
-satisfies |algebra|::Content<Region, |algebra|::CountedQuantity<Bytes>>::project {
-    |algebra|::CountedQuantity { magnitude: embed(subject.length) as |nat|::Nat }
+machine Owned::measure(subject: @Region) -> |algebra|::Quantity<Bytes>
+satisfies |algebra|::Measure<Region, |algebra|::Quantity<Bytes>>::project {
+    |algebra|::Quantity { magnitude: embed(subject.length) as |nat|::Nat }
 }
 machine retain(input: Region in Owned) -> Region in Owned { input }
 machine main() {}"#;
@@ -77,7 +77,7 @@ fn a_content_projector_covers_each_carrier_lifetime_independently() {
             "Owned::measure(subject: @Region)",
             "Owned::measure<'a, 'b>(subject: @Region<'a, 'b>)",
         )
-        .replace("::Content<Region,", "::Content<Region<'a, 'b>,")
+        .replace("::Measure<Region,", "::Measure<Region<'a, 'b>,")
         .replace(
             "retain(input: Region in Owned) -> Region in Owned",
             "retain<'a, 'b>(input: Region<'a, 'b> in Owned) -> Region<'a, 'b> in Owned",
@@ -87,7 +87,7 @@ fn a_content_projector_covers_each_carrier_lifetime_independently() {
 
     let narrower = source
         .replace("subject: @Region<'a, 'b>", "subject: @Region<'a, 'a>")
-        .replace("::Content<Region<'a, 'b>,", "::Content<Region<'a, 'a>,");
+        .replace("::Measure<Region<'a, 'b>,", "::Measure<Region<'a, 'a>,");
     let (output, report) = program::invoke(&narrower, &["--check"]);
     assert!(
         !output.status.success()
@@ -106,11 +106,11 @@ fn a_content_projection_retains_the_selected_unit_and_its_subject_field() {
         .find(|line| line.starts_with("domain ") && line.contains("Owned"))
         .expect(&report);
     assert!(
-        domain.contains("kind: CountedQuantity") && domain.contains("Bytes"),
+        domain.contains("kind: Quantity") && domain.contains("Bytes"),
         "{domain}"
     );
     assert!(
-        domain.contains(r#"CountedQuantity(RuntimeScalarEmbedding(["length"]))"#),
+        domain.contains(r#"Quantity(RuntimeScalarEmbedding(["length"]))"#),
         "{domain}"
     );
 }
@@ -135,7 +135,7 @@ fn an_arbitrary_helper_call_remains_outside_the_content_projection_fragment() {
 fn interval_projection_orders_proof_naturals_before_qualifying_the_resource() {
     let source = FIELD_PROJECTION
         .replace("data Region { length: u64; }", "data Region { base: address; length: u64; }")
-        .replace("CountedQuantity", "IntervalSet")
+        .replace("Quantity", "IntervalSet")
         .replace("magnitude: embed(subject.length) as |nat|::Nat", "start: embed(subject.base) as |nat|::Nat, end: (embed(subject.base) + embed(subject.length)) as |nat|::Nat");
     let (output, report) = program::invoke(&source, &["psi", "inspect", "--machine", "retain"]);
     assert!(output.status.success(), "{report}");
@@ -155,23 +155,23 @@ fn interval_projection_orders_proof_naturals_before_qualifying_the_resource() {
     );
 }
 
-const REBUILT_RESULT: &str = r#"use {omega}/language/core/memory/content.omg as algebra;
+const REBUILT_RESULT: &str = r#"use {omega}/language/core/memory/measure.omg as algebra;
 use {omega}/language/core/math/nat.omg as nat;
 use {omega}/language/core/proof/foundation.omg as proof;
 data Bytes {}
 data Region [linear] dropped by drop_region { length: u64; }
 domain Region::Owned;
-machine Owned::measure(subject: @Region) -> |algebra|::CountedQuantity<Bytes>
-satisfies |algebra|::Content<Region, |algebra|::CountedQuantity<Bytes>>::project {
-    |algebra|::CountedQuantity { magnitude: embed(subject.length) as |nat|::Nat }
+machine Owned::measure(subject: @Region) -> |algebra|::Quantity<Bytes>
+satisfies |algebra|::Measure<Region, |algebra|::Quantity<Bytes>>::project {
+    |algebra|::Quantity { magnitude: embed(subject.length) as |nat|::Nat }
 }
 machine drop_region(region: Region) { let Region { length as _ } = move region; }
 machine retain(input: Region in Owned) -> Region in Owned
-ensures |proof|::Identity::<|algebra|::CountedQuantity<Bytes>>(Owned::measure(old(@input)), Owned::measure(@result))
+ensures |proof|::Identity::<|algebra|::Quantity<Bytes>>(Owned::measure(old(@input)), Owned::measure(@result))
 { input }
 machine rebuild(input: Region in Owned) -> Region
 ensures result in Owned,
-    |proof|::Identity::<|algebra|::CountedQuantity<Bytes>>(Owned::measure(old(@input)), Owned::measure(@result))
+    |proof|::Identity::<|algebra|::Quantity<Bytes>>(Owned::measure(old(@input)), Owned::measure(@result))
 {
     let kept: Region in Owned = retain(input);
     let { length } = kept;
@@ -375,22 +375,22 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
 
     // Symmetric, chained, and separated-kept forms reduce to the same partition.
     let symmetric = source.replace(
-        "    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),\n    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
-        "    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)),\n    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)))",
+        "    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),\n    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
+        "    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)),\n    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)))",
     );
     let (output, report) = program::invoke(&symmetric, &inspect);
     assert!(output.status.success(), "{report}");
 
     let chained = source.replace(
-        "    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),\n    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
-        "    residual(residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)), |extent|::Granted::content(@result.high)),\n    |extent|::Granted::content(@result.low))",
+        "    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),\n    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
+        "    remainder(remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)), |extent|::Granted::measure(@result.high)),\n    |extent|::Granted::measure(@result.low))",
     );
     let (output, report) = program::invoke(&chained, &inspect);
     assert!(output.status.success(), "{report}");
 
     let separated_kept = source.replace(
-        "    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),\n    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
-        "    residual(|extent|::Granted::content(old(@whole)), separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high))),\n    |extent|::Granted::content(@result.middle))",
+        "    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),\n    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
+        "    remainder(|extent|::Granted::measure(old(@whole)), separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high))),\n    |extent|::Granted::measure(@result.middle))",
     );
     let (output, report) = program::invoke(&separated_kept, &inspect);
     assert!(output.status.success(), "{report}");
@@ -412,8 +412,8 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
 
     // Residuals on both sides or nested inside `separate` are refused.
     let both_sides = source.replace(
-        "    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
-        "    residual(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
+        "    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
+        "    remainder(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
     );
     let (output, report) = program::invoke(&both_sides, &inspect);
     assert!(
@@ -422,8 +422,8 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
     );
 
     let nested_in_separate = source.replace(
-        "    residual(|extent|::Granted::content(old(@whole)), |extent|::Granted::content(@result.middle)),\n    separate(|extent|::Granted::content(@result.low), |extent|::Granted::content(@result.high)))",
-        "    |extent|::Granted::content(old(@whole)),\n    separate(|extent|::Granted::content(@result.low), residual(|extent|::Granted::content(@result.middle), |extent|::Granted::content(@result.high))))",
+        "    remainder(|extent|::Granted::measure(old(@whole)), |extent|::Granted::measure(@result.middle)),\n    separate(|extent|::Granted::measure(@result.low), |extent|::Granted::measure(@result.high)))",
+        "    |extent|::Granted::measure(old(@whole)),\n    separate(|extent|::Granted::measure(@result.low), remainder(|extent|::Granted::measure(@result.middle), |extent|::Granted::measure(@result.high))))",
     );
     let (output, report) = program::invoke(&nested_in_separate, &inspect);
     assert!(
@@ -434,7 +434,7 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
     // `residual` is proof-only and cannot be called in executable code.
     let in_body = source.replace(
         "let { base as start, length as previous_length } = whole;",
-        "let _ = residual(0u64, 0u64);\n    let { base as start, length as previous_length } = whole;",
+        "let _ = remainder(0u64, 0u64);\n    let { base as start, length as previous_length } = whole;",
     );
     let (output, report) = program::invoke(&in_body, &inspect);
     assert!(!output.status.success(), "{report}");
@@ -442,21 +442,21 @@ fn an_interval_residual_can_have_two_disjoint_pieces() {
 
 #[test]
 fn counted_quantity_residual_checks_exact_difference_and_refuses_underflow() {
-    let source = r#"use {omega}/language/core/memory/content.omg as algebra;
+    let source = r#"use {omega}/language/core/memory/measure.omg as algebra;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg as nat;
 data Unit {}
 data Bundle [linear] { count: u64; }
 domain Bundle::Owned;
-machine Owned::measure(subject: @Bundle) -> |algebra|::CountedQuantity<Unit>
-satisfies |algebra|::Content<Bundle, |algebra|::CountedQuantity<Unit>>::project {
-    |algebra|::CountedQuantity { magnitude: embed(subject.count) as |nat|::Nat }
+machine Owned::measure(subject: @Bundle) -> |algebra|::Quantity<Unit>
+satisfies |algebra|::Measure<Bundle, |algebra|::Quantity<Unit>>::project {
+    |algebra|::Quantity { magnitude: embed(subject.count) as |nat|::Nat }
 }
 data Split { kept: Bundle in Owned; rest: Bundle in Owned; }
 machine take(whole: Bundle in Owned) -> Split
 requires whole.count == 8u64
-ensures |proof|::Identity::<|algebra|::CountedQuantity<Unit>>(
-    residual(Owned::measure(old(@whole)), Owned::measure(@result.kept)),
+ensures |proof|::Identity::<|algebra|::Quantity<Unit>>(
+    remainder(Owned::measure(old(@whole)), Owned::measure(@result.kept)),
     Owned::measure(@result.rest))
 {
     let { count as previous } = whole;
@@ -497,16 +497,16 @@ machine main() {}"#;
 
 // Machines that author their own interval laws over a package-local carrier;
 // nothing calls them from `main`, so each law is checked from its body alone.
-const AUTHORED_INTERVAL_LAWS: &str = r#"use {omega}/language/core/memory/content.omg;
+const AUTHORED_INTERVAL_LAWS: &str = r#"use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/types/drop.omg;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
 machine drop_region(region: Region) { let Region { base as _, length as _ } = move region; }
 domain Region::Owned;
-machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
-satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
+machine Owned::content(region: @Region) -> |measure|::IntervalSet<|nat|::Nat>
+satisfies |measure|::Measure<Region, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet { start: embed(region.base) as |nat|::Nat,
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
 }
 data Parts { left: Region in Owned; right: Region in Owned; }
@@ -514,7 +514,7 @@ machine split(whole: Region in Owned, cut: u64) -> Parts
 requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
 ensures result.left.base == whole.base, result.left.length == cut,
     result.right.base == whole.base + cut, result.right.length == whole.length - cut,
-    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     Owned::content(old(@whole)),
     separate(Owned::content(@result.left), Owned::content(@result.right)))
 {
@@ -526,7 +526,7 @@ ensures result.left.base == whole.base, result.left.length == cut,
 machine keep(region: Region in Owned) { |drop|::drop(region); }
 machine forward(left: Region in Owned, right: Region in Owned) -> Parts
 requires embed(left.base) + embed(left.length) == embed(right.base)
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     separate(Owned::content(old(@left)), Owned::content(old(@right))),
     separate(Owned::content(@result.left), Owned::content(@result.right)))
 {
@@ -535,7 +535,7 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
 }
 machine choose(left: Region in Owned, right: Region in Owned, selected: bool) -> Parts
 requires embed(left.base) + embed(left.length) == embed(right.base)
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     separate(Owned::content(old(@left)), Owned::content(old(@right))),
     separate(Owned::content(@result.left), Owned::content(@result.right)))
 {
@@ -546,12 +546,12 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
 }
 machine relay(left: Region in Owned, right: Region in Owned) -> Parts
 requires embed(left.base) + embed(left.length) == embed(right.base)
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     separate(Owned::content(old(@left)), Owned::content(old(@right))),
     separate(Owned::content(@result.left), Owned::content(@result.right)))
 { forward(left, right) }
 machine rebuild(region: Region in Owned) -> Region in Owned
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     Owned::content(old(@region)), Owned::content(@result))
 {
     let { base, length } = region;
@@ -560,7 +560,7 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
 machine merge(left: Region in Owned, right: Region in Owned) -> Region in Owned
 requires left.base <= 1000 && left.length <= 1000 && right.length <= 1000
     && right.base == left.base + left.length
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     separate(Owned::content(old(@left)), Owned::content(old(@right))),
     Owned::content(@result))
 {
@@ -570,7 +570,7 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
 }
 machine reunite(whole: Region in Owned, cut: u64) -> Region in Owned
 requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     Owned::content(old(@whole)), Owned::content(@result))
 {
     let parts: Parts = split(whole, cut);
@@ -687,28 +687,28 @@ fn a_wrapper_composes_conserving_calls_and_reopens_their_result() {
 // "Explicit call contracts") so enclosing machines rely on the written law.
 const NESTED_STATES: &str = r#"machine hand_over(left: Region in Owned, right: Region in Owned) -> Parts
 requires embed(left.base) + embed(left.length) == embed(right.base)
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     separate(Owned::content(old(@left)), Owned::content(old(@right))),
     separate(Owned::content(@result.left), Owned::content(@result.right)))
 {
     transition { _ -> carry(left, right) }
     machine carry(left: Region in Owned, right: Region in Owned) -> Parts
     requires embed(left.base) + embed(left.length) == embed(right.base)
-    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
         separate(Owned::content(old(@left)), Owned::content(old(@right))),
         separate(Owned::content(@result.left), Owned::content(@result.right)))
     { Parts { left: left, right: right } }
 }
 machine split_later(whole: Region in Owned, cut: u64) -> Parts
 requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
-ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
     Owned::content(old(@whole)),
     separate(Owned::content(@result.left), Owned::content(@result.right)))
 {
     transition { _ -> cut_now(whole, cut) }
     machine cut_now(whole: Region in Owned, cut: u64) -> Parts
     requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length
-    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
         Owned::content(old(@whole)),
         separate(Owned::content(@result.left), Owned::content(@result.right)))
     {
@@ -735,7 +735,7 @@ fn a_nested_state_conserves_the_content_its_body_returns() {
     // Omitting the nested state's written conservation law leaves its casts
     // introducing content nothing transfers (no implicit local call summary).
     let unwritten = source.replace(
-        "    machine cut_now(whole: Region in Owned, cut: u64) -> Parts\n    requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length\n    ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(\n        Owned::content(old(@whole)),\n        separate(Owned::content(@result.left), Owned::content(@result.right)))\n",
+        "    machine cut_now(whole: Region in Owned, cut: u64) -> Parts\n    requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length\n    ensures |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(\n        Owned::content(old(@whole)),\n        separate(Owned::content(@result.left), Owned::content(@result.right)))\n",
         "    machine cut_now(whole: Region in Owned, cut: u64) -> Parts\n    requires whole.base <= 1000 && whole.length <= 1000 && cut <= whole.length\n",
     );
     assert_ne!(unwritten, source);
@@ -808,20 +808,20 @@ fn a_cast_cannot_mint_the_root_of_a_content_domain() {
     );
 }
 
-const INDEPENDENT_PARTITION: &str = r#"use {omega}/language/core/memory/content.omg;
+const INDEPENDENT_PARTITION: &str = r#"use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
 domain Region::First;
 domain Region::Second;
-machine First::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
-satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
+machine First::content(region: @Region) -> |measure|::IntervalSet<|nat|::Nat>
+satisfies |measure|::Measure<Region, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet { start: embed(region.base) as |nat|::Nat,
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
 }
-machine Second::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
-satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
+machine Second::content(region: @Region) -> |measure|::IntervalSet<|nat|::Nat>
+satisfies |measure|::Measure<Region, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet { start: embed(region.base) as |nat|::Nat,
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat }
 }
 machine drop_region(region: Region) { let { base as _, length as _ } = region; }
@@ -829,11 +829,11 @@ data Parts { left: Region in First & Second; right: Region in First & Second; }
 machine partition(whole: Region in First & Second, requested: u64) -> Parts
 requires whole.base == 10 && whole.length == 48 && requested == 16
 ensures
-    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
         First::content(old(@whole)),
         separate(First::content(@result.left), First::content(@result.right))
     ),
-    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(
         Second::content(old(@whole)),
         separate(Second::content(@result.left), Second::content(@result.right))
     )
@@ -852,7 +852,7 @@ fn opening_an_input_needs_a_law_for_each_independent_qualification() {
     let (output, report) = program::invoke(INDEPENDENT_PARTITION, &["--check"]);
     assert!(output.status.success(), "{report}");
 
-    let second_law = "    ),\n    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(\n        Second::content(old(@whole)),\n        separate(Second::content(@result.left), Second::content(@result.right))\n    )";
+    let second_law = "    ),\n    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(\n        Second::content(old(@whole)),\n        separate(Second::content(@result.left), Second::content(@result.right))\n    )";
     assert!(INDEPENDENT_PARTITION.contains(second_law));
     let first_only = INDEPENDENT_PARTITION.replace(second_law, "    )");
     let (output, report) = program::invoke(&first_only, &["--check"]);
@@ -864,20 +864,20 @@ fn opening_an_input_needs_a_law_for_each_independent_qualification() {
     );
 }
 
-const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/memory/content.omg;
+const GENERIC_TRANSFER: &str = r#"use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 data Units {}
 data Payload {}
 data Region [linear] dropped by cleanup_region { amount: u64; }
 machine cleanup_region(region: Region) { let Region { amount as _ } = move region; }
 domain Region::Owned;
-machine Owned::content(region: @Region) -> |content|::CountedQuantity<Units>
-satisfies |content|::Content<Region, |content|::CountedQuantity<Units>>::project {
-    |content|::CountedQuantity { magnitude: embed(region.amount) as Nat }
+machine Owned::content(region: @Region) -> |measure|::Quantity<Units>
+satisfies |measure|::Measure<Region, |measure|::Quantity<Units>>::project {
+    |measure|::Quantity { magnitude: embed(region.amount) as Nat }
 }
 trait Transfer<T> {
     machine transfer(region: Region in Owned) -> Region in Owned
-    ensures |proof|::Identity::<|content|::CountedQuantity<Units>>(
+    ensures |proof|::Identity::<|measure|::Quantity<Units>>(
         Owned::content(old(@region)),
         Owned::content(@result)
     );
@@ -902,7 +902,7 @@ public boundary trait Transfer {
         machine pass(input: Region in Owned) -> Region
         reaches none
         ensures result in Owned,
-            |proof|::Identity::<|algebra|::CountedQuantity<Bytes>>(
+            |proof|::Identity::<|algebra|::Quantity<Bytes>>(
                 Owned::measure(old(@input)), Owned::measure(@result))
 ;
     }
@@ -1014,19 +1014,19 @@ fn a_content_guarantee_cannot_borrow_an_unqualified_input_or_an_entry_result() {
 
 const FORWARDER: &str = r#"use {omega}/language/core/memory/extent.omg as extent;
 use {omega}/language/core/proof/foundation.omg as proof;
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/math/nat.omg;
 public boundary trait Move {
     machine pass(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
     reaches none
     ensures result in |extent|::Extent::Granted,
-        |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(|extent|::Granted::content(old(@storage)), |extent|::Granted::content(@result))
+        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(|extent|::Granted::measure(old(@storage)), |extent|::Granted::measure(@result))
     crashes? Trap crashes? Abort;
 }
 machine forward(input: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
 ensures
     result in |extent|::Extent::Granted,
-    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(|extent|::Granted::content(old(@input)), |extent|::Granted::content(@result))
+    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(|extent|::Granted::measure(old(@input)), |extent|::Granted::measure(@result))
 crashes? Trap crashes? Abort
 { CALL(input) }
 machine main() {}"#;
@@ -1042,7 +1042,7 @@ machine keep(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|
 satisfies Move::pass
 reaches none
 ensures result in |extent|::Extent::Granted,
-    |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(|extent|::Granted::content(old(@storage)), |extent|::Granted::content(@result))
+    |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(|extent|::Granted::measure(old(@storage)), |extent|::Granted::measure(@result))
 crashes? Trap crashes? Abort
 { |extent|::VacantContentTransfer::transfer(storage) }
 Keeper satisfies Move { Move::pass = keep; }
@@ -1262,7 +1262,7 @@ fn a_forwarder_restates_the_interval_law_its_boundary_call_declares() {
     assert!(output.status.success(), "{report}");
 
     let lawless = declared.replace(
-        ",\n        |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(|extent|::Granted::content(old(@storage)), |extent|::Granted::content(@result))",
+        ",\n        |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(|extent|::Granted::measure(old(@storage)), |extent|::Granted::measure(@result))",
         "",
     );
     assert_ne!(lawless, declared);

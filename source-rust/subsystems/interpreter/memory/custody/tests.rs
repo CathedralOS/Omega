@@ -814,7 +814,7 @@ fn entry_content_follows_the_active_argument_claim() {
                 projection_report_fingerprint: 7,
             },
             algebra: ContentAlgebra {
-                kind: ContentAlgebraKind::CountedQuantity,
+                kind: ContentAlgebraKind::Quantity,
                 parameter: "Bytes".into(),
             },
         }],

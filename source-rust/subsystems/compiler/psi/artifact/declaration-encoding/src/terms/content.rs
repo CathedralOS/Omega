@@ -164,7 +164,7 @@ pub fn encode_content_algebra(
 ) -> Result<(), CodecError> {
     writer.u8(match algebra.kind {
         ContentAlgebraKind::IntervalSet => 1,
-        ContentAlgebraKind::CountedQuantity => 2,
+        ContentAlgebraKind::Quantity => 2,
     });
     writer.string("content algebra parameter", &algebra.parameter)
 }
@@ -205,7 +205,7 @@ fn encode_content_projection(writer: &mut Writer, term: &ContentTerm) -> Result<
 pub fn decode_content_algebra(reader: &mut Reader<'_>) -> Result<ContentAlgebra, CodecError> {
     let kind = match reader.u8()? {
         1 => ContentAlgebraKind::IntervalSet,
-        2 => ContentAlgebraKind::CountedQuantity,
+        2 => ContentAlgebraKind::Quantity,
         tag => return Err(CodecError::InvalidTag("ContentAlgebraKind", tag)),
     };
     Ok(ContentAlgebra {

@@ -1050,9 +1050,9 @@ impl SideTableSymbolIndex {
                     "CaseInfo" => Intrinsic::CaseInfo,
                     _ => continue,
                 },
-                SideTableSymbolKind::Data if module == Some(BundledFile::CoreContent) => match name
+                SideTableSymbolKind::Data if module == Some(BundledFile::CoreMeasure) => match name
                 {
-                    "CountedQuantity" => Intrinsic::CountedQuantity,
+                    "Quantity" => Intrinsic::Quantity,
                     "IntervalSet" => Intrinsic::IntervalSet,
                     _ => continue,
                 },
@@ -1213,7 +1213,7 @@ impl SideTableSymbolIndex {
                         "ensures" | "requires" | "holds" => Intrinsic::Predicate,
                         "old" => Intrinsic::Old,
                         "separate" => Intrinsic::Snapshot,
-                        "residual" => Intrinsic::Residual,
+                        "remainder" => Intrinsic::Remainder,
                         "embed" => Intrinsic::Embed,
                         "size_of" | "align_of" => Intrinsic::Extent,
                         "address_of" => Intrinsic::Address,

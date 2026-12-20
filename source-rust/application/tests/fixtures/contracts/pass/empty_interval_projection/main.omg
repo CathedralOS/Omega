@@ -1,11 +1,11 @@
-use {omega}/language/core/memory/content.omg as algebra;
+use {omega}/language/core/memory/measure.omg as algebra;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg as nat;
 data Space {}
 data Bundle [linear] { count: u64; }
 domain Bundle::Owned;
 machine Owned::measure(subject: @Bundle) -> |algebra|::IntervalSet<Space>
-satisfies |algebra|::Content<Bundle, |algebra|::IntervalSet<Space>>::project {
+satisfies |algebra|::Measure<Bundle, |algebra|::IntervalSet<Space>>::project {
     |algebra|::IntervalSet { start: embed(subject.count) as |nat|::Nat, end: embed(subject.count) as |nat|::Nat }
 }
 data Pieces { low: Bundle in Owned; high: Bundle in Owned; }

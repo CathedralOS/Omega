@@ -72,8 +72,8 @@ fn declared_entry_contents(
                     || !matches!(
                         (&owner.expression, owner.algebra.kind),
                         (
-                            ContentProjectionExpression::CountedQuantity(_),
-                            ContentAlgebraKind::CountedQuantity
+                            ContentProjectionExpression::Quantity(_),
+                            ContentAlgebraKind::Quantity
                         ) | (
                             ContentProjectionExpression::IntervalSet(_),
                             ContentAlgebraKind::IntervalSet

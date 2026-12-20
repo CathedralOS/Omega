@@ -1,4 +1,4 @@
 [
   {"name": "app", "files": ["main.omg"]},
-  {"name": "omega_language_core", "role": 1, "root": "source/library/core", "files": ["memory/extent.omg", "memory/access.omg", "memory/content.omg", "hardware/device.omg", "proof/foundation.omg", "memory/layout.omg", "math/nat.omg", "types/reflect.omg", "memory/run.omg", "types/option.omg", "proof/algebra.omg", "numeric/numeric_policy.omg", "numeric/integer.omg"]}
+  {"name": "omega_language_core", "role": 1, "root": "source/library/core", "files": ["memory/extent.omg", "memory/access.omg", "memory/measure.omg", "hardware/device.omg", "proof/foundation.omg", "memory/layout.omg", "math/nat.omg", "types/reflect.omg", "memory/run.omg", "types/option.omg", "proof/algebra.omg", "numeric/numeric_policy.omg", "numeric/integer.omg"]}
 ]

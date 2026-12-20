@@ -343,7 +343,7 @@ machine main() {
     );
 
     let vanishing_capacity_claim = r#"
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 data Region [linear] dropped by drop_region { base: address; length: u64; }
@@ -351,9 +351,9 @@ machine drop_region(region: Region) {
     let Region { base as _, length as _ } = move region;
 }
 domain Region::Owned;
-machine Owned::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
-satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
-    |content|::IntervalSet {
+machine Owned::content(region: @Region) -> |measure|::IntervalSet<|nat|::Nat>
+satisfies |measure|::Measure<Region, |measure|::IntervalSet<|nat|::Nat>>::project {
+    |measure|::IntervalSet {
         start: embed(region.base) as |nat|::Nat,
         end: (embed(region.base) + embed(region.length)) as |nat|::Nat
     }

@@ -46,7 +46,7 @@ machine sum_natural_quantities_loop(
     }
 }
 
-// Mirrors `Measurements::conserve` for CountedQuantity:
+// Mirrors `Measurements::conserve` for Quantity:
 // every occurrence must have a proof-natural magnitude and totals must agree.
 // Codes: 0 = Ok, 1 = NonNaturalMagnitude, 2 = TotalMismatch
 public data ConserveOutcome [copy] {

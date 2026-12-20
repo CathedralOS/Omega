@@ -115,7 +115,7 @@ public const BF_QUOTIENT_LIFT: u64 = 107u64;
 public const BF_QUOTIENT_DEFINE: u64 = 108u64;
 public const BF_LEVEL_MAXIMUM: u64 = 109u64;
 public const BF_LEVEL_SUCCESSOR: u64 = 110u64;
-public const BF_CONTENT_RESIDUAL: u64 = 111u64;
+public const BF_MEASURE_REMAINDER: u64 = 111u64;
 public const BF_ASM_INTERRUPT_RETURN: u64 = 112u64;
 public const BF_ASM_SYSTEM_RETURN: u64 = 113u64;
 public const BF_ASM_FX_SAVE_64: u64 = 114u64;
@@ -300,7 +300,7 @@ public machine builtin_fn_name(
         108u64 -> "Quotient::define",
         109u64 -> "level#max",
         110u64 -> "level#succ",
-        111u64 -> "residual",
+        111u64 -> "remainder",
         112u64 -> "asm#iretq",
         113u64 -> "asm#sysretq",
         114u64 -> "asm#fxsave64",
@@ -776,7 +776,7 @@ public machine builtin_fn_from_name(
                     _ -> none
                 },
             111u8 -> match_fn(name, "old", BF_CONTENT_OLD),
-            114u8 -> match_fn(name, "residual", BF_CONTENT_RESIDUAL),
+            114u8 -> match_fn(name, "remainder", BF_MEASURE_REMAINDER),
             115u8 -> match_fn(name, "separate", BF_CONTENT_SEPARATE),
             _ -> none
         }

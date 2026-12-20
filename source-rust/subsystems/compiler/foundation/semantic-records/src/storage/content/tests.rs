@@ -201,7 +201,7 @@ fn content_scalar_leaf_paths_and_projection_visits_preserve_exact_order() {
     let first_current_field = projection(root, ContentPlaceVersion::Current, "c");
     let second_current_field = projection(root, ContentPlaceVersion::Current, "d");
     let algebra = ContentAlgebra {
-        kind: ContentAlgebraKind::CountedQuantity,
+        kind: ContentAlgebraKind::Quantity,
         parameter: "Bytes".into(),
     };
 

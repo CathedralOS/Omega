@@ -199,7 +199,7 @@ public machine test_closed_projection_body_admission_and_interval_collapse()
     };
     let body: |cp|::ProjectionBodyInput = valid_body_input();
 
-    // CountedQuantity with exact `magnitude` field succeeds.
+    // Quantity with exact `magnitude` field succeeds.
     mutable qty_fields: [|cp|::BodyFieldEntry; 1];
     qty_fields[0u64] = |cp|::BodyFieldEntry {
         written_name: |cp|::FIELD_NAME_MAGNITUDE,

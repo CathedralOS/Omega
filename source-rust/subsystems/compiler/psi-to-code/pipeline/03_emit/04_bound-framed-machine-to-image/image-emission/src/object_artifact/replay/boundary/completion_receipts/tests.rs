@@ -155,7 +155,7 @@ fn exact_completion_receipt_custody_replays_the_claim_catalog() {
                     projection_report_fingerprint: 7,
                 },
                 algebra: semantic_vocabulary::ContentAlgebra {
-                    kind: semantic_vocabulary::ContentAlgebraKind::CountedQuantity,
+                    kind: semantic_vocabulary::ContentAlgebraKind::Quantity,
                     parameter: "Bytes".into(),
                 },
             }],

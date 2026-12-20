@@ -1,5 +1,5 @@
 // The second registration must reject the capacity consumed by the first.
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
@@ -35,8 +35,8 @@ TestBufferRoots satisfies BufferRoots {
 
 machine Owned::content(
     buffer: @Buffer
-) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+) -> |measure|::Quantity<ByteUnit> satisfies |measure|::Measure<Buffer, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 
 public data Pending<'source> [linear] {
@@ -46,8 +46,8 @@ public domain Pending::Retained access |layout|::IssuedBy<|reflect|::callable(Re
 
 machine Retained::content<'source>(
     pending: @Pending<'source>
-) -> |content|::CountedQuantity<ByteUnit> satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUnit>>::project {
-    |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
+) -> |measure|::Quantity<ByteUnit> satisfies |measure|::Measure<Pending<'source>, |measure|::Quantity<ByteUnit>>::project {
+    |measure|::Quantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 
 public data Capacity [linear] {

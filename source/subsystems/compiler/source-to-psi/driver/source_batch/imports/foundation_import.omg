@@ -44,7 +44,7 @@ public machine is_content(
     bytes: @[u8],
     file: |custody|::SourceFile
 ) -> bool {
-    is_core(bytes, file, |core_files|::BF_CORE_CONTENT)
+    is_core(bytes, file, |core_files|::BF_CORE_MEASURE)
 }
 
 public machine is_nat(
@@ -304,43 +304,43 @@ machine recognize(
                 ];
                 |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 2421, digest)
             },
-            |core_files|::BF_CORE_CONTENT -> {
-                // source_content_digest of source/library/core/memory/content.omg.
+            |core_files|::BF_CORE_MEASURE -> {
+                // source_content_digest of source/library/core/memory/measure.omg.
                 let digest: [u8; 32] = [
-                    215u8,
-                    128u8,
-                    157u8,
-                    24u8,
+                    18u8,
+                    162u8,
+                    208u8,
+                    178u8,
+                    230u8,
                     228u8,
+                    14u8,
+                    181u8,
+                    203u8,
+                    127u8,
+                    149u8,
+                    53u8,
+                    244u8,
+                    112u8,
+                    59u8,
+                    84u8,
+                    80u8,
+                    171u8,
+                    156u8,
                     101u8,
-                    36u8,
-                    186u8,
-                    167u8,
-                    196u8,
-                    191u8,
-                    165u8,
-                    139u8,
-                    202u8,
-                    231u8,
-                    120u8,
-                    238u8,
-                    199u8,
-                    173u8,
-                    255u8,
-                    32u8,
-                    192u8,
-                    252u8,
-                    141u8,
-                    135u8,
-                    128u8,
-                    0u8,
-                    47u8,
-                    168u8,
-                    104u8,
-                    88u8,
-                    169u8
+                    26u8,
+                    66u8,
+                    83u8,
+                    227u8,
+                    249u8,
+                    189u8,
+                    159u8,
+                    106u8,
+                    92u8,
+                    70u8,
+                    112u8,
+                    95u8
                 ];
-                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 1637, digest)
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 1804, digest)
             },
             |core_files|::BF_CORE_NAT -> {
                 // source_content_digest of source/library/core/math/nat.omg.

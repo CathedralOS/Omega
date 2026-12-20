@@ -8,7 +8,7 @@ an independent arm tag after consuming the original counted payload, so a wrong
 arm cannot hide behind the identical conserved quantities.
 
 The complete conservation clauses now use
-`core::Identity<CountedQuantity<Units>>`. The unit identity, projection,
+`core::Identity<Quantity<Units>>`. The unit identity, projection,
 entry/current subjects and selected `Transfer<Payload>` application stay the
 same. Scalar and runtime `==` checks remain ordinary integer comparisons.
 This is equality of the canonical unit-specific quantity; it supplies no claim

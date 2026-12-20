@@ -24,11 +24,11 @@ use std::path::Path;
 /// A core declaration that typed rules recognize by identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CoreVocabulary {
-    /// The owner-defined resource projection trait in core `content.omg`.
-    Content,
-    /// Proof algebras accepted by the bundled Content trait.
+    /// The owner-defined resource measure projection trait in core `measure.omg`.
+    Measure,
+    /// Proof algebras accepted by the bundled Measure trait.
     IntervalSet,
-    CountedQuantity,
+    Quantity,
     /// The proof-natural constructor family in core nat.omg.
     ProofNatural,
     NaturalAddition,
@@ -533,10 +533,10 @@ const fn selector(
 
 const ROWS: &[CoreVocabularyRow] = &[
     row(
-        "memory/content.omg",
-        "Content",
-        BundledFile::CoreContent,
-        CoreVocabulary::Content,
+        "memory/measure.omg",
+        "Measure",
+        BundledFile::CoreMeasure,
+        CoreVocabulary::Measure,
     ),
     row(
         "numeric/numeric_policy.omg",
@@ -557,16 +557,16 @@ const ROWS: &[CoreVocabularyRow] = &[
         CoreVocabulary::TrappingPolicy,
     ),
     row(
-        "memory/content.omg",
+        "memory/measure.omg",
         "IntervalSet",
-        BundledFile::CoreContent,
+        BundledFile::CoreMeasure,
         CoreVocabulary::IntervalSet,
     ),
     row(
-        "memory/content.omg",
-        "CountedQuantity",
-        BundledFile::CoreContent,
-        CoreVocabulary::CountedQuantity,
+        "memory/measure.omg",
+        "Quantity",
+        BundledFile::CoreMeasure,
+        CoreVocabulary::Quantity,
     ),
     row(
         "math/nat.omg",
@@ -1220,7 +1220,7 @@ const ROWS: &[CoreVocabularyRow] = &[
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CoreSource {
     Activation,
-    Content,
+    Measure,
     Atomic,
     Relation,
     FloatOperations,
@@ -1245,9 +1245,9 @@ const CORE_SOURCES: &[(CoreSource, &str, BundledFile)] = &[
         BundledFile::CoreAtomic,
     ),
     (
-        CoreSource::Content,
-        "memory/content.omg",
-        BundledFile::CoreContent,
+        CoreSource::Measure,
+        "memory/measure.omg",
+        BundledFile::CoreMeasure,
     ),
     (
         CoreSource::Relation,
@@ -1293,7 +1293,7 @@ impl CoreSource {
         match self {
             Self::Activation => "concurrency/activation.omg",
             Self::Atomic => "concurrency/atomic.omg",
-            Self::Content => "memory/content.omg",
+            Self::Measure => "memory/measure.omg",
             Self::Relation => "proof/relation.omg",
             Self::FloatOperations => "float/float_operations.omg",
             Self::FloatFormat => "float/float_format.omg",
@@ -1310,7 +1310,7 @@ impl CoreSource {
         Some(match file {
             "concurrency/activation.omg" => Self::Activation,
             "concurrency/atomic.omg" => Self::Atomic,
-            "memory/content.omg" => Self::Content,
+            "memory/measure.omg" => Self::Measure,
             "proof/relation.omg" => Self::Relation,
             "float/float_operations.omg" => Self::FloatOperations,
             "float/float_format.omg" => Self::FloatFormat,
@@ -1372,7 +1372,7 @@ impl CoreVocabularyCatalog {
         Some(match file {
             BundledFile::CoreActivation => CoreSource::Activation,
             BundledFile::CoreAtomic => CoreSource::Atomic,
-            BundledFile::CoreContent => CoreSource::Content,
+            BundledFile::CoreMeasure => CoreSource::Measure,
             BundledFile::CoreRelation => CoreSource::Relation,
             BundledFile::CoreFloatOperations => CoreSource::FloatOperations,
             BundledFile::CoreFloatFormat => CoreSource::FloatFormat,

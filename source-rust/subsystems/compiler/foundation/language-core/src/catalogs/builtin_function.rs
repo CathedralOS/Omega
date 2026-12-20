@@ -163,8 +163,8 @@ pub enum BuiltinFunction {
     // The level grammar selects these only inside foundation universe sorts.
     LevelMaximum,
     LevelSuccessor,
-    /// Proof-only difference in the algebra of an exact content projection.
-    ContentResidual,
+    /// Proof-only difference in the algebra of an exact measure projection.
+    MeasureRemainder,
     // Checked x86-64 privilege-transition exits (`iretq`, `sysret`/`sysretq`)
     // and unprivileged 512-byte FPU/SSE/MXCSR state save/restore
     // (`fxsave64`/`fxrstor64`). Unnameable from source (`asm#` prefix).
@@ -349,7 +349,7 @@ impl BuiltinFunction {
         (108, QuotientDefine, "Quotient::define"),
         (109, LevelMaximum, "level#max"),
         (110, LevelSuccessor, "level#succ"),
-        (111, ContentResidual, "residual"),
+        (111, MeasureRemainder, "remainder"),
         (112, AsmInterruptReturn, "asm#iretq"),
         (113, AsmSystemReturn, "asm#sysretq"),
         (114, AsmFxSave64, "asm#fxsave64"),

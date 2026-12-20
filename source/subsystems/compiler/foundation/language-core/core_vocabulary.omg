@@ -5,9 +5,9 @@ use language-core/bundled_files.omg as bf;
 
 // --- CoreVocabulary primary tags --------------------------------------------
 
-public const CV_CONTENT: u8 = 0u8;
+public const CV_MEASURE: u8 = 0u8;
 public const CV_INTERVAL_SET: u8 = 1u8;
-public const CV_COUNTED_QUANTITY: u8 = 2u8;
+public const CV_QUANTITY: u8 = 2u8;
 public const CV_PROOF_NATURAL: u8 = 3u8;
 public const CV_NATURAL_FUEL_BOUND: u8 = 4u8;
 public const CV_NATURAL_FUEL_GUARD: u8 = 5u8;
@@ -151,7 +151,7 @@ public const TASK_REG_READ: u8 = 1u8;
 // --- CoreSource -------------------------------------------------------------
 
 public const CS_ACTIVATION: u8 = 0u8;
-public const CS_CONTENT: u8 = 1u8;
+public const CS_MEASURE: u8 = 1u8;
 public const CS_ATOMIC: u8 = 2u8;
 public const CS_RELATION: u8 = 3u8;
 public const CS_FLOAT_OPERATIONS: u8 = 4u8;
@@ -388,7 +388,7 @@ public machine core_source_file(
     reaches none {
     match src {
         0u8 -> "concurrency/activation.omg",
-        1u8 -> "memory/content.omg",
+        1u8 -> "memory/measure.omg",
         2u8 -> "concurrency/atomic.omg",
         3u8 -> "proof/relation.omg",
         4u8 -> "float/float_operations.omg",
@@ -409,7 +409,7 @@ public machine core_source_from_file(
     transition {
         bytes_eq(file, "concurrency/activation.omg") -> CoreSourceResult { found: true, source: CS_ACTIVATION },
         bytes_eq(file, "concurrency/atomic.omg") -> CoreSourceResult { found: true, source: CS_ATOMIC },
-        bytes_eq(file, "memory/content.omg") -> CoreSourceResult { found: true, source: CS_CONTENT },
+        bytes_eq(file, "memory/measure.omg") -> CoreSourceResult { found: true, source: CS_MEASURE },
         bytes_eq(file, "proof/relation.omg") -> CoreSourceResult { found: true, source: CS_RELATION },
         bytes_eq(file, "float/float_operations.omg") -> CoreSourceResult { found: true, source: CS_FLOAT_OPERATIONS },
         bytes_eq(file, "float/float_format.omg") -> CoreSourceResult { found: true, source: CS_FLOAT_FORMAT },
@@ -429,7 +429,7 @@ public machine core_source_bundled(
     match bundled_file {
         1u8 -> CoreSourceResult { found: true, source: CS_ACTIVATION },
         5u8 -> CoreSourceResult { found: true, source: CS_ATOMIC },
-        9u8 -> CoreSourceResult { found: true, source: CS_CONTENT },
+        9u8 -> CoreSourceResult { found: true, source: CS_MEASURE },
         36u8 -> CoreSourceResult { found: true, source: CS_RELATION },
         18u8 -> CoreSourceResult { found: true, source: CS_FLOAT_OPERATIONS },
         16u8 -> CoreSourceResult { found: true, source: CS_FLOAT_FORMAT },
@@ -491,12 +491,12 @@ public machine core_vocabulary_classify_bundled(
                 _ -> none_cv()
             }
         },
-        // BF_CORE_CONTENT (9)
+        // BF_CORE_MEASURE (9)
         9u8 -> {
             transition {
-                bytes_eq(declaration, "Content") -> found_cv(CV_CONTENT, 0u8),
+                bytes_eq(declaration, "Measure") -> found_cv(CV_MEASURE, 0u8),
                 bytes_eq(declaration, "IntervalSet") -> found_cv(CV_INTERVAL_SET, 0u8),
-                bytes_eq(declaration, "CountedQuantity") -> found_cv(CV_COUNTED_QUANTITY, 0u8),
+                bytes_eq(declaration, "Quantity") -> found_cv(CV_QUANTITY, 0u8),
                 _ -> none_cv()
             }
         },
@@ -760,9 +760,9 @@ public machine core_vocabulary_bundled_file(
 ) -> BundledDeclarationCoord
     reaches none {
     match vocab.tag {
-        0u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_CONTENT },
-        1u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_CONTENT },
-        2u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_CONTENT },
+        0u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_MEASURE },
+        1u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_MEASURE },
+        2u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_MEASURE },
         3u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
         4u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
         5u8 -> BundledDeclarationCoord { found: true, bundled_file: |bf|::BF_CORE_NAT },
@@ -884,9 +884,9 @@ public machine core_vocabulary_declaration_name(
 ) -> @[u8]
     reaches none {
     match vocab.tag {
-        0u8 -> "Content",
+        0u8 -> "Measure",
         1u8 -> "IntervalSet",
-        2u8 -> "CountedQuantity",
+        2u8 -> "Quantity",
         3u8 -> "Nat",
         4u8 -> "succ_of_sub_between",
         5u8 -> "not_succ_le_self",

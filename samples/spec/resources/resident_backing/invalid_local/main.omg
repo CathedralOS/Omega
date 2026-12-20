@@ -3,7 +3,7 @@
 
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/memory/extent.omg;
-use {omega}/language/core/memory/content.omg;
+use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/memory/layout.omg;
@@ -149,7 +149,7 @@ TestVacant satisfies |extent|::VacantContentTransfer {
     machine transfer(
         storage: |extent|::Extent in |extent|::Extent::Granted
     ) -> |extent|::Extent
-        ensures result in |extent|::Extent::Granted, |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(|extent|::Granted::content(old(@storage)), |extent|::Granted::content(@result)) {
+        ensures result in |extent|::Extent::Granted, |proof|::Identity::<|measure|::IntervalSet<|nat|::Nat>>(|extent|::Granted::measure(old(@storage)), |extent|::Granted::measure(@result)) {
         storage as - |extent|::Extent::Granted
     }
 }

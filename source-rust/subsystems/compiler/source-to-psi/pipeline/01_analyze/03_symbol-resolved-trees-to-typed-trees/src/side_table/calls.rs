@@ -2611,13 +2611,14 @@ impl<'input> SideTableTyper<'input> {
             return Some(ref_ty);
         }
 
-        // Built-in contract separation term `separate(left, right, ...)` always takes precedence
-        // inside contract clauses even when another module defines a user machine named `separate`.
+        // Built-in contract measure terms `separate(left, right, ...)` and `remainder(whole, kept)`
+        // always take precedence inside contract clauses even when another module defines a user
+        // machine with the same name.
         if self.in_contract
             && !call.receiver.is_valid()
             && !qualified
-            && callee_name == "separate"
-            && argument_handles.len() >= 2
+            && ((callee_name == "separate" && argument_handles.len() >= 2)
+                || (callee_name == "remainder" && argument_handles.len() == 2))
         {
             let mut first_arg_type = None;
             for (idx, &arg_handle) in argument_handles.iter().enumerate() {
@@ -2928,13 +2929,15 @@ impl<'input> SideTableTyper<'input> {
                     Some(IntrinsicDeclaration::Identity | IntrinsicDeclaration::Predicate) => {
                         Some(TypeId::BOOL)
                     }
-                    Some(IntrinsicDeclaration::Snapshot | IntrinsicDeclaration::Old) => {
-                        argument_handles
-                            .first()
-                            .and_then(|&arg| self.dense_index.expression_slot(arg))
-                            .and_then(|slot| self.typed.expression_type(slot))
-                            .or(Some(TypeId::UNIT))
-                    }
+                    Some(
+                        IntrinsicDeclaration::Snapshot
+                        | IntrinsicDeclaration::Old
+                        | IntrinsicDeclaration::Remainder,
+                    ) => argument_handles
+                        .first()
+                        .and_then(|&arg| self.dense_index.expression_slot(arg))
+                        .and_then(|slot| self.typed.expression_type(slot))
+                        .or(Some(TypeId::UNIT)),
                     Some(IntrinsicDeclaration::Embed) => Some(TypeId::UNTYPED_INT),
                     Some(IntrinsicDeclaration::Extent) => Some(TypeId::U64),
                     Some(IntrinsicDeclaration::Address) => Some(TypeId::ADDRESS),

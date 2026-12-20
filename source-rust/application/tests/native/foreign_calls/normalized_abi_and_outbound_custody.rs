@@ -496,7 +496,7 @@ machine build(builder: @mutable BuildPlan) {{
 
     // 1. Positive: owned-backing transfer (Buffer -> PendingWrite -> Buffer) with Content conservation
     //    AND private snapshot ([copy] Snapshot passed by value without mutating caller's original).
-    let positive_main = r#"use {omega}/language/core/memory/content.omg as algebra;
+    let positive_main = r#"use {omega}/language/core/memory/measure.omg as algebra;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/memory/layout.omg as layout;
 use {omega}/language/core/math/nat.omg as nat;
@@ -506,16 +506,16 @@ public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
 machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
 public domain Buffer::Owned access |layout|::IssuedByAny<2, [|reflect|::callable(CustodyIo::acquire_buffer), |reflect|::callable(CustodyIo::complete_owned)]>;
-machine Owned::measure(subject: @Buffer) -> |algebra|::CountedQuantity<ByteUnit>
-satisfies |algebra|::Content<Buffer, |algebra|::CountedQuantity<ByteUnit>>::project {
-    |algebra|::CountedQuantity { magnitude: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
+machine Owned::measure(subject: @Buffer) -> |algebra|::Quantity<ByteUnit>
+satisfies |algebra|::Measure<Buffer, |algebra|::Quantity<ByteUnit>>::project {
+    |algebra|::Quantity { magnitude: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
 }
 
 public data PendingWrite [linear] { stored: u64; }
 public domain PendingWrite::InFlight access |layout|::IssuedBy<|reflect|::callable(CustodyIo::submit_owned)>;
-machine InFlight::measure(subject: @PendingWrite) -> |algebra|::CountedQuantity<ByteUnit>
-satisfies |algebra|::Content<PendingWrite, |algebra|::CountedQuantity<ByteUnit>>::project {
-    |algebra|::CountedQuantity { magnitude: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
+machine InFlight::measure(subject: @PendingWrite) -> |algebra|::Quantity<ByteUnit>
+satisfies |algebra|::Measure<PendingWrite, |algebra|::Quantity<ByteUnit>>::project {
+    |algebra|::Quantity { magnitude: |nat|::Nat::Succ { prev: |nat|::Nat::Zero } }
 }
 
 public data Snapshot [copy] { value: u64; }
@@ -524,12 +524,12 @@ public boundary trait CustodyIo {
     machine acquire_buffer() -> Buffer in Buffer::Owned reaches none;
     machine submit_owned(buffer: Buffer in Buffer::Owned) -> PendingWrite in PendingWrite::InFlight
         reaches none
-        ensures |proof|::Identity::<|algebra|::CountedQuantity<ByteUnit>>(
+        ensures |proof|::Identity::<|algebra|::Quantity<ByteUnit>>(
             Owned::measure(old(@buffer)),
             InFlight::measure(@result));
     machine complete_owned(pending: PendingWrite in PendingWrite::InFlight) -> Buffer in Buffer::Owned
         reaches none
-        ensures |proof|::Identity::<|algebra|::CountedQuantity<ByteUnit>>(
+        ensures |proof|::Identity::<|algebra|::Quantity<ByteUnit>>(
             InFlight::measure(old(@pending)),
             Owned::measure(@result));
     machine snapshot_add(snapshot: Snapshot) -> u64 reaches none;

@@ -422,7 +422,7 @@ public machine test_wired_final_foundation_entrypoints()
     require_true(|fe|::fe_selection_protocol_name().length > 0u64);
 
     // 42. language-core/core_vocabulary.omg
-    let cv_a: |cvocab|::CoreVocabulary = |cvocab|::core_vocabulary_new(|cvocab|::CV_CONTENT, 0u8);
+    let cv_a: |cvocab|::CoreVocabulary = |cvocab|::core_vocabulary_new(|cvocab|::CV_MEASURE, 0u8);
     let cv_b: |cvocab|::CoreVocabulary = |cvocab|::core_vocabulary_new(|cvocab|::CV_INTERVAL_SET, 0u8);
     require_true(|fe|::fe_core_vocabulary_eq(cv_a, cv_a));
     require_true(!|fe|::fe_core_vocabulary_eq(cv_a, cv_b));
