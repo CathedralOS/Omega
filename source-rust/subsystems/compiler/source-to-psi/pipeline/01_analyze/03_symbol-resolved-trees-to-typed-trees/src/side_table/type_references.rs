@@ -2918,12 +2918,15 @@ impl<'input> SideTableTyper<'input> {
             let Some(arg_ty) = TypeId::new(arg_raw) else {
                 continue;
             };
-            let Some((impl_trait_sym, impl_trait_args)) = self
-                .instantiate_conformance_identity(arg_ty)
-                .map(|(t, a, _)| (t, a))
+            let Some((impl_trait_sym, raw_impl_trait_args, conformance_bindings)) =
+                self.conformance_trait_substitution(arg_ty)
             else {
                 continue;
             };
+            let impl_trait_args: Vec<TypeId> = raw_impl_trait_args
+                .into_iter()
+                .map(|arg| substitute_type(&mut self.typed.type_pool, arg, &conformance_bindings))
+                .collect();
             let Some(bound_ty) = self
                 .dense_index
                 .type_reference_slot(bound_ref)
@@ -2945,14 +2948,16 @@ impl<'input> SideTableTyper<'input> {
                     .filter_map(|&raw| TypeId::new(raw))
                     .collect();
                 if expected_args.len() == impl_trait_args.len()
-                    && expected_args
-                        .iter()
-                        .zip(impl_trait_args.iter())
-                        .any(|(&e, &a)| {
-                            self.typed.type_pool.kind(e) != Some(TypeKind::GenericParam)
-                                && self.typed.type_pool.kind(a) != Some(TypeKind::GenericParam)
-                                && e != a
-                        })
+                    && expected_args.iter().zip(impl_trait_args.iter()).any(
+                        |(&expected_arg, &actual_arg)| {
+                            !conformance_types_compatible(
+                                &self.typed.type_pool,
+                                expected_arg,
+                                actual_arg,
+                                0,
+                            )
+                        },
+                    )
                 {
                     self.record_diagnostic(
                         TypeRefusalKind::ContractMismatch,
@@ -2965,5 +2970,155 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
         }
+    }
+
+    fn conformance_trait_substitution(
+        &self,
+        type_id: TypeId,
+    ) -> Option<(u32, Vec<TypeId>, Vec<(u32, TypeId)>)> {
+        let pool = &self.typed.type_pool;
+        let row = pool.row(type_id)?;
+        if !matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance) {
+            return None;
+        }
+        let identity = self.conformance_identities.get(row.data_first)?;
+        let raw_args: &[u32] = if row.kind == TypeKind::GenericInstance {
+            pool.arguments_slice(row.data_second, row.data_third)
+        } else {
+            &[]
+        };
+        let mut conformance_bindings = Vec::with_capacity(identity.type_param_symbols.len());
+        for (position, &param_symbol) in identity.type_param_symbols.iter().enumerate() {
+            if param_symbol != 0
+                && let Some(&raw) = raw_args.get(position)
+                && let Some(arg_type) = TypeId::new(raw)
+            {
+                conformance_bindings.push((param_symbol, arg_type));
+            }
+        }
+        Some((
+            identity.trait_symbol,
+            identity.argument_types.clone(),
+            conformance_bindings,
+        ))
+    }
+}
+
+fn conformance_types_compatible(
+    pool: &typed_trees::TypePool,
+    expected: TypeId,
+    actual: TypeId,
+    depth: usize,
+) -> bool {
+    if expected == actual || depth >= 16 {
+        return true;
+    }
+    let (Some(expected_row), Some(actual_row)) = (pool.row(expected), pool.row(actual)) else {
+        return false;
+    };
+    if expected_row.kind == TypeKind::GenericParam || actual_row.kind == TypeKind::GenericParam {
+        return true;
+    }
+    if expected_row.kind != actual_row.kind {
+        return false;
+    }
+    match expected_row.kind {
+        TypeKind::Reference => {
+            expected_row.data_second == actual_row.data_second
+                && TypeId::new(expected_row.data_first).is_some_and(|expected_inner| {
+                    TypeId::new(actual_row.data_first).is_some_and(|actual_inner| {
+                        conformance_types_compatible(pool, expected_inner, actual_inner, depth + 1)
+                    })
+                })
+        }
+        TypeKind::Slice => TypeId::new(expected_row.data_first).is_some_and(|expected_inner| {
+            TypeId::new(actual_row.data_first).is_some_and(|actual_inner| {
+                conformance_types_compatible(pool, expected_inner, actual_inner, depth + 1)
+            })
+        }),
+        TypeKind::Array => {
+            let extent_matches = match (pool.array_extent(expected), pool.array_extent(actual)) {
+                (FixedArrayExtent::Literal(left), FixedArrayExtent::Literal(right)) => {
+                    left == right
+                }
+                (FixedArrayExtent::Missing, FixedArrayExtent::Missing)
+                | (
+                    FixedArrayExtent::ConstParameter { .. } | FixedArrayExtent::Expression { .. },
+                    _,
+                )
+                | (
+                    _,
+                    FixedArrayExtent::ConstParameter { .. } | FixedArrayExtent::Expression { .. },
+                ) => true,
+                (FixedArrayExtent::Missing, FixedArrayExtent::Literal(_))
+                | (FixedArrayExtent::Literal(_), FixedArrayExtent::Missing) => false,
+            };
+            extent_matches
+                && TypeId::new(expected_row.data_first).is_some_and(|expected_inner| {
+                    TypeId::new(actual_row.data_first).is_some_and(|actual_inner| {
+                        conformance_types_compatible(pool, expected_inner, actual_inner, depth + 1)
+                    })
+                })
+        }
+        TypeKind::Tuple => {
+            let expected_elems =
+                pool.arguments_slice(expected_row.data_first, expected_row.data_second);
+            let actual_elems = pool.arguments_slice(actual_row.data_first, actual_row.data_second);
+            expected_elems.len() == actual_elems.len()
+                && expected_elems
+                    .iter()
+                    .zip(actual_elems.iter())
+                    .all(|(&e, &a)| {
+                        TypeId::new(e).is_some_and(|expected_elem| {
+                            TypeId::new(a).is_some_and(|actual_elem| {
+                                conformance_types_compatible(
+                                    pool,
+                                    expected_elem,
+                                    actual_elem,
+                                    depth + 1,
+                                )
+                            })
+                        })
+                    })
+        }
+        TypeKind::GenericInstance => {
+            if expected_row.data_first != actual_row.data_first {
+                return false;
+            }
+            let expected_args =
+                pool.arguments_slice(expected_row.data_second, expected_row.data_third);
+            let actual_args = pool.arguments_slice(actual_row.data_second, actual_row.data_third);
+            expected_args.len() == actual_args.len()
+                && expected_args
+                    .iter()
+                    .zip(actual_args.iter())
+                    .all(|(&e, &a)| {
+                        TypeId::new(e).is_some_and(|expected_arg| {
+                            TypeId::new(a).is_some_and(|actual_arg| {
+                                conformance_types_compatible(
+                                    pool,
+                                    expected_arg,
+                                    actual_arg,
+                                    depth + 1,
+                                )
+                            })
+                        })
+                    })
+        }
+        TypeKind::Unit
+        | TypeKind::Bool
+        | TypeKind::Never
+        | TypeKind::Str
+        | TypeKind::Int
+        | TypeKind::Float
+        | TypeKind::UntypedInt
+        | TypeKind::UntypedFloat
+        | TypeKind::Data
+        | TypeKind::GenericParam
+        | TypeKind::Machine
+        | TypeKind::MathematicalSort
+        | TypeKind::MathematicalInteger
+        | TypeKind::PolicyInteger
+        | TypeKind::ConstInteger => false,
     }
 }

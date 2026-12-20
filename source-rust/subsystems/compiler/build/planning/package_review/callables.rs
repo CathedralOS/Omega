@@ -80,11 +80,12 @@ impl Inventory<'_> {
             if let Some((owner_params, requirement_sig, requirement_owner)) = inherited_requirement
                 && !requirement_sig.contracts.is_empty()
             {
-                super::contracts::requirement_clauses(
+                super::contracts::inherited_requirement_clauses(
                     self.declarations,
                     self.files,
                     owner_params,
                     requirement_sig,
+                    state,
                     requirement_owner,
                 )?
                 .into_iter()

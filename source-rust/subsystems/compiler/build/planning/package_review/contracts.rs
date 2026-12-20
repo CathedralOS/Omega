@@ -154,6 +154,52 @@ pub(super) fn generic_clauses(
     )
 }
 
+pub(super) fn inherited_requirement_clauses(
+    declarations: &PackageDeclarations,
+    files: &SourceMap,
+    owner_parameters: &[syntax_trees::item::TypeParameter],
+    signature: &syntax_trees::item::StateSignature,
+    concrete_state: &State,
+    public_owner: Option<&str>,
+) -> Result<Vec<PackageReviewCallableContract>, Vec<Diagnostic>> {
+    let ast = &declarations.syntax.ast;
+    let items = &ast.items;
+    let signature_parameters = items.state_parameters(signature.parameters);
+    let concrete_parameters = items.state_parameters(concrete_state.parameters);
+    let use_concrete_types = !owner_parameters.is_empty()
+        && signature_parameters.len() == concrete_parameters.len()
+        && signature_parameters
+            .iter()
+            .zip(concrete_parameters.iter())
+            .all(|(&sig_param, &concrete_param)| {
+                items.state_parameter(sig_param).name.as_str(ast)
+                    == items.state_parameter(concrete_param).name.as_str(ast)
+            });
+    let state = if use_concrete_types {
+        State {
+            parameters: concrete_state.parameters,
+            return_type: concrete_state.return_type,
+            ..Default::default()
+        }
+    } else {
+        State {
+            parameters: signature.parameters,
+            return_type: signature.return_type,
+            ..Default::default()
+        }
+    };
+    reviewed_clauses(
+        declarations,
+        files,
+        &state,
+        public_owner,
+        owner_parameters,
+        items.type_parameters(signature.type_parameters),
+        None,
+        items.capability_contracts(signature.contracts).iter(),
+    )
+}
+
 pub(super) fn requirement_clauses(
     declarations: &PackageDeclarations,
     files: &SourceMap,
