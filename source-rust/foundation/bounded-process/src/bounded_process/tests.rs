@@ -507,3 +507,33 @@ fn capture_stream_retries_interrupted_reads_and_fails_on_real_errors() {
         StreamCaptureResult::Overflow
     ));
 }
+
+#[test]
+fn large_timeout_and_cleanup_durations_do_not_overflow_into_immediate_timeout() {
+    let huge_limits = BoundedCaptureLimits::new(
+        64,
+        64,
+        Duration::MAX,
+        Duration::MAX,
+        Duration::from_millis(5),
+    );
+    let output = run_bounded_process(
+        shell("printf ok"),
+        BoundedProcessInput::Null,
+        huge_limits,
+        BoundedCaptureBudget::new(128),
+    )
+    .expect("Duration::MAX timeout must not overflow Instant into immediate timeout");
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"ok");
+
+    let zero_timeout = capture_limits(16, 16, Duration::ZERO);
+    let error = run_bounded_process(
+        shell("printf ok"),
+        BoundedProcessInput::Null,
+        zero_timeout,
+        BoundedCaptureBudget::new(32),
+    )
+    .expect_err("zero timeout must still be rejected");
+    assert!(matches!(error, BoundedProcessRunError::InvalidLimits));
+}
