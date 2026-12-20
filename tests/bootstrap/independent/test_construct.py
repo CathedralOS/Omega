@@ -235,6 +235,38 @@ class ConstructionInputTests(unittest.TestCase):
         short = b'\0' + struct.pack('<I', 3)
         self.assertEqual(construct.construction_observation(short, wire, manifest), (b'', {'epsilon_exit': 3}))
 
+    def test_alpha_request_preserves_scopes_without_an_entry_hint(self):
+        # A captured Build can select any Product entry. There is no
+        # main.omg or alpha_main.omg in this application.
+        packages = (('app', 'app', 0), ('system', 'system', 2), ('core', 'core', 1))
+        dependencies = {'app': ('system',), ('app', 'build'): ('system',)}
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            for path, data in {
+                'app/build.omg': b'machine build(builder:@mutable BuildPlan){'
+                                 b'builder.product=BuildProduct::InterpretedBuild{entry:"choose.omg"};}',
+                'app/choose.omg': b'use run.omg; machine build(builder:@mutable BuildPlan){'
+                                  b'builder.product=BuildProduct::Application{name:"app"};'
+                                  b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}',
+                'app/run.omg': b'public machine start() -> u8 { 47 }',
+                'system/api.omg': b'public machine service() {}',
+                'core/defaults/build.omg': b'machine build(builder:@mutable BuildPlan) {}',
+            }.items():
+                file = repo / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(data)
+            with patch.object(construct, 'CLI_PACKAGES', packages), patch.object(construct, 'CLI_DEPENDENCIES', dependencies):
+                request, _ = construct.compiler_input(True, snapshot=repo, target='alpha_bootstrap', ocreq=True)
+                self.assertEqual(construct.package_graph()[1], [(0, 1, 'system')])
+        # Independently read the subject tail. Owner ordinals change with
+        # snapshot content. The two scopes must target the same supplier.
+        end = 16 + struct.unpack_from('<I', request, 8)[0]
+        root, role = struct.unpack_from('<II', request, end - 8)
+        self.assertEqual((struct.unpack_from('<I', request, 16)[0], role), (2, 2))
+        self.assertIn(root, (0, 1))
+        rows = [struct.pack('<III6sI', root, scope, 6, b'system', 1 - root) for scope in (1, 2)]
+        self.assertTrue(request[16:end - 8].endswith(struct.pack('<I', 2) + b''.join(rows)))
+
     def test_hosted_graph_has_unique_registrations(self):
         names = [name for name, _, _ in construct.CLI_PACKAGES]
         self.assertCountEqual(names, set(names), 'duplicate hosted package')
