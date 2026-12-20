@@ -88,6 +88,67 @@ machine add(
 }
 
 #[test]
+fn call_marker_selection_stays_with_the_prefix_inside_the_span() {
+    let source = "machine caller() -> u64 { suspends? blocks? work() }\n";
+    let start = source.find("blocks?").unwrap();
+    let plan = |strip_suspend, strip_block| {
+        plan_file_edits(
+            source,
+            &[RewriteCandidate {
+                rule: RewriteRule::RedundantCallMarkers,
+                target: RewriteTarget::CallMarker {
+                    call_span: Span {
+                        start,
+                        end: start + "blocks? work()".len(),
+                    },
+                    strip_suspend,
+                    strip_block,
+                },
+                description: "redundant call marker".to_owned(),
+            }],
+        )
+    };
+    let missing = plan(true, false).unwrap_err();
+    assert!(missing.contains("cannot locate requested call-site acknowledgement marker"));
+    let edits = plan(true, true).unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(
+        apply_edits(source, &edits).unwrap(),
+        "machine caller() -> u64 { suspends? work() }\n"
+    );
+}
+
+#[test]
+fn callee_and_first_marker_anchors_preserve_intervening_comments() {
+    let source = "machine caller() -> u64 { suspends? // keep\n    blocks? work() }\n";
+    let callee = source.find("work()").unwrap();
+    for start in [source.find("suspends?").unwrap(), callee] {
+        let edits = plan_file_edits(
+            source,
+            &[RewriteCandidate {
+                rule: RewriteRule::RedundantCallMarkers,
+                target: RewriteTarget::CallMarker {
+                    call_span: Span {
+                        start,
+                        end: callee + "work()".len(),
+                    },
+                    strip_suspend: true,
+                    strip_block: true,
+                },
+                description: "remove both markers".to_owned(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(edits.len(), 2);
+        assert_eq!((edits[0].line, edits[1].line), (1, 2));
+        assert_eq!(
+            apply_edits(source, &edits).unwrap(),
+            "machine caller() -> u64 { // keep\n    work() }\n"
+        );
+    }
+}
+
+#[test]
 fn strips_only_requested_call_marker_and_preserves_the_other_marker() {
     let source = "\
 machine caller() -> u64 {
@@ -592,8 +653,7 @@ machine caller() -> u64 {
 ";
     let first_start = source.find("first()").unwrap();
     let second_start = source.find("second()").unwrap();
-    // Pass candidates out of source order + one duplicate to exercise both
-    // reused marker_spans buffer and sort/dedup paths.
+    // A duplicate and out-of-order candidates must still yield one ordered edit per marker.
     let edits = plan_file_edits(
         source,
         &[
