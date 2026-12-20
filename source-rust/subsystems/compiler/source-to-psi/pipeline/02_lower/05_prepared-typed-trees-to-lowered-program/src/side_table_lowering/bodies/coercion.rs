@@ -943,10 +943,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         scalar_type,
                                         qualification: elem_qual,
                                     } => {
-                                        let effective = if qualification.is_none() {
-                                            elem_qual
-                                        } else {
-                                            qualification
+                                        let effective = crate::body::Qualification {
+                                            policy: qualification.policy.or(elem_qual.policy),
+                                            domains: if qualification.domains.is_empty() {
+                                                elem_qual.domains
+                                            } else {
+                                                qualification.domains
+                                            },
                                         };
                                         ValueType::Scalar(scalar_type, effective)
                                     }
