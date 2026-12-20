@@ -832,8 +832,377 @@ machine write_proposal_payload_section(
     }
 }
 
+data ProposalBudget [copy] {
+    fits: bool;
+    remaining: u64;
+}
+
+machine consume_proposal_budget(
+    remaining: u64,
+    need: u64
+) -> ProposalBudget {
+    transition need <= remaining {
+        true -> ProposalBudget { fits: true, remaining: remaining - need },
+        false -> ProposalBudget { fits: false, remaining: 0u64 }
+    }
+}
+
+machine decimal_digit_count(
+    value: u64
+) -> u64
+    ensures result >= 1u64 && result <= 20u64 {
+    transition {
+        value < 10u64 -> 1u64,
+        value < 100u64 -> 2u64,
+        value < 1000u64 -> 3u64,
+        value < 10000u64 -> 4u64,
+        value < 100000u64 -> 5u64,
+        value < 1000000u64 -> 6u64,
+        value < 10000000u64 -> 7u64,
+        value < 100000000u64 -> 8u64,
+        value < 1000000000u64 -> 9u64,
+        value < 10000000000u64 -> 10u64,
+        value < 100000000000u64 -> 11u64,
+        value < 1000000000000u64 -> 12u64,
+        value < 10000000000000u64 -> 13u64,
+        value < 100000000000000u64 -> 14u64,
+        value < 1000000000000000u64 -> 15u64,
+        value < 10000000000000000u64 -> 16u64,
+        value < 100000000000000000u64 -> 17u64,
+        value < 1000000000000000000u64 -> 18u64,
+        value < 10000000000000000000u64 -> 19u64,
+        _ -> 20u64
+    }
+}
+
+machine measure_row_str(
+    remaining: u64,
+    label: @[u8],
+    value: @[u8]
+) -> ProposalBudget {
+    let s1: ProposalBudget = consume_proposal_budget(remaining, label.length);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            let s2: ProposalBudget = consume_proposal_budget(s1.remaining, 1u64);
+            transition s2.fits {
+                false -> s2,
+                true -> {
+                    let s3: ProposalBudget = consume_proposal_budget(s2.remaining, value.length);
+                    transition s3.fits {
+                        false -> s3,
+                        true -> consume_proposal_budget(s3.remaining, 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_row_u64(
+    remaining: u64,
+    label: @[u8],
+    value: u64
+) -> ProposalBudget {
+    let s1: ProposalBudget = consume_proposal_budget(remaining, label.length);
+    transition s1.fits {
+        false -> s1,
+        true -> consume_proposal_budget(s1.remaining, decimal_digit_count(value) + 2u64)
+    }
+}
+
+machine measure_row_hex(
+    remaining: u64,
+    label: @[u8]
+) -> ProposalBudget {
+    let s1: ProposalBudget = consume_proposal_budget(remaining, label.length);
+    transition s1.fits {
+        false -> s1,
+        true -> consume_proposal_budget(s1.remaining, 66u64)
+    }
+}
+
+machine measure_section(
+    remaining: u64,
+    label: @[u8],
+    payload_len: u64
+) -> ProposalBudget {
+    let s1: ProposalBudget = measure_row_u64(remaining, label, payload_len);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            let s2: ProposalBudget = consume_proposal_budget(s1.remaining, payload_len);
+            transition s2.fits {
+                false -> s2,
+                true -> consume_proposal_budget(s2.remaining, 1u64)
+            }
+        }
+    }
+}
+
+machine measure_targets_loop(
+    remaining: u64,
+    target_ids: @[u64],
+    target_index: u64
+) -> ProposalBudget
+    requires target_index <= target_ids.length
+    terminates by target_ids.length - target_index {
+    transition target_index < target_ids.length {
+        false -> ProposalBudget { fits: true, remaining: remaining },
+        true -> {
+            let step: ProposalBudget = measure_row_str(remaining, "target", target_profile_identity_bytes(target_ids[target_index]));
+            transition step.fits {
+                false -> step,
+                true -> measure_targets_loop(step.remaining, target_ids, target_index + 1u64)
+            }
+        }
+    }
+}
+
+machine measure_refresh_keys_loop(
+    remaining: u64,
+    refresh_count: u64,
+    key_index: u64
+) -> ProposalBudget
+    requires key_index <= refresh_count
+    terminates by refresh_count - key_index {
+    transition key_index < refresh_count {
+        false -> ProposalBudget { fits: true, remaining: remaining },
+        true -> {
+            let step: ProposalBudget = measure_row_hex(remaining, "refresh-key");
+            transition step.fits {
+                false -> step,
+                true -> measure_refresh_keys_loop(step.remaining, refresh_count, key_index + 1u64)
+            }
+        }
+    }
+}
+
+machine measure_build_inputs_loop(
+    remaining: u64,
+    build_inputs: @[ProposalBuildInput],
+    entry_index: u64
+) -> ProposalBudget
+    requires entry_index <= build_inputs.length
+    terminates by build_inputs.length - entry_index {
+    transition entry_index < build_inputs.length {
+        false -> ProposalBudget { fits: true, remaining: remaining },
+        true -> {
+            let entry: ProposalBuildInput = build_inputs[entry_index];
+            let obligation: @[u8] = match entry.is_required {
+                true -> "required",
+                false -> "optional"
+            };
+            let s1: ProposalBudget = measure_row_str(remaining, "build-input", obligation);
+            transition s1.fits {
+                false -> s1,
+                true -> {
+                    let s2: ProposalBudget = measure_section(s1.remaining, "build-input-path", entry.path.length);
+                    transition s2.fits {
+                        false -> s2,
+                        true -> measure_build_inputs_loop(s2.remaining, build_inputs, entry_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_build_requests_loop(
+    remaining: u64,
+    requests: @[ProposalBuildRequest],
+    request_index: u64
+) -> ProposalBudget
+    requires request_index <= requests.length
+    terminates by requests.length - request_index {
+    transition request_index < requests.length {
+        false -> ProposalBudget { fits: true, remaining: remaining },
+        true -> {
+            let s1: ProposalBudget = measure_row_hex(remaining, "build-request");
+            transition s1.fits {
+                false -> s1,
+                true -> {
+                    let s2: ProposalBudget = measure_section(s1.remaining, "description", requests[request_index].description.length);
+                    transition s2.fits {
+                        false -> s2,
+                        true -> measure_build_requests_loop(s2.remaining, requests, request_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_proposal_header_section(
+    remaining: u64,
+    header: @ProposalEncodeHeader,
+    target_ids: @[u64]
+) -> ProposalBudget {
+    let kind_str: @[u8] = match header.command_kind == COMMAND_INSTALL {
+        true -> "install",
+        false -> "update"
+    };
+    let s1: ProposalBudget = consume_proposal_budget(remaining, "omega-package-proposal 3\n".length);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            let s2: ProposalBudget = measure_row_str(s1.remaining, "kind", kind_str);
+            transition s2.fits {
+                false -> s2,
+                true -> {
+                    let s3: ProposalBudget = measure_row_hex(s2.remaining, "before-build");
+                    transition s3.fits {
+                        false -> s3,
+                        true -> {
+                            let s4: ProposalBudget = match header.has_before_lock {
+                                true -> measure_row_hex(s3.remaining, "before-lock"),
+                                false -> measure_row_str(s3.remaining, "before-lock", "absent")
+                            };
+                            transition s4.fits {
+                                false -> s4,
+                                true -> {
+                                    let s5: ProposalBudget = measure_row_hex(s4.remaining, "original-content");
+                                    transition s5.fits {
+                                        false -> s5,
+                                        true -> {
+                                            let s6: ProposalBudget = measure_row_u64(s5.remaining, "targets", target_ids.length);
+                                            transition s6.fits {
+                                                false -> s6,
+                                                true -> measure_targets_loop(s6.remaining, target_ids, 0u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_proposal_refresh_section(
+    remaining: u64,
+    header: @ProposalEncodeHeader,
+    refresh_keys: @[[u8; 32]]
+) -> ProposalBudget {
+    transition header.has_refresh_selection {
+        false -> measure_row_str(remaining, "refresh", "all"),
+        true -> {
+            let r1: ProposalBudget = measure_row_str(remaining, "refresh", "selected");
+            transition r1.fits {
+                false -> r1,
+                true -> {
+                    let r2: ProposalBudget = measure_row_u64(r1.remaining, "refresh-count", refresh_keys.length);
+                    transition r2.fits {
+                        false -> r2,
+                        true -> measure_refresh_keys_loop(r2.remaining, refresh_keys.length, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_proposal_refresh_and_inputs(
+    remaining: u64,
+    header: @ProposalEncodeHeader,
+    refresh_keys: @[[u8; 32]],
+    build_inputs: @[ProposalBuildInput]
+) -> ProposalBudget {
+    let s1: ProposalBudget = measure_proposal_refresh_section(remaining, header, refresh_keys);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            transition header.has_build_inputs {
+                false -> measure_row_str(s1.remaining, "build-inputs", "absent"),
+                true -> {
+                    let b1: ProposalBudget = measure_row_str(s1.remaining, "build-inputs", "present");
+                    transition b1.fits {
+                        false -> b1,
+                        true -> {
+                            let b2: ProposalBudget = measure_row_u64(b1.remaining, "build-input-count", build_inputs.length);
+                            transition b2.fits {
+                                false -> b2,
+                                true -> measure_build_inputs_loop(b2.remaining, build_inputs, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_proposal_payload_section(
+    remaining: u64,
+    header: @ProposalEncodeHeader,
+    proposed_build_len: u64,
+    build_requests: @[ProposalBuildRequest],
+    source_text_len: u64
+) -> ProposalBudget {
+    let s1: ProposalBudget = measure_section(remaining, "proposed-build", proposed_build_len);
+    transition s1.fits {
+        false -> s1,
+        true -> {
+            let s2: ProposalBudget = measure_row_u64(s1.remaining, "build-requests", build_requests.length);
+            transition s2.fits {
+                false -> s2,
+                true -> {
+                    let s3: ProposalBudget = measure_build_requests_loop(s2.remaining, build_requests, 0u64);
+                    transition s3.fits {
+                        false -> s3,
+                        true -> {
+                            let source_len: u64 = match header.has_source {
+                                true -> source_text_len,
+                                false -> 0u64
+                            };
+                            let s4: ProposalBudget = measure_section(s3.remaining, "source", source_len);
+                            transition s4.fits {
+                                false -> s4,
+                                true -> consume_proposal_budget(s4.remaining, "end\n".length)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine measure_proposal_within_limit(
+    header: @ProposalEncodeHeader,
+    target_ids: @[u64],
+    refresh_keys: @[[u8; 32]],
+    build_inputs: @[ProposalBuildInput],
+    proposed_build_len: u64,
+    build_requests: @[ProposalBuildRequest],
+    source_text_len: u64
+) -> ProposalBudget
+    ensures result.remaining <= MAXIMUM_TEXT_BYTES {
+    let s1: ProposalBudget = measure_proposal_header_section(MAXIMUM_TEXT_BYTES, header, target_ids);
+    transition s1.fits && s1.remaining <= MAXIMUM_TEXT_BYTES {
+        false -> ProposalBudget { fits: false, remaining: 0u64 },
+        true -> {
+            let s2: ProposalBudget = measure_proposal_refresh_and_inputs(s1.remaining, header, refresh_keys, build_inputs);
+            transition s2.fits && s2.remaining <= MAXIMUM_TEXT_BYTES {
+                false -> ProposalBudget { fits: false, remaining: 0u64 },
+                true -> {
+                    let s3: ProposalBudget = measure_proposal_payload_section(s2.remaining, header, proposed_build_len, build_requests, source_text_len);
+                    transition s3.fits && s3.remaining <= MAXIMUM_TEXT_BYTES {
+                        false -> ProposalBudget { fits: false, remaining: 0u64 },
+                        true -> s3
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Unbounded scratch-backed canonical proposal encoder lifting the fixed 256-entry
 // `prefix_stack` limit to a caller-owned slice.
+// Pre-checks `MAXIMUM_TEXT_BYTES` and `output.length` before writing any byte to `output`.
 public machine encode_proposal_with_scratch(
     header: @ProposalEncodeHeader,
     target_ids: @[u64],
@@ -874,32 +1243,59 @@ public machine encode_proposal_with_scratch(
                     );
                     transition collections_error {
                         ProposalEncodeError::None -> {
-                            mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
-                            let wrote_ok: bool = match write_proposal_header_section(@mutable writer, output, header, target_ids) {
-                                false -> false,
-                                true ->
-                                    match write_proposal_refresh_and_inputs(@mutable writer, output, header, refresh_keys, build_inputs, build_input_pool) {
-                                        false -> false,
-                                        true ->
-                                            write_proposal_payload_section(
-                                                @mutable writer,
-                                                output,
-                                                header,
-                                                proposed_build,
-                                                build_requests,
-                                                build_request_pool,
-                                                source_text
-                                            )
+                            let budget: ProposalBudget = measure_proposal_within_limit(
+                                header,
+                                target_ids,
+                                refresh_keys,
+                                build_inputs,
+                                proposed_build.length,
+                                build_requests,
+                                source_text.length
+                            );
+                            transition budget.fits {
+                                false -> failed_encode(ProposalEncodeError::ByteLimit),
+                                true -> {
+                                    let required_bytes: u64 = MAXIMUM_TEXT_BYTES - budget.remaining;
+                                    transition required_bytes <= output.length {
+                                        false -> failed_encode(ProposalEncodeError::BufferTooSmall),
+                                        true -> {
+                                            mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
+                                            let wrote_ok: bool = match write_proposal_header_section(@mutable writer, output, header, target_ids) {
+                                                false -> false,
+                                                true ->
+                                                    match write_proposal_refresh_and_inputs(
+                                                            @mutable writer,
+                                                            output,
+                                                            header,
+                                                            refresh_keys,
+                                                            build_inputs,
+                                                            build_input_pool
+                                                        ) {
+                                                        false -> false,
+                                                        true ->
+                                                            write_proposal_payload_section(
+                                                                @mutable writer,
+                                                                output,
+                                                                header,
+                                                                proposed_build,
+                                                                build_requests,
+                                                                build_request_pool,
+                                                                source_text
+                                                            )
+                                                    }
+                                            };
+                                            transition {
+                                                !wrote_ok -> failed_encode(ProposalEncodeError::BufferTooSmall),
+                                                writer.len > MAXIMUM_TEXT_BYTES -> failed_encode(ProposalEncodeError::ByteLimit),
+                                                _ -> ProposalEncodeOutcome {
+                                                        ok: true,
+                                                        error: ProposalEncodeError::None,
+                                                        written: writer.len
+                                                    }
+                                            }
+                                        }
                                     }
-                            };
-                            transition {
-                                !wrote_ok -> failed_encode(ProposalEncodeError::BufferTooSmall),
-                                writer.len > MAXIMUM_TEXT_BYTES -> failed_encode(ProposalEncodeError::ByteLimit),
-                                _ -> ProposalEncodeOutcome {
-                                        ok: true,
-                                        error: ProposalEncodeError::None,
-                                        written: writer.len
-                                    }
+                                }
                             }
                         },
                         _ -> failed_encode(collections_error)

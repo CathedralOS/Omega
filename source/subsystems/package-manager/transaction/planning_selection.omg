@@ -310,6 +310,215 @@ machine select_packages_step(
     }
 }
 
+machine has_alias_edge_step(
+    root_pkg: u64,
+    edges: @[DepEdgeRow],
+    index: u64,
+    query_alias: u32
+) -> bool
+    requires index <= edges.length
+    terminates by edges.length - index {
+    transition index < edges.length {
+        false -> false,
+        true -> {
+            let edge: DepEdgeRow = edges[index];
+            match edge.requester_id == root_pkg && edge.alias_id == query_alias {
+                true -> true,
+                false -> has_alias_edge_step(root_pkg, edges, index + 1u64, query_alias)
+            }
+        }
+    }
+}
+
+machine alias_selects_pkg_step(
+    root_pkg: u64,
+    edges: @[DepEdgeRow],
+    index: u64,
+    query_alias: u32,
+    candidate_pkg: u64
+) -> bool
+    requires index <= edges.length
+    terminates by edges.length - index {
+    transition index < edges.length {
+        false -> false,
+        true -> {
+            let edge: DepEdgeRow = edges[index];
+            match edge.requester_id == root_pkg && edge.alias_id == query_alias && edge.selected_pkg_id == candidate_pkg {
+                true -> true,
+                false -> alias_selects_pkg_step(root_pkg, edges, index + 1u64, query_alias, candidate_pkg)
+            }
+        }
+    }
+}
+
+machine earlier_query_produces_pkg_step(
+    root_pkg: u64,
+    edges: @[DepEdgeRow],
+    packages: @[PackageNodeRow],
+    query_ids: @[u32],
+    current_index: u64,
+    prev_index: u64,
+    candidate_pkg: u64
+) -> bool
+    requires current_index <= query_ids.length
+    requires prev_index <= current_index
+    terminates by current_index - prev_index {
+    transition prev_index < current_index {
+        false -> false,
+        true -> {
+            let prev_query: u32 = query_ids[prev_index];
+            let matched: bool = match has_alias_edge_step(root_pkg, edges, 0u64, prev_query) {
+                true -> alias_selects_pkg_step(root_pkg, edges, 0u64, prev_query, candidate_pkg),
+                false -> {
+                    let named: NameMatch = find_unique_named_pkg_step(root_pkg, packages, packages.length, 0u64, prev_query, 0u64, 0u64);
+                    named.hits == 1u64 && named.pkg_id == candidate_pkg
+                }
+            };
+            match matched {
+                true -> true,
+                false -> earlier_query_produces_pkg_step(root_pkg, edges, packages, query_ids, current_index, prev_index + 1u64, candidate_pkg)
+            }
+        }
+    }
+}
+
+machine validate_scratch_append_step(
+    root_pkg: u64,
+    edges: @[DepEdgeRow],
+    packages: @[PackageNodeRow],
+    query_ids: @[u32],
+    current_query_index: u64,
+    scratch: @[u64],
+    scratch_len: u64,
+    scratch_index: u64,
+    selected_capacity: u64,
+    selected_len: u64
+) -> SelectionResult
+    requires current_query_index <= query_ids.length
+    requires scratch_len <= scratch.length
+    requires scratch_index <= scratch_len
+    terminates by scratch_len - scratch_index {
+    transition scratch_index < scratch_len {
+        false -> SelectionResult { status: SelectionStatus::Ok, count: selected_len },
+        true -> {
+            let pkg: u64 = scratch[scratch_index];
+            match earlier_query_produces_pkg_step(root_pkg, edges, packages, query_ids, current_query_index, 0u64, pkg) {
+                true -> SelectionResult { status: SelectionStatus::DuplicateSelection, count: 0u64 },
+                false ->
+                    match selected_len >= selected_capacity {
+                        true -> SelectionResult { status: SelectionStatus::CapacityExceeded, count: 0u64 },
+                        false ->
+                            validate_scratch_append_step(
+                                root_pkg,
+                                edges,
+                                packages,
+                                query_ids,
+                                current_query_index,
+                                scratch,
+                                scratch_len,
+                                scratch_index + 1u64,
+                                selected_capacity,
+                                selected_len + 1u64
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine validate_select_packages_step(
+    root_pkg: u64,
+    edges: @[DepEdgeRow],
+    packages: @[PackageNodeRow],
+    query_ids: @[u32],
+    query_count: u64,
+    index: u64,
+    aliased_scratch: @mutable [u64],
+    selected_capacity: u64,
+    selected_len: u64
+) -> SelectionResult
+    requires query_count <= query_ids.length
+    requires index <= query_count
+    terminates by query_count - index {
+    transition index < query_count {
+        false -> SelectionResult { status: SelectionStatus::Ok, count: selected_len },
+        true -> {
+            let query: u32 = query_ids[index];
+            let alias_res: AliasCollectResult = collect_unique_aliased_step(root_pkg, edges, edges.length, 0u64, query, aliased_scratch, 0u64);
+            match alias_res.overflow {
+                true -> SelectionResult { status: SelectionStatus::CapacityExceeded, count: 0u64 },
+                false ->
+                    match alias_res.count == 0u64 {
+                        true -> {
+                            let matched: NameMatch = find_unique_named_pkg_step(root_pkg, packages, packages.length, 0u64, query, 0u64, 0u64);
+                            match matched.hits == 0u64 {
+                                true -> SelectionResult { status: SelectionStatus::NotFound, count: 0u64 },
+                                false ->
+                                    match matched.hits > 1u64 {
+                                        true -> SelectionResult { status: SelectionStatus::AmbiguousName, count: 0u64 },
+                                        false ->
+                                            match earlier_query_produces_pkg_step(root_pkg, edges, packages, query_ids, index, 0u64, matched.pkg_id) {
+                                                true -> SelectionResult { status: SelectionStatus::DuplicateSelection, count: 0u64 },
+                                                false ->
+                                                    match selected_len >= selected_capacity {
+                                                        true -> SelectionResult { status: SelectionStatus::CapacityExceeded, count: 0u64 },
+                                                        false ->
+                                                            validate_select_packages_step(
+                                                                root_pkg,
+                                                                edges,
+                                                                packages,
+                                                                query_ids,
+                                                                query_count,
+                                                                index + 1u64,
+                                                                aliased_scratch,
+                                                                selected_capacity,
+                                                                selected_len + 1u64
+                                                            )
+                                                    }
+                                            }
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition alias_res.count <= aliased_scratch.length {
+                                false -> SelectionResult { status: SelectionStatus::CapacityExceeded, count: 0u64 },
+                                true -> {
+                                    let checked: SelectionResult = validate_scratch_append_step(
+                                        root_pkg,
+                                        edges,
+                                        packages,
+                                        query_ids,
+                                        index,
+                                        @aliased_scratch[..],
+                                        alias_res.count,
+                                        0u64,
+                                        selected_capacity,
+                                        selected_len
+                                    );
+                                    match checked.status {
+                                        SelectionStatus::Ok ->
+                                            validate_select_packages_step(
+                                                root_pkg,
+                                                edges,
+                                                packages,
+                                                query_ids,
+                                                query_count,
+                                                index + 1u64,
+                                                aliased_scratch,
+                                                selected_capacity,
+                                                checked.count
+                                            ),
+                                        _ -> checked
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine select_packages(
     root_pkg: u64,
     edges: @[DepEdgeRow],
@@ -319,8 +528,24 @@ public machine select_packages(
     aliased_scratch: @mutable [u64],
     selected_out: @mutable [u64]
 ) -> SelectionResult {
-    match query_count > query_ids.length {
+    transition query_count > query_ids.length {
         true -> SelectionResult { status: SelectionStatus::CapacityExceeded, count: 0u64 },
-        false -> select_packages_step(root_pkg, edges, packages, query_ids, query_count, 0u64, aliased_scratch, selected_out, 0u64)
+        false -> {
+            let validation: SelectionResult = validate_select_packages_step(
+                root_pkg,
+                edges,
+                packages,
+                query_ids,
+                query_count,
+                0u64,
+                aliased_scratch,
+                selected_out.length,
+                0u64
+            );
+            match validation.status {
+                SelectionStatus::Ok -> select_packages_step(root_pkg, edges, packages, query_ids, query_count, 0u64, aliased_scratch, selected_out, 0u64),
+                _ -> SelectionResult { status: validation.status, count: 0u64 }
+            }
+        }
     }
 }

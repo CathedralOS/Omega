@@ -510,3 +510,82 @@ public machine test_unbounded_grant_upsert_merge_and_deployment_selection(
     require_true(!|rbg|::select_occurrence_build_grants_into(@sections[..], 12u64, @mutable out_masks[..]).selected);
     let _bufs_used: u64 = bufs.dep_masks.length;
 }
+
+// Test 7: Atomicity of `render_review_document` and `recover_review_decisions` on capacity and tampering errors.
+public machine test_review_render_and_recover_atomicity(
+    bufs: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap {
+    let k1: [u8; 32] = make_key32(10u8);
+    let k2: [u8; 32] = make_key32(20u8);
+    let desc_pool: @[u8] = "run alpha\nrun beta";
+    let rows: [|rbg|::ReviewRequestText; 2] = [
+        |rbg|::ReviewRequestText { key: k1, desc_offset: 0u64, desc_length: 9u64 },
+        |rbg|::ReviewRequestText { key: k2, desc_offset: 10u64, desc_length: 8u64 }
+    ];
+    let accepted: [[u8; 32]; 2] = [k1, k2];
+
+    // Full render succeeds and tells us exact byte count.
+    let _bufs_used: u64 = bufs.dep_masks.length;
+    mutable full_doc: [u8; 512];
+    let full_res: |rbg|::RenderReviewOutcome = |rbg|::render_review_document(@rows[..], desc_pool, @accepted[..], @mutable full_doc[..]);
+    let full_len: u64 = full_res.written;
+    require_true(full_res.err == |rbg|::GRANT_OK);
+    transition full_len > 64u64 && full_len <= full_doc.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // Undersized output buffer (1 byte short of exact size) must fail with ERR_CAPACITY without mutating sentinel bytes.
+            mutable short_doc: [u8; 512];
+            short_doc[0u64] = 0xAAu8;
+            short_doc[full_len - 2u64] = 0xBBu8;
+            let short_res: |rbg|::RenderReviewOutcome = |rbg|::render_review_document(
+                @rows[..],
+                desc_pool,
+                @accepted[..],
+                @mutable short_doc[0u64..full_len - 1u64]
+            );
+            require_true(short_res.err == |rbg|::ERR_CAPACITY && short_res.written == 0u64);
+            require_true(short_doc[0u64] == 0xAAu8 && short_doc[full_len - 2u64] == 0xBBu8);
+
+            // Exact-fit output buffer succeeds.
+            let exact_res: |rbg|::RenderReviewOutcome = |rbg|::render_review_document(@rows[..], desc_pool, @accepted[..], @mutable short_doc[0u64..full_len]);
+            require_true(exact_res.err == |rbg|::GRANT_OK && exact_res.written == full_len);
+
+            // Recovering 2 accepted keys into a 1-slot buffer fails with ERR_CAPACITY without mutating slot 0 sentinel.
+            mutable one_slot: [[u8; 32]; 1] = [make_key32(0xEEu8)];
+            let cap_rec: |rbg|::RecoverDecisionsOutcome = |rbg|::recover_review_decisions(
+                @rows[..],
+                desc_pool,
+                @full_doc[0u64..full_len],
+                @mutable one_slot[..]
+            );
+            require_true(cap_rec.err == |rbg|::ERR_CAPACITY && cap_rec.accepted_count == 0u64);
+            require_true(one_slot[0u64][0u64] == 0xEEu8);
+
+            // Tampering with row 2 after row 1 was accepted must fail with ERR_FINDINGS_CHANGED without mutating accepted_out[0].
+            mutable tampered_doc: [u8; 512] = full_doc;
+            tampered_doc[full_len - 2u64] = 88u8;
+            mutable two_slots: [[u8; 32]; 2] = [make_key32(0xDDu8), make_key32(0xCCu8)];
+            let tamp_rec: |rbg|::RecoverDecisionsOutcome = |rbg|::recover_review_decisions(
+                @rows[..],
+                desc_pool,
+                @tampered_doc[0u64..full_len],
+                @mutable two_slots[..]
+            );
+            require_true(tamp_rec.err == |rbg|::ERR_FINDINGS_CHANGED && tamp_rec.accepted_count == 0u64);
+            require_true(two_slots[0u64][0u64] == 0xDDu8 && two_slots[1u64][0u64] == 0xCCu8);
+
+            // Tampered doc with undersized buffer still reports ERR_FINDINGS_CHANGED (tampering takes precedence over capacity).
+            let tamp_small: |rbg|::RecoverDecisionsOutcome = |rbg|::recover_review_decisions(
+                @rows[..],
+                desc_pool,
+                @tampered_doc[0u64..full_len],
+                @mutable one_slot[..]
+            );
+            require_true(tamp_small.err == |rbg|::ERR_FINDINGS_CHANGED && tamp_small.accepted_count == 0u64 && one_slot[0u64][0u64] == 0xEEu8);
+        }
+    }
+}
