@@ -12,6 +12,7 @@
 // proofs; compiler certification and runtime admission happen outside this
 // crate.
 
+mod result_dispatch;
 mod validation;
 
 use super::{

@@ -15,6 +15,7 @@
 mod shapes;
 mod target;
 
+use super::result_dispatch::result_dispatch_matches_result_type;
 use super::{PackagePolicyCallingPlan, PackagePolicyNativeParameterOrigin};
 use crate::record::public_policy::validation::scope;
 use crate::record::validation::{ordered, ordered_by};
@@ -720,218 +721,6 @@ pub(in crate::record::calling::application::validation) fn callback_ranges(
     .map_err(|_| "calling callback destination has invalid composed geometry")
 }
 
-/// Validates that the `result-dispatch(...)` atom of a calling ABI requirement
-/// key agrees with the normalized constraints on `method.result_type_identity`.
-/// Unconstrained results must carry an empty `result-dispatch()`; constrained
-/// results must carry sorted, deduplicated `NormalizedDomainTerm` entries whose
-/// arithmetic and compiler constraints match the result type verbatim and whose
-/// declared terms appear iff the result type carries a `declared-domain(...)`
-/// constraint (covering refinements and domain aliases).
-fn result_dispatch_matches_result_type(result_dispatch: &str, result_type: Option<&str>) -> bool {
-    let mut expected_arithmetic: Vec<std::borrow::Cow<'_, str>> = Vec::new();
-    let mut expected_compiler: Vec<&str> = Vec::new();
-    let mut has_declared = false;
-    if let Some(result_type) = result_type {
-        collect_result_type_constraints(
-            result_type,
-            &mut expected_arithmetic,
-            &mut expected_compiler,
-            &mut has_declared,
-        );
-    }
-    sort_and_dedup(&mut expected_arithmetic);
-    sort_and_dedup(&mut expected_compiler);
-    if expected_arithmetic.is_empty() && expected_compiler.is_empty() && !has_declared {
-        return result_dispatch.is_empty();
-    }
-    if result_dispatch.is_empty() {
-        return false;
-    }
-    let mut prev: Option<(u8, &str)> = None;
-    let mut arithmetic_index = 0usize;
-    let mut compiler_index = 0usize;
-    let mut has_actual_declared = false;
-    for term in result_dispatch.split('&') {
-        let entry = if let Some(name) = term.strip_prefix("arithmetic:")
-            && !name.is_empty()
-        {
-            (0u8, name)
-        } else if let Some(identity) = term.strip_prefix("compiler:")
-            && !identity.is_empty()
-        {
-            (1u8, identity)
-        } else if let Some(name) = term.strip_prefix("declared:")
-            && !name.is_empty()
-        {
-            (2u8, name)
-        } else {
-            return false;
-        };
-        if let Some(previous) = prev
-            && previous >= entry
-        {
-            return false;
-        }
-        prev = Some(entry);
-        match entry.0 {
-            0 => {
-                if expected_arithmetic
-                    .get(arithmetic_index)
-                    .map(std::borrow::Cow::as_ref)
-                    != Some(entry.1)
-                {
-                    return false;
-                }
-                arithmetic_index += 1;
-            }
-            1 => {
-                if expected_compiler.get(compiler_index).copied() != Some(entry.1) {
-                    return false;
-                }
-                compiler_index += 1;
-            }
-            2 => has_actual_declared = true,
-            _ => unreachable!(),
-        }
-    }
-    arithmetic_index == expected_arithmetic.len()
-        && compiler_index == expected_compiler.len()
-        && has_actual_declared == has_declared
-}
-
-fn sort_and_dedup<T: Ord>(values: &mut Vec<T>) {
-    if values.len() <= 1 || values.windows(2).all(|pair| pair[0] < pair[1]) {
-        return;
-    }
-    values.sort_unstable();
-    values.dedup();
-}
-
-fn collect_result_type_constraints<'a>(
-    mut current: &'a str,
-    arithmetic: &mut Vec<std::borrow::Cow<'a, str>>,
-    compiler: &mut Vec<&'a str>,
-    has_declared: &mut bool,
-) {
-    loop {
-        if let Some(inner) = strip_compound(current, "ref")
-            .or_else(|| strip_compound(current, "mut-ref"))
-            .or_else(|| strip_compound(current, "write-ref"))
-        {
-            let Some(referee) = TopLevelArgs::new(inner).next() else {
-                return;
-            };
-            current = referee;
-            continue;
-        }
-        if let Some(inner) = strip_compound(current, "constrained") {
-            let mut args = TopLevelArgs::new(inner);
-            let Some(base) = args.next() else {
-                return;
-            };
-            for constraint in args {
-                if let Some(inner) = strip_compound(constraint, "arithmetic-domain")
-                    && let Some(name) = strip_atom(inner, "name")
-                {
-                    arithmetic.push(name);
-                } else if strip_compound(constraint, "compiler-domain").is_some() {
-                    compiler.push(constraint);
-                } else if strip_compound(constraint, "declared-domain").is_some() {
-                    *has_declared = true;
-                }
-            }
-            current = base;
-            continue;
-        }
-        return;
-    }
-}
-
-fn strip_compound<'a>(input: &'a str, tag: &str) -> Option<&'a str> {
-    let rest = input.strip_prefix(tag)?.strip_prefix('(')?;
-    rest.strip_suffix(')')
-}
-
-fn strip_atom<'a>(input: &'a str, tag: &str) -> Option<std::borrow::Cow<'a, str>> {
-    let body = strip_compound(input, tag)?;
-    let bytes = body.as_bytes();
-    if let Some(first_special) = bytes
-        .iter()
-        .position(|&byte| matches!(byte, b'\\' | b'(' | b')' | b','))
-    {
-        if bytes[first_special] != b'\\' {
-            return None;
-        }
-        let mut output = String::with_capacity(body.len());
-        output.push_str(&body[..first_special]);
-        let mut chars = body[first_special..].chars();
-        while let Some(character) = chars.next() {
-            if character == '\\' {
-                let escaped = chars.next()?;
-                if !matches!(escaped, '\\' | '(' | ')' | ',') {
-                    return None;
-                }
-                output.push(escaped);
-            } else if matches!(character, '(' | ')' | ',') {
-                return None;
-            } else {
-                output.push(character);
-            }
-        }
-        Some(std::borrow::Cow::Owned(output))
-    } else {
-        Some(std::borrow::Cow::Borrowed(body))
-    }
-}
-
-struct TopLevelArgs<'a> {
-    input: &'a str,
-    position: usize,
-}
-
-impl<'a> TopLevelArgs<'a> {
-    fn new(input: &'a str) -> Self {
-        Self { input, position: 0 }
-    }
-}
-
-impl<'a> Iterator for TopLevelArgs<'a> {
-    type Item = &'a str;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.position >= self.input.len() {
-            return None;
-        }
-        let start = self.position;
-        let bytes = self.input.as_bytes();
-        let mut depth = 0usize;
-        let mut index = start;
-        while index < bytes.len() {
-            match bytes[index] {
-                b'\\' => {
-                    index += 1;
-                    if index < bytes.len() {
-                        // Advance past one full UTF-8 character after '\'.
-                        let ch_len = self.input[index..].chars().next().map_or(1, char::len_utf8);
-                        index += ch_len;
-                    }
-                    continue;
-                }
-                b'(' => depth += 1,
-                b')' => depth = depth.saturating_sub(1),
-                b',' if depth == 0 => {
-                    self.position = index + 1;
-                    return Some(&self.input[start..index]);
-                }
-                _ => {}
-            }
-            index += 1;
-        }
-        self.position = self.input.len();
-        Some(&self.input[start..])
-    }
-}
-
 fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
     let Some(first) = slice.first() else {
         return 0;
@@ -955,6 +744,38 @@ fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) ->
 #[cfg(test)]
 mod result_dispatch_tests {
     use super::result_dispatch_matches_result_type;
+
+    #[test]
+    fn build_and_review_follow_the_same_reference_and_constraint_layers() {
+        use super::PackagePolicyCallingPlan;
+        let constrained = r"constrained(named(name(u32)),arithmetic-domain(name(Wrap\(1\))),declared-domain(name(Foo\(Bar\))))";
+        let expected = "arithmetic:Wrap(1)&declared:Foo(Bar)";
+        for tag in ["ref", "ref-mut", "ref-write"] {
+            let identity = format!("{tag}({constrained},region(owner(schema),ordinal(0)))");
+            let dispatch = PackagePolicyCallingPlan::result_dispatch(Some(&identity));
+            assert_eq!(dispatch, expected);
+            assert!(result_dispatch_matches_result_type(
+                &dispatch,
+                Some(&identity)
+            ));
+            assert!(!result_dispatch_matches_result_type("", Some(&identity)));
+        }
+        let nested = format!(
+            "ref-write(constrained(ref-mut({constrained}),arithmetic-domain(name(Saturating)),arithmetic-domain(name(Saturating))))"
+        );
+        assert_eq!(
+            PackagePolicyCallingPlan::result_dispatch(Some(&nested)),
+            format!("arithmetic:Saturating&{expected}")
+        );
+        for tag in ["slice", "mut-ref", "write-ref"] {
+            let wrapper = format!("{tag}({constrained})");
+            assert!(PackagePolicyCallingPlan::result_dispatch(Some(&wrapper)).is_empty());
+            assert!(!result_dispatch_matches_result_type(
+                expected,
+                Some(&wrapper)
+            ));
+        }
+    }
 
     #[test]
     fn result_dispatch_requires_empty_on_unconstrained_and_matches_constrained_results() {
@@ -1011,7 +832,7 @@ mod result_dispatch_tests {
             Some(ref_arithmetic)
         ));
 
-        let multi_constrained = "mut-ref(constrained(named(name(u64)),arithmetic-domain(name(Wrapping)),arithmetic-domain(name(Saturating)),arithmetic-domain(name(Wrapping)),compiler-domain(name(Finite)),declared-domain(name(Custom))),region(0))";
+        let multi_constrained = "ref-mut(constrained(named(name(u64)),arithmetic-domain(name(Wrapping)),arithmetic-domain(name(Saturating)),arithmetic-domain(name(Wrapping)),compiler-domain(name(Finite)),declared-domain(name(Custom))),region(0))";
         assert!(result_dispatch_matches_result_type(
             "arithmetic:Saturating&arithmetic:Wrapping&compiler:compiler-domain(name(Finite))&declared:Custom",
             Some(multi_constrained)
