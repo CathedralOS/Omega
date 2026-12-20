@@ -12,6 +12,7 @@ public const SHAPE_FIXED_ARRAY: u8 = 4u8;
 public const SHAPE_ELEMENT_VIEW: u8 = 5u8;
 public const SHAPE_BORROWED_BYTE_VIEW: u8 = 6u8;
 public const SHAPE_OTHER: u8 = 7u8;
+public const SHAPE_TARGET_SUM: u8 = 8u8;
 
 public const VACANT_LOCAL_OK: u8 = 0u8;
 public const VACANT_LOCAL_INTRODUCES_CUSTODY: u8 = 1u8;
@@ -92,14 +93,14 @@ public machine validate_vacant_structural_local_contract(
     projected_count: u64
 ) -> u8
     reaches none {
-    match shape_kind > SHAPE_OTHER || projected_count > projected_rows.length {
+    match shape_kind > SHAPE_TARGET_SUM || projected_count > projected_rows.length {
         true -> VACANT_LOCAL_INVALID_QUALIFICATIONS,
         false ->
             match claim_count != 0u64 || qualification_establishment_count != 0u64 {
                 true -> VACANT_LOCAL_INTRODUCES_CUSTODY,
                 false -> {
                     let is_byte_view: bool = shape_kind == SHAPE_BORROWED_BYTE_VIEW;
-                    let is_record_like: bool = (shape_kind == SHAPE_RECORD) || (shape_kind == SHAPE_SUM) || (shape_kind == SHAPE_MIXED);
+                    let is_record_like: bool = (shape_kind == SHAPE_RECORD) || (shape_kind == SHAPE_SUM) || (shape_kind == SHAPE_MIXED) || (shape_kind == SHAPE_TARGET_SUM);
                     let declares_contents: bool = match is_record_like {
                         true -> true,
                         false ->
