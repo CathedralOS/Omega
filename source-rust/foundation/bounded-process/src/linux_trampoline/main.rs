@@ -207,6 +207,10 @@ unsafe extern "C" {
 static SIGCHLD_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn on_sigchld(_sig: c_int) {
+    // SAFETY: `__errno_location` returns the thread-local errno pointer, and
+    // saving/restoring errno prevents a non-blocking `write` (e.g. `EAGAIN`)
+    // from clobbering `EINTR` observed by `poll` or `wait4`.
+    let saved_errno = unsafe { *__errno_location() };
     let fd = SIGCHLD_WRITE_FD.load(Ordering::Relaxed);
     if fd >= 0 {
         let byte = 1_u8;
@@ -214,6 +218,10 @@ extern "C" fn on_sigchld(_sig: c_int) {
         unsafe {
             let _ = write(fd, (&raw const byte).cast(), 1);
         }
+    }
+    // SAFETY: restoring the thread-local errno saved on handler entry.
+    unsafe {
+        *__errno_location() = saved_errno;
     }
 }
 
@@ -1219,6 +1227,9 @@ fn main() {
             break;
         }
         if waited < 0 && last_errno() != 4 {
+            unsafe {
+                terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+            }
             break;
         }
 
@@ -1230,6 +1241,12 @@ fn main() {
                 unsafe { wait4(target_pid, &raw mut status, WNOHANG, &raw mut raw_rusage) };
             if waited == target_pid {
                 send_completion(status, &raw_rusage);
+                break;
+            }
+            if waited < 0 && last_errno() != 4 {
+                unsafe {
+                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+                }
                 break;
             }
             let mut fds = [
@@ -1246,9 +1263,12 @@ fn main() {
             ];
             let p = unsafe { poll(fds.as_mut_ptr(), 2, -1) };
             if p < 0 && last_errno() != 4 {
+                unsafe {
+                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+                }
                 break;
             }
-            if (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
+            if p > 0 && (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
                 // Parent dropped `BoundedProcessChild` or died: terminate target group & reap.
                 unsafe {
                     terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
@@ -1262,6 +1282,12 @@ fn main() {
                 revents: 0,
             }];
             let p = unsafe { poll(fds.as_mut_ptr(), 1, 5) };
+            if p < 0 && last_errno() != 4 {
+                unsafe {
+                    terminate_and_reap(target_pid, &mut status, &mut raw_rusage);
+                }
+                break;
+            }
             if p > 0 && (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) != 0 {
                 unsafe {
                     terminate_and_reap(target_pid, &mut status, &mut raw_rusage);

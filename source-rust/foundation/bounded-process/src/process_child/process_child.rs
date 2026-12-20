@@ -46,6 +46,23 @@ use std::process::{ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus};
 struct UnixGroupChild(std::process::Child);
 
 #[cfg(unix)]
+pub(crate) fn validate_process_group_id(process_id: u32) -> io::Result<libc::pid_t> {
+    let process_group_id = libc::pid_t::try_from(process_id).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "process group id exceeds pid_t range",
+        )
+    })?;
+    if process_group_id <= 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "process group id must be positive",
+        ));
+    }
+    Ok(process_group_id)
+}
+
+#[cfg(unix)]
 impl UnixGroupChild {
     fn spawn_direct(command: &mut Command) -> io::Result<Self> {
         use std::os::unix::process::CommandExt;
@@ -58,8 +75,8 @@ impl UnixGroupChild {
     }
 
     fn kill_group(&self) -> io::Result<()> {
-        let pgid = i32::try_from(self.0.id()).map_err(io::Error::other)?;
-        // SAFETY: the child was placed in its own process group (`pgid == pid`).
+        let pgid = validate_process_group_id(self.0.id())?;
+        // SAFETY: `pgid` is a validated positive process-group leader (`pgid == pid`).
         if unsafe { libc::killpg(pgid, libc::SIGKILL) } == 0 {
             Ok(())
         } else {
