@@ -104,6 +104,43 @@ class FixedPointTests(unittest.TestCase):
         self.assertIn(b'core types', explicit)
         self.assertIn(b'core default', explicit)
 
+    def test_deployment_core_matches_capture_without_taking_input_from_it(self):
+        from independent.construct import alpha_request
+        entry = (ROOT / "tests/bootstrap/conformance/omega/main_ocreq.epsilon").read_bytes()
+        packages = [("app", "app", 0), ("toolchain", "source/library/core", 1)]
+        sources = [(0, "main.omg", b"application"), (1, "nested/types.omg", b"types")]
+        builds = [(1, "defaults/build.omg", b"default")]
+        request = alpha_request(packages, [], sources, builds)
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            core = root / "source/library/core"
+            (core / "defaults").mkdir(parents=True)
+            (core / "nested").mkdir()
+            (core / "nested/types.omg").write_bytes(b"types")
+            (core / "nested/README.md").write_bytes(b"outside the core source projection")
+            with self.assertRaisesRegex(SystemExit, "defaults/build.omg"):
+                self.gate.core_deployment(entry, root)
+            (core / "defaults/build.omg").write_bytes(b"default")
+            driver, image = self.gate.core_deployment(entry, root)
+            self.assertEqual(image[:64], request[28:92])
+            self.assertNotIn(b"application", image)
+            self.assertNotIn(b"outside the core", image)
+            self.assertNotIn(image, request)
+            name = b"omega_language_core"
+            self.assertEqual(struct.unpack_from("<I", image, 64), (len(name),))
+            self.assertEqual(image[68:68 + len(name)], name)
+            self.assertEqual(struct.unpack_from("<II", image, 68 + len(name)), (1, 4))
+            (core / "nested/types.omg").write_bytes(b"other")
+            changed_driver, changed_image = self.gate.core_deployment(entry, root)
+            self.assertNotEqual(driver, changed_driver)
+            self.assertNotEqual(image[:32], changed_image[:32])
+            self.assertEqual(image[32:64], changed_image[32:64])
+            with self.assertRaisesRegex(SystemExit, "hook"):
+                self.gate.core_deployment(driver, root)
+            (core / "build.omg").write_bytes(b"local")
+            with self.assertRaisesRegex(SystemExit, "local Build"):
+                self.gate.core_deployment(entry, root)
+
     def test_alpha_capture_crosses_both_old_limits_and_preserves_builds(self):
         from independent.construct import alpha_request
         packages = [('application', 'app', 0), ('core', 'library/core', 1)]
@@ -148,12 +185,13 @@ class FixedPointTests(unittest.TestCase):
                 return 0, b"omega", b""
 
             with patch.object(self.gate, "run", side_effect=execute_generation):
-                self.gate.verify_fixed_point(directory, b"request", b"omega0", b"customer", 20)
+                self.gate.verify_fixed_point(directory, b"request", b"omega0", b"customer", 20, core=b"core")
                 with self.assertRaises(SystemExit):
                     self.gate.verify_fixed_point(directory, b"other", b"other", b"customer", 20)
             self.assertEqual(invocations, [(b"omega0", b"request", 20), (b"omega", b"request", 20)])
             manifest = json.loads((bundle / "manifest.json").read_text())
             self.assertEqual(manifest["alpha_seed_sha256"], "a" * 64)
+            self.assertEqual(manifest["core_image"], {"bytes": 4, "sha256": sha256(b"core").hexdigest()})
             for name, data in (("omega0_compiler_bytecode.tape", b"omega0"),
                                ("omega_compiler_bytecode.tape", b"omega"), ("compiler.ocreq", b"request")):
                 self.assertEqual((bundle / name).read_bytes(), data)
@@ -176,7 +214,7 @@ class FixedPointTests(unittest.TestCase):
             with self.subTest(results=results), tempfile.TemporaryDirectory() as scratch:
                 directory = Path(scratch)
                 with patch.object(self.gate, "run", side_effect=results), self.assertRaises(SystemExit):
-                    self.gate.verify_fixed_point(directory, b"request", b"omega0", b"customer", 20)
+                    self.gate.verify_fixed_point(directory, b"request", b"omega0", b"customer", 20, core=b"core")
                 self.assertEqual(list(directory.iterdir()), [])
 
 

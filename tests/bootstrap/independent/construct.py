@@ -343,8 +343,6 @@ CLI_PACKAGES = (
     ('terminal_work', 'source/subsystems/compiler/psi/semantics/work', 0),
     ('zeroed_structural', 'source/subsystems/compiler/psi/semantics/structural/zeroed-structural', 0),
     ('psi_access_capabilities', 'source/subsystems/compiler/psi/access/capabilities', 0),
-    ('psi_access_extents', 'source/subsystems/compiler/psi/access/extents', 0),
-    ('psi_access_policies', 'source/subsystems/compiler/psi/access/policies', 0),
     ('psi_validated_placements', 'source/subsystems/compiler/psi/access/validated-placements', 0),
     ('psi_artifact_authorization', 'source/subsystems/compiler/psi/artifact/authorization', 0),
     ('psi_callable_encoding_catalogs', 'source/subsystems/compiler/psi/artifact/callable-encoding/catalogs', 0),
@@ -399,9 +397,6 @@ CLI_PACKAGES = (
     ('psi_wire_theorem_citations', 'source/subsystems/compiler/psi/artifact/wire/verification/proofs/theorem_citations', 0),
     ('psi_wire_unoptimized_behavior', 'source/subsystems/compiler/psi/artifact/wire/foundation_validation/declarations/unoptimized_behavior', 0),
     ('psi_wire_value_foundations', 'source/subsystems/compiler/psi/artifact/wire/foundation_validation/values/value_foundations', 0),
-    ('psi_entry_memory', 'source/subsystems/compiler/psi/execution-inputs/entry-memory', 0),
-    ('psi_provider_selections', 'source/subsystems/compiler/psi/execution-inputs/providers', 0),
-    ('psi_scalar_applications', 'source/subsystems/compiler/psi/execution-inputs/scalar-applications', 0),
     ('psi_execution', 'source/subsystems/compiler/psi/execution', 0),
     ('psi_application_identity_const_and_framing', 'source/subsystems/compiler/psi/identities/applications/const_and_framing', 0),
     ('psi_application_identity_display_and_package_apps', 'source/subsystems/compiler/psi/identities/applications/display_and_package_apps', 0),
@@ -409,8 +404,6 @@ CLI_PACKAGES = (
     ('psi_application_identity_type_identity_index', 'source/subsystems/compiler/psi/identities/applications/type_identity_index', 0),
     ('psi_identities_table', 'source/subsystems/compiler/psi/identities/table', 0),
     ('psi_interfaces_boundary_machines', 'source/subsystems/compiler/psi/interfaces/boundary-machines', 0),
-    ('psi_interfaces_callbacks', 'source/subsystems/compiler/psi/interfaces/callbacks', 0),
-    ('psi_interfaces_provider_contracts', 'source/subsystems/compiler/psi/interfaces/provider-contracts', 0),
     ('psi_interfaces_service_contracts', 'source/subsystems/compiler/psi/interfaces/service-contracts', 0),
     ('psi_service_surface', 'source/subsystems/compiler/psi/interfaces/service-surface', 0),
     ('psi_layouts_native_layouts', 'source/subsystems/compiler/psi/layouts/native-layouts', 0),
@@ -419,18 +412,11 @@ CLI_PACKAGES = (
     ('psi_machines_core', 'source/subsystems/compiler/psi/machines/core', 0),
     ('psi_machine_operations', 'source/subsystems/compiler/psi/machines/operations', 0),
     ('psi_machine_primitives', 'source/subsystems/compiler/psi/machines/primitives', 0),
-    ('psi_proof_applications', 'source/subsystems/compiler/psi/proofs/applications', 0),
     ('psi_proofs_evidence', 'source/subsystems/compiler/psi/proofs/evidence', 0),
     ('psi_proof_evidence', 'source/subsystems/compiler/psi/proofs/proof_evidence', 0),
-    ('psi_proofs_theorems', 'source/subsystems/compiler/psi/proofs/theorems', 0),
     ('psi_scalars', 'source/subsystems/compiler/psi/scalars', 0),
-    ('psi_descriptor_locations', 'source/subsystems/compiler/psi/types/descriptor-locations', 0),
     ('psi_types_portable_propositions', 'source/subsystems/compiler/psi/types/portable-propositions', 0),
     ('psi_types_qualifications', 'source/subsystems/compiler/psi/types/qualifications', 0),
-    ('psi_schema_reflection', 'source/subsystems/compiler/psi/types/reflection', 0),
-    ('psi_representation_views', 'source/subsystems/compiler/psi/types/representation-views', 0),
-    ('psi_home_layout', 'source/subsystems/compiler/psi/types/structural/home-layout', 0),
-    ('psi_types_structural_queries', 'source/subsystems/compiler/psi/types/structural/queries', 0),
     ('psi_types_values', 'source/subsystems/compiler/psi/types/values', 0),
     ('compiler_compile_time_fixed_layouts_reflection', 'source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/reflection', 0),
     ('compiler_compile_time_fixed_layouts_schema', 'source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/schema', 0),
@@ -1499,8 +1485,6 @@ CLI_DEPENDENCIES = {
     'product_publication': ('wire',),
     'compiler_build_settings': ('backend_target', 'compiler_foundation', 'wire',),
     'psi_access_capabilities': (),
-    'psi_access_extents': ('omega_record_storage',),
-    'psi_access_policies': (),
     'psi_validated_placements': (),
     'psi_artifact_authorization': ('compiler_foundation', 'wire',),
     'psi_callable_encoding_catalogs': (),
@@ -1555,9 +1539,6 @@ CLI_DEPENDENCIES = {
     'psi_wire_theorem_citations': (),
     'psi_wire_unoptimized_behavior': (),
     'psi_wire_value_foundations': (),
-    'psi_entry_memory': (),
-    'psi_provider_selections': ('wire',),
-    'psi_scalar_applications': ('wire',),
     'psi_execution': (),
     'psi_application_identity_const_and_framing': (),
     'psi_application_identity_display_and_package_apps': (),
@@ -1565,8 +1546,6 @@ CLI_DEPENDENCIES = {
     'psi_application_identity_type_identity_index': (),
     'psi_identities_table': (),
     'psi_interfaces_boundary_machines': (),
-    'psi_interfaces_callbacks': (),
-    'psi_interfaces_provider_contracts': (),
     'psi_interfaces_service_contracts': (),
     'psi_service_surface': ('wire',),
     'psi_layouts_native_layouts': (),
@@ -1575,18 +1554,11 @@ CLI_DEPENDENCIES = {
     'psi_machines_core': (),
     'psi_machine_operations': (),
     'psi_machine_primitives': (),
-    'psi_proof_applications': (),
     'psi_proofs_evidence': (),
     'psi_proof_evidence': (),
-    'psi_proofs_theorems': (),
     'psi_scalars': (),
-    'psi_descriptor_locations': (),
     'psi_types_portable_propositions': ('wire',),
     'psi_types_qualifications': (),
-    'psi_schema_reflection': ('wire',),
-    'psi_representation_views': ('compiler_foundation',),
-    'psi_home_layout': (),
-    'psi_types_structural_queries': (),
     'psi_types_values': (),
     'psi_semantics': ('psi_semantics_proofs', 'psi_semantics_access_lifecycles', 'psi_semantics_access_policies', 'psi_semantics_access_ram', 'access_referent', 'access_view_plans', 'psi_semantics_accessor_boundaries', 'activation_demand', 'activation_lease_park', 'activation_progress', 'activation_step_resume', 'psi_semantics_activation_storage', 'psi_semantics_affine_schedule_and_prepared_owner', 'psi_semantics_arrival_calling_storage', 'body_services', 'borrowed_call_frame', 'borrowed_result_leaves', 'psi_semantics_borrowed_storage_write_frames', 'psi_semantics_boundary_access_permissions', 'psi_semantics_boundary_invocations', 'boundary_results', 'psi_semantics_byte_operations', 'psi_semantics_byte_sequence_predicates', 'call_composition_and_layout_target', 'call_composition_views', 'psi_semantics_call_projection', 'callable_envelopes', 'callable_reachable', 'callable_refinement', 'callable_solver', 'callable_values_core_and_validation', 'callable_values_sources', 'callable_values_terminal_projection', 'callable_values_terminal', 'caller_matching', 'calls', 'psi_callables_packages_and_content_verifier', 'closed_conformances', 'psi_closed_predicates', 'closed_reach', 'complete_claims', 'psi_semantics_content_ancestry', 'psi_semantics_content_domain_and_correspondence', 'psi_semantics_content_forwarding_and_shape', 'psi_semantics_content_intervals_and_quotients', 'psi_semantics_content_partition_returns', 'content_quotient_opacity', 'psi_semantics_content_quotient_operations', 'psi_semantics_content_transformations_core', 'control_graph', 'declared_results', 'psi_semantics_default_bindings', 'psi_default_integer_layouts', 'psi_semantics_descriptor_contents', 'psi_descriptor_dataflow_analysis', 'psi_descriptor_dataflow_case_flow_core', 'psi_descriptor_dataflow_case_flow', 'psi_descriptor_dataflow_contents_queries', 'psi_descriptor_dataflow_engine', 'psi_descriptor_dataflow_location_map', 'psi_descriptor_dataflow_prepared_worker', 'psi_descriptor_dataflow_slot_inventory', 'psi_descriptor_dataflow_state_write_frames', 'psi_descriptor_dataflow_states_summaries', 'psi_descriptor_dataflow_storage_resolution', 'psi_descriptor_dataflow_summaries', 'psi_descriptor_dataflow_transfer', 'psi_semantics_descriptor_definitions', 'descriptor_flow_edge', 'descriptor_invocations', 'psi_semantics_descriptor_lifetimes_index', 'psi_semantics_descriptor_lifetimes_transport', 'psi_semantics_descriptor_live_positions', 'psi_semantics_descriptor_loan_choices', 'descriptor_regions', 'psi_semantics_descriptor_residences', 'descriptor_results_core', 'descriptor_source_origins', 'psi_semantics_descriptor_terminal_flow', 'psi_semantics_element_effects', 'psi_semantics_evaluation_scope', 'evidence_calls', 'psi_semantics_fixed_image', 'fixed_index_symmetry', 'inhabitation', 'isolated_requirements', 'leaf_operations', 'loan_choices', 'lock_order_analyzer_calls_cleanup', 'lock_order_analyzer_engine', 'lock_order_analyzer_helpers', 'lock_order_checks', 'lock_order_execution_and_preemption', 'lock_order_orchestration', 'lock_order_transfer', 'lock_order_types', 'psi_semantics_logical_providers', 'membership_analysis', 'membership_contracts', 'membership_inputs', 'psi_semantics_membership_presentations', 'membership_promises', 'membership_state', 'membership_validation', 'psi_semantics_module_analyses', 'native_borrows', 'psi_semantics_nominal_cleanup_and_carriers', 'normal_completion', 'psi_semantics_numeric_primitives', 'psi_semantics_operation_cohorts', 'psi_semantics_operation_rows', 'operational_dependencies', 'owned_shape_transfers', 'psi_semantics_owned_structure_claims', 'psi_ownership_and_sync_verifier', 'psi_semantics_package_construction', 'package_field_paths', 'psi_semantics_package_opening', 'psi_semantics_package_restoration', 'package_returned', 'psi_semantics_package_subjects_and_owned', 'package_substitution', 'package_witnesses', 'packages', 'partial_affine', 'psi_semantics_payload_contracts', 'psi_semantics_payload_entry', 'psi_semantics_payload_history', 'payload_premises', 'payload_reachability', 'psi_semantics_payload_retirement', 'psi_semantics_payload_versions', 'psi_semantics_plain_affine_claims_and_indices', 'plain_affine_fences_permissions', 'plain_affine_liveness_transferred', 'psi_semantics_plain_affine_regions_and_access', 'plain_affine_walk_and_frontiers', 'plain_affine', 'primitive_store_memberships', 'psi_semantics_private_cell_control_and_effects', 'psi_semantics_private_cell_effect_calls_and_guards', 'private_cell_operands_and_sequence', 'psi_semantics_private_cell_waits_and_continuations', 'private_cells_activation_and_scalar_access', 'private_cells_aggregate_and_opaque', 'private_cells_engine', 'private_cells_storage_and_dispatch', 'private_cells_storage_location', 'private_parameters', 'psi_semantics_private_storage_contents_and_views', 'psi_semantics_private_storage_locations_and_lock_checks', 'program_launcher', 'psi_semantics_proof_bearing_scalar', 'psi_semantics_provider_candidates', 'psi_semantics_provider_invocations', 'reference_call_results', 'reference_completion', 'reference_ends', 'reference_loan_sources', 'reference_origins', 'reference_storage_geometry', 'psi_semantics_reference_views', 'representation_geometry', 'psi_semantics_resident_references', 'psi_semantics_returned_addresses', 'run_custody_crashes', 'psi_semantics_scalar_arrays', 'scalar_evaluation_roots', 'psi_semantics_scalar_observations', 'scalar_ordering', 'psi_semantics_scalar_origins', 'psi_semantics_scalar_producers', 'psi_semantics_scalar_qualifications', 'psi_semantics_scalar_requirements', 'psi_semantics_scalar_target_ranges', 'psi_semantics_shared_mutation', 'spin_conditions', 'psi_semantics_spin_observations_and_helpers', 'psi_semantics_spin_orbits_and_subjects', 'psi_semantics_spin_predicates_and_resident_custody', 'spin_trace_and_cycles', 'static_reach', 'psi_semantics_storage_bounds', 'psi_semantics_storage_collections', 'psi_semantics_storage_dependencies', 'psi_semantics_storage_entry', 'storage_regions', 'psi_semantics_structural_effects', 'psi_semantics_structural_projections', 'psi_semantics_structural_qualifications', 'psi_semantics_structural_store', 'psi_semantics_structural_substitution', 'psi_semantics_substitution_clauses', 'psi_semantics_supply_contracts', 'psi_semantics_supply_packages_and_issuance', 'psi_semantics_supply_services_and_package_fields', 'suspension_frontier', 'suspension_loans', 'psi_semantics_sync_component_and_owned_steps', 'psi_semantics_sync_facts_and_async_workers', 'sync_model', 'psi_semantics_sync_progress_and_reachability', 'synchronization', 'synchronous_calls', 'theorem_data_subjects', 'theorems', 'type_graph', 'value_identity', 'terminal_work', 'zeroed_structural',
         'psi_dataflow_and_cells_verifier',
@@ -1931,119 +1903,7 @@ CLI_DEPENDENCIES = {
     'value_identity': (),
     'terminal_work': ('omega_record_storage',),
     'zeroed_structural': (),
-    'compiler_psi': (
-        'compiler_foundation',
-        'psi_semantics',
-        'omega_source_text',
-        'psi_declaration_encoding',
-        'psi_default_integer_layouts',
-        'psi_semantics_module_analyses',
-        'wire',
-        'psi_access_capabilities',
-        'psi_access_extents',
-        'psi_access_policies',
-        'psi_validated_placements',
-        'psi_artifact_authorization',
-        'psi_callable_encoding_catalogs',
-        'psi_callable_encoding_evidence_signatures',
-        'psi_callable_encoding_reach_and_proof_declarations',
-        'psi_declaration_encoding_order_and_domains',
-        'psi_declaration_encoding_term_tables_and_access',
-        'psi_wire_assembly_exit',
-        'psi_wire_atomic_operations',
-        'psi_wire_block_wire',
-        'psi_wire_boundary_application_wire',
-        'psi_wire_byte_sequences',
-        'psi_wire_call_foundations',
-        'psi_wire_call_operations',
-        'psi_wire_callable_contracts',
-        'psi_wire_calling_signatures',
-        'psi_wire_canonical_order',
-        'psi_wire_case_path_foundations',
-        'psi_wire_contract_forms',
-        'psi_wire_element_views',
-        'psi_wire_external_provider_wire',
-        'psi_wire_identity_formations',
-        'psi_wire_machine_foundations',
-        'psi_wire_machine_wire',
-        'psi_wire_module_wire',
-        'psi_wire_native_layouts',
-        'psi_wire_obligation_evidence',
-        'psi_wire_opaque_representations',
-        'psi_wire_operation_validation',
-        'psi_wire_proof_params_and_borrows',
-        'psi_wire_proof_scope_wire',
-        'psi_wire_provider_candidate_wire',
-        'psi_wire_scalar_applications',
-        'psi_wire_scalar_boundary_contracts',
-        'psi_wire_scalar_condition_wire',
-        'psi_wire_scalar_fields',
-        'psi_wire_scalar_observations',
-        'psi_wire_scalar_predicate_wire',
-        'psi_wire_service_schema_wire',
-        'psi_wire_storage_foundations',
-        'psi_wire_storage_operations',
-        'psi_wire_structural_field_wire',
-        'psi_wire_structural_fields',
-        'psi_wire_structural_place_wire',
-        'psi_wire_structural_result_wire',
-        'psi_wire_structural_signature_wire',
-        'psi_wire_structural_transfers',
-        'psi_wire_structural_type_foundations',
-        'psi_wire_structural_type_wire',
-        'psi_wire_suspension_wire',
-        'psi_wire_terminator_wire',
-        'psi_wire_theorem_citations',
-        'psi_wire_unoptimized_behavior',
-        'psi_wire_value_foundations',
-        'psi_entry_memory',
-        'psi_provider_selections',
-        'psi_scalar_applications',
-        'psi_execution',
-        'psi_application_identity_const_and_framing',
-        'psi_application_identity_display_and_package_apps',
-        'psi_application_identity_type_identity_grammar',
-        'psi_application_identity_type_identity_index',
-        'psi_identities_table',
-        'psi_interfaces_boundary_machines',
-        'psi_interfaces_callbacks',
-        'psi_interfaces_provider_contracts',
-        'psi_interfaces_service_contracts',
-        'psi_service_surface',
-        'psi_layouts_native_layouts',
-        'psi_layouts_overlays',
-        'psi_machine_calls',
-        'psi_machines_core',
-        'psi_machine_operations',
-        'psi_machine_primitives',
-        'psi_proof_applications',
-        'psi_proofs_evidence',
-        'psi_proof_evidence',
-        'psi_proofs_theorems',
-        'psi_scalars',
-        'psi_descriptor_locations',
-        'psi_types_portable_propositions',
-        'psi_types_qualifications',
-        'psi_schema_reflection',
-        'psi_representation_views',
-        'psi_home_layout',
-        'psi_types_structural_queries',
-        'psi_types_values',
-        'psi_verify',
-        'psi_callable_encoding',
-        'psi_artifact_codec',
-        'psi_optimization_selections',
-        'psi_publication_records',
-        'psi_artifact_wire',
-        'psi_target_layouts',
-        'psi_application_identity',
-        'psi_program_identity',
-        'psi_effect_contracts',
-        'access_referent',
-        'psi_semantics_membership_presentations',
-        'psi_semantics_byte_operations',
-        'psi_layouts_geometry',
-    ),
+    'compiler_psi': ('access_referent', 'psi_semantics_membership_presentations', 'psi_semantics_byte_operations'),
     'compiler_compile_time_fixed_layouts_reflection': ('psi_layouts_geometry', 'psi_default_integer_layouts',),
     'compiler_compile_time_fixed_layouts_schema': (),
     'compiler_source_to_psi': (
@@ -2702,7 +2562,7 @@ CLI_DEPENDENCIES = {
         'source_rewrite',
         'omega_source_text',
     ),
-    'cli_inspection': (),
+    'cli_inspection': ('symbol_table', 'lowered_program_names'),
     'cli_options': ('backend_target', 'compiler_foundation', 'omega_diagnostics', 'omega_source_text', 'wire',),
     'cli_execution': ('backend_target', 'compiler_foundation', 'host_cpu',),
     'host_cpu': ('compiler_foundation',),
@@ -3029,7 +2889,6 @@ CLI_DEPENDENCIES = {
         'psi_dataflow_and_cells_verifier',
         'psi_callables_packages_and_content_verifier',
         'psi_ownership_and_sync_verifier',
-        'psi_semantics_proofs',
         'psi_semantics_module_analyses',
     ),
     'psi_ownership_and_sync_verifier': (
@@ -3123,6 +2982,7 @@ CLI_DEPENDENCIES = {
     ),
     'admit_calling_policy_plans': (
         'admit_callback_storage_and_signatures', 'admit_calling_policy_selection',
+        'backend_calling_conventions',
     ),
     'admit_calling_policy_selection': (),
     'admit_machine_and_scalar_lowering': ('operation_operands',),
@@ -4040,6 +3900,40 @@ def tree_identity(rows, blake3_digest):
     return blake3_digest(bytes(data))
 
 
+def add_snapshot_file(rows, path, data):
+    relative = PurePosixPath(path)
+    if relative.is_absolute() or '..' in relative.parts or not relative.name:
+        raise ValueError('invalid Alpha snapshot path')
+    for parent in relative.parents:
+        if parent != PurePosixPath('.'):
+            key = parent.as_posix().encode()
+            if rows.setdefault(key, None) is not None:
+                raise ValueError('file used as snapshot directory')
+    key = relative.as_posix().encode()
+    if key in rows:
+        raise ValueError('duplicate Alpha snapshot path')
+    rows[key] = (False, data)
+
+
+def snapshot_identity(rows):
+    state = hashlib.sha256()
+    for path, data in sorted(rows.items()):
+        state.update(struct.pack('<I', len(path)) + path)
+        state.update(b'D' if data is None else b'F' + hashlib.sha256(data[1]).digest())
+    return state.digest()
+
+
+def snapshot_entries(rows):
+    return [(1 if file is None else 2, path, file) for path, file in sorted(rows.items())]
+
+
+def installed_core(library, directory):
+    """Select the same source files for request capture and compiler admission."""
+    for path, file in library_member(library, directory).items():
+        if file is not None and path.endswith(b'.omg'):
+            yield PurePosixPath(path.decode()), file[1]
+
+
 def alpha_request(packages, dependencies, sources, builds, *, build_dependencies=()):
     return alpha_capture(packages, dependencies, sources, builds, build_dependencies, None)[0]
 
@@ -4078,19 +3972,7 @@ def alpha_capture(packages, dependencies, sources, builds, build_dependencies, l
     for owner, path, data in sources + builds:
         if owner in bundled:
             raise ValueError('bundled input supplied outside the installed library')
-        relative = PurePosixPath(path)
-        if relative.is_absolute() or '..' in relative.parts or not relative.name:
-            raise ValueError('invalid Alpha snapshot path')
-        rows = snapshots[owner]
-        for parent in relative.parents:
-            if parent != PurePosixPath('.'):
-                key = parent.as_posix().encode()
-                if rows.setdefault(key, None) is not None:
-                    raise ValueError('file used as snapshot directory')
-        key = relative.as_posix().encode()
-        if key in rows:
-            raise ValueError('duplicate Alpha snapshot path')
-        rows[key] = (False, data)
+        add_snapshot_file(snapshots[owner], path, data)
 
     # Bind the workspace and core to the captured bytes, independently of
     # checkout location. Build selection stays with the receiving compiler.
@@ -4100,11 +3982,7 @@ def alpha_capture(packages, dependencies, sources, builds, build_dependencies, l
         if index in bundled:
             identities.append(tree_identity(rows, blake3_digest))
             continue
-        state = hashlib.sha256()
-        for path, data in sorted(rows.items()):
-            state.update(struct.pack('<I', len(path)) + path)
-            state.update(b'D' if data is None else b'F' + hashlib.sha256(data[1]).digest())
-        identities.append(state.digest())
+        identities.append(snapshot_identity(rows))
     workspace = hashlib.sha256(b''.join(key for i, key in enumerate(identities) if i not in bundled)).digest()
     core, = [index for index, (_, _, role) in enumerate(packages) if role == 1]
     default = hashlib.sha256(snapshots[core][b'defaults/build.omg'][1]).digest()
@@ -4137,8 +4015,7 @@ def alpha_capture(packages, dependencies, sources, builds, build_dependencies, l
                        revision=revision, tree=tree, content=content,
                        core=identities[core], default=default, build=1 if b'build.omg' in rows else 2,
                        role=2 if index == 0 else 1,
-                       snapshots=[(1 if file is None else 2, path, file)
-                                  for path, file in sorted(rows.items())])
+                       snapshots=snapshot_entries(rows))
         ordered.append((blake3_package_key(name.encode(), lineage), index, package))
     ordered.sort()
     indices = {original: index for index, (_, original, _) in enumerate(ordered)}
@@ -4177,9 +4054,7 @@ def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT, ta
         extra = imports.get(directory.encode('ascii'), ())
         if library is not None and role == 1:
             # Pin the implicit core from the same read as the installed packages.
-            core = library_member(library, root.relative_to('source/library').as_posix().encode())
-            files = ((PurePosixPath(path.decode()), file[1]) for path, file in core.items()
-                     if file is not None and path.endswith(b'.omg'))
+            files = installed_core(library, root.relative_to('source/library').as_posix().encode())
         elif revision is None:
             files = working_sources(snapshot, root, extra)
         else:

@@ -1358,7 +1358,7 @@ machine OmegaRequestStructure::application_units(@mutable self, request: @[u8]) 
         _ -> -1
     }
     machine build() {
-        transition omega_request_u32(request, self.build_offset) {
+        transition omega_request_u32(request, self.owners[self.root_package].build_offset) {
             2 -> self.owners[self.root_package].role_offset
             _ -> -1
         }
