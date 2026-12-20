@@ -277,6 +277,39 @@ class FixedPointTests(unittest.TestCase):
                 with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                     self.gate.core_deployment(entry, root)
 
+    def test_hosted_capture_contains_only_reachable_suppliers(self):
+        from independent.construct import scoped_graph
+
+        packages, product, build = scoped_graph()
+        suppliers = [[] for _ in packages]
+        for owner, target, alias in product + build:
+            self.assertEqual(alias, packages[target][0])
+            suppliers[owner].append(target)
+        reached = {0}
+        pending = [0]
+        while pending:
+            for target in suppliers[pending.pop()]:
+                if target not in reached:
+                    reached.add(target)
+                    pending.append(target)
+        # The implicit core also binds the deployment's default Build.
+        self.assertEqual([name for index, (name, _, role) in enumerate(packages)
+                          if index not in reached and role != 1], [])
+
+    def test_hosted_product_edges_follow_the_registering_build(self):
+        from independent.construct import scoped_graph
+
+        packages, product, _ = scoped_graph()
+        edges = {(packages[owner][0], alias) for owner, _, alias in product}
+        self.assertIn(('application_test_groups', 'psi_declaration_encoding'), edges)
+        self.assertIn(('compiler_build_providers', 'omega_source_text'), edges)
+        for supplier in ('build_provider_closure_recovery', 'build_providers_settled_roster'):
+            self.assertIn(('compiler_build_providers', supplier), edges)
+            self.assertNotIn(('compiler_project_build_driver', supplier), edges)
+        lowering = 'prepared_typed_trees_to_lowered_program'
+        self.assertIn((lowering, 'stage05_lowering_components'), edges)
+        self.assertNotIn((lowering, 'stage05_lowering_body'), edges)
+
     def test_alpha_capture_crosses_both_old_limits_and_preserves_builds(self):
         from independent.construct import alpha_request
         packages = [('application', 'app', 0), ('core', 'library/core', 1)]
