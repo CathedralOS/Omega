@@ -4366,66 +4366,142 @@ fn insert_module_late_vzeroupper(
 
     // 3. Emit VZeroUpper path-sensitively only on AVX-dirty paths at actual
     //    foreign ABI boundaries, at internal calls to callees that may execute
-    //    legacy non-VEX SSE (including Windows x64 `movups %xmm6..%xmm15`
-    //    prologues/epilogues), and on dirty predecessor edges entering mixed
+    //    legacy non-VEX SSE (or transitively enter foreign/legacy code without
+    //    an AVX-proven entry), and on dirty predecessor edges entering mixed
     //    merge blocks so non-AVX paths never execute VZeroUpper.
-    let deployment_has_avx = contracts.is_some_and(|c| {
-        c.x86_deployment_features()
-            .contains(target::X86TargetFeature::Avx)
-    });
-    let is_windows_x64 =
-        contracts.is_some_and(|c| c.profile() == Some(target::TargetProfile::WindowsX64));
-    let clean_internal_boundaries = is_windows_x64 || !deployment_has_avx;
+    //
+    //    Functions whose entry is AVX-proven emit VEX `vmovups` for Win64
+    //    `xmm6..xmm15` prologues/epilogues and have all blocks promoted to
+    //    VEX-128 by `x86_vex_promote`, so internal calls between AVX-proven
+    //    functions require zero `vzeroupper`s on call or return.
+    let entry_avx_proven = selected_instruction_analyses::compute_x86_entry_avx_proven(
+        functions,
+        contracts,
+        Some(vec256_class),
+    );
+    let mut all_callers_avx_proven = vec![true; n];
+    for caller_idx in 0..n {
+        if !entry_avx_proven[caller_idx] {
+            let start = direct_callee_offsets[caller_idx];
+            let end = direct_callee_offsets[caller_idx + 1];
+            for &callee_idx in &direct_callee_targets[start..end] {
+                all_callers_avx_proven[callee_idx] = false;
+            }
+        }
+    }
+    let emit_before_return: Vec<bool> = (0..n)
+        .map(|i| returns_to_foreign[i] || !entry_avx_proven[i] || !all_callers_avx_proven[i])
+        .collect();
+
     let gpr_class = environment
         .constraint(keys.copy_i64)
         .and_then(|row| row.operands.first())
         .map(|op| op.class);
-    let callee_may_use_legacy_sse: Vec<bool> = if clean_internal_boundaries {
-        functions
-            .iter()
-            .map(|func| {
-                func.virtual_registers
+    // A non-AVX-proven callee requires Clean upper YMM on entry if it touches
+    // non-GPR registers (legacy SSE body or Win64 `movups` prologue/epilogue)
+    // or if it (transitively) calls foreign/indirect/legacy-SSE code, because a
+    // non-AVX-proven function cannot safely emit `vzeroupper` on its own entry.
+    // An AVX-proven callee never requires Clean entry from its caller: its own
+    // prologue/body/epilogue is 100% VEX, and if it may enter Dirty it will
+    // clean before any foreign/indirect/legacy-SSE call it makes.
+    let mut callee_requires_clean_entry: Vec<bool> = (0..n)
+        .map(|i| {
+            if entry_avx_proven[i] {
+                return false;
+            }
+            let touches_non_gpr = functions[i]
+                .virtual_registers
+                .iter()
+                .any(|vr| gpr_class.is_none_or(|gpr| vr.class != gpr));
+            if touches_non_gpr {
+                return true;
+            }
+            functions[i]
+                .instructions()
+                .any(|inst| needs_vzeroupper_before_inst(&inst.kind))
+        })
+        .collect();
+    if !direct_callee_targets.is_empty() {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for caller_idx in 0..n {
+                if entry_avx_proven[caller_idx] || callee_requires_clean_entry[caller_idx] {
+                    continue;
+                }
+                let start = direct_callee_offsets[caller_idx];
+                let end = direct_callee_offsets[caller_idx + 1];
+                if direct_callee_targets[start..end]
                     .iter()
-                    .any(|vr| gpr_class.is_none_or(|gpr| vr.class != gpr))
-            })
-            .collect()
-    } else {
-        vec![false; n]
-    };
-    let direct_callee_dirty = |machine: semantic_vocabulary::MachineId| -> bool {
-        if clean_internal_boundaries {
-            // Every dirty callee cleans upper YMM before returning on Dirty
-            // paths, so returning from an internal call leaves upper YMM clean.
-            false
-        } else {
-            lookup_machine(machine).is_some_and(|callee_idx| may_dirty_ymm[callee_idx])
+                    .any(|&callee_idx| callee_requires_clean_entry[callee_idx])
+                {
+                    callee_requires_clean_entry[caller_idx] = true;
+                    changed = true;
+                }
+            }
         }
+    }
+
+    // Track AVX-proven callees that may be entered with Dirty upper YMM because
+    // a Dirty caller skipped VZeroUpper before calling them. Such callees run
+    // with `UpperYmmState::Dirty` at entry so any foreign/indirect/legacy-SSE
+    // call inside them is cleaned before crossing the boundary.
+    let mut may_enter_dirty = vec![false; n];
+    if !direct_callee_targets.is_empty() {
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for caller_idx in 0..n {
+                if !may_dirty_ymm[caller_idx] && !may_enter_dirty[caller_idx] {
+                    continue;
+                }
+                let start = direct_callee_offsets[caller_idx];
+                let end = direct_callee_offsets[caller_idx + 1];
+                for &callee_idx in &direct_callee_targets[start..end] {
+                    if entry_avx_proven[callee_idx]
+                        && !callee_requires_clean_entry[callee_idx]
+                        && !may_enter_dirty[callee_idx]
+                    {
+                        may_enter_dirty[callee_idx] = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    let direct_callee_dirty = |machine: semantic_vocabulary::MachineId| -> bool {
+        lookup_machine(machine)
+            .is_some_and(|callee_idx| may_dirty_ymm[callee_idx] && !emit_before_return[callee_idx])
     };
     let call_needs_vzeroupper = |kind: &SelectedInstructionKind| -> bool {
         if needs_vzeroupper_before_inst(kind) {
             return true;
         }
-        if clean_internal_boundaries
-            && let Some(machine) = direct_call_target(kind)
+        if let Some(machine) = direct_call_target(kind)
             && let Some(callee_idx) = lookup_machine(machine)
         {
-            return callee_may_use_legacy_sse[callee_idx];
+            return callee_requires_clean_entry[callee_idx];
         }
         false
     };
     for (i, function) in functions.iter_mut().enumerate() {
-        if !may_dirty_ymm[i] {
+        if !may_dirty_ymm[i] && !may_enter_dirty[i] {
             continue;
         }
-        let emit_before_return = returns_to_foreign[i] || clean_internal_boundaries;
+        let entry_state = if may_enter_dirty[i] {
+            UpperYmmState::Dirty
+        } else {
+            UpperYmmState::Clean
+        };
         if insert_late_vzeroupper(
             function,
-            UpperYmmState::Clean,
+            entry_state,
             vec256_class,
             vzeroupper_key,
             vzeroupper_row,
             keys.jump,
-            emit_before_return,
+            emit_before_return[i],
             &direct_callee_dirty,
             &call_needs_vzeroupper,
         ) {
@@ -4434,9 +4510,9 @@ fn insert_module_late_vzeroupper(
         debug_assert_eq!(
             verify_path_sensitive_vzeroupper(
                 function,
-                UpperYmmState::Clean,
+                entry_state,
                 vec256_class,
-                emit_before_return,
+                emit_before_return[i],
                 &direct_callee_dirty,
                 &call_needs_vzeroupper,
             ),

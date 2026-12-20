@@ -186,7 +186,13 @@ pub(crate) fn optimize_function_fragment(
         changed |= aarch64_neon::fold_shift_add(fragment, &successors, contracts);
     } else if architecture == Architecture::X86_64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
-        changed |= x86_vex_promote::promote_legacy_sse_to_vex(fragment, &successors, contracts);
+        let entry_avx_proven = frame_layout.is_some_and(|frame| frame.use_vex_xmm_saves);
+        changed |= x86_vex_promote::promote_legacy_sse_to_vex(
+            fragment,
+            &successors,
+            contracts,
+            entry_avx_proven,
+        );
     }
     let live_out = if architecture == Architecture::X86_64 {
         compute_x86_64_live_out(fragment)

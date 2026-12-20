@@ -101,7 +101,8 @@ pub(crate) fn plan_target_frame_protocols(
                         },
                         &slots,
                     )
-                    .map_err(TargetFrameProtocolEncodingError::X86)?,
+                    .map_err(TargetFrameProtocolEncodingError::X86)?
+                    .with_vex_xmm_saves(function.use_vex_xmm_saves),
                 )
             }
             FrameProtocolCodec::Aarch64 => {

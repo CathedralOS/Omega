@@ -151,6 +151,9 @@ pub struct FunctionTargetFrameLayout {
     pub return_address: ReturnAddressFrameCustody,
     pub stack_probe: StackProbePlan,
     pub unwind: FrameUnwindPlan,
+    /// True when the function's entry is AVX-proven on x86-64, authorizing VEX
+    /// `vmovups` for XMM callee-save prologues/epilogues and full-function VEX-128 promotion.
+    pub use_vex_xmm_saves: bool,
 }
 
 impl FunctionTargetFrameLayout {

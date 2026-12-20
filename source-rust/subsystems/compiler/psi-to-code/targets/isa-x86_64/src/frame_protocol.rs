@@ -19,6 +19,7 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
     let frame_size_bytes = plan.frame_size_bytes();
     let probe = plan.probe();
     let slots = plan.slots();
+    let use_vex_xmm_saves = plan.use_vex_xmm_saves();
     // On unprobed frames, contiguous 8-byte GPR slots packed at the top of the
     // frame can use 1-2 byte `push`/`pop` instead of `sub rsp` + `mov [rsp+d]`.
     // Probed frames keep `mov` saves so every 4 KiB guard page is touched first.
@@ -84,7 +85,11 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
             }
             let offset = i32::try_from(slot.offset_bytes)
                 .map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
-            append_xmm_memory_signed(&mut prologue, xmm, 4, offset, 16, false)?;
+            if use_vex_xmm_saves {
+                append_vex_xmm_memory_signed(&mut prologue, xmm, 4, offset, false);
+            } else {
+                append_xmm_memory_signed(&mut prologue, xmm, 4, offset, 16, false)?;
+            }
             record(
                 &mut prologue_steps,
                 &prologue,
@@ -109,7 +114,11 @@ pub fn encode_planned_system_v_amd64_frame_protocol(
             }
             let offset = i32::try_from(slot.offset_bytes)
                 .map_err(|_| X86_64FrameProtocolError::OffsetOutOfRange)?;
-            append_xmm_memory_signed(&mut epilogue, xmm, 4, offset, 16, true)?;
+            if use_vex_xmm_saves {
+                append_vex_xmm_memory_signed(&mut epilogue, xmm, 4, offset, true);
+            } else {
+                append_xmm_memory_signed(&mut epilogue, xmm, 4, offset, 16, true)?;
+            }
             record(
                 &mut epilogue_steps,
                 &epilogue,
@@ -348,6 +357,32 @@ pub fn encode_x86_64_pointer_memory(
         byte_size,
         load,
     )
+}
+
+fn append_vex_xmm_memory_signed(
+    bytes: &mut Vec<u8>,
+    number: u8,
+    base: u8,
+    displacement: i32,
+    load: bool,
+) {
+    // VEX.128.0F.WIG 10 /r (`vmovups xmm, m128`) or 11 /r (`vmovups m128, xmm`).
+    // Used in AVX-proven Win64 prologues/epilogues so preserving `xmm6..xmm15`
+    // does not trigger AVX-SSE transition penalties.
+    let reg_high = (number >> 3) & 1;
+    let base_high = (base >> 3) & 1;
+    let inverted_r = (!reg_high & 1) << 7;
+    if base_high == 0 {
+        bytes.push(0xc5);
+        bytes.push(inverted_r | 0x78);
+    } else {
+        let inverted_b = (!base_high & 1) << 5;
+        bytes.push(0xc4);
+        bytes.push(inverted_r | 0x40 | inverted_b | 0x01);
+        bytes.push(0x78);
+    }
+    bytes.push(if load { 0x10 } else { 0x11 });
+    append_signed_memory_operand(bytes, number, base, displacement);
 }
 
 fn append_xmm_memory_signed(

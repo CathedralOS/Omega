@@ -62,7 +62,7 @@ fn encode_frame_function(
                     size_bytes: restore.size_bytes,
                 }
             }));
-            isa_x86_64::encode_system_v_amd64_frame_protocol(
+            let plan = isa_x86_64::plan_system_v_amd64_frame_protocol(
                 environment.physical(),
                 committed_bytes,
                 isa_x86_64::X86_64StackProbe {
@@ -72,6 +72,9 @@ fn encode_frame_function(
                 slots,
             )
             .map_err(TargetFrameProtocolEncodingError::X86)?
+            .with_vex_xmm_saves(function.use_vex_xmm_saves);
+            isa_x86_64::encode_planned_system_v_amd64_frame_protocol(environment.physical(), &plan)
+                .map_err(TargetFrameProtocolEncodingError::X86)?
         }
         FrameSlotScratch::Aarch64(slots) => {
             slots.clear();
