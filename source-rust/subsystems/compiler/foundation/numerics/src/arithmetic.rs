@@ -1,6 +1,6 @@
 // Support module for `numerics`: defines the four integer/float arithmetic
 // policy domains (`Exact`, `Wrapping`, `Saturating`, `Trapping`) and their
-// operator suffixes and combination rule.
+// operator suffixes. CoreIntegerOperatorSignature selects operand policies.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum ArithmeticDomain {
@@ -39,15 +39,6 @@ impl ArithmeticDomain {
             Self::Wrapping => "%",
             Self::Saturating => "|",
             Self::Trapping => "!",
-        }
-    }
-
-    // `Exact` is the identity element; when both sides carry explicit non-Exact
-    // domains, the left operand's domain wins.
-    pub fn combine(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Exact, domain) | (domain, Self::Exact) => domain,
-            (left, _) => left,
         }
     }
 }

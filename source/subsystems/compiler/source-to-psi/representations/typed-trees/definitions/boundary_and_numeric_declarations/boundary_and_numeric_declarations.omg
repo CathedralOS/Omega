@@ -1,13 +1,6 @@
-// 1:1 port of core invariants from:
-// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/boundary_completions.rs`
-// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/calling_vocabulary.rs`
-// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/declarations/numeric_intrinsics.rs`
-// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/storage/declaration_tables_and_index/declaration_tables.rs`
-//
-// Covers canonical ProcessExit boundary completion gating and propagation, Calling/CallingPolicy
-// vocabulary validation, float/integer cast numeric conversion selection, declared arithmetic
-// domain resolution with fail-closed conflict fallback, and cycle-checked lifetime declaration
-// owner resolution.
+// Process-exit boundary completion, calling vocabulary, numeric conversions
+// and lifetime declaration ownership. Arithmetic policy belongs to the
+// selected operator signature in foundation/numerics/core_integer_operators.omg.
 // Boundary completion kinds.
 public const COMP_NORMAL_RETURN: u8 = 0u8;
 public const COMP_EXTERNAL_PROCESS_EXIT: u8 = 1u8;
@@ -25,16 +18,6 @@ public const PRIM_UNBOUNDED_INT: u8 = 7u8;
 // Cast forms matching `CastForm`.
 public const CAST_VALUE: u8 = 0u8;
 public const CAST_OTHER: u8 = 1u8;
-
-// Arithmetic domain policies matching `ArithmeticDomain`.
-public const ARITH_EXACT: u8 = 0u8;
-public const ARITH_WRAPPING: u8 = 1u8;
-public const ARITH_SATURATING: u8 = 2u8;
-public const ARITH_TRAPPING: u8 = 3u8;
-
-// Constraint subject tags.
-public const SUBJ_DECLARED: u8 = 0u8;
-public const SUBJ_OTHER: u8 = 1u8;
 
 public const INVALID_SYMBOL: u32 = 0u32;
 
@@ -78,11 +61,6 @@ public data CallingVocabularyCandidate [copy] {
     plan_param_is_relevant: bool;
     plan_param_is_boundary_sig: bool;
     plan_return_is_boundary_plan_result: bool;
-}
-
-public data DomainConstraintRow [copy] {
-    subject: u8;
-    policy: u8;
 }
 
 public data TemplateStep [copy] {
@@ -200,44 +178,6 @@ public machine cast_requires_numeric_conversion(
                     distinct && (is_float_primitive(src_kind) || is_float_primitive(dst_kind))
                 }
             }
-    }
-}
-
-// 1:1 port of `TypedTrees::return_arithmetic_domain`:
-// returns `legacy_domain` when non-Exact; otherwise folds declared policy constraints,
-// failing closed to `ARITH_EXACT` when two distinct non-Exact policies conflict.
-public machine resolve_declared_arithmetic_policy(
-    legacy_domain: u8,
-    constraints: @[DomainConstraintRow]
-) -> u8
-    reaches none {
-    match legacy_domain != ARITH_EXACT {
-        true -> legacy_domain,
-        false -> walk(constraints, 0u64, ARITH_EXACT)
-    }
-
-    machine walk(
-        rows: @[DomainConstraintRow],
-        idx: u64,
-        policy: u8
-    ) -> u8
-        requires idx <= rows.length
-        reaches none
-        terminates by rows.length - idx {
-        match idx < rows.length {
-            false -> policy,
-            true -> {
-                let row: DomainConstraintRow = rows[idx];
-                match row.subject != SUBJ_DECLARED || row.policy == ARITH_EXACT {
-                    true -> walk(rows, idx + 1u64, policy),
-                    false ->
-                        match policy != ARITH_EXACT && policy != row.policy {
-                            true -> ARITH_EXACT,
-                            false -> walk(rows, idx + 1u64, row.policy)
-                        }
-                }
-            }
-        }
     }
 }
 

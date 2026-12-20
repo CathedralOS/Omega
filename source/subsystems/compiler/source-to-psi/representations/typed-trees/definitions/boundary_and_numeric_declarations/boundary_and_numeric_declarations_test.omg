@@ -113,25 +113,13 @@ public machine test_boundary_completion_and_calling_vocab()
         && !|bnd|::is_valid_calling_vocabulary_pair(vocab_dup_plan));
 }
 
-public machine test_numeric_conversions_policies_and_owner_walk()
+public machine test_numeric_conversions_and_owner_walk()
     satisfies BoundaryAndNumericDeclarationsTests::run
     crashes? Trap {
     let conv_i32_f64: bool = |bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
     let conv_f32_f32: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_F32, 32u16, |bnd|::PRIM_F32, 32u16);
     let conv_i32_i64: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, true, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_INT_SIGNED, 64u16);
     let conv_with_dom: bool = !|bnd|::cast_requires_numeric_conversion(|bnd|::CAST_VALUE, false, |bnd|::PRIM_INT_SIGNED, 32u16, |bnd|::PRIM_F64, 64u16);
-
-    let wrap_only: [|bnd|::DomainConstraintRow; 2] = [
-        |bnd|::DomainConstraintRow { subject: |bnd|::SUBJ_OTHER, policy: |bnd|::ARITH_SATURATING },
-        |bnd|::DomainConstraintRow { subject: |bnd|::SUBJ_DECLARED, policy: |bnd|::ARITH_WRAPPING }
-    ];
-    let conflict: [|bnd|::DomainConstraintRow; 2] = [
-        |bnd|::DomainConstraintRow { subject: |bnd|::SUBJ_DECLARED, policy: |bnd|::ARITH_WRAPPING },
-        |bnd|::DomainConstraintRow { subject: |bnd|::SUBJ_DECLARED, policy: |bnd|::ARITH_TRAPPING }
-    ];
-    let pol_wrap: u8 = |bnd|::resolve_declared_arithmetic_policy(|bnd|::ARITH_EXACT, @wrap_only[..]);
-    let pol_conf: u8 = |bnd|::resolve_declared_arithmetic_policy(|bnd|::ARITH_EXACT, @conflict[..]);
-    let pol_legacy: u8 = |bnd|::resolve_declared_arithmetic_policy(|bnd|::ARITH_SATURATING, @conflict[..]);
 
     // Lifetime declaration owner walk: chain 30 -> 20 -> 10, ambiguous 40, cyclic 50 <-> 51.
     let steps: [|bnd|::TemplateStep; 5] = [
@@ -147,6 +135,6 @@ public machine test_numeric_conversions_policies_and_owner_walk()
     let own_ambig: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 40u32, @mutable vis[..]);
     let own_cyc: u32 = |bnd|::resolve_lifetime_declaration_owner(@steps[..], 50u32, @mutable vis[..]);
 
-    require_true(conv_i32_f64 && conv_f32_f32 && conv_i32_i64 && conv_with_dom && pol_wrap == |bnd|::ARITH_WRAPPING && pol_conf == |bnd|::ARITH_EXACT
-        && pol_legacy == |bnd|::ARITH_SATURATING && own_chain == 10u32 && own_root == 10u32 && own_ambig == |bnd|::INVALID_SYMBOL && own_cyc == |bnd|::INVALID_SYMBOL);
+    require_true(conv_i32_f64 && conv_f32_f32 && conv_i32_i64 && conv_with_dom && own_chain == 10u32 && own_root == 10u32 && own_ambig == |bnd|::INVALID_SYMBOL
+        && own_cyc == |bnd|::INVALID_SYMBOL);
 }
