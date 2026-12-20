@@ -1,0 +1,157 @@
+// Observation profile passes share the same operation framing. The reader
+// advances to the next operation. Classification sees only the payload span.
+// Mirrors terminal-wire/src/observation_profile/classification.rs.
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_wire_call_operations}/call_operations.omg as registers;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as body;
+
+public data Operation [copy] {
+    // Zero is not a wire identity. A failed read has no operation, and
+    // unit and structural results have no scalar declaration.
+    identity: u64;
+    scalar: |contracts|::ScalarDeclaration;
+    tag: u8;
+    payload_start: u64;
+    payload_end: u64;
+}
+
+public machine read_operation(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> Operation {
+    let header: |blocks|::DecodeOperationPrefix = |blocks|::decode_operation_prefix(semantic, reader.offset);
+    transition header.code == |blocks|::OK {
+        false -> Operation { .. },
+        true -> {
+            reader.offset = header.offset;
+            let scalar: |contracts|::ScalarDeclaration = match header.value.result_tag {
+                |blocks|::TAG_OP_RESULT_UNIT -> |contracts|::ScalarDeclaration { status: |codec|::CODEC_OK, .. },
+                |blocks|::TAG_OP_RESULT_SCALAR -> |contracts|::decode_value_declaration(reader, semantic),
+                |blocks|::TAG_OP_RESULT_STRUCTURAL ->
+                    |contracts|::ScalarDeclaration {
+                        status: |body|::skip_operation_structural_result_pub(reader, semantic),
+                        ..
+                    },
+                _ -> |contracts|::ScalarDeclaration { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
+            };
+            let kind: |wire|::ReadU8Result = match scalar.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, semantic),
+                false -> |wire|::ReadU8Result { status: scalar.status, .. }
+            };
+            let start: u64 = reader.offset;
+            transition {
+                kind.status != |codec|::CODEC_OK -> Operation { .. },
+                |body|::skip_operation_kind_payload_pub(reader, semantic, kind.value) != |codec|::CODEC_OK -> Operation { .. },
+                _ -> {
+                    let end: u64 = reader.offset;
+                    transition |wire|::read_optional_id(reader, semantic).status == |codec|::CODEC_OK {
+                        false -> Operation { .. },
+                        true -> Operation {
+                                identity: header.value.operation_id,
+                                scalar: scalar,
+                                tag: kind.value,
+                                payload_start: start,
+                                payload_end: end
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data Observation [copy] {
+    case Malformed;
+    case Unsupported;
+    case Internal;
+    case Boundary(identity: u64);
+    case PortWrite(service: u64);
+    case TrappingInteger(trap: |body|::TrappingIntegerRead);
+    case TrappingFloat(raw: u64);
+}
+
+public machine classify_operation(
+    operation: Operation,
+    semantic: @[u8]
+) -> Observation {
+    transition {
+        operation.identity == 0 || operation.payload_start > operation.payload_end || operation.payload_end > semantic.length -> Observation::Malformed,
+        _ -> classify_payload(operation.tag, @semantic[operation.payload_start..operation.payload_end])
+    }
+}
+
+machine classify_payload(
+    tag: u8,
+    payload: @[u8]
+) -> Observation {
+    mutable reader: |wire|::WireReader;
+    transition {
+        tag == |operations|::OP_BOUNDARY_CALL || tag == 36 -> {
+            let target: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, payload);
+            transition {
+                target.status != |codec|::CODEC_OK -> Observation::Malformed,
+                tag == |operations|::OP_BOUNDARY_CALL -> Observation::Boundary { identity: target.value },
+                _ -> Observation::PortWrite { service: target.value }
+            }
+        },
+        tag == |operations|::OP_TRAPPING_INTEGER -> {
+            let trap: |body|::TrappingIntegerRead = |body|::decode_trapping_integer(@mutable reader, payload);
+            transition trap.inputs.status == |codec|::CODEC_OK {
+                true -> Observation::TrappingInteger { trap: trap },
+                false -> Observation::Malformed
+            }
+        },
+        tag == |operations|::OP_FLOAT_RESULT_POLICY -> {
+            let policy: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, payload);
+            transition {
+                policy.status != |codec|::CODEC_OK -> Observation::Malformed,
+                policy.value == 4 -> Observation::Internal,
+                policy.value != 1 -> Observation::Malformed,
+                _ -> {
+                    let raw: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, payload);
+                    transition raw.status == |codec|::CODEC_OK {
+                        true -> Observation::TrappingFloat { raw: raw.value },
+                        false -> Observation::Malformed
+                    }
+                }
+            }
+        },
+        tag == |blocks|::OP_REGISTER_ACCESS_SERVICE || tag == |blocks|::OP_REGISTER_ACCESS_PLAIN -> {
+            let service: u8 = match tag == |blocks|::OP_REGISTER_ACCESS_SERVICE {
+                true -> |wire|::read_id(@mutable reader, payload).status,
+                false -> |codec|::CODEC_OK
+            };
+            let event: |wire|::ReadU16Result = |wire|::read_u16(@mutable reader, payload);
+            transition {
+                service != |codec|::CODEC_OK || event.status != |codec|::CODEC_OK -> Observation::Malformed,
+                event.value == |registers|::TAG_CPU_PAUSE || event.value == |registers|::TAG_PREFETCH_READ || event.value == |registers|::TAG_PREFETCH_READ_STREAMING ->
+                    Observation::Internal,
+                _ -> Observation::Unsupported
+            }
+        },
+        is_internal_operation(tag) -> Observation::Internal,
+        _ -> Observation::Unsupported
+    }
+}
+
+// The wire catalog contains holes. Only include contiguous runs of known
+// internal operations so assigning a new tag cannot silently hide an event.
+machine is_internal_operation(
+    tag: u8
+) -> bool {
+    transition {
+        tag >= 1 && tag <= 34 -> true,
+        (tag >= 37 && tag <= 47) || tag == 50 || (tag >= 58 && tag <= 60) -> true,
+        tag == 62 || (tag >= 64 && tag <= 66) || (tag >= 68 && tag <= 70) -> true,
+        tag == 75 || (tag >= 77 && tag <= 79) || tag == 81 || (tag >= 83 && tag <= 86) -> true,
+        tag == 89 || tag == 90 || tag == 92 || (tag >= 94 && tag <= 98) -> true,
+        (tag >= 100 && tag <= 108) || (tag >= 111 && tag <= 118) -> true,
+        (tag >= 122 && tag <= 125) || (tag >= 127 && tag <= 130) || tag == 132 -> true,
+        (tag >= 138 && tag <= 153) || (tag >= 155 && tag <= |blocks|::OP_CPU_SUPPORTS) -> true,
+        _ -> false
+    }
+}

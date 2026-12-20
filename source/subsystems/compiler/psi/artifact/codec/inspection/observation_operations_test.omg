@@ -1,0 +1,137 @@
+use inspection/observation_operations.omg as operations;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as tags;
+
+public trait ObservationOperationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_operation_boundaries_and_scalar_result()
+    satisfies ObservationOperationTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 84];
+    // A port write with an optional trailing identity.
+    bytes[0] = 7;
+    bytes[11] = 36;
+    bytes[12] = 42;
+    bytes[20] = 128;
+    bytes[22] = 1;
+    bytes[23] = 1;
+    bytes[24] = 5;
+    // A trapping float with both optional header fields and a result.
+    bytes[32] = 8;
+    bytes[40] = 1;
+    bytes[41] = 2;
+    bytes[45] = 1;
+    bytes[46] = 3;
+    bytes[54] = |blocks|::TAG_OP_RESULT_SCALAR;
+    bytes[55] = 9;
+    bytes[63] = |places|::SCALAR_IEEE_FLOAT;
+    bytes[64] = |places|::FLOAT_BINARY32;
+    bytes[73] = |tags|::OP_FLOAT_RESULT_POLICY;
+    bytes[74] = 1;
+    bytes[75] = 8;
+    mutable reader: |wire|::WireReader;
+    let port: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..]);
+    require_true(port.identity == 7 && port.scalar.identity == 0 && reader.offset == 32);
+    require_true(port.payload_start == 12 && port.payload_end == 23);
+    let port_ok: bool = match |operations|::classify_operation(port, @bytes[..]) {
+        |operations|::Observation::PortWrite { service } -> service == 42,
+        _ -> false
+    };
+    require_true(port_ok);
+    let float: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..]);
+    require_true(float.identity == 8 && float.scalar.identity == 9 && reader.offset == bytes.length);
+    require_true(float.scalar.scalar_type.tag == |places|::SCALAR_IEEE_FLOAT);
+    let trap_ok: bool = match |operations|::classify_operation(float, @bytes[..]) {
+        |operations|::Observation::TrappingFloat { raw } -> raw == 8,
+        _ -> false
+    };
+    require_true(trap_ok);
+    reader.offset = 0;
+    require_true(|operations|::read_operation(@mutable reader, @bytes[..31]).identity == 0);
+    reader.offset = 32;
+    require_true(|operations|::read_operation(@mutable reader, @bytes[..83]).identity == 0);
+}
+
+public machine test_internal_hint_unsupported_control_and_malformed_record()
+    satisfies ObservationOperationTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 21];
+    bytes[0] = 11;
+    bytes[11] = |blocks|::OP_REGISTER_ACCESS_PLAIN;
+    bytes[12] = 6;
+    bytes[13] = 5;
+    mutable reader: |wire|::WireReader;
+    let hint: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..15]);
+    let internal: bool = match |operations|::classify_operation(hint, @bytes[..15]) {
+        |operations|::Observation::Internal -> true,
+        _ -> false
+    };
+    require_true(internal && reader.offset == 15);
+    reader.offset = 0;
+    bytes[11] = 135; // ReadTaskRegister
+    bytes[12] = 1;
+    bytes[13] = 0;
+    let control: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..]);
+    let unsupported: bool = match |operations|::classify_operation(control, @bytes[..]) {
+        |operations|::Observation::Unsupported -> true,
+        _ -> false
+    };
+    require_true(unsupported && reader.offset == bytes.length);
+    reader.offset = 0;
+    bytes[9] = 2;
+    let invalid: |operations|::Operation = |operations|::read_operation(@mutable reader, @bytes[..]);
+    let malformed: bool = match |operations|::classify_operation(invalid, @bytes[..]) {
+        |operations|::Observation::Malformed -> true,
+        _ -> false
+    };
+    require_true(malformed);
+}
+
+// Classify every tag with an empty payload. An operation that needs a
+// discriminator or a target identity must try to read it and fail.
+machine check_observation_tag(
+    tag: u8
+)
+    terminates by tag
+    crashes? Trap {
+    let operation: |operations|::Operation = |operations|::Operation { identity: 1, tag: tag, .. };
+    let payload_required: bool = tag == |tags|::OP_BOUNDARY_CALL || tag == 36 || tag == |tags|::OP_TRAPPING_INTEGER || tag == |tags|::OP_FLOAT_RESULT_POLICY
+        || tag == |blocks|::OP_REGISTER_ACCESS_SERVICE || tag == |blocks|::OP_REGISTER_ACCESS_PLAIN;
+    let unsupported: bool = !|blocks|::is_assigned_operation_tag(tag) || tag == |blocks|::OP_ATOMIC_ACCESS || tag == |blocks|::OP_ATOMIC_ACCESS_RESTRICTED
+        || tag == 119 || tag == 120 || (tag >= 133 && tag <= 137) || tag == 154;
+    mutable empty: [u8; 1];
+    let agrees: bool = match |operations|::classify_operation(operation, @empty[..0]) {
+        |operations|::Observation::Malformed -> payload_required,
+        |operations|::Observation::Unsupported -> unsupported,
+        |operations|::Observation::Internal -> !unsupported && !payload_required,
+        _ -> false
+    };
+    require_true(agrees);
+    transition tag == 0 {
+        true -> {},
+        false -> check_observation_tag(tag - 1)
+    }
+}
+
+public machine test_only_classified_operations_are_internal()
+    satisfies ObservationOperationTests::run
+    crashes? Trap {
+    check_observation_tag(255);
+}
