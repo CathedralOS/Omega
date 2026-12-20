@@ -151,6 +151,28 @@ fn immediate_argument_predicates_bounded(
                     }
                     Some(predicates)
                 }
+                OperationKind::StructuralLeafCopy { source, path } if path.is_empty() => {
+                    let copied = StructuralArgument {
+                        place: *source,
+                        path: Vec::new(),
+                        access: StructuralAccess::SharedBorrow,
+                    };
+                    let mut supplied = argument_predicates(module, machine, &copied)
+                        .unwrap_or(ByteSequencePredicateSet::EMPTY);
+                    if let Some(immediate) = immediate_argument_predicates_bounded(
+                        module,
+                        machine,
+                        block_id,
+                        u32::try_from(last_index).ok()?,
+                        &copied,
+                        remaining_depth - 1,
+                    ) {
+                        for fact in immediate.predicates() {
+                            supplied.insert(fact);
+                        }
+                    }
+                    (!supplied.is_empty()).then_some(supplied)
+                }
                 _ => None,
             }
         }
