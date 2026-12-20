@@ -112,25 +112,19 @@ public machine test_withhold_unpublishable_guarantees(
     bufs.props[0] = |cp|::PropositionNode {
         kind: |cp|::PROP_PORTABLE_LEAF,
         range_start: 0u64,
-        range_len: 0u64,
-        premise: 0u64,
-        conclusion: 0u64
+        range_len: 0u64
     };
     // prop 1: portable DeclarationIdentity (values 0..2)
     bufs.props[1] = |cp|::PropositionNode {
         kind: |cp|::PROP_DECLARATION_IDENTITY,
         range_start: 0u64,
-        range_len: 2u64,
-        premise: 0u64,
-        conclusion: 0u64
+        range_len: 2u64
     };
     // prop 2: unpublishable DeclarationIdentity (values 2..4)
     bufs.props[2] = |cp|::PropositionNode {
         kind: |cp|::PROP_DECLARATION_IDENTITY,
         range_start: 2u64,
-        range_len: 2u64,
-        premise: 0u64,
-        conclusion: 0u64
+        range_len: 2u64
     };
     // prop 3: Conjunction(prop 1, prop 2) -> unpublishable
     bufs.child_props[0] = 1u64;
@@ -138,25 +132,23 @@ public machine test_withhold_unpublishable_guarantees(
     bufs.props[3] = |cp|::PropositionNode {
         kind: |cp|::PROP_CONJUNCTION,
         range_start: 0u64,
-        range_len: 2u64,
-        premise: 0u64,
-        conclusion: 0u64
+        range_len: 2u64
     };
     // prop 4: Implication(prop 0 -> prop 1) -> publishable
+    bufs.child_props[2] = 0u64;
+    bufs.child_props[3] = 1u64;
     bufs.props[4] = |cp|::PropositionNode {
         kind: |cp|::PROP_IMPLICATION,
-        range_start: 0u64,
-        range_len: 0u64,
-        premise: 0u64,
-        conclusion: 1u64
+        range_start: 2u64,
+        range_len: 2u64
     };
     // prop 5: Implication(prop 2 -> prop 0) -> unpublishable (unpublishable premise)
+    bufs.child_props[4] = 2u64;
+    bufs.child_props[5] = 0u64;
     bufs.props[5] = |cp|::PropositionNode {
         kind: |cp|::PROP_IMPLICATION,
-        range_start: 0u64,
-        range_len: 0u64,
-        premise: 2u64,
-        conclusion: 0u64
+        range_start: 4u64,
+        range_len: 2u64
     };
 
     bufs.ensures_list[0] = 0u64;
@@ -166,13 +158,15 @@ public machine test_withhold_unpublishable_guarantees(
     bufs.ensures_list[4] = 4u64;
     bufs.ensures_list[5] = 5u64;
 
-    let kept: u64 = |cp|::withhold_unpublishable_guarantees(
+    mutable scratch: [|cp|::PropositionVisit; 6];
+    let result: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
         @mutable bufs.ensures_list[0..6],
         @bufs.props[0..6],
-        @bufs.child_props[0..2],
-        @bufs.clause_values[0..4]
+        @bufs.child_props[0..6],
+        @bufs.clause_values[0..4],
+        @mutable scratch[..]
     );
-    assert_true(kept == 3u64);
+    assert_true(result.ok && result.kept == 3u64);
     assert_true(bufs.ensures_list[0] == 0u64);
     assert_true(bufs.ensures_list[1] == 1u64);
     assert_true(bufs.ensures_list[2] == 4u64);
@@ -355,9 +349,7 @@ machine init_270_props_step(
             props[idx] = |cp|::PropositionNode {
                 kind: |cp|::PROP_PORTABLE_LEAF,
                 range_start: 0u64,
-                range_len: 0u64,
-                premise: 0u64,
-                conclusion: 0u64
+                range_len: 0u64
             };
             match idx < 70u64 {
                 true -> {
@@ -370,39 +362,21 @@ machine init_270_props_step(
     }
 }
 
-machine fill_u8_dirty_cp(
-    dst: @mutable [u8],
-    val: u8,
-    idx: u64
-)
-    requires idx <= dst.length
-    terminates by dst.length - idx {
-    match idx == dst.length {
-        true -> {},
-        false -> {
-            dst[idx] = val;
-            fill_u8_dirty_cp(dst, val, idx + 1u64)
-        }
-    }
-}
-
-public machine test_proposition_publishable_and_withhold_beyond_256_props_and_64_stack(
+public machine test_wide_guarantees_and_short_scratch(
     _bufs: @mutable CheckedProgramTestBufs
 )
     satisfies CheckedProgramTests::run
     crashes? Trap {
     // 270 propositions (>256) with a 70-child conjunction (>64 stack slots).
     mutable props: [|cp|::PropositionNode; 270];
-    mutable child_props: [u64; 70];
+    mutable child_props: [u64; 72];
     init_270_props_step(@mutable props[..], @mutable child_props[..], 0u64);
 
     // Prop 0: Conjunction of 70 portable leaves (props 1..70).
     props[0u64] = |cp|::PropositionNode {
         kind: |cp|::PROP_CONJUNCTION,
         range_start: 0u64,
-        range_len: 70u64,
-        premise: 0u64,
-        conclusion: 0u64
+        range_len: 70u64
     };
     // Prop 268: Unportable declaration identity (OPERAND_APP_SOURCE).
     mutable clause_vals: [|cp|::ClauseValueView; 1];
@@ -413,48 +387,35 @@ public machine test_proposition_publishable_and_withhold_beyond_256_props_and_64
     props[268u64] = |cp|::PropositionNode {
         kind: |cp|::PROP_DECLARATION_IDENTITY,
         range_start: 0u64,
-        range_len: 1u64,
-        premise: 0u64,
-        conclusion: 0u64
+        range_len: 1u64
     };
     // Prop 269: Implication (prop 0 -> prop 268), unpublishable because conclusion is unportable.
     props[269u64] = |cp|::PropositionNode {
         kind: |cp|::PROP_IMPLICATION,
-        range_start: 0u64,
-        range_len: 0u64,
-        premise: 0u64,
-        conclusion: 268u64
+        range_start: 70u64,
+        range_len: 2u64
     };
 
-    mutable stack_80: [u64; 80];
-    mutable visited_280: [u8; 280];
-    fill_u8_dirty_cp(@mutable visited_280[..], 1u8, 0u64);
-
-    // Positive twins: >256 props and >64 stack slots succeed with dirty visited buffer.
-    assert_true(|cp|::proposition_is_publishable_into(0u64, @props[..], @child_props[..], @clause_vals[..], @mutable stack_80[..], @mutable visited_280[..]));
-    assert_true(!|cp|::proposition_is_publishable_into(269u64, @props[..], @child_props[..], @clause_vals[..], @mutable stack_80[..], @mutable visited_280[..]));
-
-    mutable ensures_arr: [u64; 3] = [0u64, 269u64, 267u64];
-    let kept: u64 = |cp|::withhold_unpublishable_guarantees_into(
-        @mutable ensures_arr[..],
+    child_props[70u64] = 0u64;
+    child_props[71u64] = 268u64;
+    mutable scratch: [|cp|::PropositionVisit; 270];
+    mutable roots: [u64; 3] = [0u64, 269u64, 267u64];
+    let short: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+        @mutable roots[..],
         @props[..],
         @child_props[..],
         @clause_vals[..],
-        @mutable stack_80[..],
-        @mutable visited_280[..]
+        @mutable scratch[..269u64]
     );
-    assert_true(kept == 2u64 && ensures_arr[0u64] == 0u64 && ensures_arr[1u64] == 267u64);
-
-    // Negative twin 1: undersized 64-entry stack fails closed on 70-child conjunction.
-    mutable stack_64: [u64; 64];
-    assert_true(!|cp|::proposition_is_publishable_into(0u64, @props[..], @child_props[..], @clause_vals[..], @mutable stack_64[..], @mutable visited_280[..]));
-
-    // Negative twin 2: undersized 256-entry visited slice fails closed on 270 props.
-    mutable visited_256: [u8; 256];
-    assert_true(!|cp|::proposition_is_publishable_into(0u64, @props[..], @child_props[..], @clause_vals[..], @mutable stack_80[..], @mutable visited_256[..]));
-
-    // Negative twin 3: legacy wrapper fails closed on 270 props.
-    assert_true(!|cp|::proposition_is_publishable(0u64, @props[..], @child_props[..], @clause_vals[..]));
+    assert_true(!short.ok && roots[0u64] == 0u64 && roots[1u64] == 269u64 && roots[2u64] == 267u64);
+    let filtered: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+        @mutable roots[..],
+        @props[..],
+        @child_props[..],
+        @clause_vals[..],
+        @mutable scratch[..]
+    );
+    assert_true(filtered.ok && filtered.kept == 2u64 && roots[0u64] == 0u64 && roots[1u64] == 267u64);
 }
 
 machine fill_checked_facts_80_step(
@@ -532,4 +493,113 @@ public machine test_checked_facts_nlogn_stable_mergesort_and_heapsort_dedup(
     assert_true(unique == 64u64);
     assert_true(withheld[0u64].machine_id == 0u32 && withheld[0u64].obligation_id == 0u64);
     assert_true(withheld[63u64].machine_id == 15u32 && withheld[63u64].obligation_id == 3u64);
+}
+
+public machine test_withhold_cyclic_and_unknown_guarantees(
+    bufs: @mutable CheckedProgramTestBufs
+)
+    satisfies CheckedProgramTests::run
+    crashes? Trap {
+    bufs.props[0u64] = |cp|::PropositionNode {
+        kind: |cp|::PROP_PORTABLE_LEAF,
+        range_start: 0u64,
+        range_len: 0u64
+    };
+    bufs.props[1u64] = |cp|::PropositionNode {
+        kind: |cp|::PROP_DISJUNCTION,
+        range_start: 0u64,
+        range_len: 2u64
+    };
+    bufs.props[2u64] = |cp|::PropositionNode {
+        kind: |cp|::PROP_IMPLICATION,
+        range_start: 2u64,
+        range_len: 2u64
+    };
+    bufs.props[3u64] = |cp|::PropositionNode { kind: 255u8, range_start: 0u64, range_len: 0u64 };
+    bufs.child_props[0u64] = 0u64;
+    bufs.child_props[1u64] = 2u64;
+    mutable roots: [u64; 6] = [1u64, 0u64, 3u64, 2u64, 4u64, 0u64];
+    mutable scratch: [|cp|::PropositionVisit; 4];
+    bufs.child_props[2u64] = 1u64;
+    bufs.child_props[3u64] = 0u64;
+    let first: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+        @mutable roots[..],
+        @bufs.props[..4u64],
+        @bufs.child_props[..4u64],
+        @bufs.clause_values[..0u64],
+        @mutable scratch[..]
+    );
+    assert_true(first.ok && first.kept == 2u64 && roots[0u64] == 0u64 && roots[1u64] == 0u64);
+
+    // Reused storage, repeated edges and a single-body proposition.
+    bufs.props[3u64] = |cp|::PropositionNode { kind: |cp|::PROP_BODY, range_start: 2u64, range_len: 1u64 };
+    bufs.child_props[1u64] = 0u64;
+    mutable again: [u64; 3] = [3u64, 2u64, 1u64];
+    let next: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+        @mutable again[..],
+        @bufs.props[..4u64],
+        @bufs.child_props[..4u64],
+        @bufs.clause_values[..0u64],
+        @mutable scratch[..]
+    );
+    assert_true(next.ok && next.kept == 3u64);
+}
+
+public machine test_deep_body_projection_and_invalid_spans(
+    _bufs: @mutable CheckedProgramTestBufs
+)
+    satisfies CheckedProgramTests::run
+    crashes? Trap {
+    mutable props: [|cp|::PropositionNode; 512];
+    mutable edges: [u64; 511];
+    mutable visits: [|cp|::PropositionVisit; 512];
+    let no_values: [|cp|::ClauseValueView; 0] = [];
+    initialize(@mutable props[..], @mutable edges[..], 0u64);
+    props[511u64] = |cp|::PropositionNode {
+        kind: |cp|::PROP_PORTABLE_LEAF,
+        range_start: 0u64,
+        range_len: 0u64
+    };
+    mutable roots: [u64; 4] = [0u64, 2u64, 4u64, 511u64];
+    let all: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+        @mutable roots[..],
+        @props[..],
+        @edges[..],
+        @no_values[..],
+        @mutable visits[..]
+    );
+    assert_true(all.ok && all.kept == 4u64);
+
+    props[510u64] = |cp|::PropositionNode {
+        kind: |cp|::PROP_DECLARATION_IDENTITY,
+        range_start: 18446744073709551615u64,
+        range_len: 1u64
+    };
+    props[2u64].range_len = 18446744073709551615u64;
+    props[0u64].kind = |cp|::PROP_IMPLICATION;
+    let filtered: |cp|::GuaranteeFilterResult = |cp|::withhold_unpublishable_guarantees(
+        @mutable roots[..],
+        @props[..],
+        @edges[..],
+        @no_values[..],
+        @mutable visits[..]
+    );
+    assert_true(filtered.ok && filtered.kept == 1u64 && roots[0u64] == 511u64);
+
+    machine initialize(
+        nodes: @mutable [|cp|::PropositionNode],
+        children: @mutable [u64],
+        i: u64
+    )
+        requires i <= children.length && children.length < nodes.length
+        terminates by children.length - i {
+        transition i < children.length {
+            true -> {
+                nodes[i] = |cp|::PropositionNode { kind: |cp|::PROP_BODY, range_start: i, range_len: 1u64 };
+                children[i] = i + 1u64;
+                initialize(nodes, children, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
 }

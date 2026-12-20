@@ -8,9 +8,6 @@
 // Checker-accepted lowered programs, proof seal headers, publication validation,
 // and withholding of unpublishable guarantee clauses.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.rs` 1:1.
-
-const MAX_POOL_LEN: u64 = 1048576u64;
-
 // --- PublicationPurpose & PublicationError tags -----------------------------
 
 public const PUB_PURPOSE_PROGRAM: u8 = 0u8;
@@ -178,265 +175,202 @@ public const PROP_CONJUNCTION: u8 = 2u8;
 public const PROP_DISJUNCTION: u8 = 3u8;
 public const PROP_IMPLICATION: u8 = 4u8;
 
+// IsMere, Squash, Boxed and Universal each project to their single body.
+public const PROP_BODY: u8 = 5u8;
+
+// A declaration indexes clause values. All logical forms index child propositions,
+// including both the premise and conclusion of an implication, in that order.
 public data PropositionNode [copy] {
     kind: u8;
-    // For PROP_DECLARATION_IDENTITY: slice into `clause_values`.
-    // For PROP_CONJUNCTION / PROP_DISJUNCTION: slice into `child_props`.
     range_start: u64;
     range_len: u64;
-    // For PROP_IMPLICATION: premise and conclusion indices into `props`.
-    premise: u64;
-    conclusion: u64;
 }
 
-const MEASURE_STRIDE: u64 = 1048577u64;
+const UNSEEN: u8 = 0u8;
+const ACTIVE: u8 = 1u8;
+const PORTABLE: u8 = 2u8;
+const WITHHELD: u8 = 3u8;
 
-data PushChildrenOut [copy] {
+public data PropositionVisit [copy] {
+    state: u8;
+    parent: u64;
+    cursor: u64;
+}
+
+public data GuaranteeFilterResult [copy] {
     ok: bool;
-    sp: u64;
+    kept: u64;
 }
 
-// Unbounded scratch-backed counterpart to `proposition_is_publishable`,
-// lifting the legacy 256-proposition and 64-stack caps while failing closed
-// when caller scratch slices are undersized or overflow.
-public machine proposition_is_publishable_into(
-    prop_idx: u64,
+// Evaluate each reachable node once. The parent and cursor form the active
+// path. A reference to an active ancestor cannot represent a finite proposition.
+public machine withhold_unpublishable_guarantees(
+    guarantees: @mutable [u64],
     props: @[PropositionNode],
-    child_props: @[u64],
-    clause_values: @[ClauseValueView],
-    stack: @mutable [u64],
-    visited: @mutable [u8]
-) -> bool
+    children: @[u64],
+    values: @[ClauseValueView],
+    visits: @mutable [PropositionVisit]
+) -> GuaranteeFilterResult
+    ensures result.kept <= guarantees.length
     reaches none {
-    match props.length <= MAX_POOL_LEN && stack.length > 0u64 && stack.length <= MAX_POOL_LEN && props.length <= visited.length {
-        false -> false,
-        true -> {
-            zero_visited(visited, 0u64, props.length);
-            stack[0u64] = prop_idx;
-            work(stack, 1u64, props, child_props, clause_values, visited, props.length)
+    transition visits.length < props.length {
+        true -> GuaranteeFilterResult { ok: false, kept: 0u64 },
+        false -> {
+            reset(visits, props.length);
+            let kept: u64 = compact(guarantees, props, children, values, @mutable visits[..props.length], 0u64, 0u64);
+            GuaranteeFilterResult { ok: true, kept: kept }
         }
     }
 
-    machine zero_visited(
-        visited: @mutable [u8],
-        idx: u64,
-        len: u64
+    machine reset(
+        visits: @mutable [PropositionVisit],
+        n: u64
     )
-        requires len <= visited.length && idx <= len
+        requires n <= visits.length
         reaches none
-        terminates by len - idx {
-        transition idx < len {
+        terminates by n {
+        transition n > 0u64 {
             true -> {
-                visited[idx] = 0u8;
-                zero_visited(visited, idx + 1u64, len)
+                visits[n - 1u64] = PropositionVisit { state: UNSEEN, parent: n - 1u64, cursor: 0u64 };
+                reset(visits, n - 1u64)
             },
             _ -> {}
         }
     }
 
-    machine push_children(
-        stack: @mutable [u64],
-        sp: u64,
-        child_props: @[u64],
-        start: u64,
-        len: u64,
-        pos: u64
-    ) -> PushChildrenOut
-        requires stack.length <= MAX_POOL_LEN
-            && sp <= stack.length
-            && start <= MAX_POOL_LEN
-            && len <= MAX_POOL_LEN
-            && start + len <= child_props.length
-            && pos <= len
-        ensures result.sp <= stack.length
+    machine compact(
+        roots: @mutable [u64],
+        nodes: @[PropositionNode],
+        edges: @[u64],
+        clauses: @[ClauseValueView],
+        table: @mutable [PropositionVisit],
+        read: u64,
+        write: u64
+    ) -> u64
+        requires table.length == nodes.length && read <= roots.length && write <= read
+        ensures result <= roots.length
         reaches none
-        terminates by len - pos {
-        transition pos < len {
-            true ->
-                match sp < stack.length {
-                    true -> {
-                        stack[sp] = child_props[start + pos];
-                        push_children(stack, sp + 1u64, child_props, start, len, pos + 1u64)
-                    },
-                    _ -> PushChildrenOut { ok: false, sp: sp }
-                },
-            _ -> PushChildrenOut { ok: true, sp: sp }
-        }
-    }
-
-    machine work(
-        stack: @mutable [u64],
-        sp: u64,
-        props: @[PropositionNode],
-        child_props: @[u64],
-        clause_values: @[ClauseValueView],
-        visited: @mutable [u8],
-        rem_unvisited: u64
-    ) -> bool
-        requires stack.length <= MAX_POOL_LEN
-            && sp <= stack.length
-            && props.length <= MAX_POOL_LEN
-            && props.length <= visited.length
-            && rem_unvisited <= MAX_POOL_LEN
-        reaches none
-        terminates by MEASURE_STRIDE * rem_unvisited + sp {
-        transition sp > 0u64 {
-            false -> true,
+        terminates by roots.length - read {
+        transition read < roots.length {
+            false -> write,
             true -> {
-                let next_sp: u64 = sp - 1u64;
-                let idx: u64 = stack[next_sp];
-                match idx < props.length {
-                    false -> false,
-                    true ->
-                        match visited[idx] != 0u8 {
-                            true -> work(stack, next_sp, props, child_props, clause_values, visited, rem_unvisited),
-                            false ->
-                                match rem_unvisited == 0u64 {
-                                    true -> false,
-                                    false -> {
-                                        visited[idx] = 1u8;
-                                        let node: PropositionNode = props[idx];
-                                        match node.kind {
-                                            1u8 ->
-                                                match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= clause_values.length {
-                                                    true -> {
-                                                        let end: u64 = node.range_start + node.range_len;
-                                                        match declaration_identity_is_portable(@clause_values[node.range_start..end]) {
-                                                            true -> work(stack, next_sp, props, child_props, clause_values, visited, rem_unvisited - 1u64),
-                                                            _ -> false
-                                                        }
-                                                    },
-                                                    _ -> false
-                                                },
-                                            2u8 ->
-                                                match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
-                                                    true -> {
-                                                        let pushed: PushChildrenOut = push_children(
-                                                            stack,
-                                                            next_sp,
-                                                            child_props,
-                                                            node.range_start,
-                                                            node.range_len,
-                                                            0u64
-                                                        );
-                                                        match pushed.ok && MEASURE_STRIDE * (rem_unvisited - 1u64) + pushed.sp < MEASURE_STRIDE * rem_unvisited + sp {
-                                                            true -> work(stack, pushed.sp, props, child_props, clause_values, visited, rem_unvisited - 1u64),
-                                                            _ -> false
-                                                        }
-                                                    },
-                                                    _ -> false
-                                                },
-                                            3u8 ->
-                                                match node.range_start <= MAX_POOL_LEN && node.range_len <= MAX_POOL_LEN && node.range_start + node.range_len <= child_props.length {
-                                                    true -> {
-                                                        let pushed: PushChildrenOut = push_children(
-                                                            stack,
-                                                            next_sp,
-                                                            child_props,
-                                                            node.range_start,
-                                                            node.range_len,
-                                                            0u64
-                                                        );
-                                                        match pushed.ok && MEASURE_STRIDE * (rem_unvisited - 1u64) + pushed.sp < MEASURE_STRIDE * rem_unvisited + sp {
-                                                            true -> work(stack, pushed.sp, props, child_props, clause_values, visited, rem_unvisited - 1u64),
-                                                            _ -> false
-                                                        }
-                                                    },
-                                                    _ -> false
-                                                },
-                                            4u8 -> {
-                                                let sp1: u64 = next_sp + 1u64;
-                                                match sp1 < stack.length && MEASURE_STRIDE * (rem_unvisited - 1u64) + (sp1 + 1u64) < MEASURE_STRIDE * rem_unvisited + sp {
-                                                    true -> {
-                                                        stack[next_sp] = node.premise;
-                                                        stack[sp1] = node.conclusion;
-                                                        work(stack, sp1 + 1u64, props, child_props, clause_values, visited, rem_unvisited - 1u64)
-                                                    },
-                                                    _ -> false
-                                                }
-                                            },
-                                            _ -> work(stack, next_sp, props, child_props, clause_values, visited, rem_unvisited - 1u64)
-                                        }
-                                    }
-                                }
-                        }
+                let root: u64 = roots[read];
+                match root < table.length && table[root].state == UNSEEN {
+                    true -> walk(nodes, edges, clauses, table, root, saturating_add_u64(nodes.length, nodes.length)),
+                    _ -> {}
+                };
+                match root < table.length && table[root].state == PORTABLE {
+                    true -> {
+                        roots[write] = root;
+                        compact(roots, nodes, edges, clauses, table, read + 1u64, write + 1u64)
+                    },
+                    false -> compact(roots, nodes, edges, clauses, table, read + 1u64, write)
                 }
             }
         }
     }
 }
 
-// Mirrors `withhold_unpublishable_guarantees::publishable` over flat arenas
-// using an explicit bounded worklist stack (legacy 64-stack / 256-prop wrapper).
-public machine proposition_is_publishable(
-    prop_idx: u64,
-    props: @[PropositionNode],
-    child_props: @[u64],
-    clause_values: @[ClauseValueView]
-) -> bool
-    reaches none {
-    mutable stack: [u64; 64];
-    mutable visited: [u8; 256];
-    proposition_is_publishable_into(prop_idx, props, child_props, clause_values, @mutable stack[..], @mutable visited[..])
-}
-
-// Unbounded scratch-backed counterpart to `withhold_unpublishable_guarantees`,
-// reusing caller-owned `stack` and `visited` across all ensures clauses.
-public machine withhold_unpublishable_guarantees_into(
-    ensures_props: @mutable [u64],
-    props: @[PropositionNode],
-    child_props: @[u64],
-    clause_values: @[ClauseValueView],
-    stack: @mutable [u64],
-    visited: @mutable [u8]
-) -> u64
-    ensures result <= ensures_props.length
-    reaches none {
-    compact(ensures_props, props, child_props, clause_values, stack, visited, 0u64, 0u64)
-
-    machine compact(
-        ensures_props: @mutable [u64],
-        props: @[PropositionNode],
-        child_props: @[u64],
-        clause_values: @[ClauseValueView],
-        stack: @mutable [u64],
-        visited: @mutable [u8],
-        read_idx: u64,
-        write_idx: u64
-    ) -> u64
-        requires read_idx <= ensures_props.length && write_idx <= read_idx
-        ensures result <= ensures_props.length
-        reaches none
-        terminates by ensures_props.length - read_idx {
-        transition read_idx < ensures_props.length {
-            true -> {
-                let p: u64 = ensures_props[read_idx];
-                match proposition_is_publishable_into(p, props, child_props, clause_values, stack, visited) {
-                    true -> {
-                        ensures_props[write_idx] = p;
-                        compact(ensures_props, props, child_props, clause_values, stack, visited, read_idx + 1u64, write_idx + 1u64)
-                    },
-                    _ -> compact(ensures_props, props, child_props, clause_values, stack, visited, read_idx + 1u64, write_idx)
+// Every step either enters a previously unseen child or finishes a node.
+// A completed child is skipped on the next scan, including repeated edges.
+machine walk(
+    nodes: @[PropositionNode],
+    edges: @[u64],
+    clauses: @[ClauseValueView],
+    table: @mutable [PropositionVisit],
+    current: u64,
+    steps: u64
+)
+    requires current < nodes.length && table.length == nodes.length
+    reaches none
+    terminates by steps {
+    transition steps > 0u64 {
+        false -> {},
+        true -> {
+            table[current].state = ACTIVE;
+            let step: ReviewStep = inspect(nodes[current], edges, clauses, @table[..], table[current].cursor);
+            let parent: u64 = table[current].parent;
+            transition step.state == ACTIVE && step.child < table.length {
+                true -> {
+                    table[current].cursor = step.cursor;
+                    table[step.child].parent = current;
+                    walk(nodes, edges, clauses, table, step.child, steps - 1u64)
+                },
+                false -> {
+                    table[current].state = step.state;
+                    transition parent != current && parent < nodes.length {
+                        true -> walk(nodes, edges, clauses, table, parent, steps - 1u64),
+                        _ -> {}
+                    }
                 }
-            },
-            _ -> write_idx
+            }
         }
     }
 }
 
-// Retains only publishable ensures clauses in-place, preserving relative order.
-// Returns the new retained length. Entry `requires` clauses are never filtered.
-public machine withhold_unpublishable_guarantees(
-    ensures_props: @mutable [u64],
-    props: @[PropositionNode],
-    child_props: @[u64],
-    clause_values: @[ClauseValueView]
-) -> u64
-    ensures result <= ensures_props.length
+data ReviewStep [copy] {
+    state: u8;
+    child: u64;
+    cursor: u64;
+}
+
+machine inspect(
+    node: PropositionNode,
+    edges: @[u64],
+    clauses: @[ClauseValueView],
+    table: @[PropositionVisit],
+    cursor: u64
+) -> ReviewStep
     reaches none {
-    mutable stack: [u64; 64];
-    mutable visited: [u8; 256];
-    withhold_unpublishable_guarantees_into(ensures_props, props, child_props, clause_values, @mutable stack[..], @mutable visited[..])
+    let start: u64 = node.range_start;
+    let count: u64 = node.range_len;
+    transition {
+        node.kind == PROP_PORTABLE_LEAF -> done(count == 0u64),
+        node.kind == PROP_DECLARATION_IDENTITY -> {
+            match start <= clauses.length && count <= clauses.length - start {
+                true -> done(declaration_identity_is_portable(@clauses[start..start + count])),
+                _ -> done(false)
+            }
+        },
+        node.kind != PROP_CONJUNCTION && node.kind != PROP_DISJUNCTION && node.kind != PROP_IMPLICATION && node.kind != PROP_BODY -> done(false),
+        node.kind == PROP_IMPLICATION && count != 2u64 -> done(false),
+        node.kind == PROP_BODY && count != 1u64 -> done(false),
+        start > edges.length || count > edges.length - start || cursor > count -> done(false),
+        _ -> scan(@edges[start..start + count], table, cursor)
+    }
+
+    machine done(
+        portable: bool
+    ) -> ReviewStep
+        reaches none {
+        let result_state: u8 = match portable {
+            true -> PORTABLE,
+            _ -> WITHHELD
+        };
+        ReviewStep { state: result_state, child: 0u64, cursor: 0u64 }
+    }
+
+    machine scan(
+        parts: @[u64],
+        visits: @[PropositionVisit],
+        i: u64
+    ) -> ReviewStep
+        requires i <= parts.length
+        reaches none
+        terminates by parts.length - i {
+        transition i < parts.length {
+            false -> done(true),
+            true -> {
+                let child: u64 = parts[i];
+                transition {
+                    child >= visits.length -> done(false),
+                    visits[child].state == UNSEEN -> ReviewStep { state: ACTIVE, child: child, cursor: i },
+                    visits[child].state == PORTABLE -> scan(parts, visits, i + 1u64),
+                    _ -> done(false)
+                }
+            }
+        }
+    }
 }
 
 // --- Publication validation (`validate` in checked_program.rs) --------------
