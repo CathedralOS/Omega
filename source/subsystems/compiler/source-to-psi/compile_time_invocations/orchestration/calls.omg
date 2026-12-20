@@ -123,7 +123,7 @@ public data CallRoundExecutionInput [copy] {
 // source selection consent, typed-call substitution, argument/schema validation,
 // program precheck & acceptance, round-caller policy batching/depth checking,
 // and execution admission/dispatch.
-public machine orchestrate_compile_time_calls_with_scratch(
+public machine orchestrate_compile_time_calls(
     selection_input: CallSelectionCheckInput,
     proof_callables: @[|source_sel_pkg|::ProofCallableRow],
     machine_symbols: @[u64],
@@ -167,6 +167,8 @@ public machine orchestrate_compile_time_calls_with_scratch(
     sub_pairs: @mutable [|typed_call_pkg|::SubstitutionPair],
     literal_stack: @mutable [u32],
     literal_visited: @mutable [u8],
+    schema_work: @mutable [|schema_input_pkg|::WorkEntry],
+    schema_visited: @mutable [bool],
     array_runs: @mutable [|call_args_pkg|::ArrayRunPlan],
     operand_stack: @mutable [u64],
     operand_visited: @mutable [u8],
@@ -306,6 +308,8 @@ public machine orchestrate_compile_time_calls_with_scratch(
                                                 scalar_entry_conditions,
                                                 literal_stack,
                                                 literal_visited,
+                                                schema_work,
+                                                schema_visited,
                                                 array_runs,
                                                 operand_stack,
                                                 operand_visited,
@@ -335,136 +339,6 @@ public machine orchestrate_compile_time_calls_with_scratch(
             }
         }
     }
-}
-
-public machine orchestrate_compile_time_calls(
-    selection_input: CallSelectionCheckInput,
-    proof_callables: @[|source_sel_pkg|::ProofCallableRow],
-    machine_symbols: @[u64],
-    boundary_symbols: @[u64],
-    symbol_provenance: @[|source_sel_pkg|::SymbolProvenanceRow],
-    consent_rules: @[|source_sel_pkg|::ConsentRule],
-    typed_prep_input: CallTypedPrepInput,
-    type_params: @[|typed_call_pkg|::TypeParamDesc],
-    static_args: @[|typed_call_pkg|::StaticArgDesc],
-    arg_check_input: CallArgumentCheckInput,
-    supplied_field_idents: @[|call_args_pkg|::MemberIdentity],
-    declared_cases: @[|call_args_pkg|::MemberIdentity],
-    literal_nodes: @[|call_args_pkg|::ValueNode],
-    literal_children: @[u32],
-    array_elem_keys: @[u64],
-    array_elem_shareable: @[bool],
-    schema_formals: @[|schema_input_pkg|::EntryFormalParam],
-    schema_types: @[|schema_input_pkg|::SchemaTypeDecl],
-    schema_cases: @[|schema_input_pkg|::SchemaCaseDecl],
-    schema_fields: @[|schema_input_pkg|::SchemaFieldDecl],
-    schema_clauses: @[|schema_input_pkg|::SchemaClause],
-    schema_values: @[|schema_input_pkg|::SchemaValueNode],
-    schema_array_items: @[u32],
-    schema_field_bindings: @[|schema_input_pkg|::SchemaFieldBinding],
-    schema_root_value: u32,
-    program_input: CallProgramCheckInput,
-    program_boundaries: @[|calls_prog_pkg|::BoundaryExecutionRow],
-    program_operands: @[|calls_prog_pkg|::StaticOperandNode],
-    scope_supplies: @[|calls_prog_pkg|::ScopeSupplySpec],
-    scope_header_deps: @[u32],
-    scope_requirements: @[|calls_prog_pkg|::ScopeRequirementRow],
-    round_plans: @[|round_callers_pkg|::PlannedCallRow],
-    round_exec_input: CallRoundExecutionInput,
-    exec_layout_inputs: @[|calls_exec_pkg|::InputLayoutValue],
-    exec_operations: @[|calls_exec_pkg|::OperationSummary],
-    exec_headers: @[|calls_exec_pkg|::CallableHeader],
-    dispatch_targets: @[|calls_exec_pkg|::TargetDispatchEntry],
-    scalar_applications: @[u64],
-    scalar_entry_conditions: @[u64]
-) -> CallsPipelineOutcome
-    reaches none
-{
-    mutable decl_spans: [|source_sel_pkg|::DeclarationSpanEntry; 16];
-    mutable sub_pairs: [|typed_call_pkg|::SubstitutionPair; 16];
-    mutable literal_stack: [u32; 64];
-    mutable literal_visited: [u8; 64];
-    mutable array_runs: [|call_args_pkg|::ArrayRunPlan; 16];
-    mutable operand_stack: [u64; 64];
-    mutable operand_visited: [u8; 64];
-    mutable tight_roots: [u32; 16];
-    mutable tight_headers: [u32; 16];
-    mutable tight_method_reqs: [u32; 16];
-    mutable tight_method_syms: [u32; 16];
-    mutable shared_unique_scratch: [|round_callers_pkg|::PlannedCallRow; 64];
-    mutable shared_sorted_scratch: [u64; 64];
-    mutable shared_policies: [|round_callers_pkg|::SharedPolicyRow; 16];
-    mutable freeze_parts_scratch: [|round_callers_pkg|::PartitionMeta; 64];
-    mutable freeze_part_sorted_scratch: [u64; 64];
-    mutable freeze_members_scratch: [|round_callers_pkg|::MemberBucket; 64];
-    mutable freeze_member_sorted_scratch: [u64; 64];
-    mutable frozen_groups: [|round_callers_pkg|::FrozenGroupRow; 16];
-    mutable frozen_callers: [|round_callers_pkg|::FrozenCallerRow; 16];
-    mutable planned_targets: [|calls_exec_pkg|::InvocationTarget; 16];
-    mutable merged_scalars: [u64; 32];
-    orchestrate_compile_time_calls_with_scratch(
-        selection_input,
-        proof_callables,
-        machine_symbols,
-        boundary_symbols,
-        symbol_provenance,
-        consent_rules,
-        typed_prep_input,
-        type_params,
-        static_args,
-        arg_check_input,
-        supplied_field_idents,
-        declared_cases,
-        literal_nodes,
-        literal_children,
-        array_elem_keys,
-        array_elem_shareable,
-        schema_formals,
-        schema_types,
-        schema_cases,
-        schema_fields,
-        schema_clauses,
-        schema_values,
-        schema_array_items,
-        schema_field_bindings,
-        schema_root_value,
-        program_input,
-        program_boundaries,
-        program_operands,
-        scope_supplies,
-        scope_header_deps,
-        scope_requirements,
-        round_plans,
-        round_exec_input,
-        exec_layout_inputs,
-        exec_operations,
-        exec_headers,
-        dispatch_targets,
-        scalar_applications,
-        scalar_entry_conditions,
-        @mutable decl_spans[..],
-        @mutable sub_pairs[..],
-        @mutable literal_stack[..],
-        @mutable literal_visited[..],
-        @mutable array_runs[..],
-        @mutable operand_stack[..],
-        @mutable operand_visited[..],
-        @mutable tight_roots[..],
-        @mutable tight_headers[..],
-        @mutable tight_method_reqs[..],
-        @mutable tight_method_syms[..],
-        @mutable shared_unique_scratch[..],
-        @mutable shared_sorted_scratch[..],
-        @mutable shared_policies[..],
-        @mutable freeze_parts_scratch[..],
-        @mutable freeze_part_sorted_scratch[..],
-        @mutable freeze_members_scratch[..],
-        @mutable freeze_member_sorted_scratch[..],
-        @mutable frozen_groups[..],
-        @mutable frozen_callers[..],
-        @mutable planned_targets[..],
-        @mutable merged_scalars[..]
-    )
 }
 
 machine orchestrate_arguments_and_schema_with_scratch(
@@ -503,6 +377,8 @@ machine orchestrate_arguments_and_schema_with_scratch(
     scalar_entry_conditions: @[u64],
     literal_stack: @mutable [u32],
     literal_visited: @mutable [u8],
+    schema_work: @mutable [|schema_input_pkg|::WorkEntry],
+    schema_visited: @mutable [bool],
     array_runs: @mutable [|call_args_pkg|::ArrayRunPlan],
     operand_stack: @mutable [u64],
     operand_visited: @mutable [u8],
@@ -577,7 +453,9 @@ machine orchestrate_arguments_and_schema_with_scratch(
                                                 schema_values,
                                                 schema_array_items,
                                                 schema_field_bindings,
-                                                schema_root_value
+                                                schema_root_value,
+                                                schema_work,
+                                                schema_visited
                                             );
                                             transition schema_admit.error == |schema_input_pkg|::SCHEMA_OK {
                                                 false ->

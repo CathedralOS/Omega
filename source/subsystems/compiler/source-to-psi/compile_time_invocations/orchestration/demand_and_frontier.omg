@@ -16,8 +16,6 @@ use {source_to_psi_domain_access_plans}/reflection.omg as domain_reflect_pkg;
 use {compiler_compile_time_candidates_and_scopes}/candidates_and_scopes.omg as candidates_pkg;
 use refusals.omg as ref;
 
-public const MAX_DEMAND_ROUNDS_CAP: u64 = 32u64;
-
 public data DemandFrontierOutcome [copy] {
     refusal: |ref|::CtiRefusal;
     demand_rounds: u64;
@@ -167,7 +165,7 @@ machine run_demand_order_rounds_with_scratch(
 
 // Verify acyclic demand-order scheduling over explicit holder/read spans using
 // caller-supplied CSR and round scratch slices with no fixed 32-value or 32-round cap.
-public machine verify_explicit_demand_schedule_with_scratch(
+public machine verify_explicit_demand_schedule(
     holder_spans: @[|demand_order_pkg|::SliceSpan],
     holder_symbols: @[|demand_order_pkg|::SymbolKey],
     read_spans: @[|demand_order_pkg|::SliceSpan],
@@ -230,64 +228,11 @@ public machine verify_explicit_demand_schedule_with_scratch(
     }
 }
 
-// Verify acyclic demand-order scheduling over explicit holder/read spans and
-// enforce an explicit round bound before advancing to settlement (legacy fixed-32 wrapper).
-public machine verify_explicit_demand_schedule(
-    holder_spans: @[|demand_order_pkg|::SliceSpan],
-    holder_symbols: @[|demand_order_pkg|::SymbolKey],
-    read_spans: @[|demand_order_pkg|::SliceSpan],
-    read_symbols: @[|demand_order_pkg|::SymbolKey],
-    waits_for_itself: @[bool],
-    max_rounds: u64
-) -> |ref|::CtiRefusal
-    reaches none
-{
-    transition max_rounds > MAX_DEMAND_ROUNDS_CAP {
-        true -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ROUND_LIMIT, 0u8, max_rounds),
-        false -> {
-            mutable waiting_for: [u32; 32] = zero_value::<[u32; 32]>();
-            mutable need_starts: [u32; 33] = zero_value::<[u32; 33]>();
-            mutable needs: [u32; 128] = zero_value::<[u32; 128]>();
-            mutable reader_starts: [u32; 33] = zero_value::<[u32; 33]>();
-            mutable readers: [u32; 128] = zero_value::<[u32; 128]>();
-            mutable settled: [bool; 32] = zero_value::<[bool; 32]>();
-            mutable ready: [u32; 32] = zero_value::<[u32; 32]>();
-            mutable held_scratch: [|demand_order_pkg|::HolderEntry; 128] = zero_value::<[|demand_order_pkg|::HolderEntry; 128]>();
-            mutable reader_counts_scratch: [u32; 32] = zero_value::<[u32; 32]>();
-            mutable next_cursor_scratch: [u32; 32] = zero_value::<[u32; 32]>();
-            mutable step_scratch: [u64; 32] = zero_value::<[u64; 32]>();
-            mutable walk_scratch: [u32; 32] = zero_value::<[u32; 32]>();
-            mutable round_items: [u32; 32] = zero_value::<[u32; 32]>();
-            verify_explicit_demand_schedule_with_scratch(
-                holder_spans,
-                holder_symbols,
-                read_spans,
-                read_symbols,
-                waits_for_itself,
-                max_rounds,
-                @mutable waiting_for[..],
-                @mutable need_starts[..],
-                @mutable needs[..],
-                @mutable reader_starts[..],
-                @mutable readers[..],
-                @mutable settled[..],
-                @mutable ready[..],
-                @mutable held_scratch[..],
-                @mutable reader_counts_scratch[..],
-                @mutable next_cursor_scratch[..],
-                @mutable step_scratch[..],
-                @mutable walk_scratch[..],
-                @mutable round_items[..]
-            )
-        }
-    }
-}
-
 // Execute end-to-end demand ordering, transitive computation reach, frontier
 // closure, authority rejoining, typed invocation lifecycle, specialized scope
 // propagation, and domain reflection/route authentication using caller-supplied
 // scratch slices.
-public machine orchestrate_demand_and_frontier_with_scratch(
+public machine orchestrate_demand_and_frontier(
     dependency_rows: @[|demanded_values_pkg|::SymbolDependencyRow],
     dependency_edges: @[|demand_order_pkg|::SymbolKey],
     only_described_edges: @[|demand_order_pkg|::SymbolKey],
@@ -463,149 +408,6 @@ public machine orchestrate_demand_and_frontier_with_scratch(
             }
         }
     }
-}
-
-// Execute end-to-end demand ordering, transitive computation reach, frontier
-// closure, authority rejoining, typed invocation lifecycle, specialized scope
-// propagation, and domain reflection/route authentication (legacy fixed-scratch wrapper).
-public machine orchestrate_demand_and_frontier(
-    dependency_rows: @[|demanded_values_pkg|::SymbolDependencyRow],
-    dependency_edges: @[|demand_order_pkg|::SymbolKey],
-    only_described_edges: @[|demand_order_pkg|::SymbolKey],
-    reach_roots: @[|demand_order_pkg|::SymbolKey],
-    demanded_kinds: @[|demanded_values_pkg|::DemandedKindSpec],
-    demanded_specs: @[|demanded_values_pkg|::DemandedValueSpec],
-    holder_symbols: @[|demand_order_pkg|::SymbolKey],
-    root_symbols: @[|demand_order_pkg|::SymbolKey],
-    max_rounds: u64,
-    recorded_work: |frontier_pkg|::RecordedWorkSummary,
-    frontier_constants: @[|frontier_pkg|::ConstDeclarationRow],
-    constant_use_sites: @[|frontier_pkg|::ConstantUseSite],
-    designated_type_arguments: @[|frontier_pkg|::DesignatedTypeArgumentRow],
-    pre_check_continuations: @[|frontier_pkg|::PreCheckEvaluationState],
-    typed_invocation_requester: |frontier_pkg|::SymbolSpanRow,
-    typed_invocation_expression_valid: bool,
-    candidate_machines: @[|candidates_pkg|::MachineDesc],
-    candidate_states: @[u32],
-    candidate_data_defs: @[|candidates_pkg|::DataDefDesc],
-    candidate_type_refs: @[|candidates_pkg|::TypeRefDesc],
-    specialized_entries: @[|candidates_pkg|::SpecializedEntryDesc],
-    provider_selections: @[|candidates_pkg|::ProviderSelectionDesc],
-    captured_apps: @[|candidates_pkg|::CapturedAppDesc],
-    captured_instances: @[u32],
-    initial_scope_entries: @[u32],
-    domain_scope: u8,
-    description_scope: u8,
-    subject_schema_input: |domain_reflect_pkg|::SubjectSchemaInput,
-    route_descriptions: @[|domain_reflect_pkg|::Description],
-    route_description_bytes: @[u8],
-    requested_route_callable: |domain_reflect_pkg|::CallableDescription,
-    requested_route_bytes: @[u8]
-) -> DemandFrontierOutcome
-    reaches none
-{
-    mutable reach_pending: [|demand_order_pkg|::SymbolKey; 128] = zero_value::<[|demand_order_pkg|::SymbolKey; 128]>();
-    mutable reach_described: [|demand_order_pkg|::SymbolKey; 128] = zero_value::<[|demand_order_pkg|::SymbolKey; 128]>();
-    mutable reach_visited: [bool; 64] = zero_value::<[bool; 64]>();
-    mutable reach_source: [|demand_order_pkg|::SymbolKey; 64] = zero_value::<[|demand_order_pkg|::SymbolKey; 64]>();
-    mutable reach_executed: [|demand_order_pkg|::SymbolKey; 64] = zero_value::<[|demand_order_pkg|::SymbolKey; 64]>();
-    mutable value_slots: [|demanded_values_pkg|::ValueSlot; 32] = zero_value::<[|demanded_values_pkg|::ValueSlot; 32]>();
-    mutable source_spans: [|demand_order_pkg|::SliceSpan; 32] = zero_value::<[|demand_order_pkg|::SliceSpan; 32]>();
-    mutable source_buffer: [|demand_order_pkg|::SymbolKey; 128] = zero_value::<[|demand_order_pkg|::SymbolKey; 128]>();
-    mutable round_summaries: [|demanded_values_pkg|::RoundSummary; 32] = zero_value::<[|demanded_values_pkg|::RoundSummary; 32]>();
-    mutable settled_indices: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable settle_cycle_positions: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable settle_holder_spans: [|demand_order_pkg|::SliceSpan; 32] = zero_value::<[|demand_order_pkg|::SliceSpan; 32]>();
-    mutable settle_exec_spans: [|demand_order_pkg|::SliceSpan; 32] = zero_value::<[|demand_order_pkg|::SliceSpan; 32]>();
-    mutable settle_exec_buffer: [|demand_order_pkg|::SymbolKey; 256] = zero_value::<[|demand_order_pkg|::SymbolKey; 256]>();
-    mutable settle_waits_self: [bool; 32] = zero_value::<[bool; 32]>();
-    mutable settle_waiting_for: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable settle_need_starts: [u32; 33] = zero_value::<[u32; 33]>();
-    mutable settle_needs: [u32; 128] = zero_value::<[u32; 128]>();
-    mutable settle_reader_starts: [u32; 33] = zero_value::<[u32; 33]>();
-    mutable settle_readers: [u32; 128] = zero_value::<[u32; 128]>();
-    mutable settle_settled: [bool; 32] = zero_value::<[bool; 32]>();
-    mutable settle_ready: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable settle_held_scratch: [|demand_order_pkg|::HolderEntry; 128] = zero_value::<[|demand_order_pkg|::HolderEntry; 128]>();
-    mutable settle_reader_counts_scratch: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable settle_next_cursor_scratch: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable settle_step_scratch: [u64; 32] = zero_value::<[u64; 32]>();
-    mutable settle_walk_scratch: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable settle_round_items: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable reflect_targets: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable layout_symbols: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable instance_symbols: [u32; 16] = zero_value::<[u32; 16]>();
-    mutable scope_entries: [u32; 32] = zero_value::<[u32; 32]>();
-    mutable value_nodes: [|domain_reflect_pkg|::ValueNode; 16] = zero_value::<[|domain_reflect_pkg|::ValueNode; 16]>();
-    mutable field_slots: [|domain_reflect_pkg|::NamedFieldSlot; 16] = zero_value::<[|domain_reflect_pkg|::NamedFieldSlot; 16]>();
-    orchestrate_demand_and_frontier_with_scratch(
-        dependency_rows,
-        dependency_edges,
-        only_described_edges,
-        reach_roots,
-        demanded_kinds,
-        demanded_specs,
-        holder_symbols,
-        root_symbols,
-        max_rounds,
-        recorded_work,
-        frontier_constants,
-        constant_use_sites,
-        designated_type_arguments,
-        pre_check_continuations,
-        typed_invocation_requester,
-        typed_invocation_expression_valid,
-        candidate_machines,
-        candidate_states,
-        candidate_data_defs,
-        candidate_type_refs,
-        specialized_entries,
-        provider_selections,
-        captured_apps,
-        captured_instances,
-        initial_scope_entries,
-        domain_scope,
-        description_scope,
-        subject_schema_input,
-        route_descriptions,
-        route_description_bytes,
-        requested_route_callable,
-        requested_route_bytes,
-        @mutable reach_pending[..],
-        @mutable reach_described[..],
-        @mutable reach_visited[..],
-        @mutable reach_source[..],
-        @mutable reach_executed[..],
-        @mutable value_slots[..],
-        @mutable source_spans[..],
-        @mutable source_buffer[..],
-        @mutable round_summaries[..],
-        @mutable settled_indices[..],
-        @mutable settle_cycle_positions[..],
-        @mutable settle_holder_spans[..],
-        @mutable settle_exec_spans[..],
-        @mutable settle_exec_buffer[..],
-        @mutable settle_waits_self[..],
-        @mutable settle_waiting_for[..],
-        @mutable settle_need_starts[..],
-        @mutable settle_needs[..],
-        @mutable settle_reader_starts[..],
-        @mutable settle_readers[..],
-        @mutable settle_settled[..],
-        @mutable settle_ready[..],
-        @mutable settle_held_scratch[..],
-        @mutable settle_reader_counts_scratch[..],
-        @mutable settle_next_cursor_scratch[..],
-        @mutable settle_step_scratch[..],
-        @mutable settle_walk_scratch[..],
-        @mutable settle_round_items[..],
-        @mutable reflect_targets[..],
-        @mutable layout_symbols[..],
-        @mutable instance_symbols[..],
-        @mutable scope_entries[..],
-        @mutable value_nodes[..],
-        @mutable field_slots[..]
-    )
 }
 
 machine copy_initial_scope_entries(
