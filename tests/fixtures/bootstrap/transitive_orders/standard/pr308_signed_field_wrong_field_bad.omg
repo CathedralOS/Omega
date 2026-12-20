@@ -1,0 +1,23 @@
+data Measurement [copy] {
+    placed: i64;
+    text: i64;
+}
+
+data Model [copy] {
+    ordinary: Measurement;
+    single0: Measurement;
+}
+
+machine read_model(m: Model) -> i64
+    requires m.single0.placed >= -1i64 && m.single0.placed <= 1i64 {
+    m.single0.placed
+}
+
+machine forward_model(m: Model) -> i64
+    requires m.ordinary.placed >= -1i64 && m.ordinary.placed <= 1i64 {
+    read_model(m)
+}
+
+public machine main() -> u8 {
+    42u8
+}
