@@ -4,6 +4,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use {backend_target_abi_driver}/target_abi_driver.omg as target_abi;
@@ -34,6 +35,8 @@ public data SavedPsiDriverTestBuffers {
     scratch: |canonical_publish|::CanonicalPublishScratch;
     artifact: [u8; 16384];
     workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
+    identities: [|semantic_prefix|::IdentitySlot; 8192];
+    inspection: |scalar_inspection|::InspectionWorkspace;
     image_output: [u8; 65536];
 }
 
@@ -97,22 +100,47 @@ public machine test_published_executable_matches_canonical_result(
     );
     require_true(published.ok && published.written > 0);
     // Reusing a workspace must not leak imports from a prior Windows build.
-    |psiart_bridge|::reset_external_imports(@mutable bufs.workspace);
-    require_true(|psiart_bridge|::register_process_exit_import(@mutable bufs.workspace, "kernel32.dll", "ExitProcess"));
+    mutable imports: |psiart_bridge|::ExternalImports = |psiart_bridge|::no_imports();
+    let exit: |psiart_bridge|::ImportSource = |psiart_bridge|::ImportSource::ProcessExit;
+    require_true(|psiart_bridge|::register_import(@mutable imports, exit, "kernel32.dll", "ExitProcess"));
+    require_true(!|psiart_bridge|::register_import(@mutable imports, exit, "kernel32.dll", "ExitProcess"));
     mutable no_params: [u8; 8];
-    require_true(!|psiart_bridge|::register_external_import(@mutable bufs.workspace, 0, "kernel32.dll", "GetLastError", 0u8, no_params));
-    require_true(|psiart_bridge|::register_external_import(@mutable bufs.workspace, 17, "kernel32.dll", "GetLastError", 0u8, no_params));
+    mutable boundary: |psiart_bridge|::ImportSource = |psiart_bridge|::ImportSource::Boundary { id: 0, param_count: 0, param_kinds: no_params };
+    require_true(!|psiart_bridge|::register_import(@mutable imports, boundary, "kernel32.dll", "GetLastError"));
+    boundary = |psiart_bridge|::ImportSource::Boundary { id: 17, param_count: 0, param_kinds: no_params };
+    require_true(|psiart_bridge|::register_import(@mutable imports, boundary, "kernel32.dll", "GetLastError"));
+
+    // A refused symbol must leave room for a subsequent exact-fit pair.
+    mutable full: |psiart_bridge|::ExternalImports = |psiart_bridge|::no_imports();
+    mutable names: [u8; 2048];
+    require_true(!|psiart_bridge|::register_import(@mutable full, boundary, "a", ""));
+    require_true(!|psiart_bridge|::register_import(@mutable full, boundary, "a", @names[..]));
+    require_true(|psiart_bridge|::register_import(@mutable full, boundary, "a", @names[..2047]));
     transition published.written <= bufs.artifact.length {
         false -> {
             crash Trap;
         },
         true -> {
+            let windows: |canonical_native|::CanonicalNativeResult = |ptn|::compile_saved_psi_to_native(
+                @bufs.artifact[..published.written],
+                |closed_module|::default_load_limits(),
+                |target_profile_mod|::PROFILE_WINDOWS_X64,
+                imports,
+                @mutable bufs.workspace,
+                @mutable bufs.image_output[..],
+                @mutable bufs.identities[..],
+                @mutable bufs.inspection
+            );
+            require_true(windows.admitted && windows.image_byte_length > 0);
             mutable emission: |canonical_native|::CanonicalNativeResult = |ptn|::compile_saved_psi_to_native(
                 @bufs.artifact[..published.written],
                 |closed_module|::default_load_limits(),
                 |target_profile_mod|::PROFILE_LINUX_X64,
+                |psiart_bridge|::no_imports(),
                 @mutable bufs.workspace,
-                @mutable bufs.image_output[..]
+                @mutable bufs.image_output[..],
+                @mutable bufs.identities[..],
+                @mutable bufs.inspection
             );
             let size: u64 = emission.text_byte_length;
             let start: u64 = emission.text_file_offset;
@@ -155,8 +183,11 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
         @truncated[..],
         |closed_module|::default_load_limits(),
         99u8,
+        |psiart_bridge|::no_imports(),
         @mutable bufs.workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.identities[..],
+        @mutable bufs.inspection
     );
     require_true(!bad_profile.admitted);
     require_true(bad_profile.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
@@ -166,8 +197,11 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
         @truncated[..],
         |closed_module|::default_load_limits(),
         |target_profile_mod|::PROFILE_LINUX_X64,
+        |psiart_bridge|::no_imports(),
         @mutable bufs.workspace,
-        @mutable bufs.image_output[..]
+        @mutable bufs.image_output[..],
+        @mutable bufs.identities[..],
+        @mutable bufs.inspection
     );
     require_true(!bad_bytes.admitted);
     require_true(bad_bytes.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);

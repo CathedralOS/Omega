@@ -3,7 +3,6 @@
 
 use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
 use synchronization.omg as driver_sync;
-use saved_psi_to_native.omg as spnep;
 
 public trait DriverSynchronizationTests {
     machine run()
@@ -246,7 +245,7 @@ public machine test_driver_synchronization_admission_screen()
     require_true(!bad_engine.admitted && bad_engine.refusal_kind == |driver_sync|::REFUSAL_NATIVE_INPUT_ADMISSION_FAILED);
 }
 
-public machine test_saved_psi_to_native_entrypoints()
+public machine test_synchronization_engine_selection()
     satisfies DriverSynchronizationTests::run
     crashes? Trap {
     let summary: |codec_sync|::SyncModuleSummary = |codec_sync|::SyncModuleSummary {
@@ -269,8 +268,7 @@ public machine test_saved_psi_to_native_entrypoints()
     let ops: [|codec_sync|::SyncOperationRow; 1] = [|codec_sync|::SyncOperationRow { row: |codec_sync|::sync_row_other(|codec_sync|::TAG_ORDINARY), has_suspension_crossing: false, is_policy_allowed: true, has_direct_callee: false, direct_callee_id: 0u64 }];
     let empty_reached: [u64; 0] = [];
 
-    // Positive: valid 1-machine sync module admitted on saved_psi_to_native facade wrapper.
-    let ok_drv: |driver_sync|::DriverSyncAdmissionResult = |spnep|::admit_driver_synchronization(
+    let ok_drv: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
         @summary,
         @empty_bounds[..],
         @machines[..],
@@ -281,8 +279,7 @@ public machine test_saved_psi_to_native_entrypoints()
     );
     require_true(ok_drv.admitted && ok_drv.refusal_kind == |driver_sync|::REFUSAL_NONE);
 
-    // Negative: unknown engine fails closed on direct synchronization wrapper.
-    let bad_sync: |driver_sync|::DriverSyncAdmissionResult = |spnep|::admit_synchronization(
+    let bad_sync: |driver_sync|::DriverSyncAdmissionResult = |driver_sync|::admit_synchronization(
         @summary,
         @empty_bounds[..],
         @machines[..],

@@ -63,84 +63,75 @@ public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
     )
 }
 
-public machine reset_external_imports(
-    workspace: @mutable PsiartCanonicalNativeWorkspace
-) {
-    |publication|::reset_external_imports(@mutable workspace.pipeline_workspace.emit_workspace.state.external_imports);
+// Build the import roster before submitting a saved artifact. The emitter
+// consumes it with the request, so a reused workspace never supplies inputs.
+public data ExternalImports {
+    table: |publication|::ExternalImportTable;
 }
 
-public machine register_external_import(
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    boundary_id: u64,
-    library: @[u8],
-    symbol: @[u8],
-    param_count: u8,
-    param_kinds: [u8; 8]
-) -> bool {
-    let table: @mutable |publication|::ExternalImportTable = @mutable workspace.pipeline_workspace.emit_workspace.state.external_imports;
-    let slot: u64 = table.count;
-    transition boundary_id == 0u64 || slot >= table.entries.length || (param_count as u64) > 8u64 || library.length > table.name_pool.length || symbol.length > table.name_pool.length {
-        true -> false,
-        false -> {
-            let lib_start: u64 = |publication|::append_external_import_name(table, library);
-            let sym_start: u64 = match lib_start <= table.name_pool.length {
-                true -> |publication|::append_external_import_name(table, symbol),
-                false -> table.name_pool.length + 1u64
-            };
-            transition lib_start <= table.name_pool.length && sym_start <= table.name_pool.length {
-                false -> false,
-                true -> {
-                    table.entries[slot] = |publication|::ExternalImportEntry {
-                        boundary_id: boundary_id,
-                        library_start: lib_start as u32,
-                        library_len: library.length as u32,
-                        symbol_start: sym_start as u32,
-                        symbol_len: symbol.length as u32,
-                        param_count: param_count,
-                        param_kinds: param_kinds,
-                        is_process_exit: false
-                    };
-                    table.count = slot + 1u64;
-                    true
-                }
-            }
-        }
-    }
+public data ImportSource [copy] {
+    case Boundary(id: u64, param_count: u8, param_kinds: [u8; 8]);
+    case ProcessExit;
 }
 
-public machine register_process_exit_import(
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
+public machine no_imports(
+) -> ExternalImports {
+    mutable imports: ExternalImports;
+    |publication|::reset_external_imports(@mutable imports.table);
+    imports
+}
+
+public machine register_import(
+    imports: @mutable ExternalImports,
+    source: ImportSource,
     library: @[u8],
     symbol: @[u8]
 ) -> bool {
-    let table: @mutable |publication|::ExternalImportTable = @mutable workspace.pipeline_workspace.emit_workspace.state.external_imports;
+    let table: @mutable |publication|::ExternalImportTable = @mutable imports.table;
     let slot: u64 = table.count;
-    transition slot >= table.entries.length || library.length > table.name_pool.length || symbol.length > table.name_pool.length {
+    let start: u64 = table.name_len;
+    let capacity: u64 = table.name_pool.length;
+    mutable entry: |publication|::ExternalImportEntry;
+    let valid: bool = match source {
+        ImportSource::Boundary { id, param_count, param_kinds } -> {
+            entry.boundary_id = id;
+            entry.param_count = param_count;
+            entry.param_kinds = param_kinds;
+            id != 0 && (param_count as u64) <= param_kinds.length
+        },
+        ImportSource::ProcessExit -> {
+            entry.param_count = 1;
+            entry.param_kinds[0] = |publication|::EXTERNAL_PARAM_SCALAR;
+            entry.is_process_exit = true;
+            !table.has_process_exit
+        }
+    };
+    // Reserve both names together. A refusal leaves the complete prefix intact.
+    transition !valid || slot >= table.entries.length || library.length == 0 || symbol.length == 0 || start > capacity || library.length > capacity - start
+            || symbol.length > capacity - start - library.length {
         true -> false,
         false -> {
             let lib_start: u64 = |publication|::append_external_import_name(table, library);
-            let sym_start: u64 = match lib_start <= table.name_pool.length {
-                true -> |publication|::append_external_import_name(table, symbol),
-                false -> table.name_pool.length + 1u64
-            };
-            transition lib_start <= table.name_pool.length && sym_start <= table.name_pool.length {
-                false -> false,
+            let sym_start: u64 = |publication|::append_external_import_name(table, symbol);
+            transition lib_start > capacity || sym_start > capacity || library.length > capacity || symbol.length > capacity {
                 true -> {
-                    mutable kinds: [u8; 8];
-                    kinds[0] = |publication|::EXTERNAL_PARAM_SCALAR;
-                    table.entries[slot] = |publication|::ExternalImportEntry {
-                        boundary_id: 0u64,
-                        library_start: lib_start as u32,
-                        library_len: library.length as u32,
-                        symbol_start: sym_start as u32,
-                        symbol_len: symbol.length as u32,
-                        param_count: 1u8,
-                        param_kinds: kinds,
-                        is_process_exit: true
+                    table.name_len = start;
+                    false
+                },
+                false -> {
+                    entry.library_start = lib_start as u32;
+                    entry.library_len = library.length as u32;
+                    entry.symbol_start = sym_start as u32;
+                    entry.symbol_len = symbol.length as u32;
+                    table.entries[slot] = entry;
+                    table.count = slot + 1;
+                    match entry.is_process_exit {
+                        true -> {
+                            table.has_process_exit = true;
+                            table.process_exit_import_index = slot;
+                        },
+                        false -> {}
                     };
-                    table.has_process_exit = true;
-                    table.process_exit_import_index = slot;
-                    table.count = slot + 1u64;
                     true
                 }
             }
@@ -156,38 +147,16 @@ public machine compile_with_selections(
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult {
-    |publication|::reset_external_imports(@mutable workspace.pipeline_workspace.emit_workspace.state.external_imports);
     mutable scratch: |scalar_inspection|::InspectionWorkspace;
     mutable ids: [|semantic_prefix|::IdentitySlot; 8192];
-    inspect_and_emit(artifact_bytes, load_limits, selected_profile, optimizations, workspace, image_output, @mutable ids[..], @mutable scratch)
+    inspect_and_emit(artifact_bytes, load_limits, selected_profile, optimizations, no_imports(), workspace, image_output, @mutable ids[..], @mutable scratch)
 }
 
-public machine compile_with_inspection(
+public machine compile_saved_psi(
     artifact_bytes: @[u8],
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
-    workspace: @mutable PsiartCanonicalNativeWorkspace,
-    image_output: @mutable [u8],
-    ids: @mutable [|semantic_prefix|::IdentitySlot],
-    scratch: @mutable |scalar_inspection|::InspectionWorkspace
-) -> |driver|::CanonicalNativeResult {
-    |publication|::reset_external_imports(@mutable workspace.pipeline_workspace.emit_workspace.state.external_imports);
-    inspect_and_emit(
-        artifact_bytes,
-        load_limits,
-        selected_profile,
-        |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
-        workspace,
-        image_output,
-        ids,
-        scratch
-    )
-}
-
-public machine compile_with_inspection_and_externals(
-    artifact_bytes: @[u8],
-    load_limits: |closed_module|::PsiLoadLimits,
-    selected_profile: u8,
+    imports: ExternalImports,
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
@@ -198,6 +167,7 @@ public machine compile_with_inspection_and_externals(
         load_limits,
         selected_profile,
         |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK },
+        imports,
         workspace,
         image_output,
         ids,
@@ -210,11 +180,13 @@ machine inspect_and_emit(
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
     optimizations: |selections|::OptimizationSelections,
+    imports: ExternalImports,
     workspace: @mutable PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> |driver|::CanonicalNativeResult {
+    workspace.pipeline_workspace.emit_workspace.state.external_imports = imports.table;
     let lowered: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::inspect_and_lower_to_admitted_with_externals(
         artifact_bytes,
         load_limits,
