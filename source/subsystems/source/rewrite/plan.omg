@@ -517,6 +517,7 @@ public machine expand_inline_prefix_deletion(
     source: @[u8],
     raw: ByteSpan
 ) -> ByteSpan
+    ensures result.start <= result.end && result.end <= source.length
     reaches none {
     let clamped_end: u64 = match raw.end <= source.length {
         true -> raw.end,
@@ -534,7 +535,7 @@ public machine expand_inline_prefix_deletion(
         byte_index: u64
     ) -> u64
         requires byte_index <= source.length
-        ensures result <= source.length
+        ensures result >= byte_index && result <= source.length
         reaches none
         terminates by source.length - byte_index {
         transition byte_index < source.length {
@@ -698,9 +699,10 @@ public machine expand_clause_deletion_span(
     source: @[u8],
     raw: ByteSpan
 ) -> ByteSpan
+    ensures result.start <= result.end && result.end <= source.length
     reaches none {
-    let start_clamped: u64 = clamp_to_length(raw.start, source.length);
     let end_clamped: u64 = clamp_to_length(raw.end, source.length);
+    let start_clamped: u64 = clamp_to_length(raw.start, end_clamped);
     let left_scan: LineScanResult = scan_left_line_bytes(source, start_clamped);
     let right_scan: LineScanResult = scan_right_line_bytes(source, end_clamped);
     transition left_scan.only_whitespace && right_scan.only_whitespace {
@@ -1784,6 +1786,15 @@ public machine apply_deletion_edits_slice(
         }
     }
 
+    machine is_utf8_char_boundary(
+        source: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= source.length
+        reaches none {
+        offset == source.length || (source[offset] & 192u8) != 128u8
+    }
+
     machine preflight_from(
         source: @[u8],
         edits: @[PlannedEditRow],
@@ -1801,10 +1812,15 @@ public machine apply_deletion_edits_slice(
                 transition span.end <= source.length && span.start <= span.end && span.start >= source_cursor {
                     false -> ApplyEditsResult { status: PLAN_ERR_OUT_OF_BOUNDS, written_length: 0u64 },
                     true -> {
-                        let kept_len: u64 = span.start - source_cursor;
-                        transition kept_len <= output_capacity - output_cursor {
-                            false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
-                            true -> preflight_from(source, edits, output_capacity, edit_index + 1u64, span.end, output_cursor + kept_len)
+                        transition is_utf8_char_boundary(source, span.start) && is_utf8_char_boundary(source, span.end) {
+                            false -> ApplyEditsResult { status: PLAN_ERR_OUT_OF_BOUNDS, written_length: 0u64 },
+                            true -> {
+                                let kept_len: u64 = span.start - source_cursor;
+                                transition kept_len <= output_capacity - output_cursor {
+                                    false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
+                                    true -> preflight_from(source, edits, output_capacity, edit_index + 1u64, span.end, output_cursor + kept_len)
+                                }
+                            }
                         }
                     }
                 }
@@ -1852,7 +1868,8 @@ public machine apply_deletion_edits_slice(
         transition edit_index < edits.length {
             true -> {
                 let span: ByteSpan = edits[edit_index].span;
-                transition span.end <= source.length && span.start <= span.end && span.start >= source_cursor {
+                transition span.end <= source.length && span.start <= span.end && span.start >= source_cursor && is_utf8_char_boundary(source, span.start)
+                        && is_utf8_char_boundary(source, span.end) {
                     false -> ApplyEditsResult {
                             status: PLAN_ERR_OUT_OF_BOUNDS,
                             written_length: output_cursor

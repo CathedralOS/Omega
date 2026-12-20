@@ -478,7 +478,7 @@ public machine transaction_finish_staging(
     transition state.phase != PHASE_STAGING_BACKUPS {
         true -> TXN_ERR_INVALID_PHASE,
         _ -> {
-            transition manifest_synced && state.total_files > 0u64 && staged_count == state.total_files {
+            transition state.journal_exists && manifest_synced && state.total_files > 0u64 && staged_count == state.total_files {
                 false -> {
                     state.phase = PHASE_IDLE;
                     state.journal_exists = false;
@@ -500,16 +500,13 @@ public machine transaction_apply_write_step(
     rollback_succeeded: bool
 ) -> u8
     reaches none {
-    transition state.phase != PHASE_APPLYING_WRITES {
+    transition state.phase != PHASE_APPLYING_WRITES || !state.journal_exists || state.total_files == 0u64 || state.staged_backups != state.total_files
+            || state.applied_writes >= state.total_files {
         true -> TXN_ERR_INVALID_PHASE,
         _ -> {
             transition write_succeeded {
                 true -> {
-                    let next_applied: u64 = match
-                    state.applied_writes < state.total_files {
-                        true -> state.applied_writes + 1u64, false -> state.total_files
-                    }
-                    ;
+                    let next_applied: u64 = state.applied_writes + 1u64;
                     state.applied_writes = next_applied;
                     transition next_applied == state.total_files {
                         true -> {

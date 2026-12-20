@@ -1183,3 +1183,101 @@ public machine test_rewrite_plan_apply_atomicity_and_manifest_utf8_hardening(
     require_true(|txn|::transaction_finish_staging(@mutable forced_zero, 0u64, true) == |txn|::TXN_ERR_WRITE_FAILED);
     require_true(forced_zero.phase == |txn|::PHASE_IDLE);
 }
+
+public machine test_rewrite_clause_inversion_utf8_boundaries_and_transaction_phase_invariants(
+    workspace: @mutable RewriteTestWorkspace
+)
+    satisfies RewriteTests::run
+    crashes? Trap {
+    // 1. `expand_clause_deletion_span` clamps inverted spans without returning start > end.
+    let inline_source: @[u8] = "machine f() suspends? blocks? { work(); }\n";
+    let inverted_mid: |plan|::ByteSpan = |plan|::expand_clause_deletion_span(inline_source, |plan|::ByteSpan { start: 30u64, end: 5u64 });
+    require_true(inverted_mid.start <= inverted_mid.end && inverted_mid.end <= inline_source.length);
+    let inverted_oob: |plan|::ByteSpan = |plan|::expand_clause_deletion_span(inline_source, |plan|::ByteSpan { start: 999u64, end: 12u64 });
+    require_true(inverted_oob.start <= inverted_oob.end && inverted_oob.end <= inline_source.length);
+    let standalone_line: @[u8] = "    terminates?\n";
+    let inverted_ws: |plan|::ByteSpan = |plan|::expand_clause_deletion_span(standalone_line, |plan|::ByteSpan { start: 14u64, end: 6u64 });
+    require_true(inverted_ws.start <= inverted_ws.end && inverted_ws.end <= standalone_line.length);
+
+    // 2. `apply_deletion_edits_slice` rejects spans splitting multi-byte UTF-8 sequences
+    //    without touching output sentinels, and accepts exact UTF-8 character boundaries.
+    //    "a" (0), " " (1), "é" = [195u8, 169u8] (2..4), " " (4), "b" (5)
+    let utf8_source: [u8; 6] = [97u8, 32u8, 195u8, 169u8, 32u8, 98u8];
+    mutable utf8_out: [u8; 16];
+    fill_rewrite_sentinel_loop(@mutable utf8_out[..], 204u8, 0u64);
+
+    let split_start_edit: [|plan|::PlannedEditRow; 1] = [|plan|::PlannedEditRow { span: |plan|::ByteSpan { start: 3u64, end: 5u64 }, rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, line: 1u64, column: 4u64 }];
+    let bad_start: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(@utf8_source[..], @split_start_edit[..], @mutable utf8_out[..]);
+    require_true(bad_start.status == |plan|::PLAN_ERR_OUT_OF_BOUNDS && bad_start.written_length == 0u64);
+    require_true(all_rewrite_bytes_equal_loop(@utf8_out[..], 204u8, 0u64));
+
+    let split_end_edit: [|plan|::PlannedEditRow; 1] = [|plan|::PlannedEditRow { span: |plan|::ByteSpan { start: 1u64, end: 3u64 }, rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, line: 1u64, column: 2u64 }];
+    let bad_end: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(@utf8_source[..], @split_end_edit[..], @mutable utf8_out[..]);
+    require_true(bad_end.status == |plan|::PLAN_ERR_OUT_OF_BOUNDS && bad_end.written_length == 0u64);
+    require_true(all_rewrite_bytes_equal_loop(@utf8_out[..], 204u8, 0u64));
+
+    let valid_utf8_edit: [|plan|::PlannedEditRow; 1] = [|plan|::PlannedEditRow { span: |plan|::ByteSpan { start: 2u64, end: 5u64 }, rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, line: 1u64, column: 3u64 }];
+    let good_utf8: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(@utf8_source[..], @valid_utf8_edit[..], @mutable utf8_out[..]);
+    require_true(good_utf8.status == |plan|::PLAN_OK && good_utf8.written_length == 3u64);
+    require_true(slice_bytes_equal(@utf8_out[0u64..3u64], "a b"));
+    require_true(all_rewrite_bytes_equal_loop(@utf8_out[3u64..16u64], 204u8, 0u64));
+
+    // 3. `transaction_finish_staging` refuses missing journal in `PHASE_STAGING_BACKUPS`.
+    mutable staging_no_journal: |txn|::RewriteTransactionState = |txn|::RewriteTransactionState {
+        phase: |txn|::PHASE_STAGING_BACKUPS,
+        journal_exists: false,
+        total_files: 2u64,
+        staged_backups: 0u64,
+        applied_writes: 0u64,
+        restored_files: 0u64
+    };
+    require_true(|txn|::transaction_finish_staging(@mutable staging_no_journal, 2u64, true) == |txn|::TXN_ERR_WRITE_FAILED);
+    require_true(staging_no_journal.phase == |txn|::PHASE_IDLE && !staging_no_journal.journal_exists);
+
+    // 4. `transaction_apply_write_step` fails closed on corrupted `PHASE_APPLYING_WRITES` states
+    //    without silently committing or clearing the recovery journal.
+    mutable missing_journal_apply: |txn|::RewriteTransactionState = |txn|::RewriteTransactionState {
+        phase: |txn|::PHASE_APPLYING_WRITES,
+        journal_exists: false,
+        total_files: 2u64,
+        staged_backups: 2u64,
+        applied_writes: 0u64,
+        restored_files: 0u64
+    };
+    require_true(|txn|::transaction_apply_write_step(@mutable missing_journal_apply, true, true) == |txn|::TXN_ERR_INVALID_PHASE);
+    require_true(missing_journal_apply.phase == |txn|::PHASE_APPLYING_WRITES && missing_journal_apply.applied_writes == 0u64);
+
+    mutable zero_total_apply: |txn|::RewriteTransactionState = |txn|::RewriteTransactionState {
+        phase: |txn|::PHASE_APPLYING_WRITES,
+        journal_exists: true,
+        total_files: 0u64,
+        staged_backups: 0u64,
+        applied_writes: 0u64,
+        restored_files: 0u64
+    };
+    require_true(|txn|::transaction_apply_write_step(@mutable zero_total_apply, true, true) == |txn|::TXN_ERR_INVALID_PHASE);
+    require_true(zero_total_apply.phase == |txn|::PHASE_APPLYING_WRITES && zero_total_apply.journal_exists);
+
+    mutable understaged_apply: |txn|::RewriteTransactionState = |txn|::RewriteTransactionState {
+        phase: |txn|::PHASE_APPLYING_WRITES,
+        journal_exists: true,
+        total_files: 2u64,
+        staged_backups: 1u64,
+        applied_writes: 0u64,
+        restored_files: 0u64
+    };
+    require_true(|txn|::transaction_apply_write_step(@mutable understaged_apply, false, true) == |txn|::TXN_ERR_INVALID_PHASE);
+    require_true(understaged_apply.phase == |txn|::PHASE_APPLYING_WRITES && understaged_apply.journal_exists && understaged_apply.restored_files == 0u64);
+
+    mutable overapplied_apply: |txn|::RewriteTransactionState = |txn|::RewriteTransactionState {
+        phase: |txn|::PHASE_APPLYING_WRITES,
+        journal_exists: true,
+        total_files: 2u64,
+        staged_backups: 2u64,
+        applied_writes: 2u64,
+        restored_files: 0u64
+    };
+    require_true(|txn|::transaction_apply_write_step(@mutable overapplied_apply, true, true) == |txn|::TXN_ERR_INVALID_PHASE);
+    require_true(overapplied_apply.phase == |txn|::PHASE_APPLYING_WRITES && overapplied_apply.journal_exists && overapplied_apply.applied_writes == 2u64);
+    require_true(workspace.edits.edit_count == 0u64);
+}
