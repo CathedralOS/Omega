@@ -30,15 +30,6 @@ public data Definition [copy] {
     body: Body;
 }
 
-// Only compiler-known effects have primitive propositions. Their inputs
-// use the ordinary callable parameter page, not mathematical binders.
-public data PrimitiveProposition [copy] {
-    name: |ids|::Identifier;
-    is_public: bool;
-    type_parameters: |spans|::PageHandleSpan;
-    parameters: |spans|::PageHandleSpan;
-}
-
 public data Counts [copy] {
     types: u32;
     parameters: u32;

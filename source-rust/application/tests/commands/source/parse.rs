@@ -287,7 +287,7 @@ fn generic_declarations_and_diagnostics_match_the_hosted_cli() {
         ("machine f<T,>() {}", "expected identifier"),
         ("machine f<some T>() {}", "belongs to a data declaration"),
         ("data A<some T> = T;", "cannot introduce a `some` binder"),
-        ("machine f<proposition R>() {}", "is retired"),
+        ("machine f<proposition R>() {}", "expected"),
         ("trait T<machine F> {}", "typed static parameter"),
         ("data A<T [copy, linear]> {}", "mutually exclusive"),
         ("machine f<const F: machine()>() {}", "callable signature"),

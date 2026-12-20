@@ -189,18 +189,12 @@ fn append_toolchain_core_unit(
             "bundled core file `{relative}` failed to lex: {error:?}"
         ))]
     })?;
-    source_parser::parse_with_origin(
-        syntax,
-        source_id,
-        Arc::from(source_text),
-        Some(true),
-        &lexed,
-    )
-    .map_err(|error| {
-        vec![Diagnostic::error(format!(
-            "bundled core file `{relative}` failed to parse: {error:?}"
-        ))]
-    })?;
+    source_parser::parse_with_shared_source(syntax, source_id, Arc::from(source_text), &lexed)
+        .map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "bundled core file `{relative}` failed to parse: {error:?}"
+            ))]
+        })?;
     Ok(())
 }
 
@@ -650,11 +644,10 @@ impl SideTablePipelineRequest {
                         "downstream source `{path}` failed to lex: {error:?}"
                     ))]
                 })?;
-            source_parser::parse_with_origin(
+            source_parser::parse_with_shared_source(
                 &mut syntax,
                 source_id,
                 Arc::from(source_text),
-                None,
                 &lexed,
             )
             .map_err(|error| {

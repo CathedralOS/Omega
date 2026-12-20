@@ -82,7 +82,6 @@ pub(super) fn close_specializations(
                         | Item::Domain(_)
                         | Item::Measure(_)
                         | Item::Package(_)
-                        | Item::Proposition(_)
                         | Item::Use(_)
                         | Item::Machine(_)
                         | Item::Trait(_)
@@ -100,7 +99,6 @@ pub(super) fn close_specializations(
                             | Item::Domain(_)
                             | Item::Measure(_)
                             | Item::Package(_)
-                            | Item::Proposition(_)
                             | Item::Use(_)
                             | Item::Machine(_)
                             | Item::TypeAlias(_) => &[],
@@ -1514,7 +1512,6 @@ pub(super) fn close_specializations(
                                 | Item::Domain(_)
                                 | Item::Measure(_)
                                 | Item::Package(_)
-                                | Item::Proposition(_)
                                 | Item::Use(_)
                                 | Item::Machine(_)
                                 | Item::Trait(_)

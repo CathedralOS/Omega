@@ -98,7 +98,6 @@ root_item!(root_conformance -> Conformance(item): ConformanceItem;);
 root_item!(root_const -> Const(definition): ConstDefinition;);
 root_item!(root_machines all -> Machine(machine): Machine;);
 root_item!(root_domains all -> Domain(domain): DomainDefinition;);
-root_item!(root_propositions all -> Proposition(proposition): PropositionDefinition;);
 root_item!(root_traits all -> Trait(definition): TraitDefinition;);
 
 fn entry_state_handle(parsed: &SyntaxTrees, machine: &syntax_trees::item::Machine) -> StateHandle {

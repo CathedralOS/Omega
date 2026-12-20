@@ -87,11 +87,10 @@ impl SideTableCoreSnapshot {
                         "user source `{path}` failed to lex: {error:?}"
                     ))]
                 })?;
-            source_parser::parse_with_origin(
+            source_parser::parse_with_shared_source(
                 &mut syntax,
                 source_id,
                 Arc::from(source_text),
-                None,
                 &lexed,
             )
             .map_err(|error| {
@@ -305,11 +304,10 @@ mod tests {
                     )
                     .source_id;
                 let lexed = source_lexer::lex_unit_reusing(user_code, &mut scratch).unwrap();
-                source_parser::parse_with_origin(
+                source_parser::parse_with_shared_source(
                     &mut syntax,
                     source_id,
                     Arc::from(user_code),
-                    Some(false),
                     &lexed,
                 )
                 .unwrap();

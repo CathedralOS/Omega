@@ -50,9 +50,8 @@ use syntax_trees::expression::{
 use syntax_trees::item::{
     CapabilityContract, CapabilityContractKind, CapabilityDefinition, CapabilityMember,
     ConformanceItem, ConformanceMember, ConstDefinition, DataDefinition, DataMember,
-    DomainDefinition, Item, ItemHandle, Machine, MeasureDefinition, ProofFact,
-    PropositionDefinition, State, StateSignature, TraitDefinition, TypeAliasDefinition,
-    TypeParameterKind,
+    DomainDefinition, Item, ItemHandle, Machine, MeasureDefinition, ProofFact, State,
+    StateSignature, TraitDefinition, TypeAliasDefinition, TypeParameterKind,
 };
 use syntax_trees::statement::{
     StatementHandle, StatementNode, TransitionGuardNode, TransitionTargetNode,
@@ -251,7 +250,6 @@ pub fn type_resolved_member_types(
             | Item::Data(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_)
@@ -277,7 +275,6 @@ pub fn type_resolved_member_types(
                 | Item::Machine(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Trait(_)
                 | Item::TypeAlias(_)
                 | Item::Use(_) => {}

@@ -220,7 +220,7 @@ public machine test_empty_string_needs_a_decoded_entry()
     let source: @[u8] = "data X = [T; \"\"];";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.tokens.decoded_len == 1 && file.tokens.decoded_byte_len == 0);
-    check(|parser|::parse_into(source, @file.tokens, 7u32, 3u32, false, @mutable file.roots) in |parser|::ParseResult::Complete);
+    check(|parser|::parse_into(source, @file.tokens, 7u32, 3u32, @mutable file.roots) in |parser|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 1 && file.roots.tables.expressions.spans[0].source_id == 7);
     match file.roots.tables.type_references.nodes[1] {
         |types|::TypeReferenceNode::ConstExpression { expression } -> check(expression.arena_index == 1 && expression.generation == 3),
@@ -228,6 +228,6 @@ public machine test_empty_string_needs_a_decoded_entry()
     };
     // A missing entry must not be mistaken for a zero-length string.
     file.tokens.decoded_len = 0;
-    check(|parser|::parse_into(source, @file.tokens, 7u32, 3u32, false, @mutable file.roots) in |parser|::ParseResult::Incomplete);
+    check(|parser|::parse_into(source, @file.tokens, 7u32, 3u32, @mutable file.roots) in |parser|::ParseResult::Incomplete);
     check(file.roots.count == 0 && file.roots.tables.expressions.count == 0);
 }

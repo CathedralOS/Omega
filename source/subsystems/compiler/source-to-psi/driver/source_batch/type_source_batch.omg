@@ -367,10 +367,6 @@ machine type_signatures(
                             let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MEASURE, typed);
                             |type_declarations|::type_measure_signature(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
                         },
-                        |parser|::Root::Proposition { declaration } -> {
-                            let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_PROPOSITION, typed);
-                            |type_declarations|::type_proposition(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
-                        },
                         |parser|::Root::Mathematical { declaration } -> {
                             let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MATHEMATICAL_DEFINITION, typed);
                             // The resolver has checked the annotations. Form the term

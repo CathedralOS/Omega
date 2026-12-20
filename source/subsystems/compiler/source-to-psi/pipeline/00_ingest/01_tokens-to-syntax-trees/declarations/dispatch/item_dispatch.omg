@@ -16,7 +16,6 @@ public const ITEM_WORD_PACKAGE: u32 = 5u32;
 public const ITEM_WORD_USE: u32 = 6u32;
 public const ITEM_WORD_DOMAIN: u32 = 7u32;
 public const ITEM_WORD_CONST: u32 = 8u32;
-public const ITEM_WORD_PROPOSITION: u32 = 9u32;
 public const ITEM_WORD_MACHINE: u32 = 10u32;
 public const ITEM_WORD_CAPABILITY: u32 = 11u32;
 public const ITEM_WORD_MEASURE: u32 = 12u32;
@@ -98,12 +97,6 @@ public machine classify_top_level_item_word(
                     transition {
                         |keywords|::lexeme_equals(word, "invariant") -> ITEM_WORD_RETIRED_INVARIANT,
                         |keywords|::lexeme_equals(word, "satisfies") -> ITEM_WORD_RETIRED_SATISFIES,
-                        _ -> ITEM_WORD_OTHER
-                    }
-                },
-                11u64 -> {
-                    transition {
-                        |keywords|::lexeme_equals(word, "proposition") -> ITEM_WORD_PROPOSITION,
                         _ -> ITEM_WORD_OTHER
                     }
                 },

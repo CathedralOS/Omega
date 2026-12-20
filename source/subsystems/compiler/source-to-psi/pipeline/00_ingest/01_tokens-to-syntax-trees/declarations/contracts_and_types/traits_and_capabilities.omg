@@ -80,14 +80,18 @@ public machine parse_trait(
                         refines.arena_index != 0 && |keywords|::lexeme_equals(spelling, "requires") ->
                             reject(stream, after_header, |expected|::TraitError::RefinementHeader),
                         code == PUNCT_LESS -> TraitResult::Incomplete,
-                        |keywords|::lexeme_equals(spelling, "requires") && next.pos < next.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, next.pos)), "proposition") ->
-                            reject(stream, after_header, |expected|::TraitError::RetiredPropositionContract),
                         code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(spelling, "requires") -> {
                             transition |requirements|::parse_machine_parameter_contracts(source, stream, after_header, generation) {
                                 |requirements|::Result::Identifier { refusal } -> TraitResult::Refused { error: |expected|::identifier(refusal) },
                                 |requirements|::Result::Refused { issue, site } ->
                                     TraitResult::Refused { error: |expected|::requirement_error(stream, site, issue) },
-                                |requirements|::Result::Absent -> TraitResult::Incomplete
+                                |requirements|::Result::Absent -> {
+                                    let following: |input|::ParserCursor = |input|::cursor_advance(stream, next);
+                                    transition |input|::cursor_code(stream, next) == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, following) == |tokens|::KIND_IDENTIFIER {
+                                        true -> TraitResult::Refused { error: |expected|::declaration(stream, following) },
+                                        false -> TraitResult::Incomplete
+                                    }
+                                }
                             }
                         },
                         code == |input|::PUNCT_LEFT_BRACE -> {

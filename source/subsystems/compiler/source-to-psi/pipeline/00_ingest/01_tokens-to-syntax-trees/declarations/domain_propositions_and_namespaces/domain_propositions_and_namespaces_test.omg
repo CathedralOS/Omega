@@ -70,16 +70,9 @@ public machine test_domain_naming_classification_and_access_tail()
     assert_true(|d|::classify_domain_access_tail(|d|::DOMAIN_HEAD_OTHER, |d|::DOMAIN_BODY_OTHER, false, true) == |d|::DOMAIN_ACCESS_ERR_EXPECTED_END);
 }
 
-public machine test_propositions_and_trait_header()
+public machine test_trait_header()
     satisfies Stage01DomainPropositionsAndNamespacesTests::run
     crashes? Trap {
-    // Proposition validation order.
-    assert_true(|d|::validate_proposition_declaration(true, false, true, true, true) == |d|::PROPOSITION_STATUS_ERR_LIFETIMES);
-    assert_true(|d|::validate_proposition_declaration(false, true, false, true, true) == |d|::PROPOSITION_STATUS_ERR_RETIRED_EVIDENCE);
-    assert_true(|d|::validate_proposition_declaration(false, false, true, false, true) == |d|::PROPOSITION_STATUS_ERR_RETIRED_DECLARATION);
-    assert_true(|d|::validate_proposition_declaration(false, false, false, true, true) == |d|::PROPOSITION_STATUS_ERR_RETIRED_DECLARATION);
-    assert_true(|d|::validate_proposition_declaration(false, false, true, true, true) == |d|::PROPOSITION_STATUS_OK_PRIMITIVE);
-
     // Trait header requires gate.
     assert_true(|d|::allows_trait_header_requires(false, true));
     assert_true(|d|::allows_trait_header_requires(true, false));
@@ -89,7 +82,6 @@ public machine test_propositions_and_trait_header()
 public machine test_wired_all_domain_propositions_and_namespaces_entrypoints()
     satisfies Stage01DomainPropositionsAndNamespacesTests::run
     crashes? Trap {
-    assert_true(|d|::validate_proposition_declaration(false, false, true, true, true) == |d|::PROPOSITION_STATUS_OK_PRIMITIVE);
     assert_true(|d|::allows_trait_header_requires(false, true));
     assert_true(!|d|::allows_trait_header_requires(true, true));
 

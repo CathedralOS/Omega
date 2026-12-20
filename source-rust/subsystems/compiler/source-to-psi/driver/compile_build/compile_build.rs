@@ -236,7 +236,6 @@ impl SideTableBuildInterval {
                 | Item::Domain(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Use(_)
                 | Item::TypeAlias(_) => {}
             }
@@ -1445,7 +1444,6 @@ fn root_item_anchor_span(
         Item::TypeAlias(item) => item.name.source_span(),
         Item::Domain(item) => item.name.source_span(),
         Item::Capability(item) => item.name.source_span(),
-        Item::Proposition(item) => item.name.source_span(),
         Item::Measure(item) => syntax
             .items
             .identifier_path_members(item.name)
@@ -2807,11 +2805,10 @@ machine build(builder: @mutable Build) {
                 .tokenize()
                 .expect("lex prelude");
             let mut unit_trees = syntax_trees::SyntaxTrees::new(source_id);
-            source_parser::parse_with_origin(
+            source_parser::parse_with_shared_source(
                 &mut unit_trees,
                 source_id,
                 std::sync::Arc::from(unit_source.as_str()),
-                Some(true),
                 &tokens,
             )
             .expect("parse prelude");
@@ -2870,11 +2867,10 @@ machine build(builder: @mutable Build) {
                 .tokenize()
                 .expect("lex core prelude dep");
             let mut unit_trees = syntax_trees::SyntaxTrees::new(source_id);
-            source_parser::parse_with_origin(
+            source_parser::parse_with_shared_source(
                 &mut unit_trees,
                 source_id,
                 std::sync::Arc::from(file_text.as_str()),
-                Some(origin == SourceOrigin::Toolchain),
                 &tokens,
             )
             .expect("parse core prelude dep");
@@ -2940,11 +2936,10 @@ machine build(builder: @mutable Build) {
                 continue;
             };
             let mut build_trees = syntax_trees::SyntaxTrees::new(build_source_id);
-            if source_parser::parse_with_origin(
+            if source_parser::parse_with_shared_source(
                 &mut build_trees,
                 build_source_id,
                 std::sync::Arc::from(build_text.as_str()),
-                Some(false),
                 &build_tokens,
             )
             .is_err()
@@ -3040,11 +3035,10 @@ machine build(builder: @mutable Build) {
                         continue;
                     };
                     let mut parsed_trees = syntax_trees::SyntaxTrees::new(source_id);
-                    if source_parser::parse_with_origin(
+                    if source_parser::parse_with_shared_source(
                         &mut parsed_trees,
                         source_id,
                         std::sync::Arc::from(file_text.as_str()),
-                        Some(origin == SourceOrigin::Toolchain),
                         &tokens,
                     )
                     .is_err()

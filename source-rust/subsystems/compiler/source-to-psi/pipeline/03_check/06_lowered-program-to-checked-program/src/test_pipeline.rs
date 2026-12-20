@@ -115,7 +115,7 @@ pub(crate) fn build_request_with_core(
             .source_id;
         let mut scratch = tokens::TokenScratch::default();
         let lexed = source_lexer::lex_unit_reusing(text, &mut scratch).expect("lex bundled core");
-        source_parser::parse_with_origin(&mut syntax, core_id, Arc::from(text), Some(true), &lexed)
+        source_parser::parse_with_shared_source(&mut syntax, core_id, Arc::from(text), &lexed)
             .expect("parse bundled core");
     }
 

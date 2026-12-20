@@ -12,8 +12,7 @@ Transparent `proposition name(...) = formula;`, formula-less `proposition`
 declarations, and `proposition ... evidence ...` declarations with named evidence
 outputs are retired and rejected by the parser;
 assembly effects such as `|assembly_model|::port_written` are compiler-known
-declarations of the core library with no authored `proposition` syntax for other
-packages.
+declarations of the core library supplied only on import of the authenticated assembly model.
 
 Psi elaborates these forms into the common calculus, with independently checked
 terms, contracts, and assumption closure.

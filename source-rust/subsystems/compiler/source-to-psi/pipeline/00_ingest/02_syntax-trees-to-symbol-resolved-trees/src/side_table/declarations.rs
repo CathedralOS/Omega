@@ -245,6 +245,55 @@ pub(crate) fn index_file_aliases(
                 let service_scope = symbols.ensure_source_module(file.source_id);
                 symbols.add_core_service_module(service_scope);
             }
+            if core == Some(BundledFile::CoreAssemblyModel) {
+                use language_core::core_vocabulary::{
+                    AssemblyEffect, CoreVocabulary, CoreVocabularyCatalog,
+                };
+                let module = symbols.ensure_source_module(file.source_id);
+                for effect in [
+                    AssemblyEffect::PortWritten,
+                    AssemblyEffect::ModelSpecificWritten,
+                    AssemblyEffect::AtomicReleaseWritten,
+                ] {
+                    let declaration =
+                        CoreVocabularyCatalog::declaration(CoreVocabulary::AssemblyEffect(effect))
+                            .expect("catalogued assembly effect");
+                    let name = symbols.names.intern(declaration.declaration);
+                    let symbol = symbols.insert_symbol(
+                        SideTableSymbolKind::Proposition,
+                        Some(module),
+                        name,
+                        file.source_id,
+                        true,
+                        None,
+                    );
+                    use symbol_resolved_trees::side_table::AssemblyEffect as ResolvedEffect;
+                    let resolved = match effect {
+                        AssemblyEffect::PortWritten => ResolvedEffect::PortWritten,
+                        AssemblyEffect::ModelSpecificWritten => {
+                            ResolvedEffect::ModelSpecificWritten
+                        }
+                        AssemblyEffect::AtomicReleaseWritten => {
+                            let mut parameter = |name: &str| {
+                                let name = symbols.names.intern(name);
+                                symbols.insert_symbol(
+                                    SideTableSymbolKind::GenericParam,
+                                    Some(symbol),
+                                    name,
+                                    file.source_id,
+                                    false,
+                                    None,
+                                )
+                            };
+                            ResolvedEffect::AtomicReleaseWritten {
+                                cell: parameter("Cell"),
+                                value: parameter("Value"),
+                            }
+                        }
+                    };
+                    sink.side_table.assembly_effects.push((symbol, resolved));
+                }
+            }
             if core == Some(BundledFile::CoreFoundation) {
                 let module_scope = symbols.ensure_source_module(file.source_id);
                 for &declaration_name in PROOF_FOUNDATION_DECLARATIONS {
@@ -669,7 +718,6 @@ pub(crate) fn index_all_declarations(
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Trait(_)
             | Item::Use(_) => {}
             Item::TypeAlias(alias) => {
@@ -1463,40 +1511,6 @@ fn index_item(
             );
             sink.bind_item_symbol(item_handle, measure_symbol);
         }
-        Item::Proposition(proposition) => {
-            let source_id = proposition.name.source_span().source_id;
-            let name_id = symbols.intern_identifier(ast, &proposition.name);
-            if let Some(existing) =
-                symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_MATHEMATICAL)
-            {
-                SideTableSymbolIndex::record_refusal(
-                    sink.side_table,
-                    ResolveRefusalKind::DuplicateDeclaration,
-                    proposition.name.source_span(),
-                    Some(existing),
-                    None,
-                );
-                return;
-            }
-            let prop_symbol = symbols.insert_symbol(
-                SideTableSymbolKind::Proposition,
-                Some(parent_scope),
-                name_id,
-                source_id,
-                proposition.is_public,
-                Some(item_handle),
-            );
-            sink.bind_item_symbol(item_handle, prop_symbol);
-            index_type_parameters(
-                ast,
-                sink,
-                symbols,
-                prop_symbol,
-                source_id,
-                &[],
-                proposition.type_parameters,
-            );
-        }
         Item::Use(_) | Item::Package(_) => {}
     }
 }
@@ -2244,7 +2258,6 @@ pub(crate) fn item_source_id(syntax: &SyntaxTrees, item: &Item) -> SourceId {
             .identifier_path_members(measure.name)
             .first()
             .map_or(syntax.source_id, |ident| ident.source_span().source_id),
-        Item::Proposition(proposition) => proposition.name.source_span().source_id,
         Item::Use(use_item) => use_item.span.source_id,
         Item::Package(package) => syntax
             .items

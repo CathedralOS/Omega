@@ -1359,7 +1359,6 @@ impl<'a> Printer<'a> {
         ) || self
             .is_identifier_named(declaration_keyword_index, "trait")
             || self.is_identifier_named(declaration_keyword_index, "namespace")
-            || self.is_identifier_named(declaration_keyword_index, "proposition")
             || self.is_identifier_named(declaration_keyword_index, "proof")
             || self.is_identifier_named(declaration_keyword_index, "lemma");
 

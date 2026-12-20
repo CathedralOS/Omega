@@ -7,7 +7,7 @@
 //! [`ParallelSyntaxBatch::merge_into_single`] at the Stage 02 funnel neck).
 
 use crate::errors::parse_error::ParseError;
-use crate::{parse_pull_declarations, parse_with_origin};
+use crate::{parse_pull_declarations, parse_with_shared_source};
 use source_text::SourceId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -19,7 +19,6 @@ use tokens::{TokenScratch, TokenStream};
 pub struct ParallelSourceUnit {
     pub source_id: SourceId,
     pub source: Arc<str>,
-    pub toolchain: Option<bool>, // `Some(true)` for toolchain-shipped files; `None` when origin is unknown.
 }
 
 /// Zero-copy parallel ingest output retaining one pre-sized [`SyntaxTrees`] per source unit
@@ -108,11 +107,10 @@ pub fn parse_streams_parallel_lock_free(
         let mut results = Vec::with_capacity(count);
         for (unit_index, (unit, stream)) in units.iter().enumerate() {
             let mut trees = SyntaxTrees::new(unit.source_id);
-            let roots = parse_with_origin(
+            let roots = parse_with_shared_source(
                 &mut trees,
                 unit.source_id,
                 Arc::clone(&unit.source),
-                unit.toolchain,
                 stream,
             )
             .map_err(|err| (unit_index, err))?;
@@ -161,11 +159,10 @@ pub fn parse_streams_parallel_lock_free(
                     }
                     let (unit, stream) = &units[unit_index];
                     let mut local_trees = SyntaxTrees::new(unit.source_id);
-                    match parse_with_origin(
+                    match parse_with_shared_source(
                         &mut local_trees,
                         unit.source_id,
                         Arc::clone(&unit.source),
-                        unit.toolchain,
                         stream,
                     ) {
                         Ok(roots) => local_chunks.push((unit_index, local_trees, roots)),
@@ -309,7 +306,6 @@ where
         syntax_trees,
         unit.source_id,
         Arc::clone(&unit.source),
-        unit.toolchain,
         scratch,
         next_chunk,
     )
@@ -393,7 +389,6 @@ mod tests {
             &mut pull_trees,
             SourceId(1),
             Arc::clone(&text),
-            None,
             &mut pull_scratch,
             |scratch| {
                 cursor.next_declaration_batch_stream(scratch, PullTokenCursor::TARGET_BATCH_TOKENS)
@@ -414,7 +409,6 @@ mod tests {
             .map(|index| ParallelSourceUnit {
                 source_id: SourceId(index + 1),
                 source: sample_unit_source(index, 8).into(),
-                toolchain: None,
             })
             .collect();
 
@@ -456,7 +450,6 @@ mod tests {
             .map(|index| ParallelSourceUnit {
                 source_id: SourceId(index + 1),
                 source: sample_unit_source(index, 40).into(),
-                toolchain: None,
             })
             .collect();
         let total_bytes: usize = units.iter().map(|u| u.source.len()).sum();
@@ -470,11 +463,10 @@ mod tests {
             for unit in &units {
                 let tokens = lex_unit_reusing(&unit.source, &mut scratch).unwrap();
                 let mut trees = SyntaxTrees::new(unit.source_id);
-                let roots = parse_with_origin(
+                let roots = parse_with_shared_source(
                     &mut trees,
                     unit.source_id,
                     Arc::clone(&unit.source),
-                    unit.toolchain,
                     &tokens,
                 )
                 .unwrap();

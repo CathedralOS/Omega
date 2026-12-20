@@ -28,9 +28,6 @@ use {stage01_types_and_cast_entries}/mathematical_types.omg as annotations;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public data MathError [copy] {
-    case PropositionLifetimes;
-    case PropositionEvidence;
-    case RetiredProposition;
     case Lifetimes;
     case Body;
     case Comma;
@@ -85,7 +82,6 @@ public data ConformanceError [copy] {
 }
 
 public data TraitError [copy] {
-    case RetiredPropositionContract;
     case RefinementParents;
     case RefinementHeader;
     case RefinementRequirement;
@@ -808,12 +804,6 @@ machine generic_message(
                 }
             }
         },
-        |generics|::Issue::RetiredProposition ->
-            |src|::append_bytes(
-                out,
-                0,
-                "`<proposition Relation>` is retired; declare a relation family with its mathematical type, like `<C, R: C -> C -> |proof|::Type>`"
-            ),
         |generics|::Issue::Duplicate { name } -> {
             let end: u64 = append_name(source, name, |src|::append_bytes(out, 0, "duplicate generic parameter `"), out);
             |src|::append_bytes(out, end, "`")
@@ -1036,11 +1026,6 @@ public machine error_message(
         Reason::Generic { issue } -> generic_message(source, issue, out),
         Reason::Mathematical { issue } ->
             match issue {
-                MathError::PropositionLifetimes -> |src|::append_bytes(out, 0, "proposition binders are proof-static and cannot declare lifetime parameters"),
-                MathError::PropositionEvidence ->
-                    |src|::append_bytes(out, 0, "`proposition` evidence is retired; carry the witness in ordinary constrained data or a theorem parameter"),
-                MathError::RetiredProposition ->
-                    |src|::append_bytes(out, 0, "`proposition` declarations are retired; name the formula with `let name(...): |proof|::Strict<0> = formula;`"),
                 MathError::Lifetimes ->
                     |src|::append_bytes(
                         out,
@@ -1239,12 +1224,6 @@ public machine error_message(
         },
         Reason::Trait { issue } -> {
             transition issue {
-                TraitError::RetiredPropositionContract ->
-                    |src|::append_bytes(
-                        out,
-                        0,
-                        "`requires proposition Relation(...);` was removed; declare the relation as a parameter such as `<C, R: C -> C -> |proof|::Type>`"
-                    ),
                 TraitError::RefinementParents ->
                     |src|::append_bytes(out, 0, "a transparent refinement declares its base with `= Base`; the `:` parent list belongs to ordinary traits"),
                 TraitError::RefinementHeader ->

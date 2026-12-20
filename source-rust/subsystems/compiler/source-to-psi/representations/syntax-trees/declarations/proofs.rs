@@ -1,21 +1,7 @@
-// Syntax nodes for propositions, mathematical definitions and types,
+// Syntax nodes for mathematical definitions and types,
 // termination measures, proof facts, `satisfies` clauses, and generic conformance bounds.
 
 use crate::item::*;
-
-#[derive(
-    Debug,
-    Clone,
-    syntax_trees_derive::SyntaxEquivalent,
-    syntax_trees_derive::SyntaxRelocate,
-    record_storage::Record,
-)]
-pub struct PropositionDefinition {
-    pub name: Identifier,
-    pub is_public: bool,
-    pub type_parameters: HandleSpan<TypeParameter>,
-    pub parameters: HandleSpan<StateParameterHandle>,
-}
 
 #[derive(
     Debug,

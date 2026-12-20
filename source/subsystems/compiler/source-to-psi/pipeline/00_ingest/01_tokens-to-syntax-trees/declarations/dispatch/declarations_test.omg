@@ -35,7 +35,7 @@ public machine test_top_level_and_boundary_item_dispatch()
     assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_USE), "use") == |items|::ITEM_WORD_USE);
     assert_true(|items|::classify_top_level_item_word(identifier, "domain") == |items|::ITEM_WORD_DOMAIN);
     assert_true(|items|::classify_top_level_item_word(identifier, "const") == |items|::ITEM_WORD_CONST);
-    assert_true(|items|::classify_top_level_item_word(identifier, "proposition") == |items|::ITEM_WORD_PROPOSITION);
+    assert_true(|items|::classify_top_level_item_word(identifier, "proposition") == |items|::ITEM_WORD_OTHER);
     assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_MACHINE), "machine") == |items|::ITEM_WORD_MACHINE);
     assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_CAPABILITY), "capability") == |items|::ITEM_WORD_CAPABILITY);
     assert_true(|items|::classify_top_level_item_word(identifier, "measure") == |items|::ITEM_WORD_MEASURE);

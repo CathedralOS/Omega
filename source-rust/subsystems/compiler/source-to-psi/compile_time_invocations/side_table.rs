@@ -757,11 +757,10 @@ machine compute_extent() -> i64 {
             .tokenize()
             .expect("lex fixture");
         let mut syntax = SyntaxTrees::new(SourceId(99));
-        source_parser::parse_with_origin(
+        source_parser::parse_with_shared_source(
             &mut syntax,
             SourceId(99),
             std::sync::Arc::from(source_text),
-            None,
             &tokens,
         )
         .expect("parse fixture");

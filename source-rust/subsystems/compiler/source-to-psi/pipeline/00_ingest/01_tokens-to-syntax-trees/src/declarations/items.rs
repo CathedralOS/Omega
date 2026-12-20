@@ -11,7 +11,6 @@ use crate::declarations::imports::parse_use_item;
 use crate::declarations::machines::{BodyLanguage, parse_machine};
 use crate::declarations::mathematical_bindings::parse_let_definition;
 use crate::declarations::measures::parse_measure_definition;
-use crate::declarations::propositions::parse_proposition_definition;
 use crate::declarations::traits::parse_trait_definition;
 use crate::expressions::parse::parse_proof_fact_expression_handle;
 use crate::token_input::cursor::{Input, ParseResult};
@@ -33,7 +32,7 @@ pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input
     match input.current_word_spelling() {
         Some("public") => starts_following_item(syntax_trees, input.restarted_after_first()),
         Some("machine" | "data" | "use" | "let" | "capability") => true,
-        Some("module" | "package" | "const" | "proposition" | "measure" | "trait") => {
+        Some("module" | "package" | "const" | "measure" | "trait") => {
             input.restarted_after_first().at_name_like() || named_implementation_prefix(input)
         }
         Some("domain") => {
@@ -143,7 +142,6 @@ pub(crate) fn parse_item<'tokens, 'source>(
                             | Item::Domain(_)
                             | Item::Measure(_)
                             | Item::Package(_)
-                            | Item::Proposition(_)
                             | Item::Use(_)
                             | Item::Machine(_)
                             | Item::Trait(_) => {
@@ -159,7 +157,6 @@ pub(crate) fn parse_item<'tokens, 'source>(
                     Item::TypeAlias(alias) => alias.is_public = true,
                     Item::Domain(domain) => domain.is_public = true,
                     Item::Machine(machine) => machine.is_public = true,
-                    Item::Proposition(proposition) => proposition.is_public = true,
                     Item::Trait(trait_definition) => trait_definition.is_public = true,
                     Item::Capability(_) | Item::Measure(_) | Item::Package(_) | Item::Use(_) => {
                         return Err(rest
@@ -256,11 +253,6 @@ fn parse_declared_item<'tokens, 'source>(
             let input = input.take_contextual("const")?;
             let (item, rest) = parse_const_definition(syntax_trees, input)?;
             return Ok((Item::Const(item.into()), rest));
-        }
-        Some("proposition") => {
-            let input = input.take_contextual("proposition")?;
-            let (item, rest) = parse_proposition_definition(syntax_trees, input)?;
-            return Ok((Item::Proposition(item), rest));
         }
         Some("abi") => {
             return Err(input.error_here(

@@ -36,11 +36,10 @@ fn parse_fixture_raw(
         .source_id;
     let tokens = Lexer::new(source_text).tokenize().expect("lex fixture");
     let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
-    source_parser::parse_with_origin(
+    source_parser::parse_with_shared_source(
         &mut syntax,
         source_id,
         Arc::from(source_text),
-        None,
         &tokens,
     )
     .expect("parse fixture");

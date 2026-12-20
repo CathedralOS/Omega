@@ -19,6 +19,13 @@ public machine isa_file(
     }
 }
 
+public machine is_assembly_model(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_ASSEMBLY_MODEL)
+}
+
 public machine is_foundation(
     bytes: @[u8],
     file: |custody|::SourceFile
@@ -399,6 +406,7 @@ public machine is_core(
                 ];
                 |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 70937, digest)
             },
+            |core_files|::BF_CORE_ASSEMBLY_MODEL -> |bundled|::recognize_core_file(relative, source, |bundled|::assembly_model_bytes()),
             |core_files|::BF_CORE_FOUNDATION -> |bundled|::recognize_core_file(relative, source, |bundled|::foundation_bytes()),
             |core_files|::BF_CORE_PROCESS_EXIT -> |bundled|::recognize_core_file(relative, source, |bundled|::process_exit_bytes()),
             |core_files|::BF_CORE_PROCESS_EXIT_NATIVE -> |bundled|::recognize_core_file(relative, source, |bundled|::process_exit_native_bytes()),

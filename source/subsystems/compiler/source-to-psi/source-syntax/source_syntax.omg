@@ -23,8 +23,7 @@ public machine parse_text(
     parsed: @mutable ParsedText
 ) -> ParseResult
     crashes? Trap {
-    // A standalone text has no admitted file, as in Rust Input::file = None.
-    parse_page(text, 0u32, 1u32, true, parsed)
+    parse_page(text, 0u32, 1u32, parsed)
 }
 
 // A retained independent page keeps file-local byte offsets, the admitted
@@ -33,7 +32,6 @@ public machine parse_page(
     text: @[u8],
     source_id: u32,
     generation: u32,
-    allow_primitives: bool,
     parsed: @mutable ParsedText
 ) -> ParseResult
     crashes? Trap {
@@ -41,7 +39,7 @@ public machine parse_page(
     let lexed: |lexer|::LexResult = |lexer|::lex_unit_reusing(text, @mutable parsed.tokens);
     transition lexed.status {
         |lexer|::OK -> {
-            transition |parser|::parse_into(text, @parsed.tokens, source_id, generation, allow_primitives, @mutable parsed.roots) {
+            transition |parser|::parse_into(text, @parsed.tokens, source_id, generation, @mutable parsed.roots) {
                 |parser|::ParseResult::Complete -> ParseResult::Complete,
                 |parser|::ParseResult::Refused { error } -> ParseResult::Parse { error: error },
                 |parser|::ParseResult::Incomplete -> ParseResult::Incomplete

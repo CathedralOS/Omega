@@ -1809,7 +1809,6 @@ fn selected_unused_calling_policy(
                     | Item::Domain(_)
                     | Item::Measure(_)
                     | Item::Package(_)
-                    | Item::Proposition(_)
                     | Item::Use(_)
                     | Item::Machine(_)
                     | Item::Trait(_)

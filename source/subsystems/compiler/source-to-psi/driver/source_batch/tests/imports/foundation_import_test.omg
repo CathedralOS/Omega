@@ -796,3 +796,44 @@ machine check_call(
         }
     }
 }
+
+public machine test_only_the_installed_assembly_model_supplies_instruction_effects()
+    satisfies FoundationImportTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "use {omega}/language/core/hardware/assembly_model.omg;language/core/hardware/assembly_model.omg// Import this file to use port_written, model_specific_written, and atomic_release_written.\n// The compiler supplies these checked instruction effects. They grant no permissions\n// and a release store alone does not prove synchronization with a reader.\n";
+    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 54), file(1, 95, 254)];
+    files[1].path = |custody|::TextSpan { start: 54, len: 41 };
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    check(|foundation|::is_assembly_model(bytes, files[1]));
+    mutable other: |custody|::SourceFile = files[1];
+    other.origin = |custody|::SOURCE_ORIGIN_USER;
+    check(!|foundation|::is_assembly_model(bytes, other));
+    other = files[1];
+    other.source.len = 253;
+    check(!|foundation|::is_assembly_model(bytes, other));
+    let entry: @[u8] = @bytes[..54];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { shared_count: 0, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    let owner: u32 = bindings[0].module_scope;
+    check(owner > |side|::ROOT_SYMBOL);
+    check(|side|::lookup_lexical(@symbols, owner, |side|::lookup_name_id(@symbols.names, "port_written"), |side|::NS_MATHEMATICAL) != 0);
+    check(|side|::lookup_lexical(@symbols, owner, |side|::lookup_name_id(@symbols.names, "model_specific_written"), |side|::NS_MATHEMATICAL) != 0);
+    check(|side|::lookup_lexical(@symbols, owner, |side|::lookup_name_id(@symbols.names, "atomic_release_written"), |side|::NS_MATHEMATICAL) != 0);
+}

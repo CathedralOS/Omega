@@ -1266,7 +1266,7 @@ machine scan_successor(
                 _ -> {
                     let source: @[u8] = @future.pool[start..end];
                     let generation: u32 = (slot + 1) as u32;
-                    transition |syntax|::parse_page(source, slot as u32, generation, true, page) {
+                    transition |syntax|::parse_page(source, slot as u32, generation, page) {
                         |syntax|::ParseResult::Complete ->
                             page_imports(source, @page.roots, slot, generation, Origin::Build, graph, @mutable future.reservations.requests, 0)
                                 && scan_literals(source, page, generation, @mutable future.reservations, 0),

@@ -321,7 +321,7 @@ machine starts_following_item(
             |trees|::rewind_operand(table, before);
             !fact
         },
-        item == |items|::ITEM_WORD_PACKAGE || item == |items|::ITEM_WORD_RETIRED_MODULE || item == |items|::ITEM_WORD_CONST || item == |items|::ITEM_WORD_TRAIT || item == |items|::ITEM_WORD_PROPOSITION || item == |items|::ITEM_WORD_MEASURE ->
+        item == |items|::ITEM_WORD_PACKAGE || item == |items|::ITEM_WORD_RETIRED_MODULE || item == |items|::ITEM_WORD_CONST || item == |items|::ITEM_WORD_TRAIT || item == |items|::ITEM_WORD_MEASURE ->
             |tokens|::compact_is_identifier_for_parser(tail),
         _ -> false
     }

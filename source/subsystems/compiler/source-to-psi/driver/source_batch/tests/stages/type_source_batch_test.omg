@@ -771,10 +771,10 @@ public machine test_duplicate_signatures_reuse_parameter_storage()
     }
 }
 
-public machine test_primitive_binders_and_callable_arguments_are_independent()
+public machine test_proposition_as_callable_parameter()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "proposition atomic_release_written<Cell, const N: u32>(destination: @Cell); machine identity(value: u16) -> u16 { value }";
+    let source: @[u8] = "machine identity(proposition: u16) -> u16 { proposition }";
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -784,19 +784,7 @@ public machine test_primitive_binders_and_callable_arguments_are_independent()
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
 
-    let owner: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 0, |side|::KIND_PROPOSITION);
-    let cell: u32 = |side|::find_child_by_decl_and_kind(@resolved, owner, 0, |side|::KIND_GENERIC_PARAM);
-    let size: u32 = |side|::find_child_by_decl_and_kind(@resolved, owner, 1, |side|::KIND_GENERIC_PARAM);
-    let destination: u32 = |side|::find_child_by_decl_and_kind(@resolved, owner, 0, |side|::KIND_PARAMETER);
-    check(owner != 0 && cell != 0);
-    check(size > 0 && (size as u64) <= |types|::MAX_TYPED_SYMBOLS && destination > 0 && (destination as u64) <= |types|::MAX_TYPED_SYMBOLS);
-    check(typed.sym_types[(size - 1) as u64] == |types|::TYPE_U32);
-    let reference: u32 = typed.sym_types[(destination - 1) as u64];
-    check(|types|::type_kind(@typed.pool, reference) == |types|::TY_KIND_REFERENCE);
-    let target: u32 = |types|::type_data_a(@typed.pool, reference);
-    check(|types|::type_kind(@typed.pool, target) == |types|::TY_KIND_GENERIC_PARAM && |types|::type_data_a(@typed.pool, target) == cell);
-
-    let identity: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 1, |side|::KIND_MACHINE);
+    let identity: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 0, |side|::KIND_MACHINE);
     check(identity > 0 && (identity as u64) <= |types|::MAX_TYPED_SYMBOLS);
     let signature: u32 = typed.sym_types[(identity - 1) as u64];
     check(|types|::type_kind(@typed.pool, signature) == |types|::TY_KIND_MACHINE);
@@ -804,7 +792,7 @@ public machine test_primitive_binders_and_callable_arguments_are_independent()
     check(|types|::type_data_a(@typed.pool, signature) == 0 && |types|::type_data_b(@typed.pool, signature) == 1);
     check(|types|::type_data_c(@typed.pool, signature) == |types|::TYPE_U16);
 
-    // A stale parameter range must fail before the following machine is typed.
+    // A stale parameter range must fail before the machine is typed.
     parsed.roots.parameters.used = 0;
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == 0);

@@ -79,8 +79,8 @@ machine prepare(
             additional[1].file.source_id.index = 2;
             additional[1].file.path.len = 29;
             additional[1].file.source = |custody|::TextSpan { start: 29, len: 21 };
-            check(|syntax|::parse_page(@bytes[50..], 1, 2, true, @mutable additional[0].parsed) in |syntax|::ParseResult::Complete);
-            check(|syntax|::parse_page(@bytes[29..50], 2, 3, true, @mutable additional[1].parsed) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_page(@bytes[50..], 1, 2, @mutable additional[0].parsed) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_page(@bytes[29..50], 2, 3, @mutable additional[1].parsed) in |syntax|::ParseResult::Complete);
             selection.shared_count = 1;
             selection.deferred_bodies = |scopes|::DeferredBodies::Imported;
             selection.namespace_count = 1;

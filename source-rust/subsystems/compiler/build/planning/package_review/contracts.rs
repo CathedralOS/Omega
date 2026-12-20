@@ -1814,7 +1814,6 @@ impl<'a> Scope<'a> {
             | Item::Const(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_) => return Err(incomplete()),
@@ -2292,7 +2291,6 @@ impl<'a> Scope<'a> {
                 | syntax_trees::item::Item::Domain(_)
                 | syntax_trees::item::Item::Measure(_)
                 | syntax_trees::item::Item::Package(_)
-                | syntax_trees::item::Item::Proposition(_)
                 | syntax_trees::item::Item::Use(_)
                 | syntax_trees::item::Item::Trait(_)
                 | syntax_trees::item::Item::TypeAlias(_) => None,
@@ -4376,7 +4374,6 @@ fn comparison_field(
             | syntax_trees::item::Item::Domain(_)
             | syntax_trees::item::Item::Measure(_)
             | syntax_trees::item::Item::Package(_)
-            | syntax_trees::item::Item::Proposition(_)
             | syntax_trees::item::Item::Use(_)
             | syntax_trees::item::Item::Machine(_)
             | syntax_trees::item::Item::Trait(_) => return Err(incomplete()),

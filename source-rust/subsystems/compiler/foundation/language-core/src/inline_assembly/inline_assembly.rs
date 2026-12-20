@@ -1297,12 +1297,15 @@ pub fn asm_catalog_entry(mnemonic: &str) -> Option<AsmCatalogEntry> {
             NO_OPERANDS,
             NO_CLOBBERS,
         )),
-        "int" => Contract(AsmInstructionContract::machine_authority(
-            SoftwareInterrupt,
-            X86_64,
-            SOFTWARE_INTERRUPT_OPERANDS,
-            NO_CLOBBERS,
-        )),
+        "int" => Contract(AsmInstructionContract {
+            required_authority: MachineAndInterruptControl,
+            ..AsmInstructionContract::machine_authority(
+                SoftwareInterrupt,
+                X86_64,
+                SOFTWARE_INTERRUPT_OPERANDS,
+                NO_CLOBBERS,
+            )
+        }),
         "out" => Contract(AsmInstructionContract {
             availability: UserChecked,
             shape: PortOut,

@@ -24,7 +24,6 @@ public data Syntax [copy] {
     case DataDeclaration;
     case StaticBinders;
     case MachineDeclaration;
-    case PropositionDeclaration;
     case TraitRequirements;
     case RequirementSignature;
     case CallableSignature;
@@ -37,7 +36,6 @@ public data Issue [copy] {
     case SomeOutsideData;
     case MachineBounds;
     case RetiredMachine(name: |spans|::SyntaxSpan, in_trait: bool);
-    case RetiredProposition;
     case Relation(name: |spans|::SyntaxSpan, issue: |families|::Issue);
     case RemovedBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
     case PropertyBound(name: |spans|::SyntaxSpan, bound: |spans|::SyntaxSpan);
@@ -250,7 +248,6 @@ machine parse_binder(
         code == |input|::PUNCT_LEFT_BRACKET -> refuse(cursor, Issue::LeadingBounds),
         code == TICK && tables.generics.type_count != types -> refuse(cursor, Issue::LateLifetime),
         is_some && !(syntax in Syntax::DataDeclaration) -> refuse(cursor, Issue::SomeOutsideData),
-        word(source, stream, cursor, "proposition") -> refuse(cursor, Issue::RetiredProposition),
         _ -> {
             let at_name: |input|::ParserCursor = match code == TICK || code == MACHINE || is_some || is_const {
                 true -> next,
@@ -264,12 +261,10 @@ machine parse_binder(
                     let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     let colon: bool = |input|::cursor_code(stream, rest) == COLON;
                     transition {
-                        code == MACHINE && !(syntax in Syntax::PropositionDeclaration) ->
-                            refuse(cursor, Issue::RetiredMachine { name: name, in_trait: syntax in Syntax::TraitRequirements }),
+                        code == MACHINE -> refuse(cursor, Issue::RetiredMachine { name: name, in_trait: syntax in Syntax::TraitRequirements }),
                         is_const && !colon -> Binder::Refused { error: expected(COLON), site: rest },
                         is_const -> annotated(source, stream, after, generation, member, true, repeated, tables, stack),
                         repeated -> refuse(rest, Issue::Duplicate { name: name }),
-                        code == MACHINE -> append(source, stream, rest, member, |decl|::TypeParameterKind::Machine, @mutable tables.generics),
                         code == TICK -> {
                             let slot: u32 = tables.generics.lifetime_count;
                             transition (slot as u64) < tables.generics.lifetimes.length && slot < 4294967295u32 {
@@ -289,7 +284,7 @@ machine parse_binder(
                         !colon -> append(source, stream, rest, member, |decl|::TypeParameterKind::Type, @mutable tables.generics),
                         |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) && word(source, stream, |input|::cursor_advance(stream, after), "satisfies") ->
                             refuse(rest, Issue::ConformanceSubject { name: name }),
-                        syntax in Syntax::StaticBinders || syntax in Syntax::PropositionDeclaration -> {
+                        syntax in Syntax::StaticBinders -> {
                             let bound: |spans|::SyntaxSpan = match |input|::take_identifier(stream, after, generation) {
                                 |input|::IdentifierResult::Taken { member as property,.. } -> property.source_span.span,
                                 _ -> |spans|::SyntaxSpan { .. }

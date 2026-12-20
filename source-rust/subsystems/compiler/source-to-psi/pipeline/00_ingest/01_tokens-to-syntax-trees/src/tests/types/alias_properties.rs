@@ -22,7 +22,6 @@ fn asserted(source: &str) -> Option<Multiplicity> {
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_) => None,

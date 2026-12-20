@@ -64,7 +64,6 @@ public const KIND_PATTERN_BINDING: u8 = 19u8;
 public const KIND_SIGNATURE_SCOPE: u8 = 20u8;
 public const KIND_MATHEMATICAL_DEFINITION: u8 = 21u8;
 public const KIND_PROPOSITION: u8 = 22u8;
-public const KIND_PROPOSITION_MACHINE_PARAMETER: u8 = 23u8;
 
 public const KIND_BUILTIN_FUNCTION: u8 = 24u8;
 public const KIND_CONFORMANCE: u8 = 25u8;
@@ -936,8 +935,8 @@ public machine kind_in_namespace(
 ) -> bool {
     let is_type: bool = kind == KIND_DATA || kind == KIND_TRAIT || kind == KIND_BUILTIN_TYPE || kind == KIND_TYPE_ALIAS || kind == KIND_CAPABILITY
         || kind == KIND_GENERIC_PARAM;
-    let is_value: bool = kind == KIND_MACHINE || kind == KIND_PROPOSITION_MACHINE_PARAMETER || kind == KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER
-        || kind == KIND_LOCAL || kind == KIND_PATTERN_BINDING || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
+    let is_value: bool = kind == KIND_MACHINE || kind == KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER || kind == KIND_LOCAL || kind == KIND_PATTERN_BINDING
+        || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
     let is_domain: bool = kind == KIND_DOMAIN;
     let is_mathematical: bool = kind == KIND_MATHEMATICAL_DEFINITION || kind == KIND_PROPOSITION;
     ((namespace_mask & NS_CONSTANT) != 0u32 && kind == KIND_CONSTANT) || ((namespace_mask & NS_MEASURE) != 0u32 && kind == KIND_MEASURE) || ((namespace_mask & NS_CONFORMANCE) != 0u32

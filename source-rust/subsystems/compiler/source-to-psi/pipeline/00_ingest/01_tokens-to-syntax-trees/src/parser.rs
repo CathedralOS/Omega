@@ -1,5 +1,5 @@
 //! Parse 5-byte/token SoA token streams into unresolved syntax trees, preserving source
-//! order and spans. `parse_into` and `parse_with_origin` parse one stream into a caller-owned
+//! order and spans. `parse_into` and `parse_with_shared_source` parse one stream into a caller-owned
 //! syntax page; `driver/parse_source_batch` owns multi-file page scheduling.
 //! Grammar helpers and partial tree construction are private to this stage.
 
@@ -8,7 +8,7 @@
 
 // We turn 5-byte/token SoA `TokenStream`s into unresolved `SyntaxTrees` while
 // preserving source order and byte spans. Callers enter through two paths:
-// whole-stream (`parse_into` / `parse_with_origin`) when the full file is
+// whole-stream (`parse_into` / `parse_with_shared_source`) when the full file is
 // already lexed, or declaration-chunked pull (`parse_pull_declarations`) when
 // the lexer streams one declaration batch at a time into a recycled
 // `TokenScratch`. Both paths pre-size the target `SyntaxTrees` from
@@ -56,10 +56,6 @@ pub(crate) struct FileContext<'tokens, 'source> {
     transition_subjects: std::cell::Cell<Vec<ExpressionHandle>>, // Scratch buffer for multi-subject transition headers.
     pending_machines: std::cell::RefCell<Vec<Machine>>, // Shared across nested machine bodies by suffix; callers must drain only their own slice.
     types: std::cell::Cell<types::references::TypeParser<'tokens, 'source>>, // Swapped out during active type-reference parses.
-    /// Whether the toolchain ships this file, when the caller knows. A
-    /// file known to be authored may not declare even a compiler-known
-    /// formula-less `proposition` (`propositions.rs`).
-    pub(crate) toolchain: Option<bool>,
 }
 
 /// Parses one 5-byte/token SoA [`TokenStream`] into `syntax_trees`.
@@ -68,25 +64,17 @@ pub fn parse_into(
     source_id: SourceId,
     tokens: &TokenStream<'_>,
 ) -> Result<ParsedRootItems, ParseError> {
-    parse_stream_items(syntax_trees, source_id, None, tokens, None)
+    parse_stream_items(syntax_trees, source_id, None, tokens)
 }
 
-/// Parses one 5-byte/token SoA [`TokenStream`] with an explicit shared source handle and
-/// toolchain-origin flag for batch file compilation.
-pub fn parse_with_origin(
+/// Parses one 5-byte/token SoA [`TokenStream`] with an explicit shared source handle for batch file compilation.
+pub fn parse_with_shared_source(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
     shared_source: Arc<str>,
-    toolchain: Option<bool>,
     tokens: &TokenStream<'_>,
 ) -> Result<ParsedRootItems, ParseError> {
-    parse_stream_items(
-        syntax_trees,
-        source_id,
-        Some(shared_source),
-        tokens,
-        toolchain,
-    )
+    parse_stream_items(syntax_trees, source_id, Some(shared_source), tokens)
 }
 
 /// Pull-parses one source file directly from declaration-sized token chunks produced on demand
@@ -97,7 +85,6 @@ pub fn parse_pull_declarations<'source, E, F>(
     syntax_trees: &mut SyntaxTrees,
     source_id: SourceId,
     shared_source: Arc<str>,
-    toolchain: Option<bool>,
     scratch: &mut TokenScratch,
     mut next_chunk: F,
 ) -> Result<ParsedRootItems, ParallelIngestError<E>>
@@ -111,10 +98,7 @@ where
 
     while let Some(chunk) = next_chunk(scratch).map_err(ParallelIngestError::Producer)? {
         let parse_result = {
-            let file = FileContext {
-                toolchain,
-                ..FileContext::default()
-            };
+            let file = FileContext::default();
             let mut input = Input::with_source_owner(source_id, &chunk, source_owner);
             input.file = Some(&file);
             let result = parse_chunk_items(syntax_trees, input, &file, &mut roots);
@@ -149,13 +133,9 @@ fn parse_stream_items(
     source_id: SourceId,
     shared_source: Option<Arc<str>>,
     tokens: &TokenStream<'_>,
-    toolchain: Option<bool>,
 ) -> Result<ParsedRootItems, ParseError> {
     syntax_trees.reserve_for_source_bytes(tokens.source_text().len());
-    let file = FileContext {
-        toolchain,
-        ..FileContext::default()
-    };
+    let file = FileContext::default();
     let mut input = Input::with_shared_source(source_id, tokens, shared_source, syntax_trees);
     input.file = Some(&file);
     parse_input_items(syntax_trees, input, &file, tokens.source_text())
@@ -265,7 +245,6 @@ mod declarations {
     pub(crate) mod measures;
     pub(crate) mod namespaces;
     pub(crate) mod operators;
-    pub(crate) mod propositions;
     pub(crate) mod traits;
 }
 mod expressions {

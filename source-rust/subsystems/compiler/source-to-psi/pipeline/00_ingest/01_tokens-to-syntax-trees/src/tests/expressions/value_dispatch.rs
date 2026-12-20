@@ -97,7 +97,6 @@ fn nested_initializer_match_retains_expression_local_dispatch() {
             | syntax_trees::item::Item::Domain(_)
             | syntax_trees::item::Item::Measure(_)
             | syntax_trees::item::Item::Package(_)
-            | syntax_trees::item::Item::Proposition(_)
             | syntax_trees::item::Item::Use(_)
             | syntax_trees::item::Item::Trait(_)
             | syntax_trees::item::Item::TypeAlias(_) => None,

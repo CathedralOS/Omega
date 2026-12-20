@@ -258,7 +258,6 @@ pub(super) fn record_provider_bindings(
             | Item::Data(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Proposition(_)
             | Item::Use(_)
             | Item::Machine(_)
             | Item::Trait(_)

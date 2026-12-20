@@ -123,7 +123,6 @@ pub(super) fn layout_query_operand(
         | Item::Const(_)
         | Item::Measure(_)
         | Item::Package(_)
-        | Item::Proposition(_)
         | Item::Use(_)
         | Item::Machine(_)
         | Item::Trait(_) => return Err(incomplete()),
@@ -890,7 +889,6 @@ pub(super) fn open_type(
                 | Item::Domain(_)
                 | Item::Measure(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Use(_)
                 | Item::Machine(_)
                 | Item::Trait(_)

@@ -448,7 +448,6 @@ impl<'input> SideTableTyper<'input> {
                 | Item::Const(_)
                 | Item::Data(_)
                 | Item::Package(_)
-                | Item::Proposition(_)
                 | Item::Use(_)
                 | Item::TypeAlias(_) => {}
             }

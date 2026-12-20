@@ -117,31 +117,12 @@ public machine test_dependent_body_and_rewind()
     }
 }
 
-public machine test_primitive_propositions_keep_ordinary_parameters_and_generic_binders()
+public machine test_proposition_is_an_identifier()
     satisfies MathematicalTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value); proposition port_written<machine F>; machine next(x: u8) {}";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 3 && file.roots.parameters.used == 3);
-    match file.roots.items[0] {
-        |parser|::Root::Proposition { declaration } -> {
-            check(declaration.is_public && declaration.type_parameters.count == 2);
-            check(declaration.parameters.count == 2 && declaration.parameters.start.arena_index == 1);
-        },
-        _ -> check(false)
-    };
-    match file.roots.items[1] {
-        |parser|::Root::Proposition { declaration } -> {
-            check(!declaration.is_public && declaration.type_parameters.count == 1 && declaration.parameters.count == 0);
-            check(file.roots.tables.generics.types[2].kind in |decl|::TypeParameterKind::Machine);
-        },
-        _ -> check(false)
-    };
-    match file.roots.items[2] {
-        |parser|::Root::Machine { declaration } -> check(declaration.parameters.start.arena_index == 3),
-        _ -> check(false)
-    };
+    check(|syntax|::parse_text("machine proposition<proposition>(value: proposition) {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value);", @mutable file) in |syntax|::ParseResult::Parse);
 }
 
 public machine test_retired_propositions_and_machine_returns_are_refused()

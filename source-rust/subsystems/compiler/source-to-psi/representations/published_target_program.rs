@@ -467,11 +467,10 @@ mod tests {
         let mut scratch = tokens::TokenScratch::default();
         for file in sources.files() {
             let lexed = source_lexer::lex_unit_reusing(&file.source, &mut scratch).expect("lexes");
-            source_parser::parse_with_origin(
+            source_parser::parse_with_shared_source(
                 &mut syntax,
                 file.source_id,
                 Arc::clone(&file.source),
-                Some(false),
                 &lexed,
             )
             .expect("parses");

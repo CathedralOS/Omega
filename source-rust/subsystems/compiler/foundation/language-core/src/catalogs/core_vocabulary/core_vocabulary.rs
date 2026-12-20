@@ -370,7 +370,7 @@ pub enum IntegerMathDeclaration {
     Remainder,
 }
 
-/// The primitive propositions `assembly_model.omg` declares for instruction effects.
+/// Instruction effects supplied by the authenticated assembly model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AssemblyEffect {
     PortWritten,
