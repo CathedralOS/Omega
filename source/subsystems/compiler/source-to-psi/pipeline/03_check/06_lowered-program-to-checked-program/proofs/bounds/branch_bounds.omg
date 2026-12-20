@@ -467,16 +467,18 @@ data BooleanOperand [copy] {
 
 machine against_literal(
     program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
     candidate: u32,
     other: u32,
     unequal: bool
 ) -> BooleanOperand {
     let id: u64 = candidate as u64;
-    transition id > 0 && id <= program.inst_count as u64 && id <= program.insts.length {
+    let peer: u64 = other as u64;
+    transition id > 0 && id <= program.inst_count as u64 && id <= program.insts.length && peer > 0 && peer <= program.inst_count as u64 && peer <= program.insts.length {
         false -> BooleanOperand { .. },
         true -> {
             let literal: |ir|::LoweredInst = program.insts[id - 1];
-            transition literal.op == |ir|::OP_CONST_BOOL && literal.type_id == |types|::TYPE_BOOL && literal.imm_u64 <= 1 {
+            transition literal.op == |ir|::OP_CONST_BOOL && literal.imm_u64 <= 1 && |types|::is_boolean_type(@typed.pool, literal.type_id) && literal.type_id == program.insts[peer - 1].type_id {
                 true -> BooleanOperand {
                         value: other as u64,
                         inverted: (literal.imm_u64 == 0) != unequal
@@ -515,16 +517,16 @@ machine comparison(
             let inner: BooleanOperand = match {
                 op == |ir|::OP_LOG_NOT -> BooleanOperand { value: test.arg_a as u64, inverted: true },
                 op == |ir|::OP_EQ || op == |ir|::OP_NE -> {
-                    let right: BooleanOperand = against_literal(program, test.arg_b, test.arg_a, op == |ir|::OP_NE);
+                    let right: BooleanOperand = against_literal(program, typed, test.arg_b, test.arg_a, op == |ir|::OP_NE);
                     match right.value != 0 {
                         true -> right,
-                        false -> against_literal(program, test.arg_a, test.arg_b, op == |ir|::OP_NE)
+                        false -> against_literal(program, typed, test.arg_a, test.arg_b, op == |ir|::OP_NE)
                     }
                 },
                 _ -> BooleanOperand { .. }
             };
             transition {
-                test.type_id != |types|::TYPE_BOOL -> Branch { .. },
+                !|types|::is_boolean_type(@typed.pool, test.type_id) -> Branch { .. },
                 inner.value > 0 && inner.value < condition -> {
                     transition inner.inverted {
                         true -> comparison(program, typed, verdict, inner.value, no, yes),

@@ -976,6 +976,15 @@ public machine boolean_width(
     }
 }
 
+// A guard observes truth for every Boolean width. Storage and equality
+// checks still need the original carrier, including both width words.
+public machine is_boolean_type(
+    pool: @TypePool,
+    type_id: u32
+) -> bool {
+    type_id == TYPE_BOOL || boolean_width(pool, type_id) != 0
+}
+
 public machine is_int_type(
     pool: @TypePool,
     type_id: u32
