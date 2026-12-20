@@ -40,7 +40,7 @@ public data Workspace {
     diagnostic: u64;
     capture_failed: bool;
     frozen: bool;
-    pool: [u8; 1048576];
+    pool: [u8; 8388608];
     checked: |frontend|::Stage06Workspace;
     name: |custody|::TextSpan;
     slot: |targets|::EntrySlotInfo;

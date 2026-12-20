@@ -14,7 +14,9 @@ use {build_inputs}/dependency_graph.omg as graph;
 public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
 public const CATALOG_FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
 public const FILE_COUNT: u64 = CATALOG_FILE_COUNT;
-public const IMPORT_CAPACITY: u64 = 2048;
+public const IMPORT_CAPACITY: u64 = 16384;
+public const LOCAL_PATH_CAPACITY: u64 = 4096;
+public const PACKAGE_IMPORT_CAPACITY: u64 = 2048;
 
 // Each request borrows the same canonical closure used for admission.
 // No path grant or package roots are copied into this table.
@@ -92,15 +94,15 @@ public data EntryImports [copy] {
     capture_only: bool;
     edges: [Occurrence; IMPORT_CAPACITY];
     count: u64;
-    paths: [u8; 65536];
+    paths: [u8; 524288];
     used: u64;
     entry_length: u64;
-    local_paths: [|custody|::TextSpan; IMPORT_CAPACITY];
+    local_paths: [|custody|::TextSpan; LOCAL_PATH_CAPACITY];
     // Zero is the entry package. Dependencies use their one-based
     // index in the closed package set, independent of the issuing alias.
-    owners: [u64; IMPORT_CAPACITY];
+    owners: [u64; LOCAL_PATH_CAPACITY];
     local_count: u64;
-    packages: [PendingPackage; IMPORT_CAPACITY];
+    packages: [PendingPackage; PACKAGE_IMPORT_CAPACITY];
     package_count: u64;
 }
 

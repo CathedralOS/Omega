@@ -24,10 +24,10 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/record_views.omg as views;
 
-public const MAX_CHILD_PROVIDERS: u64 = 128u64;
-public const MAX_CHILD_NATIVES: u64 = 256u64;
-public const MAX_SELECTION_TEXT: u64 = 32768u64;
-public const MAX_CAPTURED_PACKAGES: u64 = 64u64;
+public const MAX_CHILD_PROVIDERS: u64 = 256u64;
+public const MAX_CHILD_NATIVES: u64 = 512u64;
+public const MAX_SELECTION_TEXT: u64 = 131072u64;
+public const MAX_CAPTURED_PACKAGES: u64 = 512u64;
 
 public data Owner [copy] {
     case Local;
