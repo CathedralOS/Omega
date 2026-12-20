@@ -1,5 +1,22 @@
 # 05 - Prepared typed trees to lowered program
 
+## Entry and result
+
+Start at [`lower_from_side_tables`](src/side_table_lowering/side_table_lowering.rs),
+exported by [the Stage 05 crate](src/lib.rs). Its `SideTableLoweringInput`
+borrows the frozen syntax trees, their dense index and the resolved, typed
+and prepared side tables. The optional entry specialization selects a root.
+
+The result is `Checked<Elaboration>`. On success, Stage 06 checks the
+lowered program and its obligations. A lowering error propagates to the
+caller before an elaboration can be handed off. Callers that also need
+call sites use `lower_from_side_tables_with_calls`.
+
+The [Omega batch driver](../../../../../../../source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/README.md#stage-05-entry-and-result)
+loads these inputs one file at a time and returns a module result.
+
+## Lowering rules
+
 Static callback checking uses Stage 04’s `record_visitors` to check each record visitor against the field types of its own visit. Other applications of the same machine keep their own obligations.
 
 [Window lowering](src/lower/places/locate.rs) captures the descriptor before evaluating range endpoints. Subslice and fixed-array operations use the same extent projection and immediately preceding length measurement.

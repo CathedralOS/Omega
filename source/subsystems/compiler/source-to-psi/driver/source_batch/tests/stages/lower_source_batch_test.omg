@@ -363,6 +363,28 @@ public machine test_checked_application_uses_the_selected_entry_alias()
     }
 }
 
+public machine test_finalization_preserves_program_refusals()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    let complete: |ir|::LowerRefusal = |ir|::LowerRefusal { kind: |ir|::LOWER_REFUSAL_NONE, .. };
+    let capacity: |ir|::LowerRefusal = |ir|::LowerRefusal { kind: |ir|::LOWER_REFUSAL_CAPACITY, .. };
+    check(|lower|::finalization_result(complete) in |lower|::ModuleResult::Complete);
+    check(|lower|::finalization_result(capacity) in |lower|::ModuleResult::Capacity);
+    let missing: |ir|::LowerRefusal = |ir|::LowerRefusal {
+        kind: |ir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+        related_symbol: 7,
+        span_start: 3,
+        span_end: 9
+    };
+    match |lower|::finalization_result(missing) {
+        |lower|::ModuleResult::ProgramRefused { refusal } -> {
+            check(refusal.kind == missing.kind && refusal.related_symbol == missing.related_symbol);
+            check(refusal.span_start == missing.span_start && refusal.span_end == missing.span_end);
+        },
+        _ -> check(false)
+    };
+}
+
 public machine test_fixed_array_defaults_keep_the_declared_extent()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
