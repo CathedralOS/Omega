@@ -1,3 +1,5 @@
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 use publish_canonical_psiart.omg as publisher;
 use production/boundary_calls.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -146,16 +148,18 @@ machine validate_publication_custody(
 }
 
 machine all_boundaries_discharged(
-    workspace: @|publisher|::CanonicalPsiPublishWorkspace
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    target: u32
 ) -> bool {
     let count: u64 = workspace.input.boundary_machine_count;
     let bodies: u64 = workspace.input.candidate_count;
     let native: u64 = workspace.published_native_binding_count;
     count <= workspace.input.boundary_machines.length && bodies <= workspace.input.candidates.length && native <= workspace.published_native_bindings.length
-        && workspace.input.machine_count <= workspace.input.machines.length && walk(workspace, count, 0, 0, 0)
+        && workspace.input.machine_count <= workspace.input.machines.length && walk(workspace, target, count, 0, 0, 0)
 
     machine walk(
         workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+        target: u32,
         count: u64,
         index: u64,
         body: u64,
@@ -165,17 +169,25 @@ machine all_boundaries_discharged(
         terminates by count - index {
         transition {
             index == count -> body == workspace.input.candidate_count && native == workspace.published_native_binding_count,
+            // A sealed stream operation never consumes a provider or import.
+            // Any such extra row remains unmatched and fails the final count.
+            index < workspace.input.boundary_machines.length && |execution|::is_alpha_stream(workspace.input.boundary_machines[index].source.execution) -> {
+                transition target == (|selections|::TARGET_ALPHA_BOOTSTRAP as u32) {
+                    true -> walk(workspace, target, count, index + 1, body, native),
+                    false -> false
+                }
+            },
             body < workspace.input.candidate_count && body < workspace.input.candidates.length && workspace.input.candidates[body].boundary == index + 1 -> {
                 let machine_id: u64 = workspace.input.candidates[body].candidate;
                 transition machine_id != 0 && machine_id <= workspace.input.machine_count {
-                    true -> walk(workspace, count, index + 1, body + 1, native),
+                    true -> walk(workspace, target, count, index + 1, body + 1, native),
                     false -> false
                 }
             },
             native < workspace.published_native_binding_count && native < workspace.published_native_bindings.length && workspace.published_native_bindings[native].boundary_id == index + 1 ->
-                walk(workspace, count, index + 1, body, native + 1),
+                walk(workspace, target, count, index + 1, body, native + 1),
             index < workspace.input.boundary_machines.length && |boundary_calls|::is_host_process_exit_primitive(workspace.input.boundary_machines[index]) ->
-                walk(workspace, count, index + 1, body, native),
+                walk(workspace, target, count, index + 1, body, native),
             _ -> false
         }
     }
@@ -183,12 +195,13 @@ machine all_boundaries_discharged(
 
 machine allows_requirements(
     purpose: |publisher|::CallablePurpose,
-    workspace: @|publisher|::CanonicalPsiPublishWorkspace
+    workspace: @|publisher|::CanonicalPsiPublishWorkspace,
+    target: u32
 ) -> bool {
     let catalog: @|boundary_calls|::Catalog = @workspace.boundaries;
     transition {
         purpose in |publisher|::CallablePurpose::Inspection || purpose in |publisher|::CallablePurpose::Module -> true,
-        purpose in |publisher|::CallablePurpose::Application && !catalog.collect_requests -> all_boundaries_discharged(workspace),
+        purpose in |publisher|::CallablePurpose::Application && !catalog.collect_requests -> all_boundaries_discharged(workspace, target),
         !catalog.collect_requests || catalog.requests.refused -> false,
         catalog.pending_roots.count != 0 || catalog.pending_providers.count != 0 || catalog.pending_groups.count != 0 || catalog.pending_native.count != 0 ->
             false,

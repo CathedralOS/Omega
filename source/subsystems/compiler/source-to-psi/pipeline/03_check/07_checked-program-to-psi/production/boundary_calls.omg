@@ -2,7 +2,9 @@
 // applications actually invoked in this artifact. Sibling requirements
 // share a service, while repeated calls reuse the same declaration.
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {psi_artifact_wire}/codecs/sections/calling/boundary_execution.omg as execution;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -187,12 +189,13 @@ machine owner_of(
     input: @|codec|::CanonicalPublishInput
 ) -> u32 {
     let id: u64 = row.symbol as u64;
-    let is_exit_primitive: bool = row.symbol != 0 && row.symbol == resolved.primitives.process_exit.primitive;
+    let service: u32 = |primitives|::owner(@resolved.primitives, row.symbol);
+    let primitive: bool = service != 0;
     transition {
         id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
         row.receiver != 0 -> 0,
-        is_exit_primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
-        !is_exit_primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
+        primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_MACHINE -> 0,
+        !primitive && resolved.symbol_kind[id - 1] != |symbols|::KIND_STATE -> 0,
         !applied && (row.member_arguments != 0 || resolved.type_parameters[id - 1].count != 0) -> 0,
         (resolved.generic_binders[id - 1].lifetimes != 0 && !independent_result(typed, shape, input)) -> 0,
         typed.waiting[id - 1].block_modality == |semantics|::MODALITY_MUST -> 0,
@@ -206,7 +209,8 @@ machine owner_of(
             transition {
                 owner == 0 || owner > resolved.symbol_count || index >= resolved.symbol_kind.length -> 0,
                 resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> 0,
-                (!is_exit_primitive && resolved.symbol_parent[id - 1] != owner) || !declaration_scope(resolved, resolved.symbol_parent[index]) -> 0,
+                (primitive && service != owner) || (!primitive && resolved.symbol_parent[id - 1] != owner) || !declaration_scope(resolved, resolved.symbol_parent[index]) ->
+                    0,
                 resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> 0,
                 _ -> owner
             }
@@ -590,8 +594,13 @@ machine declare(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
     let member: u32 = row.symbol;
-    let is_exit_primitive: bool = member != 0 && member == resolved.primitives.process_exit.primitive;
-    let is_exit_requirement: bool = !is_exit_primitive && owner != 0 && owner == resolved.primitives.process_exit.service;
+    let primitive: bool = member != 0 && owner != 0 && owner == |primitives|::owner(@resolved.primitives, member);
+    let terminal: bool = owner != 0 && owner == resolved.primitives.process_exit.service;
+    let op: u8 = match {
+        primitive && member == resolved.primitives.read_byte.primitive -> |execution|::ALPHA_CONSOLE_READ_BYTE,
+        primitive && member == resolved.primitives.write_byte.primitive -> |execution|::ALPHA_CONSOLE_WRITE_BYTE,
+        _ -> |execution|::PROVIDER
+    };
     let at: u64 = input.boundary_machine_count;
     let svc: u64 = service(resolved, owner, catalog, input);
     let first: u64 = input.boundary_service_id_count;
@@ -599,9 +608,9 @@ machine declare(
     transition {
         svc == 0 || at >= input.boundary_machines.length || at >= catalog.applications.length -> 0,
         !publish_requirement(@program.requirement_reach, resolved, requirement, catalog, input) -> 0,
-        is_exit_primitive && input.boundary_service_id_count == first && input.boundary_service_id_count >= input.boundary_service_ids.length -> 0,
+        primitive && input.boundary_service_id_count == first && input.boundary_service_id_count >= input.boundary_service_ids.length -> 0,
         _ -> {
-            match is_exit_primitive && input.boundary_service_id_count == first {
+            match primitive && input.boundary_service_id_count == first {
                 true -> {
                     input.boundary_service_ids[first] = svc;
                     input.boundary_service_id_count = first + 1;
@@ -615,18 +624,20 @@ machine declare(
             };
             let prefix: @[u8] = "root::";
             let root: |storage|::Name = match {
-                is_exit_primitive -> |storage|::push_declaration_path(resolved, member, input),
+                primitive -> |storage|::push_declaration_path(resolved, member, input),
                 row.member_arguments == |types|::TYPE_NONE -> |storage|::push_declaration_path(resolved, owner, input),
                 _ -> |storage|::push_name(resolved, owner, prefix, input)
             };
             let package: [u8; 32] = |storage|::declaration_key(root, catalog.package_key);
-            let leaf: |storage|::Name = match is_exit_primitive {
+            let leaf: |storage|::Name = match primitive {
                 true -> root,
                 false -> |storage|::push_name(resolved, member, "::", input)
             };
             let name: u64 = match {
+                primitive && (count != 1 || start >= input.boundary_service_ids.length || input.boundary_service_ids[start] != svc) ->
+                    |codec|::CANONICAL_MAX_NAMES,
                 root.len == 0 || leaf.len == 0 -> |codec|::CANONICAL_MAX_NAMES,
-                is_exit_primitive -> root.start,
+                primitive -> root.start,
                 root.product_path -> |identities|::encode_requirement(input, root.start, leaf.start, @package, order, scalars, structural),
                 row.member_arguments == |types|::TYPE_NONE -> root.start,
                 owner != resolved.selection_protocol -> |codec|::CANONICAL_MAX_NAMES,
@@ -636,27 +647,32 @@ machine declare(
                 false -> 0,
                 true -> {
                     input.boundary_machines[at] = |codec|::PublishedBoundaryMachineSpec {
-                        source: |codec|::PublishedBoundarySource { package_key: package, may_block: may_block, .. },
+                        source: |codec|::PublishedBoundarySource {
+                            execution: |execution|::Execution { tag: op, .. },
+                            package_key: package,
+                            may_block: may_block,
+                            ..
+                        },
                         id: at + 1,
                         name_start: name,
                         name_len: input.name_len -| name,
                         owner_start: root.start,
-                        owner_len: match root.product_path && !is_exit_primitive {
+                        owner_len: match root.product_path && !primitive {
                             true -> name -| root.start,
                             false -> root.len
                         },
                         role: |calling|::BOUNDARY_ROLE_CALLABLE,
-                        kind: match is_exit_primitive {
+                        kind: match primitive {
                             true -> |calling|::BOUNDARY_REQUIREMENT_MACHINE,
                             false -> |calling|::BOUNDARY_REQUIREMENT_TRAIT
                         },
-                        completion: match is_exit_primitive || is_exit_requirement {
+                        completion: match terminal {
                             true -> |calling|::BOUNDARY_COMPLETION_PROCESS_EXIT,
                             false -> |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN
                         },
-                        unconditional_termination: is_exit_primitive || is_exit_requirement,
-                        has_owning_service: !is_exit_primitive,
-                        owning_service: match is_exit_primitive {
+                        unconditional_termination: terminal,
+                        has_owning_service: !primitive,
+                        owning_service: match primitive {
                             true -> 0,
                             false -> svc
                         },

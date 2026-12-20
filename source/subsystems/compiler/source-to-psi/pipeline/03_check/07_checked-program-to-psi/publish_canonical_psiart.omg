@@ -568,7 +568,7 @@ public machine append_checked_callable(
 public machine all_boundaries_discharged(
     workspace: @CanonicalPsiPublishWorkspace
 ) -> bool {
-    |publication_checks|::all_boundaries_discharged(workspace)
+    |publication_checks|::all_boundaries_discharged(workspace, workspace.application_target)
 }
 
 machine publish_selected(
@@ -636,7 +636,7 @@ machine publish_selected(
                                                     failed_custody_result(CANONICAL_PUB_CAPACITY, 0, 0),
                                                 purpose in CallablePurpose::Application && !workspace.boundaries.collect_requests && boundary_count != 0 && !|canonical_publish|::retain_direct_boundary_sources(@mutable workspace.input) ->
                                                     failed_custody_result(CANONICAL_PUB_ENCODE_FAILED, 0, 0),
-                                                boundary_count != 0 && (!custody.is_portable_artifact || !|publication_checks|::allows_requirements(purpose, workspace)) ->
+                                                boundary_count != 0 && (!custody.is_portable_artifact || !|publication_checks|::allows_requirements(purpose, workspace, custody.requested_target_id)) ->
                                                     failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
                                                 receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
