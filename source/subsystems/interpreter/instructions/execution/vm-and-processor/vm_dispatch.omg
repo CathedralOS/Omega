@@ -589,16 +589,20 @@ machine any_nondominating_structural_mask_slice(
         false -> false,
         true -> {
             let other_index: u64 = struct_indices[scan_position];
-            match other_index != block_index && other_index < dom_masks.length && block_index < 64u64 {
-                true -> {
-                    let mask: u64 = dom_masks[other_index];
-                    let bit: u64 = 1u64 << block_index;
-                    transition (mask & bit) == 0u64 {
-                        true -> true,
-                        false -> any_nondominating_structural_mask_slice(block_index, scan_position + 1u64, struct_indices, struct_count, dom_masks)
+            match other_index != block_index {
+                false -> any_nondominating_structural_mask_slice(block_index, scan_position + 1u64, struct_indices, struct_count, dom_masks),
+                true ->
+                    match other_index < dom_masks.length && block_index < 64u64 {
+                        false -> true,
+                        true -> {
+                            let mask: u64 = dom_masks[other_index];
+                            let bit: u64 = 1u64 << block_index;
+                            transition (mask & bit) == 0u64 {
+                                true -> true,
+                                false -> any_nondominating_structural_mask_slice(block_index, scan_position + 1u64, struct_indices, struct_count, dom_masks)
+                            }
+                        }
                     }
-                },
-                false -> any_nondominating_structural_mask_slice(block_index, scan_position + 1u64, struct_indices, struct_count, dom_masks)
             }
         }
     }
@@ -1114,8 +1118,9 @@ public machine execute_fast_edge_binding_slices(
         false ->
             match !all_edge_params_in_bounds_slice(param_slots, 0u64, arg_count, slot_capacity) {
                 true -> FLOW_FALLBACK,
-                false ->
-                    match has_self_rebind {
+                false -> {
+                    let needs_staging: bool = has_self_rebind || compute_edge_has_self_rebind_slice(arg_slots, param_slots, arg_count);
+                    match needs_staging {
                         true ->
                             match arg_count > staged_values.length {
                                 true -> FLOW_FALLBACK,
@@ -1137,6 +1142,7 @@ public machine execute_fast_edge_binding_slices(
                                 }
                             }
                     }
+                }
             }
     }
 }
@@ -1317,9 +1323,13 @@ public machine fast_array_table_get_slices(
                         false -> FastArrayLookup { found: false, value: 0u64 },
                         true -> {
                             let element_offset: u64 = descriptor.element_start + element_index;
+                            let is_present: bool = present_pool[element_offset];
                             FastArrayLookup {
-                                found: present_pool[element_offset],
-                                value: value_pool[element_offset]
+                                found: is_present,
+                                value: match is_present {
+                                    true -> value_pool[element_offset],
+                                    false -> 0u64
+                                }
                             }
                         }
                     }
@@ -1371,7 +1381,12 @@ public machine fast_array_table_set_slices(
                         element_pool_used: state.element_pool_used
                     }
                 },
-                false ->
+                false -> {
+                    let pool_capacity: u64 = min_u64(present_pool.length, value_pool.length);
+                    let reused_pool_used: u64 = match needs_reset {
+                        true -> 0u64,
+                        false -> min_u64(state.element_pool_used, pool_capacity)
+                    };
                     match active_now >= descriptors.length {
                         true ->
                             FastArrayTableState {
@@ -1380,14 +1395,9 @@ public machine fast_array_table_set_slices(
                                 valid: true,
                                 active_count: active_now,
                                 allocated_count: state.allocated_count,
-                                element_pool_used: state.element_pool_used
+                                element_pool_used: reused_pool_used
                             },
                         false -> {
-                            let pool_capacity: u64 = min_u64(present_pool.length, value_pool.length);
-                            let reused_pool_used: u64 = match needs_reset {
-                                true -> 0u64,
-                                false -> min_u64(state.element_pool_used, pool_capacity)
-                            };
                             match reused_pool_used > present_pool.length || array_length > present_pool.length - reused_pool_used || reused_pool_used > value_pool.length
                                     || array_length > value_pool.length - reused_pool_used {
                                 true ->
@@ -1421,6 +1431,7 @@ public machine fast_array_table_set_slices(
                             }
                         }
                     }
+                }
             }
         }
     }
@@ -1468,10 +1479,13 @@ machine find_fast_array_element(
         false -> {
             let slot: FastArraySlot = entries[entry_position];
             transition (slot.field_identity == field_identity) {
-                true -> FastArrayLookup {
-                        found: slot.present[element_index],
-                        value: slot.values[element_index]
-                    },
+                true -> {
+                    let is_present: bool = slot.present[element_index];
+                    FastArrayLookup {
+                        found: is_present,
+                        value: pick_u64(is_present, slot.values[element_index], 0u64)
+                    }
+                },
                 false -> find_fast_array_element(entries, entry_position + 1u64, active_count, field_identity, element_index)
             }
         }

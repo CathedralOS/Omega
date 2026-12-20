@@ -788,11 +788,10 @@ public machine read_msr_slice(
     msr_count: u64,
     msr_index: u64
 ) -> ProcessorReadResult {
-    let entry_limit: u64 = match msr_count <= msrs.length {
-        true -> msr_count,
-        false -> msrs.length
-    };
-    read_msr_slice_loop(msrs, 0u64, entry_limit, msr_index)
+    transition (msr_count > msrs.length) {
+        true -> ProcessorReadResult { status: PROC_MALFORMED, value: 0u64 },
+        false -> read_msr_slice_loop(msrs, 0u64, msr_count, msr_index)
+    }
 }
 
 machine write_msr_slice_loop(
@@ -826,11 +825,10 @@ public machine write_msr_slice(
     msr_index: u64,
     value: u64
 ) -> MsrWriteOutcome {
-    let entry_limit: u64 = match msr_count <= msrs.length {
-        true -> msr_count,
-        false -> msrs.length
-    };
-    write_msr_slice_loop(msrs, 0u64, entry_limit, msr_index, value)
+    transition (msr_count > msrs.length) {
+        true -> MsrWriteOutcome { status: PROC_MALFORMED, updated: false },
+        false -> write_msr_slice_loop(msrs, 0u64, msr_count, msr_index, value)
+    }
 }
 
 machine read_port_slice_loop(
@@ -859,11 +857,10 @@ public machine read_port_input_slice(
     port_count: u64,
     port_number: u64
 ) -> ProcessorReadResult {
-    let entry_limit: u64 = match port_count <= ports.length {
-        true -> port_count,
-        false -> ports.length
-    };
-    read_port_slice_loop(ports, 0u64, entry_limit, port_number)
+    transition (port_count > ports.length) {
+        true -> ProcessorReadResult { status: PROC_MALFORMED, value: 0u64 },
+        false -> read_port_slice_loop(ports, 0u64, port_count, port_number)
+    }
 }
 
 machine check_core_cr4_ok(
