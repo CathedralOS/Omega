@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "prepared_source" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../symbol-resolved-trees/symbol-table" }));
     _ = builder.tests.group::<|ptest|::PreparedSourceTests::run, |ptest|::with_prepared_bufs>();
 }

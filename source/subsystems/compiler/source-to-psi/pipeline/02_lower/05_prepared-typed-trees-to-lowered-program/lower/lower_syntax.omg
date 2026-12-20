@@ -1,4 +1,5 @@
 use lower/positivity.omg;
+use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
 use read/binary_operators.omg as binary;
 use read/proofs/numeric_policy.omg as policies;
 use service_ceilings.omg;
@@ -247,6 +248,78 @@ public machine begin_lowered_program(
 ) {
     init_lowered_program(program);
     |positivity|::check(resolved, typed, program);
+}
+
+// Prepared plans refer to the shared type and name pools. Bind them
+// once, before any per-file record pass or machine-body streaming.
+public machine begin_prepared_program(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    begin_lowered_program(resolved, typed, program);
+    transition {
+        !|lpir|::is_ok(program) -> {},
+        !|pside|::is_ok(prepared) -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        prepared.record_plans.count > prepared.record_plans.entries.length -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        !bound_layouts(resolved, @typed.pool, @prepared.record_plans.entries[..prepared.record_plans.count], 0) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        !|record_layouts|::copy_active(@prepared.record_plans, @mutable program.record_plans) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        _ -> {}
+    }
+}
+
+machine bound_layouts(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    entries: @[|record_layouts|::Plan],
+    index: u64
+) -> bool
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition index == entries.length {
+        true -> true,
+        false -> {
+            let app: |record_layouts|::Application = entries[index].application;
+            let record: u32 = app.record_type;
+            let carrier: u32 = |tside|::layout_argument(resolved, pool, record, |rside|::LAYOUT_STORAGE);
+            let names: u32 = resolved.names.count;
+            let target: u32 = entries[index].target.name;
+            transition {
+                carrier == |tside|::TYPE_NONE || carrier == record || carrier != app.schema_type -> false,
+                !closed_layout_policy(resolved, pool, record, carrier) -> false,
+                target == 0 || target > names || app.record_name == 0 || app.record_name > names || app.policy_name == 0 || app.policy_name > names || app.plan_name == 0 || app.plan_name > names ->
+                    false,
+                _ -> bound_layouts(resolved, pool, entries, index + 1)
+            }
+        }
+    }
+}
+
+// Projection needs the semantic argument alone. A stored plan also
+// needs the closed implementation selected for that same argument.
+machine closed_layout_policy(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    pool: @|tside|::TypePool,
+    record: u32,
+    carrier: u32
+) -> bool {
+    let kind: u8 = |tside|::type_kind(pool, carrier);
+    let at: u64 = (|tside|::type_data_b(pool, record) as u64) + 1;
+    transition {
+        kind != |tside|::TY_KIND_DATA && kind != |tside|::TY_KIND_GENERIC_INSTANCE -> false,
+        |tside|::type_data_c(pool, record) != 2 || at >= pool.args.length || at >= (pool.args_count as u64) -> false,
+        _ -> {
+            let policy: u32 = pool.args[at];
+            let provider: u64 = |tside|::type_data_a(pool, policy) as u64;
+            let requirement: u64 = |tside|::type_data_b(pool, policy) as u64;
+            |tside|::type_kind(pool, policy) == |tside|::TY_KIND_CONST_IMPLEMENTATION && |tside|::type_data_c(pool, policy) == carrier && provider > 0
+                && provider <= (resolved.symbol_count as u64) && provider <= resolved.symbol_kind.length && resolved.symbol_kind[provider - 1] == |rside|::KIND_CONFORMANCE
+                && requirement > 0 && requirement <= (resolved.symbol_count as u64) && requirement <= resolved.symbol_kind.length && resolved.symbol_kind[requirement - 1] == |rside|::KIND_TRAIT
+        }
+    }
 }
 
 public machine init_lowered_program(

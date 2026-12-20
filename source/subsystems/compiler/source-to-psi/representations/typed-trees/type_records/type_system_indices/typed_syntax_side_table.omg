@@ -1030,6 +1030,27 @@ public machine boolean_family(
         && |symbols|::name_equals(@resolved.names, resolved.symbol_name[index - 1], "bool")
 }
 
+// A generic application can name a local declaration with the same
+// spelling. Only the installed declaration grants a carrier conversion.
+public machine layout_argument(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @TypePool,
+    type_id: u32,
+    expected: u8
+) -> u32 {
+    let owner: u32 = type_data_a(pool, type_id);
+    let start: u64 = type_data_b(pool, type_id) as u64;
+    let count: u64 = type_data_c(pool, type_id) as u64;
+    transition {
+        expected != |symbols|::LAYOUT_ACCESSOR && expected != |symbols|::LAYOUT_STORAGE -> TYPE_NONE,
+        type_kind(pool, type_id) != TY_KIND_GENERIC_INSTANCE || |symbols|::layout_type(resolved, owner) != expected -> TYPE_NONE,
+        count == 0 || (expected == |symbols|::LAYOUT_ACCESSOR && count != 1) -> TYPE_NONE,
+        start >= pool.args.length || count > pool.args.length - start || start +| count >(pool.args_count as u64) -> TYPE_NONE,
+        pool.args[start] > pool.count -> TYPE_NONE,
+        _ -> pool.args[start]
+    }
+}
+
 // Closed Boolean rows use the low and high width words in data_b and
 // data_c. The seeded truth row keeps both words zero.
 public machine intern_boolean(
