@@ -1,0 +1,7 @@
+machine bad_mod(target: i64, offset: i64, coeff: i64) -> i128 {
+    let num: i128 = (target as i128) - (offset as i128);
+    num % (coeff as i128)
+}
+public machine main() -> u8 {
+    42u8
+}

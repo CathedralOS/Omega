@@ -1,0 +1,58 @@
+machine solve_div(target: i64, offset: i64, coeff: i64) -> i128
+    requires coeff != 0i64 {
+    let num: i128 = (target as i128) - (offset as i128);
+    let denom: i128 = coeff as i128;
+    num / denom
+}
+machine solve_mod(target: i64, offset: i64, coeff: i64) -> i128
+    requires coeff != 0i64 {
+    let num: i128 = (target as i128) - (offset as i128);
+    let denom: i128 = coeff as i128;
+    num % denom
+}
+machine large_div(a: i64, b: i64, d: i64) -> i128
+    requires d != 0i64 {
+    ((a as i128) * (b as i128)) / (d as i128)
+}
+machine large_mod(a: i64, b: i64, d: i64) -> i128
+    requires d != 0i64 {
+    ((a as i128) * (b as i128)) % (d as i128)
+}
+public machine main() -> u8 {
+    let p3: i64 = 3i64;
+    let n3: i64 = -3i64;
+    let p7: i64 = 7i64;
+    let bn: i64 = -1000000000i64;
+    match p3 != 0i64 && n3 != 0i64 && p7 != 0i64 && bn != 0i64 {
+        true -> {
+            let q_pp: i128 = solve_div(10i64, 3i64, p3);
+            let r_pp: i128 = solve_mod(10i64, 3i64, p3);
+            let q_np: i128 = solve_div(3i64, 10i64, p3);
+            let r_np: i128 = solve_mod(3i64, 10i64, p3);
+            let q_pn: i128 = solve_div(10i64, 3i64, n3);
+            let r_pn: i128 = solve_mod(10i64, 3i64, n3);
+            let q_nn: i128 = solve_div(3i64, 10i64, n3);
+            let r_nn: i128 = solve_mod(3i64, 10i64, n3);
+            let r_exact: i128 = solve_mod(12i64, 3i64, n3);
+            let big_q: i128 = large_div(1000000000000i64, 1000000000i64, bn);
+            let big_q7: i128 = large_div(1000000000000i64, 1000000000i64, p7);
+            let big_r: i128 = large_mod(1000000000000i64, 1000000000i64, p7);
+            let min_div2: i128 = -170141183460469231731687303715884105728i128 / 2i128;
+            let min_mod2: i128 = -170141183460469231731687303715884105728i128 % 2i128;
+            match q_pp == 2i128 && r_pp == 1i128 &&
+                  q_np == -2i128 && r_np == -1i128 &&
+                  q_pn == -2i128 && r_pn == 1i128 &&
+                  q_nn == 2i128 && r_nn == -1i128 &&
+                  r_exact == 0i128 &&
+                  big_q == -1000000000000i128 &&
+                  big_q7 == 142857142857142857142i128 &&
+                  big_r == 6i128 &&
+                  min_div2 == -85070591730234615865843651857942052864i128 &&
+                  min_mod2 == 0i128 {
+                true -> 42u8,
+                false -> 1u8
+            }
+        },
+        false -> 1u8
+    }
+}

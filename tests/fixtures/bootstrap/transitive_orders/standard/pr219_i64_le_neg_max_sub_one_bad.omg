@@ -1,0 +1,11 @@
+machine bad_le_neg_max(v: i64, d: i64) -> i64
+    requires d >= 1i64 {
+    let q: i64 = v / d;
+    match q <= -9223372036854775807i64 {
+        true -> q - 1i64,
+        _ -> q
+    }
+}
+public machine main() -> u8 {
+    42u8
+}

@@ -2382,15 +2382,34 @@ machine OmegaScalarCompiler::signed_not_i64_min(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32, guard: i32, truth: i32
 ) -> i32 {
     let origin: i32 = self.immutable_value_source(expression);
-    transition self.value_kinds[origin] {
-        OmegaCheckedValueKind::Literal -> 1
-        OmegaCheckedValueKind::NegativeI32Literal -> 1
-        OmegaCheckedValueKind::WideLiteral -> (self.value_payloads[origin] != 0) ||
-            (self.wide_literal_highs[origin] != -2147483648)
-        OmegaCheckedValueKind::SignedNegation -> 1
-        OmegaCheckedValueKind::Place -> place(self.place_roots[origin], self.place_offsets[origin])
-        OmegaCheckedValueKind::ExactSignedArithmetic -> arith(origin, self.parser.binary_expressions[self.value_payloads[origin]])
-        _ -> 0
+    transition (origin != expression) && (self.place_roots[expression] >= 0) && (self.place_offsets[expression] >= 0) {
+        true -> direct_place_or_origin(origin)
+        _ -> check_origin(origin)
+    }
+    machine direct_place_or_origin(org: i32) {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> try_direct_place(org)
+            _ -> check_origin(org)
+        }
+    }
+    machine try_direct_place(org: i32) {
+        transition self.prove_signed_i64_window(source, state_index, before, expression,
+            1, -2147483648, -1, 2147483647, guard, truth, 4) {
+            1 -> 1
+            _ -> check_origin(org)
+        }
+    }
+    machine check_origin(org: i32) {
+        transition self.value_kinds[org] {
+            OmegaCheckedValueKind::Literal -> 1
+            OmegaCheckedValueKind::NegativeI32Literal -> 1
+            OmegaCheckedValueKind::WideLiteral -> (self.value_payloads[org] != 0) ||
+                (self.wide_literal_highs[org] != -2147483648)
+            OmegaCheckedValueKind::SignedNegation -> 1
+            OmegaCheckedValueKind::Place -> place(self.place_roots[org], self.place_offsets[org])
+            OmegaCheckedValueKind::ExactSignedArithmetic -> arith(org, self.parser.binary_expressions[self.value_payloads[org]])
+            _ -> 0
+        }
     }
     machine arith(origin: i32, row: OmegaBinaryExpressionSyntax) {
         transition (self.cell_types[98304 + origin] == 65) {

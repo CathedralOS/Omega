@@ -1,0 +1,11 @@
+machine bad_ge_min(v: i64, d: i64) -> i64
+    requires d >= 1i64 {
+    let q: i64 = v / d;
+    match q >= -9223372036854775808i64 {
+        true -> q - 1i64,
+        _ -> q
+    }
+}
+public machine main() -> u8 {
+    42u8
+}
