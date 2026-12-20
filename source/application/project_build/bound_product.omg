@@ -1,3 +1,4 @@
+use {pm_bundled_build_store}/member.omg;
 use {build_entry}/product/declarations/imported_member.omg as imported;
 // Resolve the alias while the Build page is live. The imported Product has
 // its own file table, syntax and checked workspace, including on a second
@@ -199,6 +200,80 @@ public data Member [copy] {
     case Failed(reason: Preparation);
 }
 
+// Resolve every executed operand against the same authored Build page.
+// The selected target's binding can be later than the first occurrence.
+data Imports [copy] {
+    case Selected(primary: u64, size: u64);
+    case Failed(reason: Preparation);
+}
+
+machine select_imports(
+    inputs: @|build|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    workspace: @mutable Workspace
+) -> Imports {
+    workspace.machine_id = 0;
+    workspace.mismatch = |product|::ArityMismatch { .. };
+    workspace.unexpected_result = false;
+    workspace.unknown = workspace.selected.count;
+    workspace.wrong_arguments = workspace.selected.count;
+    workspace.wrong_mode = false;
+    workspace.argument_type = |types|::TYPE_NONE;
+    let length: u64 = inputs.source_length;
+    let count: u64 = roots.import_count;
+    let used: u64 = roots.used as u64;
+    transition {
+        length == 0 || length > inputs.pool.length || inputs.files[0].source.len != length -> Imports::Failed { reason: Preparation::InvalidBuild },
+        count > roots.imports.length || used > roots.members.length -> Imports::Failed { reason: Preparation::InvalidImports },
+        _ -> {
+            let source: @[u8] = @inputs.pool[..length];
+            let selected: |deferred|::Selection = |deferred|::select_local(
+                source,
+                inputs.files[0].source_id.index,
+                1,
+                @roots.imports[..count],
+                @roots.members[..used],
+                @workspace.selected,
+                @mutable workspace.imports
+            );
+            transition selected {
+                |deferred|::Selection::Refused -> Imports::Failed { reason: Preparation::InvisibleBinding },
+                |deferred|::Selection::Local { ordinal } -> {
+                    let size: u64 = workspace.imports.local_count;
+                    let index: u64 = match workspace.planning.validated.binding_count == 1 {
+                        true -> workspace.planning.validated.binding_indices[0],
+                        false -> 0
+                    };
+                    let primary: u64 = capture_slot(@workspace.imports, index);
+                    transition {
+                        ordinal >= count || primary >= size || size > workspace.files.files.length -> Imports::Failed { reason: Preparation::InvalidImport },
+                        _ -> Imports::Selected { primary: primary, size: size }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine captured(
+    primary: u64,
+    size: u64,
+    frozen: bool,
+    workspace: @mutable Workspace
+) -> Member {
+    match workspace.primary != primary {
+        true -> {
+            workspace.checked.verdict.admitted = false;
+        },
+        false -> {}
+    };
+    workspace.primary = primary;
+    workspace.diagnostic = primary;
+    workspace.file_count = size;
+    workspace.frozen = frozen;
+    Member::Captured
+}
+
 public machine capture_entry(
     frozen: bool,
     inputs: @|build|::Workspace,
@@ -212,62 +287,48 @@ public machine capture_entry(
     terminates?
     crashes? Trap
     crashes? Abort {
-    workspace.machine_id = 0;
-    workspace.mismatch = |product|::ArityMismatch { .. };
-    workspace.unexpected_result = false;
-    workspace.unknown = workspace.selected.count;
-    workspace.wrong_arguments = workspace.selected.count;
-    workspace.wrong_mode = false;
-    workspace.argument_type = |types|::TYPE_NONE;
-    let length: u64 = inputs.source_length;
-    let count: u64 = roots.import_count;
-    let used: u64 = roots.used as u64;
-    transition {
-        length == 0 || length > inputs.pool.length || inputs.files[0].source.len != length -> Member::Failed { reason: Preparation::InvalidBuild },
-        count > roots.imports.length || used > roots.members.length -> Member::Failed { reason: Preparation::InvalidImports },
-        _ -> {
-            let source: @[u8] = @inputs.pool[..length];
-            let selected: |deferred|::Selection = |deferred|::select_local(
-                source,
-                inputs.files[0].source_id.index,
-                1,
-                @roots.imports[..count],
-                @roots.members[..used],
-                @workspace.selected,
-                @mutable workspace.imports
-            );
-            transition selected {
-                |deferred|::Selection::Refused -> Member::Failed { reason: Preparation::InvisibleBinding },
-                |deferred|::Selection::Local { ordinal } -> {
-                    let size: u64 = workspace.imports.local_count;
-                    let index: u64 = match workspace.planning.validated.binding_count == 1 {
-                        true -> workspace.planning.validated.binding_indices[0],
-                        false -> 0
-                    };
-                    let primary: u64 = capture_slot(@workspace.imports, index);
-                    transition {
-                        ordinal >= count || primary >= size || size > workspace.files.files.length -> Member::Failed { reason: Preparation::InvalidImport },
-                        workspace.capture_failed -> Member::Failed { reason: Preparation::ReadFailed },
-                        workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !same_members(workspace, 0)) ->
-                            Member::Failed { reason: Preparation::PathChanged },
-                        workspace.files.used == 0 && !blocks? |build|::read(|build|::Origin::Bound { inputs: inputs, entries: |build|::Entries::Empty, author: inputs.files[0], frozen: frozen, access: |build|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files, 0) -> {
-                            workspace.capture_failed = true;
-                            Member::Failed { reason: Preparation::ReadFailed }
-                        },
-                        _ -> {
-                            match workspace.primary != primary {
-                                true -> {
-                                    workspace.checked.verdict.admitted = false;
-                                },
-                                false -> {}
-                            };
-                            workspace.primary = primary;
-                            workspace.diagnostic = primary;
-                            workspace.file_count = size;
-                            workspace.frozen = frozen;
-                            Member::Captured
-                        }
-                    }
+    transition select_imports(inputs, roots, workspace) {
+        Imports::Failed { reason } -> Member::Failed { reason: reason },
+        Imports::Selected { primary, size } -> {
+            transition {
+                workspace.capture_failed -> Member::Failed { reason: Preparation::ReadFailed },
+                workspace.files.used != 0 && (workspace.frozen != frozen || workspace.file_count != size || !same_members(workspace, 0)) ->
+                    Member::Failed { reason: Preparation::PathChanged },
+                workspace.files.used == 0 && !blocks? |build|::read(|build|::Origin::Bound { inputs: inputs, entries: |build|::Entries::Empty, author: inputs.files[0], frozen: frozen, access: |build|::Access::Local }, @inputs.packages, @workspace.imports, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.files, 0) -> {
+                    workspace.capture_failed = true;
+                    Member::Failed { reason: Preparation::ReadFailed }
+                },
+                _ -> captured(primary, size, frozen, workspace)
+            }
+        }
+    }
+}
+
+// The owner range is already bounded to the snapshot that supplied this
+// Build. No path from the owner record is interpreted as a host path.
+public machine capture_snapshot(
+    inputs: @|build|::Workspace,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    workspace: @mutable Workspace
+) -> Member {
+    begin(workspace);
+    transition select_imports(inputs, roots, workspace) {
+        Imports::Failed { reason } -> Member::Failed { reason: reason },
+        Imports::Selected { primary, size } -> {
+            transition |build|::load_retained(
+                    @workspace.imports,
+                    @inputs.successors,
+                    |build|::Retained::Bundled { bytes: bytes, entries: entries },
+                    @mutable workspace.pool[..],
+                    @mutable workspace.files,
+                    0
+                ) {
+                true -> captured(primary, size, true, workspace),
+                false -> {
+                    workspace.capture_failed = true;
+                    Member::Failed { reason: Preparation::ReadFailed }
                 }
             }
         }

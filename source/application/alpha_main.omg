@@ -1,12 +1,44 @@
+use project_build/bound_product.omg as bound;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use project_build/standalone.omg;
 use {alpha_entry}/alpha_entry.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 
 machine entry_start()
-    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit + |vm|::OsPageMemory
     blocks?
     crashes? Trap
     crashes? Abort
     terminates? {
-    blocks? |alpha_entry|::run();
+    mutable request: [u8; |alpha_entry|::ALPHA_REQUEST_STAGING_CAPACITY];
+    mutable response: [u8; |alpha_entry|::ALPHA_RESPONSE_CAPACITY];
+    mutable workspace: |alpha_entry|::AlphaCompileWorkspace;
+    let read: |alpha_entry|::RequestReadOutcome = blocks? |alpha_entry|::read_request(@mutable request[..]);
+    let outcome: |alpha_entry|::StandaloneDispatchOutcome = match read.ok && read.bytes_read <= request.length {
+        false -> |alpha_entry|::StandaloneDispatchOutcome { .. },
+        true -> {
+            let step: |alpha_entry|::Dispatch = |alpha_entry|::dispatch(@request[..read.bytes_read], read.truncated, @mutable workspace, @mutable response[..]);
+            match step {
+                |alpha_entry|::Dispatch::Respond { outcome as ready } -> ready,
+                |alpha_entry|::Dispatch::Activate { subject } -> {
+                    mutable application: |bound|::Workspace;
+                    let selected: |standalone|::Result = |standalone|::activate(
+                        @request[..read.bytes_read],
+                        subject,
+                        @workspace.builds,
+                        @workspace.activation_order[..],
+                        @mutable application
+                    );
+                    match selected {
+                        |standalone|::Result::MissingEntry -> |alpha_entry|::missing_entry(@mutable response[..]),
+                        // The selected source still needs checking. Binding and grant
+                        // admission must succeed before any tape is exposed.
+                        _ -> |alpha_entry|::unsupported_request(@mutable response[..])
+                    }
+                }
+            }
+        }
+    };
+    |alpha_entry|::respond(@mutable response[..], outcome);
 }

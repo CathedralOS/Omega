@@ -12,6 +12,50 @@ public trait AlphaEntryTests {
         crashes? Trap;
 }
 
+machine response_for(
+    request: @[u8],
+    truncated: bool,
+    workspace: @mutable |entry|::AlphaCompileWorkspace,
+    response: @mutable [u8]
+) -> |entry|::StandaloneDispatchOutcome
+    requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY
+    ensures result.response_length <= response.length
+    crashes? Trap {
+    transition |entry|::dispatch(request, truncated, workspace, response) {
+        |entry|::Dispatch::Respond { outcome } -> {
+            let length: u64 = outcome.response_length;
+            transition length <= response.length {
+                true -> |entry|::StandaloneDispatchOutcome {
+                        encoded: outcome.encoded,
+                        response_length: length,
+                        exit_code: outcome.exit_code
+                    },
+                false -> {
+                    crash Trap;
+                }
+            }
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine authored_subject(
+    request: @[u8],
+    workspace: @mutable |entry|::AlphaCompileWorkspace,
+    response: @mutable [u8]
+) -> |entry|::BuildSubject
+    requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY
+    crashes? Trap {
+    transition |entry|::dispatch(request, false, workspace, response) {
+        |entry|::Dispatch::Activate { subject } -> subject,
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 machine require_ok(
     cond: bool
 )
@@ -441,13 +485,13 @@ machine check_framing_and_single_file(
     crashes? Trap {
     // 1. Malformed prefix ("OCRX"): rejects at offset 3 with OCOUT V1 Reject frame (exit 1).
     let bad_magic: [u8; 4] = [79u8, 67u8, 82u8, 88u8];
-    let bad_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@bad_magic[..], false, workspace, response);
+    let bad_outcome: |entry|::StandaloneDispatchOutcome = response_for(@bad_magic[..], false, workspace, response);
     require_ok(bad_outcome.encoded && bad_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES && bad_outcome.exit_code == |entry|::ALPHA_EXIT_REJECT);
     require_ok(response[0u64] == 255u8 && response[1u64] == 79u8 && response[2u64] == 67u8 && response[8u64] == |standalone|::HALT_REJECT);
     require_ok(response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 1u8 && response[16u64] == 3u8);
 
     // 2. Staging overflow (`truncated == true`): emits OCOUT V1 Incomplete code 26 (exit 2).
-    let overflow_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@bad_magic[..], true, workspace, response);
+    let overflow_outcome: |entry|::StandaloneDispatchOutcome = response_for(@bad_magic[..], true, workspace, response);
     require_ok(overflow_outcome.encoded && overflow_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES && overflow_outcome.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE);
     require_ok(response[8u64] == |standalone|::HALT_INCOMPLETE && response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 26u8);
 
@@ -475,19 +519,14 @@ machine check_framing_and_single_file(
         0u8,
         0u8
     ];
-    let empty_outcome: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@empty_sections[..], false, workspace, response);
+    let empty_outcome: |entry|::StandaloneDispatchOutcome = response_for(@empty_sections[..], false, workspace, response);
     require_ok(empty_outcome.encoded && empty_outcome.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES && empty_outcome.exit_code == |entry|::ALPHA_EXIT_REJECT);
     require_ok(response[8u64] == |standalone|::HALT_REJECT && response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 1u8 && response[16u64] == 16u8);
 
     // 4. Positive end-to-end single-file twin: compile `machine main() -> u8 { 42 }`.
     let valid_source: @[u8] = "machine main() -> u8 { 42 }";
     let valid_length: u64 = build_single_file_ocreq(request_buffer, true, valid_source, "alpha_bootstrap");
-    let compiled: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..valid_length],
-        false,
-        workspace,
-        response
-    );
+    let compiled: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..valid_length], false, workspace, response);
     require_ok(compiled.encoded && compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE && compiled.response_length > 31u64 && compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[21u64] == 31u8 && response[29u64] == 0u8 && response[30u64] == 0u8);
     require_ok(response[compiled.response_length - 1u64] == 20u8 && contains_byte(@response[31u64..compiled.response_length], 42u8, 0u64));
@@ -495,45 +534,25 @@ machine check_framing_and_single_file(
     // A changed commitment must prevent even a well-formed subject from compiling.
     require_ok(valid_length > 32 && valid_length <= request_buffer.length);
     request_buffer[valid_length - 1] = request_buffer[valid_length - 1] ^ 1u8;
-    let detached: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..valid_length],
-        false,
-        workspace,
-        response
-    );
+    let detached: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..valid_length], false, workspace, response);
     require_ok(detached.encoded && detached.exit_code == |entry|::ALPHA_EXIT_REJECT && response[9] == |standalone|::SPACE_REQUEST && response[12] == 1u8);
     require_ok((response[16] as u64) + (response[17] as u64) * 256u64 == valid_length - 1);
 
     // 5. Negative twin: invalid Omega source fails closed with OCOUT V1 Reject (exit 1).
     let invalid_length: u64 = build_single_file_ocreq(request_buffer, true, "machine main( {", "alpha_bootstrap");
-    let rejected: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..invalid_length],
-        false,
-        workspace,
-        response
-    );
+    let rejected: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..invalid_length], false, workspace, response);
     require_ok(rejected.encoded && rejected.exit_code == |entry|::ALPHA_EXIT_REJECT && rejected.response_length == |standalone|::OCOUT_SOURCE_FRAME_BYTES);
     require_ok(response[0u64] == 255u8 && response[8u64] == |standalone|::HALT_REJECT && response[9u64] == |standalone|::SPACE_CANONICAL_SOURCE);
 
     // 6. Negative twin: empty root snapshot fails closed with OCOUT V1 Incomplete code 24 (exit 2).
     let empty_snap_length: u64 = build_single_file_ocreq(request_buffer, false, valid_source, "alpha_bootstrap");
-    let empty_snap: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..empty_snap_length],
-        false,
-        workspace,
-        response
-    );
+    let empty_snap: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..empty_snap_length], false, workspace, response);
     require_ok(empty_snap.encoded && empty_snap.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && empty_snap.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
     require_ok(response[8u64] == |standalone|::HALT_INCOMPLETE && response[9u64] == |standalone|::SPACE_NONE && response[12u64] == 24u8);
 
     // 7. Negative twin: unsupported target profile fails closed with OCOUT V1 Incomplete code 25 (exit 2).
     let bad_target_length: u64 = build_single_file_ocreq(request_buffer, true, valid_source, "linux_x86_64");
-    let bad_target: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..bad_target_length],
-        false,
-        workspace,
-        response
-    );
+    let bad_target: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..bad_target_length], false, workspace, response);
     require_ok(bad_target.encoded && bad_target.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && bad_target.response_length == |standalone|::OCOUT_BASE_FRAME_BYTES);
     require_ok(response[8u64] == |standalone|::HALT_INCOMPLETE && response[9u64] == |standalone|::SPACE_NONE && response[12u64] == 25u8);
 
@@ -541,12 +560,7 @@ machine check_framing_and_single_file(
     //    (`double` + `add_three` + `main` -> 42 on Alpha VM) through `alpha_entry` (exit 0).
     let multi_source: @[u8] = "machine double(value: u8) -> u8 { value +% value }\nmachine add_three(a: u8, b: u8, c: u8) -> u8 { a +% b +% c }\nmachine main() -> u8 { add_three(double(15u8), 10u8, 2u8) }";
     let multi_length: u64 = build_single_file_ocreq(request_buffer, true, multi_source, "alpha_bootstrap");
-    let multi_compiled: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..multi_length],
-        false,
-        workspace,
-        response
-    );
+    let multi_compiled: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..multi_length], false, workspace, response);
     require_ok(multi_compiled.encoded && multi_compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
     require_ok(multi_compiled.response_length > 31u64 && multi_compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
     // Entry stub: IMM R1; IMM R2; CALL entry (> 31); HALT R0; body includes CALL (19) and RET (20).
@@ -558,12 +572,7 @@ machine check_framing_and_single_file(
     //    (halts with exit 55 on Alpha VM) through `alpha_entry` (exit 0).
     let fib_source: @[u8] = "machine fib_iter(remaining: u8, current: u8, next: u8) -> u8 terminates by remaining { transition remaining == 0u8 { true -> current, false -> fib_iter(remaining - 1u8, next, current +% next) } }\nmachine main() -> u8 { fib_iter(10u8, 0u8, 1u8) }";
     let fib_length: u64 = build_single_file_ocreq(request_buffer, true, fib_source, "alpha_bootstrap");
-    let fib_compiled: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..fib_length],
-        false,
-        workspace,
-        response
-    );
+    let fib_compiled: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..fib_length], false, workspace, response);
     require_ok(fib_compiled.encoded && fib_compiled.exit_code == |entry|::ALPHA_EXIT_COMPLETE);
     require_ok(fib_compiled.response_length > 31u64 && fib_compiled.response_length <= |entry|::ALPHA_RESPONSE_CAPACITY);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[29u64] == 0u8 && response[30u64] == 0u8);
@@ -573,12 +582,7 @@ machine check_framing_and_single_file(
     //     fails closed with OCOUT V1 Reject code 90 (exit 1), never emitting a partial tape.
     let bad_check_source: @[u8] = "machine fib(count: u8) -> u8 terminates by count { transition count <= 1u8 { true -> count, false -> fib(count - 1u8) +% fib(count - 2u8) } }\nmachine main() -> u8 { fib(10u8) }";
     let bad_check_length: u64 = build_single_file_ocreq(request_buffer, true, bad_check_source, "alpha_bootstrap");
-    let bad_check: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..bad_check_length],
-        false,
-        workspace,
-        response
-    );
+    let bad_check: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..bad_check_length], false, workspace, response);
     require_ok(bad_check.encoded && bad_check.exit_code == |entry|::ALPHA_EXIT_REJECT);
     require_ok(bad_check.response_length == |standalone|::OCOUT_SOURCE_FRAME_BYTES);
     require_ok(response[0u64] == 255u8 && response[1u64] == 79u8 && response[2u64] == 67u8 && response[8u64] == |standalone|::HALT_REJECT);
@@ -602,7 +606,7 @@ machine check_multi_file_same_package(
         "main.omg",
         "use helper.omg; machine main() -> u8 { |helper|::answer() +% 2u8 }"
     );
-    let mf_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..mf_len], false, workspace, response);
+    let mf_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..mf_len], false, workspace, response);
     require_ok(mf_out.encoded && mf_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && mf_out.response_length > 31u64);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[mf_out.response_length - 1u64] == 20u8);
 
@@ -634,17 +638,17 @@ machine check_build_members(
     let wrong: u64 = build_two_snapshot_ocreq(request_buffer, |standalone|::BUILD_LOCAL, |standalone|::SNAPSHOT_DIRECTORY, "", "", "build.omg", "build");
     require_ok(wrong > 59 && wrong <= request_buffer.length);
     request_buffer[59] = request_buffer[59] ^ 1u8;
-    let untrusted: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..wrong], false, workspace, response);
+    let untrusted: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..wrong], false, workspace, response);
     require_ok(untrusted.exit_code == |entry|::ALPHA_EXIT_REJECT && response[9] == |standalone|::SPACE_REQUEST && response[16] == 59);
     let stale: u64 = build_single_file_ocreq(request_buffer, true, "machine main() {}", "alpha_bootstrap");
     require_ok(stale > 60 && stale <= request_buffer.length);
     request_buffer[60] = request_buffer[60] ^ 1u8;
-    let other: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..stale], false, workspace, response);
+    let other: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..stale], false, workspace, response);
     require_ok(other.exit_code == |entry|::ALPHA_EXIT_REJECT && response[9] == |standalone|::SPACE_REQUEST && response[16] == 60);
 
     let rooted: u64 = build_two_snapshot_ocreq(request_buffer, |standalone|::BUILD_LOCAL, |standalone|::SNAPSHOT_DIRECTORY, "", "", "build.omg", "build");
-    let accepted: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..rooted], false, workspace, response);
-    require_ok(accepted.encoded && accepted.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && response[12u64] == 25u8);
+    let accepted: |entry|::BuildSubject = authored_subject(@request_buffer[..rooted], workspace, response);
+    require_ok(accepted.root == 0 && accepted.package_count == 1 && accepted.member_count == 2);
     require_ok(workspace.builds.members[0u64].directory);
 
     // A real local Build belongs to activation. A runnable main beside
@@ -658,9 +662,8 @@ machine check_build_members(
         "main.omg",
         "machine main() -> u8 { 42u8 }"
     );
-    let pending: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..authored], false, workspace, response);
-    require_ok(pending.encoded && pending.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && pending.response_length == 40u64);
-    require_ok(response[12u64] == 25u8 && response[32u64] == 0u8);
+    let pending: |entry|::BuildSubject = authored_subject(@request_buffer[..authored], workspace, response);
+    require_ok(pending.root == 0 && pending.package_count == 1 && pending.member_count == 2 && pending.file_count == 1);
     let local: |entry|::BuildRange = workspace.builds.owners[0u64];
     require_ok(local.first == 0u64 && local.end == 2u64);
     require_ok(
@@ -684,13 +687,8 @@ machine check_build_members(
         "build.omg",
         "machine build(builder: @mutable BuildPlan) {}"
     );
-    let directory_first: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..nested],
-        false,
-        workspace,
-        response
-    );
-    require_ok(directory_first.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && response[12u64] == 25u8);
+    let directory_first: |entry|::BuildSubject = authored_subject(@request_buffer[..nested], workspace, response);
+    require_ok(directory_first.root == 0 && directory_first.package_count == 1 && directory_first.member_count == 2);
     require_ok(
         match workspace.builds.owners[0u64].entry {
             |member|::EntryPath::Build { file } -> file.body == workspace.builds.members[1u64].body,
@@ -709,8 +707,8 @@ machine check_build_members(
         "build.omg",
         "machine build(builder: @mutable BuildPlan) {}"
     );
-    let captured: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..asset], false, workspace, response);
-    require_ok(captured.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && response[12u64] == 25u8);
+    let captured: |entry|::BuildSubject = authored_subject(@request_buffer[..asset], workspace, response);
+    require_ok(captured.root == 0 && captured.package_count == 1 && captured.member_count == 2);
     require_ok(!workspace.builds.members[0u64].directory && workspace.builds.members[0u64].limit == workspace.builds.members[0u64].body +| 4u64);
 
     // Reuse the same workspace for a default owner. It has no authored members.
@@ -724,12 +722,7 @@ machine check_build_members(
         "b.omg",
         "machine main() -> u8 { 42u8 }"
     );
-    let no_main_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..no_main_len],
-        false,
-        workspace,
-        response
-    );
+    let no_main_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..no_main_len], false, workspace, response);
     require_ok(no_main_out.encoded && no_main_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
     require_ok(workspace.builds.owners[0u64].first == 0u64 && workspace.builds.owners[0u64].end == 0u64);
     require_ok(workspace.builds.owners[0u64].entry in |member|::EntryPath::Missing);
@@ -743,12 +736,7 @@ machine check_build_members(
         "main.omg",
         "machine main() -> u8 { 42u8 }"
     );
-    let conflict: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..undeclared],
-        false,
-        workspace,
-        response
-    );
+    let conflict: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..undeclared], false, workspace, response);
     require_ok(conflict.encoded && conflict.exit_code == |entry|::ALPHA_EXIT_REJECT);
     require_ok(response[9u64] == |standalone|::SPACE_REQUEST && response[16u64] == 24u8);
 
@@ -763,12 +751,7 @@ machine check_build_members(
         "main.omg",
         "machine main() -> u8 { 42u8 }"
     );
-    let dir_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..directory],
-        false,
-        workspace,
-        response
-    );
+    let dir_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..directory], false, workspace, response);
     require_ok(dir_out.encoded && dir_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
     let link: u64 = build_two_snapshot_ocreq(
         request_buffer,
@@ -779,7 +762,7 @@ machine check_build_members(
         "main.omg",
         "machine main() -> u8 { 42u8 }"
     );
-    let link_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..link], false, workspace, response);
+    let link_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..link], false, workspace, response);
     require_ok(link_out.encoded && link_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 }
 
@@ -794,7 +777,7 @@ machine reject_snapshot_paths(
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && buffer.length >= 2048u64
     crashes? Trap {
     let length: u64 = build_two_snapshot_ocreq(buffer, |standalone|::BUILD_LOCAL, |standalone|::SNAPSHOT_REGULAR_FILE, first, "first", second, "second");
-    let denied: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..length], false, workspace, response);
+    let denied: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..length], false, workspace, response);
     require_ok(denied.encoded && denied.exit_code == |entry|::ALPHA_EXIT_REJECT && response[9u64] == |standalone|::SPACE_REQUEST);
     require_ok(response[16u64] == expected && response[17u64] == 0u8 && response[18u64] == 0u8 && response[19u64] == 0u8);
 }
@@ -807,8 +790,8 @@ machine check_owner_graph(
     requires response.length >= |entry|::ALPHA_RESPONSE_CAPACITY && buffer.length >= 2048u64
     crashes? Trap {
     let diamond: u64 = build_owner_graph(buffer, 0u32, 0u32, 2u32);
-    let valid: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..diamond], false, workspace, response);
-    require_ok(valid.encoded && valid.exit_code == |entry|::ALPHA_EXIT_INCOMPLETE && response[12u64] == 25u8);
+    let valid: |entry|::BuildSubject = authored_subject(@buffer[..diamond], workspace, response);
+    require_ok(valid.root == 3 && valid.package_count == 4 && valid.member_count == 4 && valid.build_edge_count == 2 && valid.product_edge_count == 2);
     require_ok(workspace.activation_order[0u64] == 0u32 && workspace.activation_order[1u64] == 2u32);
     require_ok(workspace.activation_order[2u64] == 1u32 && workspace.activation_order[3u64] == 3u32);
 
@@ -817,11 +800,11 @@ machine check_owner_graph(
     require_ok(workspace.builds.members[0u64].limit < workspace.builds.members[3u64].start);
 
     let cycle: u64 = build_owner_graph(buffer, 2u32, 1u32, 2u32);
-    let cyclic: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..cycle], false, workspace, response);
+    let cyclic: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..cycle], false, workspace, response);
     require_ok(cyclic.encoded && cyclic.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
 
     let disconnected: u64 = build_owner_graph(buffer, 0u32, 0u32, 1u32);
-    let stranded: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..disconnected], false, workspace, response);
+    let stranded: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..disconnected], false, workspace, response);
     require_ok(stranded.encoded && stranded.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
 
     // Also hide the first local manifest. The graph still fails first,
@@ -833,13 +816,13 @@ machine check_owner_graph(
     let manifest: |standalone|::SnapshotRow = |standalone|::read_snapshot_row(@buffer[..], first.snapshots_start, rows.packages_end);
     require_ok(manifest.complete && manifest.path_start < buffer.length);
     buffer[manifest.path_start] = 120u8;
-    let both: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..disconnected], false, workspace, response);
+    let both: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..disconnected], false, workspace, response);
     require_ok(both.encoded && both.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
     require_ok((response[16u64] as u64) + (response[17u64] as u64) * 256u64 == rows.edges_end);
     require_ok(response[18u64] == 0u8 && response[19u64] == 0u8);
 
     let incoming: u64 = build_owner_graph(buffer, 3u32, 0u32, 2u32);
-    let back: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@buffer[..incoming], false, workspace, response);
+    let back: |entry|::StandaloneDispatchOutcome = response_for(@buffer[..incoming], false, workspace, response);
     require_ok(back.encoded && back.exit_code == |entry|::ALPHA_EXIT_REJECT && response[12u64] == 1u8);
 }
 
@@ -863,7 +846,7 @@ machine check_cross_package_and_refusals(
         "pkg",
         true
     );
-    let xp_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(@request_buffer[..xp_len], false, workspace, response);
+    let xp_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..xp_len], false, workspace, response);
     require_ok(xp_out.encoded && xp_out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && xp_out.response_length > 31u64);
     require_ok(response[0u64] == 1u8 && response[20u64] == 19u8 && response[xp_out.response_length - 1u64] == 20u8);
 
@@ -884,12 +867,7 @@ machine check_cross_package_and_refusals(
         "pkg",
         true
     );
-    let duplicate_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..duplicate_len],
-        false,
-        workspace,
-        response
-    );
+    let duplicate_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..duplicate_len], false, workspace, response);
     require_ok(duplicate_out.encoded && duplicate_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
     require_ok(response[9u64] == |standalone|::SPACE_REQUEST && response[12u64] == 1u8);
 
@@ -906,12 +884,7 @@ machine check_cross_package_and_refusals(
         "pkg",
         false
     );
-    let priv_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..priv_len],
-        false,
-        workspace,
-        response
-    );
+    let priv_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..priv_len], false, workspace, response);
     require_ok(priv_out.encoded && priv_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 
     // 12. Negative twin: Build-scoped edge only is not visible to Product imports (Reject, exit 1).
@@ -927,12 +900,7 @@ machine check_cross_package_and_refusals(
         "pkg",
         false
     );
-    let bscope_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..bscope_len],
-        false,
-        workspace,
-        response
-    );
+    let bscope_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..bscope_len], false, workspace, response);
     require_ok(bscope_out.encoded && bscope_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 
     // 13. Negative twin: non-identifier Product edge alias (`my-lib`) fails closed (Reject, exit 1).
@@ -948,12 +916,7 @@ machine check_cross_package_and_refusals(
         "my-lib",
         false
     );
-    let bad_alias_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..bad_alias_len],
-        false,
-        workspace,
-        response
-    );
+    let bad_alias_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..bad_alias_len], false, workspace, response);
     require_ok(bad_alias_out.encoded && bad_alias_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 
     // 14. Negative twin: executable `.omg` file in dependency fails closed (Reject, exit 1).
@@ -969,12 +932,7 @@ machine check_cross_package_and_refusals(
         "pkg",
         false
     );
-    let exec_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..exec_len],
-        false,
-        workspace,
-        response
-    );
+    let exec_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..exec_len], false, workspace, response);
     require_ok(exec_out.encoded && exec_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 
     // A dependency claiming a local Build must supply the file in its own snapshot.
@@ -990,12 +948,7 @@ machine check_cross_package_and_refusals(
         "pkg",
         false
     );
-    let local_build_out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @request_buffer[..local_build_len],
-        false,
-        workspace,
-        response
-    );
+    let local_build_out: |entry|::StandaloneDispatchOutcome = response_for(@request_buffer[..local_build_len], false, workspace, response);
     require_ok(local_build_out.encoded && local_build_out.exit_code == |entry|::ALPHA_EXIT_REJECT);
 }
 
@@ -1027,12 +980,7 @@ machine assert_alpha_tape_compiles(
     requires source_bytes.length <= 512u64
     crashes? Trap {
     let req_len: u64 = build_single_file_ocreq(@mutable bufs.request_buffer[..], true, source_bytes, "alpha_bootstrap");
-    let out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @bufs.request_buffer[..req_len],
-        false,
-        @mutable bufs.workspace,
-        @mutable bufs.response[..]
-    );
+    let out: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..req_len], false, @mutable bufs.workspace, @mutable bufs.response[..]);
     require_ok(out.encoded && out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && out.response_length > 31u64);
     require_ok(bufs.response[0u64] == 1u8 && bufs.response[20u64] == 19u8 && bufs.response[29u64] == 0u8 && bufs.response[30u64] == 0u8);
     require_ok(contains_byte(@bufs.response[31u64..out.response_length], 20u8, 0u64));
@@ -1147,12 +1095,7 @@ public machine test_alpha_entry_five_file_import_chain(
     c = put_u32_checked(@mutable bufs.request_buffer[..], c, |standalone|::ROLE_APPLICATION);
     require_ok(c >= 16u64 && c <= 1800u64);
     let req_len: u64 = put_ocreq_header_and_invocation(@mutable bufs.request_buffer[..], c, "alpha_bootstrap");
-    let out: |entry|::StandaloneDispatchOutcome = |entry|::handle_standalone_request_with_workspace(
-        @bufs.request_buffer[..req_len],
-        false,
-        @mutable bufs.workspace,
-        @mutable bufs.response[..]
-    );
+    let out: |entry|::StandaloneDispatchOutcome = response_for(@bufs.request_buffer[..req_len], false, @mutable bufs.workspace, @mutable bufs.response[..]);
     require_ok(out.encoded && out.exit_code == |entry|::ALPHA_EXIT_COMPLETE && out.response_length > 31u64);
     require_ok(bufs.response[0u64] == 1u8 && bufs.response[20u64] == 19u8 && bufs.response[29u64] == 0u8 && bufs.response[30u64] == 0u8);
     require_ok(contains_byte(@bufs.response[31u64..out.response_length], 20u8, 0u64));

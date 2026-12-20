@@ -1343,7 +1343,7 @@ public data BuildInputResult [copy] {
 
 // Later planning re-reads source facts after activation. Keep the exact
 // typed declaration that executed, including a named initial profile.
-machine entered_declarations(
+public machine entered_declarations(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     entered: |execution|::TypedMachineCandidate

@@ -74,7 +74,7 @@ public data StandaloneDispatchOutcome [copy] {
     exit_code: i32;
 }
 
-data RequestReadOutcome [copy] {
+public data RequestReadOutcome [copy] {
     ok: bool;
     truncated: bool;
     bytes_read: u64;
@@ -912,14 +912,65 @@ machine compile_extracted_subject_to_alpha(
     }
 }
 
-public machine handle_standalone_request_with_workspace(
+// The active prefixes belong to one validated request. Only the application
+// coordinator can execute the captured Builds and select a Product entry.
+public data BuildSubject [copy] {
+    package_count: u64;
+    root: u32;
+    member_count: u64;
+    file_count: u64;
+    product_edge_count: u64;
+    build_edge_count: u64;
+}
+
+public data Dispatch [copy] {
+    case Respond(outcome: StandaloneDispatchOutcome);
+    case Activate(subject: BuildSubject);
+}
+
+public machine missing_entry(
+    response: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    reaches none {
+    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+        response,
+        |standalone|::HALT_REJECT,
+        |standalone|::SPACE_NONE,
+        11,
+        0,
+        0,
+        0,
+        0,
+        0
+    );
+    dispatch_result(encoded, ALPHA_EXIT_REJECT, response.length)
+}
+
+public machine unsupported_request(
+    response: @mutable [u8]
+) -> StandaloneDispatchOutcome
+    reaches none {
+    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+        response,
+        |standalone|::HALT_INCOMPLETE,
+        |standalone|::SPACE_NONE,
+        CODE_COVERAGE_REQUEST_SEMANTICS,
+        0,
+        0,
+        0,
+        0,
+        0
+    );
+    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response.length)
+}
+
+public machine dispatch(
     request_bytes: @[u8],
     truncated: bool,
     workspace: @mutable AlphaCompileWorkspace,
     response_output: @mutable [u8]
-) -> StandaloneDispatchOutcome
+) -> Dispatch
     requires response_output.length >= ALPHA_RESPONSE_CAPACITY
-    ensures result.response_length <= response_output.length
     reaches none
     crashes? Trap {
     transition truncated || request_bytes.length > |standalone|::OCREQ_STAGING_LIMIT_BYTES {
@@ -935,7 +986,9 @@ public machine handle_standalone_request_with_workspace(
                 |standalone|::OCREQ_STAGING_LIMIT_BYTES,
                 |standalone|::OCREQ_STAGING_LIMIT_BYTES + 1u64
             );
-            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+            Dispatch::Respond {
+                outcome: dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+            }
         },
         false -> {
             let structure: |standalone|::RequestStructureResult = |standalone|::check_ocreq_structure(request_bytes);
@@ -954,7 +1007,9 @@ public machine handle_standalone_request_with_workspace(
                                 0u64,
                                 0u64
                             );
-                            dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                            Dispatch::Respond {
+                                outcome: dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                            }
                         },
                         false -> {
                             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
@@ -968,7 +1023,9 @@ public machine handle_standalone_request_with_workspace(
                                 structure.outcome_limit,
                                 structure.outcome_requested
                             );
-                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                            Dispatch::Respond {
+                                outcome: dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                            }
                         }
                     }
                 },
@@ -988,7 +1045,9 @@ public machine handle_standalone_request_with_workspace(
                                 0u64,
                                 0u64
                             );
-                            dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                            Dispatch::Respond {
+                                outcome: dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                            }
                         },
                         true -> {
                             let supported_request: bool = structure.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && (byte_order(
@@ -996,20 +1055,7 @@ public machine handle_standalone_request_with_workspace(
                                 "alpha_bootstrap"
                             ) in ByteOrder::Equal) && structure.root_role == |standalone|::ROLE_APPLICATION && structure.admission_count == 0u32;
                             transition !supported_request {
-                                true -> {
-                                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                        response_output,
-                                        |standalone|::HALT_INCOMPLETE,
-                                        |standalone|::SPACE_NONE,
-                                        CODE_COVERAGE_REQUEST_SEMANTICS,
-                                        0u64,
-                                        0u32,
-                                        0u32,
-                                        0u64,
-                                        0u64
-                                    );
-                                    dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                                },
+                                true -> Dispatch::Respond { outcome: unsupported_request(response_output) },
                                 false -> {
                                     let extracted: SubjectExtraction = extract_ocreq_subject(
                                         request_bytes,
@@ -1022,14 +1068,27 @@ public machine handle_standalone_request_with_workspace(
                                     );
                                     transition {
                                         extracted.status == EXTRACT_OK ->
-                                            compile_extracted_subject_to_alpha(
-                                                request_bytes,
-                                                extracted.file_count,
-                                                extracted.edge_count,
-                                                extracted.entry_file_index,
-                                                workspace,
-                                                response_output
-                                            ),
+                                            Dispatch::Respond {
+                                                outcome: compile_extracted_subject_to_alpha(
+                                                    request_bytes,
+                                                    extracted.file_count,
+                                                    extracted.edge_count,
+                                                    extracted.entry_file_index,
+                                                    workspace,
+                                                    response_output
+                                                )
+                                            },
+                                        extracted.status == EXTRACT_NEEDS_ACTIVATION ->
+                                            Dispatch::Activate {
+                                                subject: BuildSubject {
+                                                    package_count: structure.package_count as u64,
+                                                    root: structure.root_package,
+                                                    member_count: extracted.member_count,
+                                                    file_count: extracted.file_count,
+                                                    product_edge_count: extracted.edge_count,
+                                                    build_edge_count: extracted.build_edge_count
+                                                }
+                                            },
                                         extracted.status == EXTRACT_MALFORMED || extracted.status == EXTRACT_REJECT_SUBJECT -> {
                                             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
                                                 response_output,
@@ -1042,7 +1101,9 @@ public machine handle_standalone_request_with_workspace(
                                                 0u64,
                                                 0u64
                                             );
-                                            dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                                            Dispatch::Respond {
+                                                outcome: dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
+                                            }
                                         },
                                         extracted.status == EXTRACT_EMPTY_SUBJECT -> {
                                             let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
@@ -1056,22 +1117,11 @@ public machine handle_standalone_request_with_workspace(
                                                 0u64,
                                                 0u64
                                             );
-                                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                                            Dispatch::Respond {
+                                                outcome: dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                                            }
                                         },
-                                        _ -> {
-                                            let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                                response_output,
-                                                |standalone|::HALT_INCOMPLETE,
-                                                |standalone|::SPACE_NONE,
-                                                CODE_COVERAGE_REQUEST_SEMANTICS,
-                                                0u64,
-                                                0u32,
-                                                0u32,
-                                                0u64,
-                                                0u64
-                                            );
-                                            dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                                        }
+                                        _ -> Dispatch::Respond { outcome: unsupported_request(response_output) }
                                     }
                                 }
                             }
@@ -1081,19 +1131,6 @@ public machine handle_standalone_request_with_workspace(
             }
         }
     }
-}
-
-public machine handle_standalone_request(
-    request_bytes: @[u8],
-    truncated: bool,
-    response_output: @mutable [u8]
-) -> StandaloneDispatchOutcome
-    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
-    ensures result.response_length <= response_output.length
-    reaches none
-    crashes? Trap {
-    mutable workspace: AlphaCompileWorkspace;
-    handle_standalone_request_with_workspace(request_bytes, truncated, @mutable workspace, response_output)
 }
 
 machine dispatch_result(
@@ -1174,44 +1211,38 @@ machine write_response_and_exit(
     |process_exit|::ProcessExit::exit_process(exit_code);
 }
 
-public machine run()
-    reaches |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit
-    blocks?
-    crashes? Trap
-    crashes? Abort
-    terminates? {
-    mutable request_buffer: [u8; ALPHA_REQUEST_STAGING_CAPACITY];
-    mutable response_buffer: [u8; ALPHA_RESPONSE_CAPACITY];
-    mutable compile_workspace: AlphaCompileWorkspace;
-    let read_outcome: RequestReadOutcome = blocks? read_request_stream(@mutable request_buffer[..], 0u64, ALPHA_REQUEST_STAGING_CAPACITY);
-    transition read_outcome.ok {
+public machine read_request(
+    buffer: @mutable [u8]
+) -> RequestReadOutcome
+    requires buffer.length == ALPHA_REQUEST_STAGING_CAPACITY
+    ensures result.bytes_read <= buffer.length
+    reaches |process|::StandardInput
+    blocks? {
+    blocks? read_request_stream(buffer, 0, buffer.length)
+}
+
+public machine respond(
+    response: @mutable [u8],
+    outcome: StandaloneDispatchOutcome
+)
+    reaches |process|::StandardOutput + |process_exit|::ProcessExit {
+    transition outcome.encoded && outcome.response_length <= response.length {
+        true -> write_response_and_exit(@response[..outcome.response_length], outcome.exit_code),
         false -> {
             let fallback: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                @mutable response_buffer[..],
+                response,
                 |standalone|::HALT_INTERNAL_FAILURE,
                 |standalone|::SPACE_INTERNAL_ROW,
-                1u32,
-                0u64,
-                0u32,
-                0u32,
-                0u64,
-                0u64
+                1,
+                0,
+                0,
+                0,
+                0,
+                0
             );
-            transition fallback.encoded && fallback.length <= ALPHA_RESPONSE_CAPACITY {
-                true -> write_response_and_exit(@response_buffer[..fallback.length], ALPHA_EXIT_INTERNAL_FAILURE),
-                false -> write_response_and_exit(@response_buffer[..0u64], ALPHA_EXIT_INTERNAL_FAILURE)
-            }
-        },
-        true -> {
-            let dispatch: StandaloneDispatchOutcome = handle_standalone_request_with_workspace(
-                @request_buffer[..read_outcome.bytes_read],
-                read_outcome.truncated,
-                @mutable compile_workspace,
-                @mutable response_buffer[..]
-            );
-            transition dispatch.encoded {
-                true -> write_response_and_exit(@response_buffer[..dispatch.response_length], dispatch.exit_code),
-                false -> write_response_and_exit(@response_buffer[..0u64], ALPHA_EXIT_INTERNAL_FAILURE)
+            transition fallback.encoded && fallback.length <= response.length {
+                true -> write_response_and_exit(@response[..fallback.length], ALPHA_EXIT_INTERNAL_FAILURE),
+                false -> write_response_and_exit(@response[..0], ALPHA_EXIT_INTERNAL_FAILURE)
             }
         }
     }

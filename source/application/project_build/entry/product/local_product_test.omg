@@ -417,6 +417,18 @@ public machine test_two_targets_select_different_local_machines(
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_WINDOWS_X64, 2) in |local|::Selection::Missing);
     |fixture|::check(select(@roots, @build_file, "other", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) in |local|::Selection::Refused);
+    // An Alpha binding is selected by its executed slot, even when
+    // another target has an earlier binding on the same source page.
+    let apple: u32 = roots.rows[1].slot;
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_ALPHA_BOOTSTRAP, 1) {
+        |local|::Selection::Selected { slot, symbol } -> |fixture|::check(slot.owner == |targets|::PROFILE_ALPHA_BOOTSTRAP && symbol == (primary as u64)),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_ALPHA_BOOTSTRAP, 0) in |local|::Selection::Refused);
+    roots.rows[1].slot = apple;
     // Target selection cannot hide a malformed binding for another profile.
     typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_U32);
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::UnexpectedResult);
@@ -651,6 +663,11 @@ public machine test_plan_requires_the_executed_build_operand()
     roots.count = 2;
     |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(@test.product, @roots, true, "root slot `linux_x86_64::ProgramEntry` is already bound to `|app|::start`; it cannot also bind `|app|::main`");
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
+    |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
+    |fixture|::check(test.product.validated.binding_count == 1 && test.product.validated.binding_indices[0] == 1);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
+    |fixture|::check(test.product.validated.binding_count == 1 && test.product.validated.binding_indices[0] == 0);
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
     |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(

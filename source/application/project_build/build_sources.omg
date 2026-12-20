@@ -868,7 +868,7 @@ public machine retain_child(
     }
 }
 
-data Retained<'source, 'catalog> [copy] {
+public data Retained<'source, 'catalog> [copy] {
     case Local;
     case Bundled(bytes: @'source [u8], entries: @'catalog [|member|::Entry]);
 }
@@ -963,7 +963,7 @@ machine discover_retained<'source, 'catalog>(
     }
 }
 
-machine load_retained<'source, 'catalog>(
+public machine load_retained<'source, 'catalog>(
     requests: @|authored|::EntryImports,
     frozen: @Successors,
     origin: Retained<'source, 'catalog>,
