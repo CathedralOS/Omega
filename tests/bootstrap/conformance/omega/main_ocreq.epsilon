@@ -264,9 +264,23 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
     }
 
     machine prepare_builds() {
-        transition (self.structure.stage_count == 0) || ((self.structure.stage_count <= 2048) &&
-            (self.compiler.parser.sources.request_builds[self.structure.root_package].path.end > 0)) {
-            true -> activate()
+        transition self.structure.stage_count <= 2048 {
+            true -> build_inputs(0)
+            _ -> build_incomplete()
+        }
+    }
+    // Only the application has a Build input scope here. A default Build
+    // consumes none of its supplied bindings. An authored handoff still
+    // matches every registration. Neither adds aliases to the Product.
+    machine build_inputs(index: i32) {
+        transition index < self.structure.stage_count {
+            true -> requester(index)
+            _ -> activate()
+        }
+    }
+    machine requester(index: i32) {
+        transition self.structure.stage_edges[index].requester == self.structure.root_package {
+            true -> build_inputs(index + 1)
             _ -> build_incomplete()
         }
     }

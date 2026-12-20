@@ -20,7 +20,8 @@ file out of Product scope and gives the next stage a fresh plan. Missing
 files, cycles and invalid stages cannot fall back to `main`.
 
 Default-build applications use the sole source file or `main.omg` and can
-reach dependencies through Product edges. D keeps local Builds outside
+reach dependencies through Product edges. Supplied Build inputs remain
+private to that scope even when both scopes use the same alias. D keeps local Builds outside
 Product file ordinals and evaluates suppliers before their requesters.
 Each executed Package declaration must match its owner. A ground Build
 can register a Product dependency by canonical relative path within one
@@ -227,7 +228,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 18,882 | `19db8fb4874f87a780b2fe6dee016af1d19366c08ec17bab847c27926537d073` |
+| `main_ocreq.epsilon` | 19,366 | `8c4029b516b5a0e2917f34ee2090d1c4dddcc93e6c74ed90a98303721d9f39d2` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
