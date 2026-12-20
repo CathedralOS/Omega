@@ -2,7 +2,6 @@ use model/observations_model.omg as oar;
 use lowering/reference_establishment_and_transfers.omg as ret;
 use lowering/stored_calls.omg as sc;
 use lowering/views_and_backings.omg as vb;
-use observations_and_references.omg as oare;
 
 public trait ObservationsAndReferencesTests {
     machine run()
@@ -851,7 +850,10 @@ public machine test_reference_establishment_and_copies()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
     reaches none {
-    mutable st: |ret|::RefTransferState;
+    mutable counts: |ret|::RefTransferCounts = |ret|::ref_transfer_counts_init();
+    mutable refs: [|ret|::LiveRefSlot; 6];
+    mutable homes: [|ret|::LiveHomeSlot; 6];
+    mutable views: [|ret|::LiveViewSlot; 1];
 
     // 1. establish_trusted: BorrowAt::slice, BorrowAt::ref, UpgradeMutability::view, UpgradeMutability::ref
     mutable ts: |ret|::EstablishTrustedSpec;
@@ -864,10 +866,10 @@ public machine test_reference_establishment_and_copies()
     ts.result_qual_estabs_empty = true;
     ts.result_home_ok = true;
     ts.has_native_slice_access = true;
-    let t_slice: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(@mutable st, @ts);
+    let t_slice: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(@mutable counts, @mutable homes[..], @mutable views[..], @mutable refs[..], @ts);
     require_true(t_slice.err == |ret|::RET_OK && t_slice.inserted_view && t_slice.inserted_home);
     // Negative twin: duplicate place fails closed
-    require_true(|ret|::lower_establish_trusted(@mutable st, @ts).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|ret|::lower_establish_trusted(@mutable counts, @mutable homes[..], @mutable views[..], @mutable refs[..], @ts).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     ts.kind = |ret|::TRUSTED_BORROW_AT_REF;
     ts.op_id = 2u64;
@@ -878,7 +880,7 @@ public machine test_reference_establishment_and_copies()
     ts.result_ref_referent = 201u64;
     ts.address_scalar_admitted = true;
     ts.has_native_roots = true;
-    let t_ref: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(@mutable st, @ts);
+    let t_ref: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(@mutable counts, @mutable homes[..], @mutable views[..], @mutable refs[..], @ts);
     require_true(t_ref.err == |ret|::RET_OK && t_ref.inserted_ref && t_ref.referent_type == 201u64);
 
     // UpgradeMutability::ref appends Referent to pointee path
@@ -890,12 +892,12 @@ public machine test_reference_establishment_and_copies()
     ts.upgrade_shapes_match = true;
     ts.normalized_source_ok = true;
     ts.formation_indices_ok = true;
-    let t_upg: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(@mutable st, @ts);
+    let t_upg: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(@mutable counts, @mutable homes[..], @mutable views[..], @mutable refs[..], @ts);
     require_true(t_upg.err == |ret|::RET_OK && t_upg.pointee_appended_referent && t_upg.inserted_ref);
     // Negative twin: non-SharedBorrow source rejected
     ts.result_place = 13u64;
     ts.source_access = |oar|::ACCESS_MUTABLE_BORROW;
-    require_true(|ret|::lower_establish_trusted(@mutable st, @ts).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|ret|::lower_establish_trusted(@mutable counts, @mutable homes[..], @mutable views[..], @mutable refs[..], @ts).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // 2. establish_reference (with scalar storage mode)
     mutable er: |ret|::EstablishRefSpec;
@@ -911,7 +913,7 @@ public machine test_reference_establishment_and_copies()
     er.formation_indices_ok = true;
     er.normalized_source_ok = true;
     er.result_home_ok = true;
-    let er_ok: |ret|::RefLoweringOut = |ret|::lower_establish_reference(@mutable st, @er);
+    let er_ok: |ret|::RefLoweringOut = |ret|::lower_establish_reference(@mutable counts, @mutable homes[..], @mutable refs[..], @er);
     require_true(er_ok.err == |ret|::RET_OK && er_ok.inserted_ref);
 
     // 3. establish_fixed_array_view: distinct RET_ERR_UNSUPPORTED_FIXED_ARRAY_VIEW_REF on extent mismatch
@@ -930,9 +932,9 @@ public machine test_reference_establishment_and_copies()
     fav.formation_indices_ok = true;
     fav.normalized_source_ok = true;
     fav.result_home_ok = true;
-    require_true(|ret|::lower_establish_fixed_array_view(@mutable st, @fav).err == |ret|::RET_ERR_UNSUPPORTED_FIXED_ARRAY_VIEW_REF);
+    require_true(|ret|::lower_establish_fixed_array_view(@mutable counts, @mutable homes[..], @mutable refs[..], @fav).err == |ret|::RET_ERR_UNSUPPORTED_FIXED_ARRAY_VIEW_REF);
     fav.requested_extent = 8u64;
-    require_true(|ret|::lower_establish_fixed_array_view(@mutable st, @fav).err == |ret|::RET_OK);
+    require_true(|ret|::lower_establish_fixed_array_view(@mutable counts, @mutable homes[..], @mutable refs[..], @fav).err == |ret|::RET_OK);
 
     // 4. establish_access_reference: rejects RepresentationView origin & non-unique plans
     mutable ar: |ret|::EstablishAccessRefSpec;
@@ -951,9 +953,9 @@ public machine test_reference_establishment_and_copies()
     ar.normalized_source_ok = true;
     ar.origin_has_rep_view = true;
     ar.result_home_ok = true;
-    require_true(|ret|::lower_establish_access_reference(@mutable st, @ar).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|ret|::lower_establish_access_reference(@mutable counts, @mutable homes[..], @mutable refs[..], @ar).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
     ar.origin_has_rep_view = false;
-    require_true(|ret|::lower_establish_access_reference(@mutable st, @ar).err == |ret|::RET_OK);
+    require_true(|ret|::lower_establish_access_reference(@mutable counts, @mutable homes[..], @mutable refs[..], @ar).err == |ret|::RET_OK);
 
     // 5. copies.rs: storage_cursor, classify_referent_step_origins, element_view relative path & slot normalization
     mutable sc: |ret|::StorageCursorSpec;
@@ -966,38 +968,37 @@ public machine test_reference_establishment_and_copies()
     sc.expected_type = 302u64;
     sc.has_param_or_block_param = true;
     sc.param_type_matches_root = true;
-    sc.path.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 2u64 };
-    sc.path.len = 1u64;
+    mutable cursor_path: [|ret|::RefPathSeg; 1];
+    cursor_path[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 2u64 };
     sc.selected_is_reference = true;
     sc.selected_referent = 302u64;
-    let sc_out: |ret|::StorageCursorOut = |ret|::validate_storage_cursor(@sc);
+    let sc_out: |ret|::StorageCursorOut = |ret|::validate_storage_cursor(@sc, @cursor_path[..]);
     require_true(sc_out.err == |ret|::RET_OK && sc_out.appended_referent);
 
     // Negative twin: RuntimeIndex in cursor fallback path rejected
-    sc.path.segs[0u64].kind = |ret|::RSEG_RUNTIME_INDEX;
-    require_true(|ret|::validate_storage_cursor(@sc).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    cursor_path[0u64].kind = |ret|::RSEG_RUNTIME_INDEX;
+    require_true(|ret|::validate_storage_cursor(@sc, @cursor_path[..]).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Mixed external + local origins fail closed; external-only yields REGIONS_EXTERNAL_NONE
-    mutable origs: [|ret|::OriginStepSpec; 8];
+    mutable origs: [|ret|::OriginStepSpec; 2];
     origs[0u64] = |ret|::OriginStepSpec { base_kind: |ret|::ORIG_BASE_NATIVE_ADDRESS, cursor_ok: false };
-    require_true(|ret|::classify_referent_step_origins(@origs, 1u64) == |ret|::REGIONS_EXTERNAL_NONE);
+    require_true(|ret|::classify_referent_step_origins(@origs[..1]) == |ret|::REGIONS_EXTERNAL_NONE);
     origs[1u64] = |ret|::OriginStepSpec { base_kind: |ret|::ORIG_BASE_LOCAL, cursor_ok: true };
-    require_true(|ret|::classify_referent_step_origins(@origs, 2u64) == |ret|::REGIONS_ERR);
+    require_true(|ret|::classify_referent_step_origins(@origs[..2]) == |ret|::REGIONS_ERR);
 
     // Element-view wildcard match (RuntimeIndex matches FixedIndex) & AllElements normalization
-    mutable pfx: |ret|::RefPath;
-    pfx.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_RUNTIME_INDEX, id: 9u64 };
-    pfx.len = 1u64;
-    mutable stored: |ret|::RefPath;
-    stored.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIXED_INDEX, id: 3u64 };
-    stored.segs[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
-    stored.len = 2u64;
-    require_true(|ret|::element_view_relative_path_matches(@pfx, @stored));
+    mutable pfx: [|ret|::RefPathSeg; 1];
+    pfx[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_RUNTIME_INDEX, id: 9u64 };
+    mutable stored: [|ret|::RefPathSeg; 2];
+    stored[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIXED_INDEX, id: 3u64 };
+    stored[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
+    require_true(|ret|::element_view_relative_path_matches(@pfx[..], @stored[..]));
 
-    mutable is_ev: [bool; 8];
+    mutable is_ev: [bool; 1];
     is_ev[0u64] = true;
-    let norm: |ret|::RefPath = |ret|::normalize_element_view_slot(@pfx, @is_ev);
-    require_true(norm.len == 1u64 && norm.segs[0u64].kind == |ret|::RSEG_ALL_ELEMENTS);
+    mutable normalized: [|ret|::RefPathSeg; 1];
+    let norm: |ret|::NormalizeElementViewOut = |ret|::normalize_element_view_slot(@pfx[..], @is_ev[..], @mutable normalized[..]);
+    require_true(norm.err == |ret|::RET_OK && norm.count == 1u64 && normalized[0u64].kind == |ret|::RSEG_ALL_ELEMENTS);
 
     // validate_copied_leaf: packed witness matches by reference access
     mutable cl: |ret|::CopiedLeafCheckSpec;
@@ -1014,10 +1015,10 @@ public machine test_reference_establishment_and_copies()
     cl.is_packed_witness = true;
     cl.expected_ref_access = |oar|::ACCESS_SHARED_BORROW;
     cl.actual_ref_access = |oar|::ACCESS_SHARED_BORROW;
-    let cl_ok: |ret|::RefLoweringOut = |ret|::validate_copied_leaf(@st, @cl);
+    let cl_ok: |ret|::RefLoweringOut = |ret|::validate_copied_leaf(@counts, @homes[..], @refs[..], @cl);
     require_true(cl_ok.err == |ret|::RET_OK && cl_ok.copied_count == 1u64);
     cl.actual_ref_access = |oar|::ACCESS_MUTABLE_BORROW;
-    require_true(|ret|::validate_copied_leaf(@st, @cl).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|ret|::validate_copied_leaf(@counts, @homes[..], @refs[..], @cl).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 }
 
 public machine test_block_transfers_rehoming_and_successor_validation()
@@ -1025,69 +1026,96 @@ public machine test_block_transfers_rehoming_and_successor_validation()
     crashes? Trap
     reaches none {
     // 1. validate_block_scalar_parameters: entry skipped, invalid shape -> VALUE_TYPE_MISMATCH, duplicate -> DUPLICATE_VALUE
-    mutable bparams: [|ret|::BlockScalarParamSpec; 16];
+    mutable seen: [u64; 3];
+    mutable bparams: [|ret|::BlockScalarParamSpec; 3];
     bparams[0u64] = |ret|::BlockScalarParamSpec { is_entry_block: true, value_id: 1u64, shape_valid: false };
     bparams[1u64] = |ret|::BlockScalarParamSpec { is_entry_block: false, value_id: 10u64, shape_valid: true };
     bparams[2u64] = |ret|::BlockScalarParamSpec { is_entry_block: false, value_id: 11u64, shape_valid: true };
-    require_true(|ret|::validate_block_scalar_parameters(@bparams, 3u64) == |ret|::RET_OK);
+    require_true(|ret|::validate_block_scalar_parameters(@bparams[..], @mutable seen[..]) == |ret|::RET_OK);
     bparams[2u64].value_id = 10u64;
-    require_true(|ret|::validate_block_scalar_parameters(@bparams, 3u64) == |ret|::RET_ERR_DUPLICATE_VALUE);
+    require_true(|ret|::validate_block_scalar_parameters(@bparams[..], @mutable seen[..]) == |ret|::RET_ERR_DUPLICATE_VALUE);
     bparams[2u64].value_id = 12u64;
     bparams[2u64].shape_valid = false;
-    require_true(|ret|::validate_block_scalar_parameters(@bparams, 3u64) == |ret|::RET_ERR_VALUE_TYPE_MISMATCH);
+    require_true(|ret|::validate_block_scalar_parameters(@bparams[..], @mutable seen[..]) == |ret|::RET_ERR_VALUE_TYPE_MISMATCH);
 
     // 2. re_home_bound_references: affine move vs unrestricted copy (MutableBorrow copy rejected)
-    mutable st: |ret|::RefTransferState;
-    mutable p_sub: |ret|::RefPath;
-    p_sub.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
-    p_sub.segs[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 2u64 };
-    p_sub.len = 2u64;
-    st.refs[0u64] = |ret|::LiveRefSlot {
+    mutable counts: |ret|::RefTransferCounts = |ret|::ref_transfer_counts_init();
+    mutable refs: [|ret|::LiveRefSlot; 2];
+    mutable src: [u64; 1];
+    mutable new_refs: [|ret|::LiveRefSlot; 1];
+    mutable p_sub: [|ret|::RefPathSeg; 2];
+    p_sub[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
+    p_sub[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 2u64 };
+    refs[0u64] = |ret|::LiveRefSlot {
         active: true,
         carrier_place: 50u64,
-        path: p_sub,
+        path_offset: 0u64,
+        path_len: 2u64,
         carrier_type: 500u64,
         referent_type: 501u64,
         carrier_access: |oar|::ACCESS_MUTABLE_BORROW,
         has_captured_access: false,
         has_rep_view_origin: false
     };
-    st.ref_count = 1u64;
+    counts.ref_count = 1u64;
+    counts.path_seg_count = 2u64;
 
-    mutable rb: [|ret|::RehomeBindingSpec; 16];
+    mutable bind_path: [|ret|::RefPathSeg; 1];
+    mutable rb: [|ret|::RehomeBindingSpec; 1];
     rb[0u64].binding_param = 60u64;
     rb[0u64].param_place = 60u64;
     rb[0u64].param_access = |oar|::ACCESS_OWNED;
     rb[0u64].param_multiplicity = |oar|::MULTIPLICITY_UNRESTRICTED;
     rb[0u64].arg_place = 50u64;
     rb[0u64].arg_access = |oar|::ACCESS_OWNED;
-    rb[0u64].arg_path.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
-    rb[0u64].arg_path.len = 1u64;
+    bind_path[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
+    rb[0u64].arg_path_len = 1u64;
     rb[0u64].value_input_unrestricted = true;
     rb[0u64].leaf_referent_matches = true;
     rb[0u64].new_carrier_type = 510u64;
 
     // Negative twin: unrestricted copy of a MutableBorrow reference fails closed
-    require_true(|ret|::re_home_bound_references(@mutable st, @rb, 1u64, 1u64, true).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|ret|::re_home_bound_references(
+        @mutable counts,
+        @mutable refs[..],
+        @p_sub[..],
+        @rb[..],
+        @bind_path[..],
+        1u64,
+        true,
+        @mutable src[..],
+        @mutable new_refs[..]
+    ).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // Positive twin: affine move re-homes place 50.[F1,F2] -> place 60.[F2] and deactivates source slot
     rb[0u64].param_multiplicity = |oar|::MULTIPLICITY_AFFINE;
-    let rh_ok: |ret|::RefLoweringOut = |ret|::re_home_bound_references(@mutable st, @rb, 1u64, 1u64, true);
-    require_true(rh_ok.err == |ret|::RET_OK && rh_ok.rehomed_count == 1u64 && !st.refs[0u64].active && st.refs[1u64].active);
-    require_true(st.refs[1u64].carrier_place == 60u64 && st.refs[1u64].path.len == 1u64 && st.refs[1u64].carrier_type == 510u64);
+    let rh_ok: |ret|::RefLoweringOut = |ret|::re_home_bound_references(
+        @mutable counts,
+        @mutable refs[..],
+        @p_sub[..],
+        @rb[..],
+        @bind_path[..],
+        1u64,
+        true,
+        @mutable src[..],
+        @mutable new_refs[..]
+    );
+    require_true(rh_ok.err == |ret|::RET_OK && rh_ok.rehomed_count == 1u64 && !refs[0u64].active && refs[1u64].active);
+    require_true(refs[1u64].carrier_place == 60u64 && refs[1u64].path_offset == 1u64 && refs[1u64].path_len == 1u64 && refs[1u64].carrier_type == 510u64);
 
     // 3. validate_terminator_successors: AddressJoin, DescriptorJoin, Ordinary (crosses_loan_leaf rejection)
-    mutable edge1: |ret|::SuccessorEdgeSpec;
+    mutable edge1: |ret|::SuccessorEdgeHeader;
+    mutable structural: [|ret|::StructuralEdgeBindingSpec; 3];
+    mutable scalar: [|ret|::ScalarEdgeBindingSpec; 1];
+    mutable edge_path: [|ret|::RefPathSeg; 2];
     edge1.target_block_found = true;
-    edge1.scalar_binding_count = 1u64;
     edge1.block_scalar_param_count = 1u64;
-    edge1.structural_binding_count = 3u64;
     edge1.block_structural_param_count = 3u64;
     // Binding 0: AddressJoin (LiveView -> SharedBorrow)
-    edge1.structural_bindings[0u64].kind = |ret|::BIND_KIND_ADDRESS_JOIN;
-    edge1.structural_bindings[0u64].binding_param = 70u64;
-    edge1.structural_bindings[0u64].param_place = 70u64;
-    edge1.structural_bindings[0u64].address_join_spec = |ret|::AddressJoinArgSpec {
+    structural[0u64].kind = |ret|::BIND_KIND_ADDRESS_JOIN;
+    structural[0u64].binding_param = 70u64;
+    structural[0u64].param_place = 70u64;
+    structural[0u64].address_join_spec = |ret|::AddressJoinArgSpec {
         arg_access: |oar|::ACCESS_SHARED_BORROW,
         param_access: |oar|::ACCESS_SHARED_BORROW,
         is_address_projection: true,
@@ -1098,29 +1126,29 @@ public machine test_block_transfers_rehoming_and_successor_validation()
         borrowed_referent_matches_param: true
     };
     // Binding 1: DescriptorJoin (backed by storage_backs_view_param)
-    edge1.structural_bindings[1u64].kind = |ret|::BIND_KIND_DESCRIPTOR_JOIN;
-    edge1.structural_bindings[1u64].binding_param = 71u64;
-    edge1.structural_bindings[1u64].param_place = 71u64;
-    edge1.structural_bindings[1u64].param_access = |oar|::ACCESS_SHARED_BORROW;
-    edge1.structural_bindings[1u64].param_type = 800u64;
-    edge1.structural_bindings[1u64].arg_access = |oar|::ACCESS_SHARED_BORROW;
-    edge1.structural_bindings[1u64].descriptor_projection_ok = true;
-    edge1.structural_bindings[1u64].descriptor_selected_type = 801u64;
-    edge1.structural_bindings[1u64].storage_backs_view_param = true;
+    structural[1u64].kind = |ret|::BIND_KIND_DESCRIPTOR_JOIN;
+    structural[1u64].binding_param = 71u64;
+    structural[1u64].param_place = 71u64;
+    structural[1u64].param_access = |oar|::ACCESS_SHARED_BORROW;
+    structural[1u64].param_type = 800u64;
+    structural[1u64].arg_access = |oar|::ACCESS_SHARED_BORROW;
+    structural[1u64].descriptor_projection_ok = true;
+    structural[1u64].descriptor_selected_type = 801u64;
+    structural[1u64].storage_backs_view_param = true;
     // Binding 2: Ordinary Owned transfer
-    edge1.structural_bindings[2u64].kind = |ret|::BIND_KIND_ORDINARY;
-    edge1.structural_bindings[2u64].binding_param = 72u64;
-    edge1.structural_bindings[2u64].param_place = 72u64;
-    edge1.structural_bindings[2u64].param_access = |oar|::ACCESS_OWNED;
-    edge1.structural_bindings[2u64].param_multiplicity = |oar|::MULTIPLICITY_AFFINE;
-    edge1.structural_bindings[2u64].param_type = 900u64;
-    edge1.structural_bindings[2u64].arg_place = 60u64;
-    edge1.structural_bindings[2u64].arg_access = |oar|::ACCESS_OWNED;
-    edge1.structural_bindings[2u64].value_input_ok = true;
-    edge1.structural_bindings[2u64].value_input_multiplicity = |oar|::MULTIPLICITY_AFFINE;
-    edge1.structural_bindings[2u64].argument_type_found = true;
-    edge1.structural_bindings[2u64].argument_type = 900u64;
-    edge1.scalar_bindings[0u64] = |ret|::ScalarEdgeBindingSpec {
+    structural[2u64].kind = |ret|::BIND_KIND_ORDINARY;
+    structural[2u64].binding_param = 72u64;
+    structural[2u64].param_place = 72u64;
+    structural[2u64].param_access = |oar|::ACCESS_OWNED;
+    structural[2u64].param_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    structural[2u64].param_type = 900u64;
+    structural[2u64].arg_place = 60u64;
+    structural[2u64].arg_access = |oar|::ACCESS_OWNED;
+    structural[2u64].value_input_ok = true;
+    structural[2u64].value_input_multiplicity = |oar|::MULTIPLICITY_AFFINE;
+    structural[2u64].argument_type_found = true;
+    structural[2u64].argument_type = 900u64;
+    scalar[0u64] = |ret|::ScalarEdgeBindingSpec {
         binding_param: 1u64,
         param_value: 1u64,
         binding_scalar_type: 4u8,
@@ -1128,47 +1156,84 @@ public machine test_block_transfers_rehoming_and_successor_validation()
         resolved_scalar_found: true,
         resolved_scalar_type: 4u8
     };
-    require_true(|ret|::validate_terminator_successors(@st, |ret|::TERM_JUMP, @edge1, @edge1) == |ret|::RET_OK);
+    require_true(|ret|::validate_terminator_successors(
+        @counts,
+        @refs[..],
+        @p_sub[..],
+        |ret|::TERM_JUMP,
+        @edge1,
+        @structural[..],
+        @edge_path[..],
+        @scalar[..],
+        @edge1,
+        @structural[..],
+        @edge_path[..],
+        @scalar[..]
+    ) == |ret|::RET_OK);
 
     // Negative twin: DescriptorJoin with mismatched representation fails with RET_ERR_DESCRIPTOR_STATE_BINDING_MISMATCH
-    edge1.structural_bindings[1u64].storage_backs_view_param = false;
-    require_true(|ret|::validate_terminator_successors(@st, |ret|::TERM_JUMP, @edge1, @edge1) == |ret|::RET_ERR_DESCRIPTOR_STATE_BINDING_MISMATCH);
-    edge1.structural_bindings[1u64].storage_backs_view_param = true;
+    structural[1u64].storage_backs_view_param = false;
+    require_true(|ret|::validate_terminator_successors(
+        @counts,
+        @refs[..],
+        @p_sub[..],
+        |ret|::TERM_JUMP,
+        @edge1,
+        @structural[..],
+        @edge_path[..],
+        @scalar[..],
+        @edge1,
+        @structural[..],
+        @edge_path[..],
+        @scalar[..]
+    ) == |ret|::RET_ERR_DESCRIPTOR_STATE_BINDING_MISMATCH);
+    structural[1u64].storage_backs_view_param = true;
 
     // Negative twin: Ordinary binding crossing active loan leaf place 60.[F2] via [F2, F3] fails with RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH
-    edge1.structural_bindings[2u64].arg_path.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 2u64 };
-    edge1.structural_bindings[2u64].arg_path.segs[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 3u64 };
-    edge1.structural_bindings[2u64].arg_path.len = 2u64;
-    edge1.structural_bindings[2u64].is_static_projection = true;
-    require_true(|ret|::validate_terminator_successors(@st, |ret|::TERM_CONDITIONAL, @edge1, @edge1) == |ret|::RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH);
+    edge_path[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 2u64 };
+    edge_path[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 3u64 };
+    structural[2u64].arg_path_len = 2u64;
+    structural[2u64].is_static_projection = true;
+    require_true(|ret|::validate_terminator_successors(
+        @counts,
+        @refs[..],
+        @p_sub[..],
+        |ret|::TERM_CONDITIONAL,
+        @edge1,
+        @structural[..],
+        @edge_path[..],
+        @scalar[..],
+        @edge1,
+        @structural[..],
+        @edge_path[..],
+        @scalar[..]
+    ) == |ret|::RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH);
 }
 
-public machine test_wired_all_observations_and_references_entrypoints()
+public machine test_observation_fields_reference_paths_and_carrier_sizes()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
     reaches none {
     // 1. observations_and_references.omg (fail-closed on empty type table)
     let empty_types: [|oar|::TypeDescriptor; 0] = [];
-    let field: |oar|::OpenedReferenceField = |oare|::oar_opened_reference_field_new(@empty_types[..], 1u64, 2u64);
+    let field: |oar|::OpenedReferenceField = |oar|::opened_reference_field_new(@empty_types[..], 1u64, 2u64);
     require_true(!field.valid);
 
     // 2. reference_establishment_and_transfers.omg
-    mutable p1: |ret|::RefPath;
-    p1.len = 1u64;
-    p1.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 7u64 };
-    mutable p2: |ret|::RefPath;
-    p2.len = 1u64;
-    p2.segs[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 8u64 };
-    require_true(|oare|::oar_rpath_eq(@p1, @p1));
-    require_true(!|oare|::oar_rpath_eq(@p1, @p2));
+    mutable p1: [|ret|::RefPathSeg; 1];
+    p1[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 7u64 };
+    mutable p2: [|ret|::RefPathSeg; 1];
+    p2[0u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 8u64 };
+    require_true(|ret|::rpath_eq(@p1[..], @p1[..]));
+    require_true(!|ret|::rpath_eq(@p1[..], @p2[..]));
 
     // 3. stored_calls.omg (positive Owned covers SharedBorrow vs fail-closed unknown requested access)
-    require_true(|oare|::oar_structural_access_covers(|oar|::ACCESS_OWNED, |oar|::ACCESS_SHARED_BORROW));
-    require_true(!|oare|::oar_structural_access_covers(|oar|::ACCESS_SHARED_BORROW, 255u8));
+    require_true(|sc|::structural_access_covers(|oar|::ACCESS_OWNED, |oar|::ACCESS_SHARED_BORROW));
+    require_true(!|sc|::structural_access_covers(|oar|::ACCESS_SHARED_BORROW, 255u8));
 
     // 4. views_and_backings.omg (positive BorrowedView vs fail-closed Other carrier)
-    let ok_sz: |vb|::OptionalU64Value = |oare|::oar_resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BorrowedView, 0u64);
-    let bad_sz: |vb|::OptionalU64Value = |oare|::oar_resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::Other, 16u64);
+    let ok_sz: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BorrowedView, 0u64);
+    let bad_sz: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::Other, 16u64);
     require_true(ok_sz.valid && ok_sz.value == 16u64);
     require_true(!bad_sz.valid);
 }
@@ -1181,7 +1246,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
     mutable live: [|oar|::ScalarEntry; 24];
     init_live(@mutable live[..], 0u64);
 
-    mutable st: |oar|::ScalarValuesState = |oare|::oar_scalar_values_state_init();
+    mutable st: |oar|::ScalarValuesState = |oar|::scalar_values_state_init();
     mutable overflow: [|oar|::ScalarEntry; 24];
 
     // Insert 25 new values (first hits fast slot, next 24 fill overflow in reverse order to exercise sorted insertion).
@@ -1189,7 +1254,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
     require_true(st.has_inserted && st.overflow_count == 24u64);
 
     // Negative twin 1: duplicate live value_id (index 23 -> id 1023) fails closed.
-    require_true(!|oare|::oar_scalar_values_insert_into(
+    require_true(!|oar|::scalar_values_insert_into(
         @mutable st,
         @mutable overflow[..],
         @live[..],
@@ -1201,7 +1266,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
     ));
 
     // Negative twin 2: full overflow slice (24/24) rejects 26th insert without corrupting state.
-    require_true(!|oare|::oar_scalar_values_insert_into(
+    require_true(!|oar|::scalar_values_insert_into(
         @mutable st,
         @mutable overflow[..],
         @live[..],
@@ -1214,22 +1279,22 @@ public machine test_unbounded_observations_scalar_values_and_paths()
     require_true(st.overflow_count == 24u64);
 
     // Lookup fast slot (id 2024), sorted overflow extremes (2000, 2023), and live slot past 16 (1023).
-    let got_fast: |oar|::ScalarEntry = |oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2024u64);
-    let got_min: |oar|::ScalarEntry = |oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2000u64);
-    let got_max: |oar|::ScalarEntry = |oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2023u64);
-    let got_live: |oar|::ScalarEntry = |oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 1023u64);
+    let got_fast: |oar|::ScalarEntry = |oar|::scalar_values_get_from(@st, @overflow[..], @live[..], 2024u64);
+    let got_min: |oar|::ScalarEntry = |oar|::scalar_values_get_from(@st, @overflow[..], @live[..], 2000u64);
+    let got_max: |oar|::ScalarEntry = |oar|::scalar_values_get_from(@st, @overflow[..], @live[..], 2023u64);
+    let got_live: |oar|::ScalarEntry = |oar|::scalar_values_get_from(@st, @overflow[..], @live[..], 1023u64);
     require_true(got_fast.kind == |oar|::SCALAR_INT_RUNTIME && got_fast.payload == 524u64);
     require_true(got_min.kind == |oar|::SCALAR_INT_RUNTIME && got_min.payload == 500u64);
     require_true(got_max.kind == |oar|::SCALAR_INT_RUNTIME && got_max.payload == 523u64);
     require_true(got_live.kind == |oar|::SCALAR_BOOL_RUNTIME && got_live.payload == 23u64);
 
     // Remove from overflow (id 2010) and from fast slot (id 2024), verifying remaining entries stay queryable.
-    let rem_ov: |oar|::ScalarEntry = |oare|::oar_scalar_values_remove_inserted_into(@mutable st, @mutable overflow[..], 2010u64);
+    let rem_ov: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted_into(@mutable st, @mutable overflow[..], 2010u64);
     require_true(rem_ov.kind == |oar|::SCALAR_INT_RUNTIME && rem_ov.payload == 510u64 && st.overflow_count == 23u64);
-    require_true(|oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2010u64).kind == |oar|::SCALAR_NONE);
-    let rem_fast: |oar|::ScalarEntry = |oare|::oar_scalar_values_remove_inserted_into(@mutable st, @mutable overflow[..], 2024u64);
+    require_true(|oar|::scalar_values_get_from(@st, @overflow[..], @live[..], 2010u64).kind == |oar|::SCALAR_NONE);
+    let rem_fast: |oar|::ScalarEntry = |oar|::scalar_values_remove_inserted_into(@mutable st, @mutable overflow[..], 2024u64);
     require_true(rem_fast.kind == |oar|::SCALAR_INT_RUNTIME && !st.has_inserted);
-    require_true(|oare|::oar_scalar_values_get_from(@st, @overflow[..], @live[..], 2000u64).payload == 500u64);
+    require_true(|oar|::scalar_values_get_from(@st, @overflow[..], @live[..], 2000u64).payload == 500u64);
 
     // 2. SharedOwnerViewSpec with 12-segment path (> MAX_PATH = 8).
     let view_spec: |oar|::SharedOwnerViewSpec = |oar|::SharedOwnerViewSpec {
@@ -1264,10 +1329,10 @@ public machine test_unbounded_observations_scalar_values_and_paths()
         |oar|::PATH_FIELD,
         |oar|::PATH_INDEX
     ];
-    require_true(|oare|::oar_check_shared_owner_view_with_path(view_spec, @deep_path[..]) == |oar|::ERR_OK);
+    require_true(|oar|::check_shared_owner_view_with_path(view_spec, @deep_path[..]) == |oar|::ERR_OK);
     // Negative twin: forbidden referent segment at index 11 (> MAX_PATH = 8) rejects with ERR_NOT_APPLICABLE.
     deep_path[11u64] = |oar|::PATH_REFERENT;
-    require_true(|oare|::oar_check_shared_owner_view_with_path(view_spec, @deep_path[..]) == |oar|::ERR_NOT_APPLICABLE);
+    require_true(|oar|::check_shared_owner_view_with_path(view_spec, @deep_path[..]) == |oar|::ERR_NOT_APPLICABLE);
 
     machine init_live(
         arr: @mutable [|oar|::ScalarEntry],
@@ -1301,7 +1366,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
             false -> true,
             true -> {
                 let offset: u64 = 24u64 - step;
-                let ok: bool = |oare|::oar_scalar_values_insert_into(
+                let ok: bool = |oar|::scalar_values_insert_into(
                     state,
                     ov,
                     lv,
@@ -1332,10 +1397,10 @@ public machine test_unbounded_ref_establishment_and_transfers()
     deep_stored[12u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 120u64 };
     deep_stored[13u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 130u64 };
 
-    require_true(|oare|::oar_rpath_slice_eq(@deep_prefix[..], @deep_stored[0u64..12u64]));
-    require_true(|oare|::oar_rpath_slice_starts_with(@deep_stored[..], @deep_prefix[..]));
+    require_true(|ret|::rpath_eq(@deep_prefix[..], @deep_stored[0u64..12u64]));
+    require_true(|ret|::rpath_starts_with(@deep_stored[..], @deep_prefix[..]));
 
-    let cursor_spec: |ret|::FlatStorageCursorSpec = |ret|::FlatStorageCursorSpec {
+    let cursor_spec: |ret|::StorageCursorSpec = |ret|::StorageCursorSpec {
         root_type: 10u64,
         selected_type: 20u64,
         expected_type: 30u64,
@@ -1348,41 +1413,41 @@ public machine test_unbounded_ref_establishment_and_transfers()
         param_type_matches_root: true,
         selected_is_reference: true
     };
-    let cursor_ok: |ret|::StorageCursorOut = |oare|::oar_validate_storage_cursor_with_path(@cursor_spec, @deep_prefix[..]);
+    let cursor_ok: |ret|::StorageCursorOut = |ret|::validate_storage_cursor(@cursor_spec, @deep_prefix[..]);
     require_true(cursor_ok.err == |ret|::RET_OK && cursor_ok.appended_referent);
 
     // Negative twin: 12th segment (index 11 > 8) is RSEG_RUNTIME_INDEX -> rejected for static storage cursor,
-    // while element_view_relative_path_matches_slices matches RSEG_RUNTIME_INDEX against RSEG_FIXED_INDEX.
+    // while element_view_relative_path_matches matches RSEG_RUNTIME_INDEX against RSEG_FIXED_INDEX.
     deep_prefix[11u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_RUNTIME_INDEX, id: 99u64 };
     deep_stored[11u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIXED_INDEX, id: 5u64 };
-    require_true(|oare|::oar_validate_storage_cursor_with_path(@cursor_spec, @deep_prefix[..]).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
-    require_true(|oare|::oar_element_view_relative_path_matches_slices(@deep_prefix[..], @deep_stored[..]));
+    require_true(|ret|::validate_storage_cursor(@cursor_spec, @deep_prefix[..]).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|ret|::element_view_relative_path_matches(@deep_prefix[..], @deep_stored[..]));
     deep_stored[11u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 5u64 };
-    require_true(!|oare|::oar_element_view_relative_path_matches_slices(@deep_prefix[..], @deep_stored[..]));
+    require_true(!|ret|::element_view_relative_path_matches(@deep_prefix[..], @deep_stored[..]));
 
     // Normalize 12-segment element view slot (index 11 rewritten to RSEG_ALL_ELEMENTS).
     deep_is_ev[11u64] = true;
     mutable norm_out: [|ret|::RefPathSeg; 12];
-    let norm_res: |ret|::NormalizeElementViewOut = |oare|::oar_normalize_element_view_slot_into(@deep_prefix[..], @deep_is_ev[..], @mutable norm_out[..]);
+    let norm_res: |ret|::NormalizeElementViewOut = |ret|::normalize_element_view_slot(@deep_prefix[..], @deep_is_ev[..], @mutable norm_out[..]);
     require_true(norm_res.err == |ret|::RET_OK && norm_res.count == 12u64 && norm_out[11u64].kind == |ret|::RSEG_ALL_ELEMENTS);
     // Negative twin: undersized output buffer fails closed.
     mutable short_norm_out: [|ret|::RefPathSeg; 11];
-    let norm_bad: |ret|::NormalizeElementViewOut = |oare|::oar_normalize_element_view_slot_into(@deep_prefix[..], @deep_is_ev[..], @mutable short_norm_out[..]);
+    let norm_bad: |ret|::NormalizeElementViewOut = |ret|::normalize_element_view_slot(@deep_prefix[..], @deep_is_ev[..], @mutable short_norm_out[..]);
     require_true(norm_bad.err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW && norm_bad.count == 0u64);
 
     // 12 origins (> MAX_ORIGINS = 8): all local -> REGIONS_LOCAL_OK; 12th external mixed -> REGIONS_ERR.
     mutable origins: [|ret|::OriginStepSpec; 12];
     init_origins(@mutable origins[..], 0u64);
-    require_true(|oare|::oar_classify_referent_step_origins_from(@origins[..]) == |ret|::REGIONS_LOCAL_OK);
+    require_true(|ret|::classify_referent_step_origins(@origins[..]) == |ret|::REGIONS_LOCAL_OK);
     origins[11u64] = |ret|::OriginStepSpec { base_kind: |ret|::ORIG_BASE_NATIVE_ADDRESS, cursor_ok: false };
-    require_true(|oare|::oar_classify_referent_step_origins_from(@origins[..]) == |ret|::REGIONS_ERR);
+    require_true(|ret|::classify_referent_step_origins(@origins[..]) == |ret|::REGIONS_ERR);
 
     // 2. Homes, views, and refs past MAX_HOMES / MAX_VIEWS / MAX_REFS = 16 (20 each).
-    mutable counts: |ret|::RefTransferCounts = |oare|::oar_ref_transfer_counts_init();
+    mutable counts: |ret|::RefTransferCounts = |ret|::ref_transfer_counts_init();
     mutable homes: [|ret|::LiveHomeSlot; 20];
     mutable views: [|ret|::LiveViewSlot; 20];
-    mutable refs: [|ret|::FlatLiveRefSlot; 48];
-    mutable path_segs: [|ret|::RefPathSeg; 512];
+    mutable refs: [|ret|::LiveRefSlot; 60];
+    mutable path_segs: [|ret|::RefPathSeg; 240];
 
     require_true(establish_20_trusted_slices(@mutable counts, @mutable homes[..], @mutable views[..], @mutable refs[..], 0u64));
     require_true(counts.home_count == 20u64 && counts.view_count == 20u64);
@@ -1398,7 +1463,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
     overflow_ts.result_qual_estabs_empty = true;
     overflow_ts.result_home_ok = true;
     overflow_ts.has_native_slice_access = true;
-    require_true(|oare|::oar_lower_establish_trusted_into(@mutable counts, @mutable homes[..], @mutable views[..], @mutable refs[..], @overflow_ts).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|ret|::lower_establish_trusted(@mutable counts, @mutable homes[..], @mutable views[..], @mutable refs[..], @overflow_ts).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
     require_true(counts.home_count == 20u64 && counts.view_count == 20u64);
 
     // Retain 20 deep 12-segment refs (> MAX_REFS = 16 and > 128 path segs = 240 segs).
@@ -1418,71 +1483,101 @@ public machine test_unbounded_ref_establishment_and_transfers()
     cl.expected_referent = 41u64;
     cl.actual_carrier_type = 40u64;
     cl.actual_referent = 41u64;
-    let cl_ok: |ret|::RefLoweringOut = |oare|::oar_validate_copied_leaf_from(@counts, @homes[..], @refs[..], @cl);
+    let cl_ok: |ret|::RefLoweringOut = |ret|::validate_copied_leaf(@counts, @homes[..], @refs[..], @cl);
     require_true(cl_ok.err == |ret|::RET_OK && cl_ok.copied_count == 1u64);
     cl.result_place = 19u64;
-    require_true(|oare|::oar_validate_copied_leaf_from(@counts, @homes[..], @refs[..], @cl).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|ret|::validate_copied_leaf(@counts, @homes[..], @refs[..], @cl).err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
 
     // 3. Block scalar parameters past MAX_VALS = 16 (20 params).
     mutable bparams: [|ret|::BlockScalarParamSpec; 20];
     init_block_params(@mutable bparams[..], 0u64);
     mutable seen_scratch: [u64; 20];
-    require_true(|oare|::oar_validate_block_scalar_parameters_into(@bparams[..], @mutable seen_scratch[..]) == |ret|::RET_OK);
+    require_true(|ret|::validate_block_scalar_parameters(@bparams[..], @mutable seen_scratch[..]) == |ret|::RET_OK);
     // Negative twin 1: undersized seen_scratch (19 slots) rejects 20th param.
-    require_true(|oare|::oar_validate_block_scalar_parameters_into(@bparams[..], @mutable seen_scratch[0u64..19u64]) == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|ret|::validate_block_scalar_parameters(@bparams[..], @mutable seen_scratch[0u64..19u64]) == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
     // Negative twin 2: duplicate value_id at index 19 (> 16) returns RET_ERR_DUPLICATE_VALUE.
     bparams[19u64].value_id = bparams[0u64].value_id;
-    require_true(|oare|::oar_validate_block_scalar_parameters_into(@bparams[..], @mutable seen_scratch[..]) == |ret|::RET_ERR_DUPLICATE_VALUE);
+    require_true(|ret|::validate_block_scalar_parameters(@bparams[..], @mutable seen_scratch[..]) == |ret|::RET_ERR_DUPLICATE_VALUE);
 
     // 4. Re-home 20 bindings past MAX_BINDINGS = 16 with 10-segment prefixes (leaving 2-segment relative paths).
-    mutable rehome_bindings: [|ret|::FlatRehomeBindingSpec; 20];
+    mutable rehome_bindings: [|ret|::RehomeBindingSpec; 20];
     init_rehome_bindings(@mutable rehome_bindings[..], 0u64);
     mutable src_scratch: [u64; 20];
-    mutable new_refs_scratch: [|ret|::FlatLiveRefSlot; 20];
-    mutable new_segs_scratch: [|ret|::RefPathSeg; 40];
-    let rehome_ok: |ret|::RefLoweringOut = |oare|::oar_re_home_bound_references_into(
+    mutable new_refs_scratch: [|ret|::LiveRefSlot; 20];
+    // Reject the entire move before deactivating the first source.
+    let short_dest: |ret|::RefLoweringOut = |ret|::re_home_bound_references(
         @mutable counts,
-        @mutable refs[..],
-        @mutable path_segs[..],
+        @mutable refs[..39],
+        @path_segs[..],
         @rehome_bindings[..],
         @deep_prefix[0u64..10u64],
         20u64,
         true,
         @mutable src_scratch[..],
-        @mutable new_refs_scratch[..],
-        @mutable new_segs_scratch[..]
+        @mutable new_refs_scratch[..]
     );
-    require_true(rehome_ok.err == |ret|::RET_OK && rehome_ok.rehomed_count == 20u64 && counts.ref_count == 40u64 && counts.path_seg_count == 280u64);
+    require_true(short_dest.err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(counts.ref_count == 20u64 && refs[0].active && refs[19].active && counts.path_seg_count == 240u64);
+
+    let rehome_ok: |ret|::RefLoweringOut = |ret|::re_home_bound_references(
+        @mutable counts,
+        @mutable refs[..],
+        @path_segs[..],
+        @rehome_bindings[..],
+        @deep_prefix[0u64..10u64],
+        20u64,
+        true,
+        @mutable src_scratch[..],
+        @mutable new_refs_scratch[..]
+    );
+    require_true(rehome_ok.err == |ret|::RET_OK && rehome_ok.rehomed_count == 20u64 && counts.ref_count == 40u64 && counts.path_seg_count == 240u64
+        && refs[39u64].path_offset == 238u64);
     require_true(!refs[19u64].active && refs[39u64].active && refs[39u64].carrier_place == 2019u64 && refs[39u64].path_len == 2u64);
 
     // Negative twin: re-homing into undersized new_refs_scratch (19 < 20) fails closed without mutating counts.
     mutable counts_before: u64 = counts.ref_count;
-    mutable rehome_copy_bindings: [|ret|::FlatRehomeBindingSpec; 20];
+    mutable rehome_copy_bindings: [|ret|::RehomeBindingSpec; 20];
     init_rehome_copy_bindings(@mutable rehome_copy_bindings[..], 0u64);
-    let rehome_bad: |ret|::RefLoweringOut = |oare|::oar_re_home_bound_references_into(
+    let rehome_bad: |ret|::RefLoweringOut = |ret|::re_home_bound_references(
         @mutable counts,
         @mutable refs[..],
-        @mutable path_segs[..],
+        @path_segs[..],
         @rehome_copy_bindings[..],
         @deep_prefix[10u64..11u64],
         20u64,
         true,
         @mutable src_scratch[..],
-        @mutable new_refs_scratch[0u64..19u64],
-        @mutable new_segs_scratch[..]
+        @mutable new_refs_scratch[0u64..19u64]
     );
     require_true(rehome_bad.err == |ret|::RET_ERR_UNSUPPORTED_CONTROL_FLOW && counts.ref_count == counts_before);
+    require_true(refs[20u64].active && refs[39u64].active && counts.path_seg_count == 240u64);
+
+    // Copy the suffixes of the moved paths with a full segment buffer.
+    let copied: |ret|::RefLoweringOut = |ret|::re_home_bound_references(
+        @mutable counts,
+        @mutable refs[..],
+        @path_segs[..],
+        @rehome_copy_bindings[..],
+        @deep_prefix[10u64..11u64],
+        20u64,
+        true,
+        @mutable src_scratch[..0],
+        @mutable new_refs_scratch[..]
+    );
+    require_true(copied.err == |ret|::RET_OK && copied.rehomed_count == 20u64 && counts.ref_count == 60u64);
+    require_true(counts.path_seg_count == 240u64 && refs[39].active && refs[59].active);
+    require_true(refs[59].carrier_place == 3019u64 && refs[59].path_offset == 239u64 && refs[59].path_len == 1u64);
 
     // 5. Successor edge & conditional terminator validation past MAX_BINDINGS = 16 (20 structural + 20 scalar bindings).
-    mutable struct_bindings: [|ret|::FlatStructuralEdgeBindingSpec; 20];
+    mutable struct_bindings: [|ret|::StructuralEdgeBindingSpec; 20];
     mutable scalar_bindings: [|ret|::ScalarEdgeBindingSpec; 20];
     init_edge_bindings(@mutable struct_bindings[..], @mutable scalar_bindings[..], 0u64);
-    let edge_hdr: |ret|::FlatSuccessorEdgeHeader = |ret|::FlatSuccessorEdgeHeader {
+    let edge_hdr: |ret|::SuccessorEdgeHeader = |ret|::SuccessorEdgeHeader {
         block_scalar_param_count: 20u64,
         block_structural_param_count: 20u64,
         target_block_found: true
     };
-    let term_ok: u8 = |oare|::oar_validate_terminator_successors_from(
+    let term_ok: u8 = |ret|::validate_terminator_successors(
         @counts,
         @refs[..],
         @path_segs[..],
@@ -1504,7 +1599,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
     struct_bindings[19u64].arg_place = 2019u64;
     struct_bindings[19u64].arg_path_offset = 10u64;
     struct_bindings[19u64].arg_path_len = 4u64;
-    let term_bad: u8 = |oare|::oar_validate_successor_edge_from(
+    let term_bad: u8 = |ret|::validate_successor_edge(
         @counts,
         @refs[..],
         @path_segs[..],
@@ -1554,7 +1649,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         cnt: @mutable |ret|::RefTransferCounts,
         hm: @mutable [|ret|::LiveHomeSlot],
         vw: @mutable [|ret|::LiveViewSlot],
-        rf: @mutable [|ret|::FlatLiveRefSlot],
+        rf: @mutable [|ret|::LiveRefSlot],
         i: u64
     ) -> bool
         requires i <= 20u64
@@ -1572,7 +1667,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
                 ts.result_qual_estabs_empty = true;
                 ts.result_home_ok = true;
                 ts.has_native_slice_access = true;
-                let out: |ret|::RefLoweringOut = |oare|::oar_lower_establish_trusted_into(cnt, hm, vw, rf, @ts);
+                let out: |ret|::RefLoweringOut = |ret|::lower_establish_trusted(cnt, hm, vw, rf, @ts);
                 match out.err == |ret|::RET_OK && out.inserted_view && out.inserted_home {
                     false -> false,
                     true -> establish_20_trusted_slices(cnt, hm, vw, rf, i + 1u64)
@@ -1583,7 +1678,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
 
     machine retain_20_deep_refs(
         cnt: @mutable |ret|::RefTransferCounts,
-        rf: @mutable [|ret|::FlatLiveRefSlot],
+        rf: @mutable [|ret|::LiveRefSlot],
         segs: @mutable [|ret|::RefPathSeg],
         path: @[|ret|::RefPathSeg],
         i: u64
@@ -1593,7 +1688,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         transition i < 20u64 {
             false -> true,
             true -> {
-                let err: u8 = |oare|::oar_retain_access_result_into(cnt, rf, segs, 1000u64 + i, path, 60u64, 61u64, true, true);
+                let err: u8 = |ret|::retain_access_result(cnt, rf, segs, 1000u64 + i, path, 60u64, 61u64, true, true);
                 match err == |ret|::RET_OK {
                     false -> false,
                     true -> retain_20_deep_refs(cnt, rf, segs, path, i + 1u64)
@@ -1622,7 +1717,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
     }
 
     machine init_rehome_bindings(
-        arr: @mutable [|ret|::FlatRehomeBindingSpec],
+        arr: @mutable [|ret|::RehomeBindingSpec],
         i: u64
     )
         requires arr.length == 20u64 && i <= 20u64
@@ -1630,7 +1725,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         transition i < 20u64 {
             false -> {},
             true -> {
-                arr[i] = |ret|::FlatRehomeBindingSpec {
+                arr[i] = |ret|::RehomeBindingSpec {
                     binding_param: 2000u64 + i,
                     param_place: 2000u64 + i,
                     arg_place: 1000u64 + i,
@@ -1649,7 +1744,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
     }
 
     machine init_rehome_copy_bindings(
-        arr: @mutable [|ret|::FlatRehomeBindingSpec],
+        arr: @mutable [|ret|::RehomeBindingSpec],
         i: u64
     )
         requires arr.length == 20u64 && i <= 20u64
@@ -1657,7 +1752,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         transition i < 20u64 {
             false -> {},
             true -> {
-                arr[i] = |ret|::FlatRehomeBindingSpec {
+                arr[i] = |ret|::RehomeBindingSpec {
                     binding_param: 3000u64 + i,
                     param_place: 3000u64 + i,
                     arg_place: 2000u64 + i,
@@ -1676,7 +1771,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
     }
 
     machine init_edge_bindings(
-        sb: @mutable [|ret|::FlatStructuralEdgeBindingSpec],
+        sb: @mutable [|ret|::StructuralEdgeBindingSpec],
         scb: @mutable [|ret|::ScalarEdgeBindingSpec],
         i: u64
     )
@@ -1686,7 +1781,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
             false -> {},
             true -> {
                 let empty_aj: |ret|::AddressJoinArgSpec;
-                sb[i] = |ret|::FlatStructuralEdgeBindingSpec {
+                sb[i] = |ret|::StructuralEdgeBindingSpec {
                     binding_param: 4000u64 + i,
                     param_place: 4000u64 + i,
                     param_type: 80u64,
