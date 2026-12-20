@@ -1992,7 +1992,7 @@ public machine test_custody_transfer_claims_unbounded_slices()
     );
     assert_true(short_flags.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
 
-    // 3. Undersized callee_entries (20 slots for 20 transferred + 2 content claims) fails closed with CUSTODY_ERR_CAPACITY.
+    // 3. Undersized callee_entries (20 slots for 20 transferred + 2 content claims) fails closed atomically with CUSTODY_ERR_CAPACITY.
     let short_callee: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
         @mutable caller_entries[..],
         20u64,
@@ -2010,9 +2010,11 @@ public machine test_custody_transfer_claims_unbounded_slices()
         @mutable matched_flags[..]
     );
     assert_true(short_callee.status == |cu|::CUSTODY_ERR_CAPACITY);
+    assert_true(short_callee.remaining_count == 20u64 && short_callee.callee_count == 0u64);
+    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], 20u64, 1000u64).found);
+    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], 20u64, 1019u64).found);
 
-    // 4. Leftover overlapping claim on owned argument 0 fails closed with CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH.
-    fill_transfer_fixture_20(@mutable caller_entries[..], @mutable transfers[..], @mutable callee_entry_claims[..], @mutable matched_flags[..], 0u64, 20u64);
+    // 4. Leftover overlapping claim on owned argument 0 fails closed atomically with CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH.
     caller_entries[20u64] = |cu|::live_claim_at(8888u64, 50u64, |af|::PathKey { len: 1u64, seg0: 99u64, seg1: 0u64 }, |af|::MULT_LINEAR);
     let leftover_overlap: |cu|::TransferClaimsSliceOutcome = |mce|::custody_transfer_claims_slice(
         @mutable caller_entries[..],
@@ -2031,4 +2033,207 @@ public machine test_custody_transfer_claims_unbounded_slices()
         @mutable matched_flags[..]
     );
     assert_true(leftover_overlap.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH);
+    assert_true(leftover_overlap.remaining_count == 21u64 && leftover_overlap.callee_count == 0u64);
+    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], 21u64, 1000u64).found);
+    assert_true(|mce|::custody_claim_slice_find(@caller_entries[..], 21u64, 8888u64).found);
+}
+
+public machine test_custody_slice_atomicity_and_field_store_capacity()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap {
+    let empty_path: |af|::PathKey = |af|::empty_path();
+    let path_f0: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
+    let path_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+    let path_f2: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 2u64, seg1: 0u64 };
+    let path_f0_f1: |af|::PathKey = |af|::PathKey { len: 2u64, seg0: 0u64, seg1: 1u64 };
+
+    // 1. restore_store_frontier must reject collapsing a 1-child parent into a full 8-entry table.
+    let e_full: |af|::FrontierEntry = |af|::FrontierEntry { place: 1u64, path: path_f0, structural_type: 1u64 };
+    let full_table: |af|::FrontierTable = |af|::FrontierTable {
+        count: 8u64,
+        entries: [
+            |af|::FrontierEntry { place: 1u64, path: empty_path, structural_type: 1u64 },
+            |af|::FrontierEntry { place: 2u64, path: empty_path, structural_type: 1u64 },
+            |af|::FrontierEntry { place: 3u64, path: empty_path, structural_type: 1u64 },
+            |af|::FrontierEntry { place: 4u64, path: empty_path, structural_type: 1u64 },
+            |af|::FrontierEntry { place: 5u64, path: empty_path, structural_type: 1u64 },
+            |af|::FrontierEntry { place: 6u64, path: empty_path, structural_type: 1u64 },
+            |af|::FrontierEntry { place: 7u64, path: empty_path, structural_type: 1u64 },
+            e_full
+        ]
+    };
+    let full_collapse: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@full_table, 99u64, false, true, path_f0, 1u64);
+    assert_true(full_collapse.outcome == |fs|::STORE_RESTORE_MISMATCH && full_collapse.resulting_count == 8u64);
+
+    let room_table: |af|::FrontierTable = |af|::FrontierTable { count: 7u64, entries: full_table.entries };
+    let ok_collapse: |fs|::RestoreStoreResult = |fs|::restore_store_frontier(@room_table, 99u64, false, true, path_f0, 1u64);
+    assert_true(ok_collapse.outcome == |fs|::STORE_RESTORE_COLLAPSED && ok_collapse.resulting_count == 8u64);
+
+    // 2. bind_result_claim_slice must not overwrite an existing live claim on duplicate claim_id.
+    mutable claims: [|cu|::LiveClaimRow; 4] = zero_value::<[|cu|::LiveClaimRow; 4]>();
+    claims[0u64] = |cu|::live_claim_at(10u64, 100u64, path_f0, |af|::MULT_LINEAR);
+    let dup_bind: |cu|::ClaimSliceOutcome = |cu|::bind_result_claim_slice(@mutable claims[..], 1u64, 10u64, 999u64, path_f1, |af|::MULT_AFFINE);
+    assert_true(dup_bind.status == |cu|::CUSTODY_ERR_MALFORMED && dup_bind.count == 1u64);
+    assert_true(claims[0u64].claim_id == 10u64 && claims[0u64].place == 100u64 && |af|::path_eq(claims[0u64].path, path_f0));
+
+    // 3. bind_entry_claims_slice must not partially populate out_entries on failure.
+    let sentinel_row: |cu|::LiveClaimRow = |cu|::live_claim_at(777u64, 77u64, empty_path, |af|::MULT_LINEAR);
+    mutable out_entries: [|cu|::LiveClaimRow; 2] = [sentinel_row, sentinel_row];
+    let entry_params: [|cu|::StructuralParamSpec; 1] = [|cu|::StructuralParamSpec { place: 10u64, multiplicity: |af|::MULT_LINEAR, has_value: true }];
+    let dup_entry_specs: [|cu|::EntryClaimSpec; 2] = [
+        |cu|::EntryClaimSpec {
+            claim_id: 1u64,
+            input_place: 10u64,
+            path: path_f0,
+            is_active: true
+        },
+        |cu|::EntryClaimSpec {
+            claim_id: 1u64,
+            input_place: 10u64,
+            path: path_f1,
+            is_active: true
+        }
+    ];
+    let empty_content: [|cu|::ContentEntryClaimSpec; 2] = [
+        |cu|::ContentEntryClaimSpec { claim_id: 50u64, input_root_place: 10u64 },
+        |cu|::ContentEntryClaimSpec { claim_id: 51u64, input_root_place: 10u64 }
+    ];
+    let bad_entry_bind: |cu|::ClaimSliceOutcome = |cu|::bind_entry_claims_slice(
+        @dup_entry_specs[..],
+        2u64,
+        @empty_content[..],
+        0u64,
+        @entry_params[..],
+        1u64,
+        @mutable out_entries[..]
+    );
+    assert_true(bad_entry_bind.status == |cu|::CUSTODY_ERR_MALFORMED && bad_entry_bind.count == 0u64);
+    assert_true(out_entries[0u64].claim_id == 777u64 && out_entries[1u64].claim_id == 777u64);
+
+    let ok_entry_specs: [|cu|::EntryClaimSpec; 1] = [|cu|::EntryClaimSpec { claim_id: 1u64, input_place: 10u64, path: path_f0, is_active: true }];
+    let cap_entry_bind: |cu|::ClaimSliceOutcome = |cu|::bind_entry_claims_slice(
+        @ok_entry_specs[..],
+        1u64,
+        @empty_content[..],
+        2u64,
+        @entry_params[..],
+        1u64,
+        @mutable out_entries[..]
+    );
+    assert_true(cap_entry_bind.status == |cu|::CUSTODY_ERR_CAPACITY && cap_entry_bind.count == 0u64);
+    assert_true(out_entries[0u64].claim_id == 777u64 && out_entries[1u64].claim_id == 777u64);
+
+    // 4. rebind_structural_result_claims_slice is atomic when the second binding collides with an existing claim.
+    mutable rebind_caller: [|cu|::LiveClaimRow; 4] = zero_value::<[|cu|::LiveClaimRow; 4]>();
+    rebind_caller[0u64] = |cu|::live_claim_at(20u64, 500u64, path_f2, |af|::MULT_LINEAR);
+    let rebind_callee: [|cu|::LiveClaimRow; 2] = [
+        |cu|::live_claim_at(1u64, 10u64, path_f0, |af|::MULT_LINEAR),
+        |cu|::live_claim_at(2u64, 10u64, path_f1, |af|::MULT_LINEAR)
+    ];
+    let returned_specs: [|cu|::ResultClaimBindingSpec; 2] = [
+        |cu|::ResultClaimBindingSpec { claim_id: 1u64, path: path_f0 },
+        |cu|::ResultClaimBindingSpec { claim_id: 2u64, path: path_f1 }
+    ];
+    let colliding_bindings: [|cu|::ResultClaimBindingSpec; 2] = [
+        |cu|::ResultClaimBindingSpec { claim_id: 15u64, path: path_f0 },
+        |cu|::ResultClaimBindingSpec { claim_id: 20u64, path: path_f1 }
+    ];
+    mutable consumed_flags: [bool; 2] = zero_value::<[bool; 2]>();
+    let bad_rebind: |cu|::ClaimSliceOutcome = |cu|::rebind_structural_result_claims_slice(
+        @mutable rebind_caller[..],
+        1u64,
+        @rebind_callee[..],
+        2u64,
+        10u64,
+        600u64,
+        |af|::MULT_LINEAR,
+        @colliding_bindings[..],
+        2u64,
+        @returned_specs[..],
+        2u64,
+        @mutable consumed_flags[..]
+    );
+    assert_true(bad_rebind.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH && bad_rebind.count == 1u64);
+    assert_true(rebind_caller[0u64].claim_id == 20u64 && rebind_caller[0u64].place == 500u64 && |af|::path_eq(rebind_caller[0u64].path, path_f2));
+    assert_true(!|cu|::claim_slice_find(@rebind_caller[..], 1u64, 15u64).found);
+
+    // 5. complete_claims_slice is atomic on path mismatch and on uncompleted overlapping claims.
+    mutable comp_claims: [|cu|::LiveClaimRow; 4] = zero_value::<[|cu|::LiveClaimRow; 4]>();
+    comp_claims[0u64] = |cu|::live_claim_at(10u64, 40u64, path_f0, |af|::MULT_LINEAR);
+    comp_claims[1u64] = |cu|::live_claim_at(11u64, 40u64, path_f1, |af|::MULT_LINEAR);
+    let comp_args: [|cu|::StructuralArgSpec; 1] = [|cu|::StructuralArgSpec { place: 40u64, path: empty_path, access: |af|::ACCESS_OWNED }];
+    let bad_path_receipts: [|cu|::CompletionReceiptSpec; 1] = [|cu|::CompletionReceiptSpec { claim_id: 10u64, argument_index: 0u64, path: path_f2 }];
+    let comp_bad_path: |cu|::ClaimSliceOutcome = |cu|::complete_claims_slice(@mutable comp_claims[..], 2u64, @comp_args[..], 1u64, @bad_path_receipts[..], 1u64);
+    assert_true(comp_bad_path.status == |cu|::CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH && comp_bad_path.count == 2u64);
+    assert_true(comp_claims[0u64].claim_id == 10u64 && comp_claims[1u64].claim_id == 11u64);
+
+    let partial_receipts: [|cu|::CompletionReceiptSpec; 1] = [|cu|::CompletionReceiptSpec { claim_id: 10u64, argument_index: 0u64, path: path_f0 }];
+    let comp_leftover: |cu|::ClaimSliceOutcome = |cu|::complete_claims_slice(@mutable comp_claims[..], 2u64, @comp_args[..], 1u64, @partial_receipts[..], 1u64);
+    assert_true(comp_leftover.status == |cu|::CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH && comp_leftover.count == 2u64);
+    assert_true(comp_claims[0u64].claim_id == 10u64 && comp_claims[1u64].claim_id == 11u64);
+
+    // Positive completion of both receipts succeeds cleanly.
+    let full_receipts: [|cu|::CompletionReceiptSpec; 2] = [
+        |cu|::CompletionReceiptSpec { claim_id: 10u64, argument_index: 0u64, path: path_f0 },
+        |cu|::CompletionReceiptSpec { claim_id: 11u64, argument_index: 0u64, path: path_f1 }
+    ];
+    let comp_ok: |cu|::ClaimSliceOutcome = |cu|::complete_claims_slice(@mutable comp_claims[..], 2u64, @comp_args[..], 1u64, @full_receipts[..], 2u64);
+    assert_true(comp_ok.status == |cu|::CUSTODY_OK && comp_ok.count == 0u64);
+
+    // 6. stage_window_store_claims_slice is atomic on path depth overflow and destination overlap.
+    mutable stage_claims: [|cu|::LiveClaimRow; 4] = zero_value::<[|cu|::LiveClaimRow; 4]>();
+    stage_claims[0u64] = |cu|::live_claim_at(1u64, 10u64, path_f0, |af|::MULT_LINEAR);
+    stage_claims[1u64] = |cu|::live_claim_at(2u64, 10u64, path_f0_f1, |af|::MULT_LINEAR);
+    stage_claims[2u64] = |cu|::live_claim_at(3u64, 20u64, path_f2, |af|::MULT_LINEAR);
+    let stage_snapshot: [|cu|::LiveClaimRow; 4] = stage_claims;
+
+    // Claim 2 has len 2, so concatenating onto dest_path len 1 overflows PathKey max depth (2).
+    let stage_depth_overflow: |cu|::ClaimSliceOutcome = |cu|::stage_window_store_claims_slice(
+        @stage_snapshot[..],
+        3u64,
+        @mutable stage_claims[..],
+        3u64,
+        true,
+        20u64,
+        path_f1,
+        10u64,
+        empty_path
+    );
+    assert_true(stage_depth_overflow.status == |cu|::CUSTODY_ERR_CAPACITY && stage_depth_overflow.count == 3u64);
+    assert_true(stage_claims[0u64].claim_id == 1u64 && stage_claims[0u64].place == 10u64 && |af|::path_eq(stage_claims[0u64].path, path_f0));
+    assert_true(stage_claims[1u64].claim_id == 2u64 && stage_claims[1u64].place == 10u64 && |af|::path_eq(stage_claims[1u64].path, path_f0_f1));
+
+    // Destination overlap on second claim (dest_path = [2] overlaps existing claim 3 at (20, [2])).
+    stage_claims[1u64] = |cu|::live_claim_at(2u64, 10u64, path_f1, |af|::MULT_LINEAR);
+    let stage_snapshot_overlap: [|cu|::LiveClaimRow; 4] = stage_claims;
+    let stage_overlap: |cu|::ClaimSliceOutcome = |cu|::stage_window_store_claims_slice(
+        @stage_snapshot_overlap[..],
+        3u64,
+        @mutable stage_claims[..],
+        3u64,
+        true,
+        20u64,
+        path_f2,
+        10u64,
+        empty_path
+    );
+    assert_true(stage_overlap.status == |cu|::CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH && stage_overlap.count == 3u64);
+    assert_true(stage_claims[0u64].claim_id == 1u64 && stage_claims[0u64].place == 10u64);
+    assert_true(stage_claims[1u64].claim_id == 2u64 && stage_claims[1u64].place == 10u64);
+    assert_true(stage_claims[2u64].claim_id == 3u64 && stage_claims[2u64].place == 20u64);
+
+    // Positive window store onto disjoint destination path [1] succeeds cleanly.
+    let stage_ok: |cu|::ClaimSliceOutcome = |cu|::stage_window_store_claims_slice(
+        @stage_snapshot_overlap[..],
+        3u64,
+        @mutable stage_claims[..],
+        3u64,
+        true,
+        20u64,
+        path_f1,
+        10u64,
+        empty_path
+    );
+    assert_true(stage_ok.status == |cu|::CUSTODY_OK && stage_ok.count == 3u64);
+    assert_true(stage_claims[0u64].place == 20u64 && stage_claims[1u64].place == 20u64 && stage_claims[2u64].place == 20u64);
 }

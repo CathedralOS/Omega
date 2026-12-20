@@ -80,11 +80,23 @@ public machine restore_store_frontier(
                             transition {
                                 scan.has_ancestor -> RestoreStoreResult { outcome: STORE_RESTORE_SKIP, resulting_count: count },
                                 scan.has_descendant -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count },
-                                selected_path.len == 1u64 && scan.sibling_count <= count && scan.sibling_count + 1u64 == parent_expected_children ->
-                                    RestoreStoreResult {
-                                        outcome: STORE_RESTORE_COLLAPSED,
-                                        resulting_count: count - scan.sibling_count + 1u64
-                                    },
+                                selected_path.len == 1u64 && scan.sibling_count <= count && scan.sibling_count + 1u64 == parent_expected_children -> {
+                                    transition (scan.sibling_count == 0u64) {
+                                        true -> {
+                                            transition (count >= |af|::MAX_FRONTIER) {
+                                                true -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count },
+                                                false -> RestoreStoreResult {
+                                                        outcome: STORE_RESTORE_COLLAPSED,
+                                                        resulting_count: count + 1u64
+                                                    }
+                                            }
+                                        },
+                                        false -> RestoreStoreResult {
+                                                outcome: STORE_RESTORE_COLLAPSED,
+                                                resulting_count: count - (scan.sibling_count - 1u64)
+                                            }
+                                    }
+                                },
                                 count >= |af|::MAX_FRONTIER -> RestoreStoreResult { outcome: STORE_RESTORE_MISMATCH, resulting_count: count },
                                 _ -> RestoreStoreResult {
                                         outcome: STORE_RESTORE_INSERTED,
