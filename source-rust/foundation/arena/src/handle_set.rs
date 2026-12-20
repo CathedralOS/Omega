@@ -96,14 +96,23 @@ impl<T> HandleSet<T> {
         }
     }
 
+    fn bucket_count_for_capacity(capacity: usize) -> Option<usize> {
+        if capacity <= INLINE_LIMIT {
+            return Some(0);
+        }
+        Some(
+            capacity
+                .checked_mul(2)?
+                .checked_next_power_of_two()?
+                .max(64),
+        )
+    }
+
     pub(crate) fn allocation_bytes(capacity: usize) -> Option<usize> {
         if capacity <= INLINE_LIMIT {
             return Some(0);
         }
-        let bucket_count = capacity
-            .checked_mul(2)?
-            .checked_next_power_of_two()?
-            .max(64);
+        let bucket_count = Self::bucket_count_for_capacity(capacity)?;
         let item_bytes = capacity.checked_mul(std::mem::size_of::<Handle<T>>())?;
         let bucket_bytes = bucket_count.checked_mul(std::mem::size_of::<u32>())?;
         item_bytes.checked_add(bucket_bytes)
@@ -113,11 +122,8 @@ impl<T> HandleSet<T> {
         if capacity <= INLINE_LIMIT {
             return Self::new();
         }
-        let bucket_count = capacity
-            .checked_mul(2)
-            .and_then(usize::checked_next_power_of_two)
-            .expect("handle set bucket capacity overflow")
-            .max(64);
+        let bucket_count =
+            Self::bucket_count_for_capacity(capacity).expect("handle set bucket capacity overflow");
         Self {
             storage: Storage::Spilled {
                 items: Vec::with_capacity(capacity),
@@ -259,11 +265,8 @@ impl<T> HandleSet<T> {
         };
         let count = len as usize;
         let capacity = target_items.max(count);
-        let bucket_count = capacity
-            .checked_mul(2)
-            .and_then(usize::checked_next_power_of_two)
-            .expect("handle set bucket capacity overflow")
-            .max(64);
+        let bucket_count =
+            Self::bucket_count_for_capacity(capacity).expect("handle set bucket capacity overflow");
         let mut items = Vec::with_capacity(capacity);
         let mut buckets = vec![0u32; bucket_count];
         let bucket_mask = bucket_count - 1;
@@ -311,7 +314,14 @@ impl<T> HandleSet<T> {
         buckets: &mut Vec<u32>,
         handle: Handle<T>,
     ) -> bool {
-        if (items.len() + 1) * 2 > buckets.len() {
+        let next_count = items
+            .len()
+            .checked_add(1)
+            .expect("handle set entry count overflow");
+        let needed_buckets = next_count
+            .checked_mul(2)
+            .expect("handle set bucket capacity overflow");
+        if needed_buckets > buckets.len() {
             Self::grow_buckets(items, buckets);
         }
         let bucket_mask = buckets.len() - 1;
@@ -319,8 +329,10 @@ impl<T> HandleSet<T> {
         loop {
             let encoded_item_index = buckets[bucket_index];
             if encoded_item_index == 0 {
+                let encoded_index =
+                    u32::try_from(next_count).expect("handle set entry count exceeds u32::MAX");
                 items.push(handle);
-                buckets[bucket_index] = items.len() as u32;
+                buckets[bucket_index] = encoded_index;
                 return true;
             }
             if items[(encoded_item_index - 1) as usize] == handle {
@@ -337,11 +349,15 @@ impl<T> HandleSet<T> {
 
     #[cold]
     fn grow_buckets_to(items: &[Handle<T>], buckets: &mut Vec<u32>, min_items: usize) {
-        let new_bucket_count = min_items
-            .saturating_mul(2)
-            .next_power_of_two()
-            .max(buckets.len().saturating_mul(2))
-            .max(64);
+        let needed_bucket_count = min_items
+            .checked_mul(2)
+            .and_then(usize::checked_next_power_of_two)
+            .expect("handle set bucket capacity overflow");
+        let doubled_bucket_count = buckets
+            .len()
+            .checked_mul(2)
+            .expect("handle set bucket capacity overflow");
+        let new_bucket_count = needed_bucket_count.max(doubled_bucket_count).max(64);
         buckets.clear();
         buckets.resize(new_bucket_count, 0);
         let bucket_mask = new_bucket_count - 1;
@@ -564,9 +580,26 @@ where
     ) -> Result<Self, record_storage::RecordError> {
         reader.record(|reader| {
             let length = reader.sequence::<Handle<T>>()?;
+            if length > u32::MAX as usize {
+                return Err(reader.error("handle set length exceeds u32 index domain"));
+            }
+            let bucket_count = Self::bucket_count_for_capacity(length)
+                .ok_or_else(|| reader.error("handle set bucket capacity overflow"))?;
+            if bucket_count != 0 {
+                let bucket_bytes = bucket_count
+                    .checked_mul(std::mem::size_of::<u32>())
+                    .ok_or_else(|| reader.error("handle set bucket allocation overflow"))?;
+                std::alloc::Layout::array::<Handle<T>>(length)
+                    .map_err(|_| reader.error("handle set payload layout overflow"))?;
+                std::alloc::Layout::array::<u32>(bucket_count)
+                    .map_err(|_| reader.error("handle set bucket layout overflow"))?;
+                reader.allocate(bucket_bytes)?;
+            }
             let mut set = Self::with_capacity(length);
             for _ in 0..length {
-                set.insert(Handle::<T>::read(reader)?);
+                if !set.insert(Handle::<T>::read(reader)?) {
+                    return Err(reader.error("duplicate set entry"));
+                }
             }
             Ok(set)
         })
@@ -751,5 +784,68 @@ mod tests {
         assert_eq!(iter.next(), Some(Handle::from_arena_index(7)));
         assert_eq!(iter.next(), None);
         assert_eq!(iter.next_back(), None);
+    }
+
+    #[test]
+    fn decoded_handle_set_charges_bucket_table_allocation_and_rejects_duplicates() {
+        let mut spilled = HandleSet::<Marker>::new();
+        for index in 1..=32u32 {
+            assert!(spilled.insert(Handle::from_arena_index(index)));
+        }
+        let default_limits = record_storage::RecordLimits::default();
+        let encoded = record_storage::encode(&spilled, default_limits).unwrap();
+
+        let item_only_bytes = 32 * std::mem::size_of::<Handle<Marker>>();
+        let exact_bytes = HandleSet::<Marker>::allocation_bytes(32).unwrap();
+        assert!(exact_bytes > item_only_bytes);
+
+        let too_tight = record_storage::RecordLimits {
+            allocation: item_only_bytes,
+            ..default_limits
+        };
+        let error = record_storage::decode::<HandleSet<Marker>>(&encoded, too_tight).unwrap_err();
+        assert!(error.to_string().contains("allocation limit"), "{error}");
+
+        let exact_limits = record_storage::RecordLimits {
+            allocation: exact_bytes,
+            ..default_limits
+        };
+        let decoded: HandleSet<Marker> = record_storage::decode(&encoded, exact_limits).unwrap();
+        assert_eq!(decoded, spilled);
+
+        let duplicate_inline = vec![
+            Handle::<Marker>::from_arena_index(1),
+            Handle::<Marker>::from_arena_index(2),
+            Handle::<Marker>::from_arena_index(1),
+        ];
+        let encoded_duplicate_inline =
+            record_storage::encode(&duplicate_inline, default_limits).unwrap();
+        let error =
+            record_storage::decode::<HandleSet<Marker>>(&encoded_duplicate_inline, default_limits)
+                .unwrap_err();
+        assert!(error.to_string().contains("duplicate set entry"), "{error}");
+
+        let mut duplicate_spilled: Vec<Handle<Marker>> =
+            (1..=20u32).map(Handle::from_arena_index).collect();
+        duplicate_spilled.push(Handle::from_arena_index(7));
+        let encoded_duplicate_spilled =
+            record_storage::encode(&duplicate_spilled, default_limits).unwrap();
+        let error =
+            record_storage::decode::<HandleSet<Marker>>(&encoded_duplicate_spilled, default_limits)
+                .unwrap_err();
+        assert!(error.to_string().contains("duplicate set entry"), "{error}");
+
+        let unbounded = record_storage::RecordLimits {
+            elements: usize::MAX,
+            allocation: usize::MAX,
+            ..default_limits
+        };
+        let oversized_length_wire = [0x80u8, 0x80, 0x80, 0x80, 0x10]; // LEB128 for 1 << 32 (u32::MAX + 1)
+        let error = record_storage::decode::<HandleSet<Marker>>(&oversized_length_wire, unbounded)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("exceeds u32 index domain"),
+            "{error}"
+        );
     }
 }
