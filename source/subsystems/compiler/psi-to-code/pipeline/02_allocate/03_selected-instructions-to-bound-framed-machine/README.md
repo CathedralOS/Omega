@@ -15,8 +15,9 @@ in the [bound program](../../../representations/bound-framed-machine/bound_frame
 
 For an example that starts with selected instructions, read the
 [pipeline tests](allocate_pipeline/allocate_pipeline_test.omg). For a single
-function, [allocate_and_bind_function](allocate_bound_frame.omg) shows
+function, [allocate_and_bind_function_into](allocate_bound_frame.omg) shows
 the separate checks for register homes, preservation and frame layout.
-[allocate_registers.omg](allocate_registers.omg) checks the stage envelope.
+The [allocation tests](allocate_registers_test.omg) exercise register assignment,
+platform frame layouts and refusal paths.
 
 The driver passes an admitted program to [image emission](../../03_emit/04_bound-framed-machine-to-image/emit_pipeline).
