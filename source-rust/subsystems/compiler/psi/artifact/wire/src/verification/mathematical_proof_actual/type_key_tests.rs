@@ -126,3 +126,265 @@ fn distinct_opaque_declarations_keep_their_original_positions() {
     let foreign = constant(&mut arena, 2);
     assert!(theorem_implication_key(&arena, &carrier(foreign)).is_err());
 }
+
+fn mathematical_carrier_fixture(
+    carrier_key: Vec<u8>,
+) -> (
+    terminal_psi::TerminalModule,
+    terminal_psi::TerminalIdentityIndex,
+) {
+    use semantic_vocabulary::MachineId;
+    use terminal_psi::{
+        ErasedProofFormal, ProofFormalSource, TerminalIdentityTableBuilder,
+        TerminalMathematicalCarrier, TerminalModule,
+    };
+
+    let mut ids = TerminalIdentityTableBuilder::default();
+    let carrier_id = ids.intern("PropP");
+    let machine_one_name = ids.intern("machine_one");
+    let machine_two_name = ids.intern("machine_two");
+    let state_name = ids.intern("state");
+    let decl_name = ids.intern("decl");
+
+    let mut module = TerminalModule::declarations();
+    module.identities = ids.build();
+    module
+        .types
+        .mathematical_carriers
+        .push(TerminalMathematicalCarrier {
+            type_identity: carrier_id,
+            carrier_key,
+        });
+
+    let mut callee = crate::semantic_module::entry_tests::unit_machine(MachineId::new(1).unwrap());
+    if let Some(declaration) = callee.contract.declaration.as_mut() {
+        declaration.semantic_declaration = decl_name;
+        declaration.machine = terminal_psi::NominalDeclarationIdentity::new(machine_one_name);
+        declaration.state = terminal_psi::NominalDeclarationIdentity::new(state_name);
+    }
+    callee
+        .contract
+        .erased_proof_formals
+        .push(ErasedProofFormal {
+            type_identity: carrier_id,
+            source: ProofFormalSource::GenericParameter(0),
+        });
+
+    let mut caller = crate::semantic_module::entry_tests::unit_machine(MachineId::new(2).unwrap());
+    if let Some(declaration) = caller.contract.declaration.as_mut() {
+        declaration.semantic_declaration = decl_name;
+        declaration.machine = terminal_psi::NominalDeclarationIdentity::new(machine_two_name);
+        declaration.state = terminal_psi::NominalDeclarationIdentity::new(state_name);
+    }
+    caller
+        .contract
+        .erased_proof_formals
+        .push(ErasedProofFormal {
+            type_identity: carrier_id,
+            source: ProofFormalSource::GenericParameter(0),
+        });
+
+    module.machines = vec![callee, caller];
+    (module, carrier_id)
+}
+
+#[test]
+fn verify_module_mathematical_actuals_rejects_unproved_call_structural_case_and_cleanup_edges() {
+    use semantic_vocabulary::{
+        BlockId, EdgeId, MachineId, OperationId, PlaceId, StructuralCaseId, StructuralTypeId,
+    };
+    use terminal_psi::{
+        Block, ErasedProofFormal, Operation, OperationKind, OperationResult,
+        OwnedCleanupInvocation, ProofFormalSource, StructuralAccess, StructuralArgument,
+        StructuralCaseSuccessorEdge, TerminalAffineCleanupAction, Terminator,
+    };
+
+    let mut arena = TermArena::new();
+    let strict = arena.insert(Term::Sort(Sort::Strict(Level::Constant(0))));
+    let prop = constant(&mut arena, 0);
+    let required = MathematicalProofEvidence::with_signature(
+        vec![Declaration::assumption(0, strict)],
+        Vec::new(),
+        prop,
+        prop,
+    );
+    let key = theorem_implication_key(&arena, &required).unwrap();
+    let (base, carrier_id) = mathematical_carrier_fixture(key);
+
+    // Positive baseline: identical uncalled mathematical rosters pass.
+    verify_module_mathematical_actuals(&base, &base, |_| Ok(vec![0]), &mut Budget::default())
+        .unwrap();
+
+    // Negative 1: CallStructural invoking a callee with mathematical proof formals.
+    let mut call_structural = base.clone();
+    call_structural.machines[1].blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallStructural {
+                callee: MachineId::new(1).unwrap(),
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+                selected_evidence: Vec::new(),
+            },
+        ));
+    assert!(matches!(
+        verify_module_mathematical_actuals(
+            &call_structural,
+            &call_structural,
+            |_| Ok(vec![0]),
+            &mut Budget::default(),
+        ),
+        Err(MathematicalProofActualError::SourceCarrierMismatch)
+    ));
+
+    // Negative 2: StructuralCase jumping into a block with mathematical proof formals.
+    let mut case_dispatch = base.clone();
+    let target_block_id = BlockId::new(2).unwrap();
+    case_dispatch.machines[1].blocks[0].terminator = Terminator::StructuralCase {
+        source: PlaceId::new(1).unwrap(),
+        path: Vec::new(),
+        cases: vec![StructuralCaseSuccessorEdge {
+            edge: EdgeId::new(2).unwrap(),
+            target: target_block_id,
+            case: StructuralCaseId::new(1).unwrap(),
+            payload_fields: Vec::new(),
+            structural_arguments: Vec::new(),
+            cleanup_actions: Vec::new(),
+        }],
+    };
+    case_dispatch.machines[1].blocks.push(Block {
+        assembly_exit: None,
+        id: target_block_id,
+        parameters: Vec::new(),
+        erased_scalar_formals: Vec::new(),
+        erased_proof_formals: vec![ErasedProofFormal {
+            type_identity: carrier_id,
+            source: ProofFormalSource::GenericParameter(0),
+        }],
+        structural_parameters: Vec::new(),
+        operations: Vec::new(),
+        terminator: Terminator::ReturnUnit {
+            edge: EdgeId::new(3).unwrap(),
+            cleanup_actions: Vec::new(),
+        },
+    });
+    assert!(matches!(
+        verify_module_mathematical_actuals(
+            &case_dispatch,
+            &case_dispatch,
+            |_| Ok(vec![0]),
+            &mut Budget::default(),
+        ),
+        Err(MathematicalProofActualError::SourceCarrierMismatch)
+    ));
+
+    // Negative 3: InvokeOwned cleanup invoking a machine with mathematical proof formals.
+    let mut owned_cleanup = base;
+    owned_cleanup.machines[1].blocks[0].terminator = Terminator::ReturnUnit {
+        edge: EdgeId::new(1).unwrap(),
+        cleanup_actions: vec![TerminalAffineCleanupAction::InvokeOwned(
+            OwnedCleanupInvocation {
+                subject: StructuralArgument::whole(
+                    PlaceId::new(1).unwrap(),
+                    StructuralAccess::Owned,
+                ),
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                cleanup_machine: MachineId::new(1).unwrap(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+            },
+        )],
+    };
+    assert!(matches!(
+        verify_module_mathematical_actuals(
+            &owned_cleanup,
+            &owned_cleanup,
+            |_| Ok(vec![0]),
+            &mut Budget::default(),
+        ),
+        Err(MathematicalProofActualError::SourceCarrierMismatch)
+    ));
+}
+
+#[test]
+fn verify_module_mathematical_actuals_rejects_tampered_carrier_key_on_forwarded_and_uncalled_formals()
+ {
+    use semantic_vocabulary::{MachineId, OperationId};
+    use terminal_psi::{Operation, OperationKind, OperationResult};
+
+    let mut arena = TermArena::new();
+    let strict = arena.insert(Term::Sort(Sort::Strict(Level::Constant(0))));
+    let prop_p = constant(&mut arena, 0);
+    let prop_q = constant(&mut arena, 1);
+    let signature = vec![
+        Declaration::assumption(0, strict),
+        Declaration::assumption(0, strict),
+    ];
+    let key_p = theorem_implication_key(
+        &arena,
+        &MathematicalProofEvidence::with_signature(signature.clone(), Vec::new(), prop_p, prop_p),
+    )
+    .unwrap();
+    let key_q = theorem_implication_key(
+        &arena,
+        &MathematicalProofEvidence::with_signature(signature, Vec::new(), prop_q, prop_q),
+    )
+    .unwrap();
+    assert_ne!(key_p, key_q);
+
+    // Uncalled mathematical formal with tampered carrier key in received module must be rejected.
+    let (expected_uncalled, _) = mathematical_carrier_fixture(key_p.clone());
+    let mut tampered_uncalled = expected_uncalled.clone();
+    tampered_uncalled.types.mathematical_carriers[0].carrier_key = key_q.clone();
+    assert!(matches!(
+        verify_module_mathematical_actuals(
+            &tampered_uncalled,
+            &expected_uncalled,
+            |_| Ok(vec![0]),
+            &mut Budget::default(),
+        ),
+        Err(MathematicalProofActualError::KernelCarrierMismatch)
+    ));
+
+    // Forwarded InvocationFormal: valid when carrier keys agree, rejected when received key differs.
+    let mut expected_forwarded = expected_uncalled;
+    expected_forwarded.machines[1].blocks[0]
+        .operations
+        .push(Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: MachineId::new(1).unwrap(),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: vec![ProofTerm::InvocationFormal { position: 0 }],
+                structural_arguments: Vec::new(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        ));
+    verify_module_mathematical_actuals(
+        &expected_forwarded,
+        &expected_forwarded,
+        |_| Ok(vec![0]),
+        &mut Budget::default(),
+    )
+    .unwrap();
+
+    let mut tampered_forwarded = expected_forwarded.clone();
+    tampered_forwarded.types.mathematical_carriers[0].carrier_key = key_q;
+    assert!(matches!(
+        verify_module_mathematical_actuals(
+            &tampered_forwarded,
+            &expected_forwarded,
+            |_| Ok(vec![0]),
+            &mut Budget::default(),
+        ),
+        Err(MathematicalProofActualError::KernelCarrierMismatch)
+    ));
+}

@@ -369,6 +369,8 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                         OperationKind::CallStructuralWithScalarArguments { .. }
                     ) {
                         4u8
+                    } else if matches!(operation.kind, OperationKind::CallStructural { .. }) {
+                        9u8
                     } else {
                         return None;
                     };
@@ -510,6 +512,32 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                     });
                 }
             }
+            if let Terminator::StructuralCase { cases, .. } = &block.terminator {
+                for case in cases {
+                    let destination = find_block_by_id(&owner.blocks, case.target)
+                        .ok_or(Error::SourceCarrierMismatch)?;
+                    if has_mathematical_with(&carriers, &destination.erased_proof_formals) {
+                        return Err(Error::SourceCarrierMismatch);
+                    }
+                }
+            }
+            for (_, actions) in block.terminator.cleanup_rosters() {
+                for action in actions {
+                    let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
+                    else {
+                        continue;
+                    };
+                    module
+                        .machine(cleanup.cleanup_machine)
+                        .ok_or(Error::SourceCarrierMismatch)?;
+                    let contract = module
+                        .invocation_machine_contract(cleanup.cleanup_machine, None)
+                        .ok_or(Error::SourceCarrierMismatch)?;
+                    if has_mathematical_with(&carriers, &contract.erased_proof_formals) {
+                        return Err(Error::SourceCarrierMismatch);
+                    }
+                }
+            }
         }
     }
     let mut keys = Vec::new();
@@ -519,15 +547,58 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
     Ok(slots)
 }
 
+fn same_formal_carriers(
+    left: &TerminalModule,
+    left_by_id: &[(
+        terminal_psi::TerminalIdentityIndex,
+        &terminal_psi::TerminalMathematicalCarrier,
+    )],
+    left_formals: &[ErasedProofFormal],
+    right_by_text: &[(&str, &terminal_psi::TerminalMathematicalCarrier)],
+) -> Result<(), Error> {
+    for formal in left_formals {
+        let Some(left_carrier) = super::find_carrier_by_id(left_by_id, formal.type_identity) else {
+            continue;
+        };
+        let text = left
+            .identities
+            .text(formal.type_identity)
+            .filter(|text| !text.is_empty())
+            .ok_or(Error::SourceCarrierMismatch)?;
+        let right_carrier =
+            super::find_carrier_by_text(right_by_text, text).ok_or(Error::KernelCarrierMismatch)?;
+        if right_carrier.carrier_key != left_carrier.carrier_key {
+            return Err(Error::KernelCarrierMismatch);
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn bind_rosters(
     actual: &TerminalModule,
     expected: &TerminalModule,
 ) -> Result<(), Error> {
     let actual_carriers = CarrierIndex::from_module(actual);
     let expected_carriers = CarrierIndex::from_module(expected);
-    for (left, left_carriers, right) in [
-        (actual, &actual_carriers, expected),
-        (expected, &expected_carriers, actual),
+    let actual_by_id = super::index_carriers_by_id(&actual.types.mathematical_carriers);
+    let expected_by_id = super::index_carriers_by_id(&expected.types.mathematical_carriers);
+    let actual_by_text = super::index_carriers_by_text(actual);
+    let expected_by_text = super::index_carriers_by_text(expected);
+    for (left, left_carriers, left_by_id, right, right_by_text) in [
+        (
+            actual,
+            &actual_carriers,
+            &actual_by_id,
+            expected,
+            &expected_by_text,
+        ),
+        (
+            expected,
+            &expected_carriers,
+            &expected_by_id,
+            actual,
+            &actual_by_text,
+        ),
     ] {
         if left_carriers.is_empty() {
             continue;
@@ -559,6 +630,12 @@ pub(crate) fn bind_rosters(
                     right,
                     &other.contract.erased_proof_formals,
                 )?;
+                same_formal_carriers(
+                    left,
+                    left_by_id,
+                    &owner.contract.erased_proof_formals,
+                    right_by_text,
+                )?;
             }
             for block in math_blocks {
                 let other = find_block_by_id(&other.blocks, block.id)
@@ -569,6 +646,7 @@ pub(crate) fn bind_rosters(
                     right,
                     &other.erased_proof_formals,
                 )?;
+                same_formal_carriers(left, left_by_id, &block.erased_proof_formals, right_by_text)?;
             }
         }
     }

@@ -226,8 +226,10 @@ impl InterfaceSummarySection {
 
     pub fn decl_members(&self, decl: &PublicDeclSummary) -> &[PublicFieldSummary] {
         let start = decl.first_member as usize;
-        let end = start.saturating_add(decl.member_count as usize);
-        &self.public_fields[start..end]
+        start
+            .checked_add(decl.member_count as usize)
+            .and_then(|end| self.public_fields.get(start..end))
+            .unwrap_or(&[])
     }
 }
 
@@ -1227,7 +1229,13 @@ pub fn encode_aligned_machine_summaries(
             "aligned buffer byte length overflow",
         ))?;
 
-    let mut storage = vec![0u8; byte_len + 63];
+    let storage_len =
+        byte_len
+            .checked_add(63)
+            .ok_or(InterfaceSummaryError::InvalidAlignedHeader(
+                "aligned buffer byte length overflow",
+            ))?;
+    let mut storage = vec![0u8; storage_len];
     let base_address = storage.as_ptr() as usize;
     let start_offset = (64 - (base_address % 64)) % 64;
     let slice = &mut storage[start_offset..start_offset + byte_len];
@@ -1864,6 +1872,39 @@ mod tests {
         for missing in 1..=MACHINE_SUMMARY_WIRE_BYTES {
             assert!(decode_interface_summary(&bytes[..bytes.len() - missing]).is_err());
         }
+    }
+
+    #[test]
+    fn decl_members_returns_empty_on_out_of_bounds_or_overflowing_range() {
+        let module = build_module_with_machines(1, 2);
+        let summary = derive_interface_summary(&module).expect("derive");
+        let valid_decl = PublicDeclSummary {
+            decl_id: 1,
+            kind: PublicDeclKind::Data,
+            name_index: 0,
+            flags: 0,
+            first_member: 0,
+            member_count: summary.public_fields.len() as u32,
+            abi_hash: 0,
+        };
+        assert_eq!(
+            summary.decl_members(&valid_decl).len(),
+            summary.public_fields.len()
+        );
+
+        let oob_decl = PublicDeclSummary {
+            first_member: summary.public_fields.len() as u32 + 1,
+            member_count: 1,
+            ..valid_decl
+        };
+        assert!(summary.decl_members(&oob_decl).is_empty());
+
+        let overflowing_decl = PublicDeclSummary {
+            first_member: u32::MAX,
+            member_count: u32::MAX,
+            ..valid_decl
+        };
+        assert!(summary.decl_members(&overflowing_decl).is_empty());
     }
 
     #[test]
