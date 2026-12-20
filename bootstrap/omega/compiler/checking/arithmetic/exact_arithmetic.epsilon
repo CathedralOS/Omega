@@ -2424,7 +2424,7 @@ machine OmegaScalarCompiler::expr_u64_upper(
         }
     }
     machine entry_scaled(root: i32, offset: i32, index: i32, row: OmegaEntryBound, scale: i32, best: OmegaWordUpper) {
-        transition scale >= 1 {
+        transition scale != 0 {
             true -> entry_next(root, offset, index + 1, omega_word_upper_min(best,
                 omega_u64_mul_upper(self.entry_word_upper(state_index, row.right, row.right_offset, row.right_field),
                     OmegaWordUpper::AtMost(scale, 0))))
