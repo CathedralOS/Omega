@@ -2545,3 +2545,181 @@ public machine decode_vex_vec_use_def(
         }
     }
 }
+
+// --- #24548 Copied legacy SSE2 packed-shift VEX promotion ---
+
+public data Legacy660fRegReg [copy] {
+    valid: bool;
+    opcode: u8;
+    rex: u8;
+    reg: u8;
+    rm: u8;
+    next_cursor: u64;
+}
+
+public data PromotedVexBytes [copy] {
+    promoted: bool;
+    length: u64;
+    bytes: [u8; 16];
+}
+
+machine parse_legacy_66_0f_reg_reg(
+    bytes: @[u8],
+    cursor: u64
+) -> Legacy660fRegReg {
+    let invalid: Legacy660fRegReg = Legacy660fRegReg {
+        valid: false,
+        opcode: 0u8,
+        rex: 0u8,
+        reg: 0u8,
+        rm: 0u8,
+        next_cursor: cursor
+    };
+    match cursor >= bytes.length || bytes[cursor] != 0x66u8 {
+        true -> invalid,
+        false -> {
+            let after_66: u64 = cursor + 1u64;
+            let has_rex: bool = after_66 < bytes.length && (bytes[after_66] & 0xf0u8) == 0x40u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[after_66],
+                false -> 0u8
+            };
+            let escape_idx: u64 = match has_rex {
+                true -> after_66 + 1u64,
+                false -> after_66
+            };
+            match bytes.length >= 3u64 && escape_idx <= bytes.length - 3u64 && bytes[escape_idx] == 0x0fu8 {
+                false -> invalid,
+                true -> {
+                    let opcode_idx: u64 = escape_idx + 1u64;
+                    let modrm_idx: u64 = opcode_idx + 1u64;
+                    let next_cursor: u64 = modrm_idx + 1u64;
+                    let opcode: u8 = bytes[opcode_idx];
+                    let modrm: u8 = bytes[modrm_idx];
+                    match (modrm & 0xc0u8) == 0xc0u8 {
+                        false -> invalid,
+                        true -> {
+                            let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+                            let rex_b: u8 = (rex & 1u8) << 3u8;
+                            Legacy660fRegReg {
+                                valid: true,
+                                opcode: opcode,
+                                rex: rex,
+                                reg: ((modrm >> 3u8) & 7u8) | rex_r,
+                                rm: (modrm & 7u8) | rex_b,
+                                next_cursor: next_cursor
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_packed_imm_shift(
+    opcode: u8,
+    extension: u8
+) -> bool {
+    ((opcode == 0x71u8 || opcode == 0x72u8) && (extension == 2u8 || extension == 4u8 || extension == 6u8)) || (opcode == 0x73u8 && (extension == 2u8
+        || extension == 3u8 || extension == 6u8 || extension == 7u8))
+}
+
+machine is_packed_reg_shift_opcode(
+    opcode: u8
+) -> bool {
+    (opcode >= 0xd1u8 && opcode <= 0xd3u8) || opcode == 0xe1u8 || opcode == 0xe2u8 || (opcode >= 0xf1u8 && opcode <= 0xf3u8)
+}
+
+// Mirrors `#24548` `x86_vex_promote.rs::try_promote_copied_shift`:
+// matches a `movdqa dst, src` + in-place packed shift sequence as a single
+// record and promotes it to a non-destructive 3-operand VEX shift without
+// dropping trailing bytes or mismatched destination registers.
+public machine try_promote_copied_shift(
+    bytes: @[u8]
+) -> PromotedVexBytes {
+    mutable zero_bytes: [u8; 16];
+    let rejected: PromotedVexBytes = PromotedVexBytes { promoted: false, length: 0u64, bytes: zero_bytes };
+    let copy_inst: Legacy660fRegReg = parse_legacy_66_0f_reg_reg(bytes, 0u64);
+    match !copy_inst.valid || copy_inst.opcode != 0x6fu8 || copy_inst.next_cursor >= bytes.length {
+        true -> rejected,
+        false -> {
+            let shift_inst: Legacy660fRegReg = parse_legacy_66_0f_reg_reg(bytes, copy_inst.next_cursor);
+            match !shift_inst.valid || ((copy_inst.rex | shift_inst.rex) & 0x0au8) != 0u8 || shift_inst.next_cursor > bytes.length {
+                true -> rejected,
+                false -> {
+                    let destination: u8 = copy_inst.reg;
+                    let source: u8 = copy_inst.rm;
+                    let tail_len: u64 = bytes.length - shift_inst.next_cursor;
+                    let is_imm_match: bool = tail_len == 1u64 && shift_inst.rm == destination && is_packed_imm_shift(shift_inst.opcode, shift_inst.reg);
+                    let is_reg_match: bool = tail_len == 0u64 && shift_inst.reg == destination && is_packed_reg_shift_opcode(shift_inst.opcode);
+                    match is_imm_match {
+                        true -> {
+                            mutable out_bytes: [u8; 16];
+                            let prefix: VexPrefix = VexPrefix {
+                                map: 1u8,
+                                pp: 1u8,
+                                w: 0u8,
+                                l: 0u8,
+                                r: 0u8,
+                                x: 0u8,
+                                b: source >> 3u8,
+                                vvvv: destination,
+                                opcode: shift_inst.opcode,
+                                modrm_idx: 0u64
+                            };
+                            let after_prefix: u64 = emit_vex_prefix_into(prefix, @mutable out_bytes[..], 0u64);
+                            match after_prefix <= 14u64 {
+                                false -> rejected,
+                                true -> {
+                                    out_bytes[after_prefix] = 0xc0u8 | ((shift_inst.reg & 7u8) << 3u8) | (source & 7u8);
+                                    out_bytes[after_prefix + 1u64] = bytes[shift_inst.next_cursor];
+                                    PromotedVexBytes {
+                                        promoted: true,
+                                        length: after_prefix + 2u64,
+                                        bytes: out_bytes
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match is_reg_match {
+                                false -> rejected,
+                                true -> {
+                                    let count_reg: u8 = match shift_inst.rm == destination {
+                                        true -> source,
+                                        false -> shift_inst.rm
+                                    };
+                                    mutable out_bytes: [u8; 16];
+                                    let prefix: VexPrefix = VexPrefix {
+                                        map: 1u8,
+                                        pp: 1u8,
+                                        w: 0u8,
+                                        l: 0u8,
+                                        r: destination >> 3u8,
+                                        x: 0u8,
+                                        b: count_reg >> 3u8,
+                                        vvvv: source,
+                                        opcode: shift_inst.opcode,
+                                        modrm_idx: 0u64
+                                    };
+                                    let after_prefix: u64 = emit_vex_prefix_into(prefix, @mutable out_bytes[..], 0u64);
+                                    match after_prefix <= 15u64 {
+                                        false -> rejected,
+                                        true -> {
+                                            out_bytes[after_prefix] = 0xc0u8 | ((destination & 7u8) << 3u8) | (count_reg & 7u8);
+                                            PromotedVexBytes {
+                                                promoted: true,
+                                                length: after_prefix + 1u64,
+                                                bytes: out_bytes
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
