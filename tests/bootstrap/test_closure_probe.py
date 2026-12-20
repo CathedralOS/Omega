@@ -1,6 +1,7 @@
 """Check the native closure probe's packet, observation and reporting boundaries."""
 from contextlib import redirect_stdout
 import io
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -24,6 +25,21 @@ class ClosureProbeTests(unittest.TestCase):
         for start, end, path in locations[1:]:
             self.assertEqual(arena[start:end], (probe.construct.ROOT / path).read_bytes())
         self.assertIn(b"|subject|::span_len(", arena)
+
+    def test_standalone_request_packet_uses_the_sealed_request_and_product_codec(self):
+        case = next(case for case in probe.LADDER if case[0] == "standalone_request")
+        wire, count, locations = probe.packet(*case)
+        self.assertEqual(count, 2)
+        arena = wire[-struct.unpack_from("<I", wire, 32)[0]:]
+        (start, end, _), (unit_start, unit_end, path) = locations
+        self.assertEqual(path, "source/subsystems/compiler/facade/standalone_request/standalone_request.omg")
+        self.assertEqual(arena[unit_start:unit_end], (probe.construct.ROOT / path).read_bytes())
+        driver = arena[start:end]
+        request = (probe.construct.ROOT / "tests/bootstrap/interpreted/omega-request/request.bin").read_bytes()
+        initializer = driver.split(b" = [", 1)[1].split(b"]", 1)[0]
+        self.assertEqual(bytes(int(n) for n in re.findall(rb"(\d+)u8", initializer)), request)
+        self.assertEqual(driver.count(b"|subject|::check_ocreq_structure("), 2)
+        self.assertIn(b"|subject|::encode_ocout_frame(", driver)
 
     def test_backend_packet_includes_implicit_core_and_transitive_sources(self):
         case = next(case for case in probe.LADDER if case[0] == "backend_isa_alpha")

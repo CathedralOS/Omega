@@ -34,6 +34,14 @@ selected package's transitive hosted dependencies in first-visit order.
 The last three rungs also include the implicitly imported bundled core.
 The probe reads unmodified working files, excluding Build and `*_test.omg`
 units. Counts include the caller. This measures source construction only.
+
+The `standalone_request` caller checks the structure of the
+[pinned OCREQ V1 request](../interpreted/omega-request/request.bin) for
+one application package targeting Alpha. It changes the fourth magic byte
+and passes the decoder's rejection to the OCOUT encoder. The caller checks
+the reported coordinate and all 40 response bytes, including the reserved
+bytes. Run it alone with `--package standalone_request`.
+
 The `isa-alpha` caller checks the return opcode and calls the production
 entry stub encoder. It checks refusals for an invalid address and a short
 buffer, then verifies the reported length, register setup, call target bytes

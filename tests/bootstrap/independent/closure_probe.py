@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -13,10 +14,34 @@ from compiled import execute, run_alpha_tape
 from independent import construct
 
 
+def standalone_request_check():
+    """Check the sealed application request and the exact OCOUT V1 malformed-request frame."""
+    request = (construct.ROOT / "tests/bootstrap/interpreted/omega-request/request.bin").read_bytes()
+    values = ", ".join(f"{n}u8" for n in request)
+    # HALT_REJECT, SPACE_REQUEST, malformed_request at byte 3, no resource limits.
+    expected = struct.pack("<8sBB2xIQQQ", b"\xffOCOUT\x01\x00", 1, 1, 1, 3, 0, 0)
+    sentinel = ", ".join(["170u8"] * len(expected))
+    frame = " &&\n        ".join(f"response[{i}] == {n}u8" for i, n in enumerate(expected))
+    return f"""mutable request: [u8; {len(request)}] = [{values}];
+    let valid: |subject|::RequestStructureResult = |subject|::check_ocreq_structure(@request[..]);
+    request[3] = 88u8;
+    let bad: |subject|::RequestStructureResult = |subject|::check_ocreq_structure(@request[..]);
+    mutable response: [u8; {len(expected)}] = [{sentinel}];
+    let result: |subject|::OcoutEncodeResult = |subject|::encode_ocout_frame(
+        @mutable response[..], bad.outcome_tag, bad.outcome_space, bad.outcome_code,
+        bad.malformed_offset, 0u32, 0u32, 0u64, 0u64);
+    match valid.complete && valid.package_count == 1u32 && valid.root_role == |subject|::ROLE_APPLICATION &&
+        valid.product == |subject|::PRODUCT_ALPHA_BOOTSTRAP_TAPE &&
+        !bad.complete && bad.has_malformed_offset && bad.malformed_offset == 3u64 &&
+        result.encoded && result.length == {len(expected)}u64 &&
+        {frame}"""
+
+
 # Hosted package name, imported unit, live Alpha check, and optional second unit.
 LADDER = (
     ("omega_source_text", "source_text.omg",
      "match |subject|::span_len(|subject|::span_new(1u64, 43u64)) == 42u64"),
+    ("standalone_request", "standalone_request.omg", standalone_request_check),
     ("psi_wire_native_layouts", "native_layouts.omg",
      """mutable ids: [u64; 2] = [1u64, 2u64];
     match |subject|::validate_ordered_record_inventory(@ids[0..2], @ids[0..2]) == 0u32"""),
@@ -54,6 +79,8 @@ ROOTS = {name: (Path(root), role) for name, root, role in construct.CLI_PACKAGES
 
 
 def packet(subject, filename, check, second_unit=None):
+    if callable(check):
+        check = check()
     extra_import = f"use {{subject}}/{second_unit};\n" if second_unit else ""
     driver = f"""use {{subject}}/{filename} as subject;
 {extra_import}public machine main() -> u8 {{
