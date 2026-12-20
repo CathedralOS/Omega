@@ -874,6 +874,46 @@ public machine test_float_carriers_follow_the_literal_spelling()
     }
 }
 
+public machine test_boolean_literals_take_their_destination_width()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage03Workspace;
+    let result: @[u8] = "machine ready() -> bool24 { true }";
+    check(|envelope|::parse_resolve_and_type_text(result, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[0]) == 24);
+    let local: @[u8] = "machine ready() -> bool1 { let flag: bool1 = false; flag }";
+    check(|envelope|::parse_resolve_and_type_text(local, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[0]) == 1);
+    let call: @[u8] = "machine take(flag: bool8) -> bool8 { flag } machine go() -> bool8 { take(true) }";
+    check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let field: @[u8] = "data Packet { flag: bool257; } machine make() -> Packet { Packet { flag: true } }";
+    check(|envelope|::parse_resolve_and_type_text(field, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let wrong: @[u8] = "machine bad() -> u8 { true }";
+    check(|envelope|::parse_resolve_and_type_text(wrong, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
+public machine test_logical_results_choose_width_without_converting_operands()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage03Workspace;
+    let logic: @[u8] = "machine combine(a: bool1, b: bool8) -> bool24 { !a || b && a }";
+    check(|envelope|::parse_resolve_and_type_text(logic, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let count: u64 = work.parsed.roots.tables.expressions.count;
+    check(count > 0 && count <= work.typed.expr_types.length);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[count - 1]) == 24);
+    check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[0]) == 1);
+    let guard: @[u8] = "machine choose(flag: bool8) -> u8 { transition { flag -> 1u8, _ -> 0u8 } }";
+    check(|envelope|::parse_resolve_and_type_text(guard, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let integer: @[u8] = "machine choose(flag: u8) -> u8 { transition { flag -> 1u8, _ -> 0u8 } }";
+    check(|envelope|::parse_resolve_and_type_text(integer, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let stored: @[u8] = "machine bad(flag: bool1) -> bool8 { flag }";
+    check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let call: @[u8] = "machine fetch() -> bool1 { true } machine bad() -> bool8 { fetch() }";
+    check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
 public machine test_closed_boolean_types_preserve_width()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
