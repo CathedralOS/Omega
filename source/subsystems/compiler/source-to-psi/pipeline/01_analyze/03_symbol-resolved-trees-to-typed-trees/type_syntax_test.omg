@@ -3686,44 +3686,42 @@ machine wrap_array_type_n(
     remaining: u64
 ) -> u32
     terminates by remaining {
-    transition remaining == 0u64 {
+    transition remaining == 0 {
         true -> inner,
         false -> {
-            let next_ty: u32 = |tside|::intern_type(pool, |tside|::TY_KIND_ARRAY, inner, 1u32, 0u32);
-            wrap_array_type_n(pool, next_ty, remaining - 1u64)
+            let array: u32 = |tside|::intern_array(pool, inner, |tside|::FixedArrayLength::Literal { value: 1 });
+            wrap_array_type_n(pool, array, remaining - 1)
         }
     }
 }
 
-public machine test_compute_type_storage_usage_into_exceeds_8_wrappers_and_fails_closed()
+public machine test_deep_fields_preserve_storage_and_wrapper_order()
     satisfies TypeSyntaxTests::run
     crashes? Trap {
-    mutable resolved: |rside|::ResolvedSyntaxSideTable;
-    |rside|::init_side_table(@mutable resolved);
-    let data_name: u32 = |rside|::intern_name(@mutable resolved.names, "InlineLeaf");
-    let data_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, data_name, true, 0u32, 0u64, 10u64);
     mutable typed: |tside|::TypedSyntaxSideTable;
-    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
-    require_ok(data_sym > 0u32 && (data_sym as u64) <= typed.sym_storage_usage.length);
-    match data_sym > 0u32 && (data_sym as u64) <= typed.sym_storage_usage.length {
-        true -> {
-            typed.sym_storage_usage[(data_sym - 1u32) as u64] = |pkg_fields|::STORAGE_INLINE;
-        },
-        false -> {}
-    };
-    let leaf_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, data_sym, 0u32, 0u32);
-    let nested_12: u32 = wrap_array_type_n(@mutable typed.pool, leaf_ty, 12u64);
+    |tside|::init_typed_side_table(@mutable typed);
+    let bytes: u32 = wrap_array_type_n(@mutable typed.pool, |tside|::TYPE_U8, 12);
+    require_ok(bytes != |tside|::TYPE_NONE);
+    require_ok(|entry|::compute_type_storage_usage(@typed, bytes) == |pkg_fields|::STORAGE_INDEPENDENT);
 
-    // Positive twin: 16-byte wrapper scratch peels all 12 array wrappers and preserves STORAGE_INLINE.
-    mutable wide_wrappers: [u8; 16];
-    let ok_storage: u8 = |entry|::compute_type_storage_usage_into(@typed, nested_12, 16u64, @mutable wide_wrappers[..]);
-    require_ok(ok_storage == |pkg_fields|::STORAGE_INLINE);
+    typed.sym_storage_usage[0] = |pkg_fields|::STORAGE_INLINE;
+    let data: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 1, 0, 0);
+    let arrays: u32 = wrap_array_type_n(@mutable typed.pool, data, 12);
+    let borrow: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, arrays, |tside|::REF_ACCESS_SHARED, 0);
+    let view: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, arrays, 0, 0);
+    let borrowed_view: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, view, |tside|::REF_ACCESS_SHARED, 0);
+    let view_of_borrows: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, borrow, 0, 0);
+    require_ok(|entry|::compute_type_storage_usage(@typed, arrays) == |pkg_fields|::STORAGE_INLINE);
+    require_ok(|entry|::compute_type_storage_usage(@typed, borrow) == |pkg_fields|::STORAGE_UNIFORM);
+    require_ok(|entry|::compute_type_storage_usage(@typed, borrowed_view) == |pkg_fields|::STORAGE_INVALID);
+    require_ok(|entry|::compute_type_storage_usage(@typed, view_of_borrows) == |pkg_fields|::STORAGE_UNSIZED);
 
-    // Negative twins: legacy 8-wrapper wrapper, undersized 8-byte scratch, and depth_limit=8 fail closed to STORAGE_INVALID.
-    require_ok(|pkg_bor|::compute_type_storage_usage(@typed, nested_12, 16u64) == |pkg_fields|::STORAGE_INVALID);
-    mutable short_wrappers: [u8; 8];
-    require_ok(|entry|::compute_type_storage_usage_into(@typed, nested_12, 16u64, @mutable short_wrappers[..]) == |pkg_fields|::STORAGE_INVALID);
-    require_ok(|entry|::compute_type_storage_usage_into(@typed, nested_12, 8u64, @mutable wide_wrappers[..]) == |pkg_fields|::STORAGE_INVALID);
+    // Exhausting the pool is a broken chain, never a layout-independent field.
+    require_ok(|entry|::compute_type_storage_usage(@typed, |tside|::TYPE_NONE) == |pkg_fields|::STORAGE_INVALID);
+    let cycle: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, view_of_borrows, 0, 0);
+    require_ok(cycle > 0 && (cycle as u64) <= typed.pool.data_a.length);
+    typed.pool.data_a[(cycle as u64) - 1] = cycle;
+    require_ok(|entry|::compute_type_storage_usage(@typed, cycle) == |pkg_fields|::STORAGE_INVALID);
 }
 
 machine init_witness_bindings_step(

@@ -1239,6 +1239,28 @@ fn types_attached_methods_multi_state_transitions_and_overloads_end_to_end() {
 }
 
 #[test]
+fn field_typing_preserves_all_twelve_fixed_array_layers() {
+    let source = "
+        data Packet { bytes: [[[[[[[[[[[[u8; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; 1]; }
+        machine first(packet: @Packet) -> u8 {
+            packet.bytes[0][0][0][0][0][0][0][0][0][0][0][0]
+        }
+    ";
+    let program = parse_resolve_and_type(source);
+    assert!(program.is_ok(), "{:?}", program.refusals());
+
+    let missing_index = parse_resolve_and_type(&source.replacen("[0]", "", 1));
+    assert!(
+        missing_index
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "{:?}",
+        missing_index.refusals()
+    );
+}
+
+#[test]
 fn types_traits_conformances_domains_slices_and_arrays_end_to_end() {
     let source = "
         data Metric { raw: i32; }

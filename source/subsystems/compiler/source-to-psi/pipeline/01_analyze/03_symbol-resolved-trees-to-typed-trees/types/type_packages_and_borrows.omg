@@ -25,112 +25,53 @@ machine bump_metric_u32(
     }
 }
 
-// Computes canonical `package_fields` storage usage for a lowered `TypeId` in `typed.pool`
-// via tail-recursive peeling and wrapper folding (zero non-tail recursion) using a legacy
-// 8-wrapper stack buffer.
+// Project the storage of one field from its interned type. A fixed array
+// preserves element storage. References collapse to one reference, and a
+// slice only distinguishes independent elements from dependent ones.
+// Thus only references *outside* the first slice can affect its result.
 public machine compute_type_storage_usage(
     typed: @|tside|::TypedSyntaxSideTable,
-    type_id: u32,
-    depth_limit: u64
+    type_id: u32
 ) -> u8 {
-    let max_depth: u64 = match depth_limit <= 8u64 {
-        true -> depth_limit,
-        false -> 8u64
-    };
-    mutable wrappers: [u8; 8] = zero_value::<[u8; 8]>();
-    compute_type_storage_usage_into(typed, type_id, max_depth, @mutable wrappers[..])
-}
+    walk(typed, type_id, typed.pool.count, false, false)
 
-// Caller-owned wrapper-stack variant of `compute_type_storage_usage`, lifting the
-// 8-wrapper depth cap and failing closed to `STORAGE_INVALID` when wrapper nesting
-// exceeds `depth_limit` or `wrappers.length`.
-public machine compute_type_storage_usage_into(
-    typed: @|tside|::TypedSyntaxSideTable,
-    type_id: u32,
-    depth_limit: u64,
-    wrappers: @mutable [u8]
-) -> u8 {
-    peel_wrappers(typed, type_id, wrappers, 0u64, depth_limit)
-
-    machine peel_wrappers(
+    machine walk(
         typed: @|tside|::TypedSyntaxSideTable,
-        current_type: u32,
-        wrappers: @mutable [u8],
-        wrapper_count: u64,
-        remaining_depth: u64
+        current: u32,
+        remaining: u32,
+        outer_reference: bool,
+        has_slice: bool
     ) -> u8
-        requires wrapper_count <= wrappers.length
-        terminates by remaining_depth {
-        transition current_type == |tside|::TYPE_NONE {
-            true -> fold_wrappers(@wrappers[..], wrapper_count, |pkg_fields|::STORAGE_INDEPENDENT),
-            false -> {
-                let kind: u8 = |tside|::type_kind(@typed.pool, current_type);
-                match kind {
-                    |tside|::TY_KIND_REFERENCE -> {
-                        transition remaining_depth == 0u64 || wrapper_count == wrappers.length {
-                            true -> |pkg_fields|::STORAGE_INVALID,
-                            false -> {
-                                wrappers[wrapper_count] = 1u8;
-                                peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
-                            }
-                        }
-                    },
-                    |tside|::TY_KIND_SLICE -> {
-                        transition remaining_depth == 0u64 || wrapper_count == wrappers.length {
-                            true -> |pkg_fields|::STORAGE_INVALID,
-                            false -> {
-                                wrappers[wrapper_count] = 2u8;
-                                peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
-                            }
-                        }
-                    },
-                    |tside|::TY_KIND_ARRAY -> {
-                        transition remaining_depth == 0u64 || wrapper_count == wrappers.length {
-                            true -> |pkg_fields|::STORAGE_INVALID,
-                            false -> {
-                                wrappers[wrapper_count] = 3u8;
-                                peel_wrappers(typed, |tside|::type_data_a(@typed.pool, current_type), wrappers, wrapper_count + 1u64, remaining_depth - 1u64)
-                            }
-                        }
-                    },
-                    |tside|::TY_KIND_DATA -> {
-                        let data_symbol: u32 = |tside|::type_data_a(@typed.pool, current_type);
-                        let leaf_storage: u8 = match data_symbol > 0u32 {
-                            true -> {
-                                let symbol_slot: u64 = (data_symbol - 1u32) as u64;
-                                match symbol_slot < typed.sym_storage_usage.length {
-                                    true -> typed.sym_storage_usage[symbol_slot],
-                                    false -> |pkg_fields|::STORAGE_INDEPENDENT
-                                }
-                            },
-                            false -> |pkg_fields|::STORAGE_INDEPENDENT
+        terminates by remaining {
+        // No valid chain visits more rows than the type pool contains.
+        transition {
+            remaining == 0 || current == |tside|::TYPE_NONE || current > typed.pool.count -> |pkg_fields|::STORAGE_INVALID,
+            _ -> {
+                let kind: u8 = |tside|::type_kind(@typed.pool, current);
+                let inner: u32 = |tside|::type_data_a(@typed.pool, current);
+                transition {
+                    kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE ->
+                        walk(
+                            typed,
+                            inner,
+                            remaining - 1,
+                            outer_reference || (!has_slice && kind == |tside|::TY_KIND_REFERENCE),
+                            has_slice || kind == |tside|::TY_KIND_SLICE
+                        ),
+                    kind != |tside|::TY_KIND_DATA -> |pkg_fields|::STORAGE_INDEPENDENT,
+                    inner == 0 || (inner as u64) > typed.sym_storage_usage.length -> |pkg_fields|::STORAGE_INVALID,
+                    _ -> {
+                        let leaf: u8 = typed.sym_storage_usage[(inner as u64) - 1];
+                        let element: u8 = match has_slice {
+                            true -> |pkg_fields|::slice_storage(leaf),
+                            false -> leaf
                         };
-                        fold_wrappers(@wrappers[..], wrapper_count, leaf_storage)
-                    },
-                    _ -> fold_wrappers(@wrappers[..], wrapper_count, |pkg_fields|::STORAGE_INDEPENDENT)
+                        match outer_reference {
+                            true -> |pkg_fields|::reference_storage(element),
+                            false -> element
+                        }
+                    }
                 }
-            }
-        }
-    }
-
-    machine fold_wrappers(
-        wrappers: @[u8],
-        remaining_count: u64,
-        current_storage: u8
-    ) -> u8
-        requires remaining_count <= wrappers.length
-        terminates by remaining_count {
-        transition remaining_count == 0u64 {
-            true -> current_storage,
-            false -> {
-                let wrapper_kind: u8 = wrappers[remaining_count - 1u64];
-                let next_storage: u8 = match wrapper_kind {
-                    1u8 -> |pkg_fields|::reference_storage(current_storage),
-                    2u8 -> |pkg_fields|::slice_storage(current_storage),
-                    3u8 -> |pkg_fields|::fixed_array_storage(|pkg_fields|::STORAGE_INDEPENDENT, current_storage),
-                    _ -> current_storage
-                };
-                fold_wrappers(wrappers, remaining_count - 1u64, next_storage)
             }
         }
     }
