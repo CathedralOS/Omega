@@ -1,3 +1,4 @@
+use {application_source_to_native}/application_image.omg as executable;
 use parsed_file.omg as parsed;
 use commands/compile/profiles.omg;
 use {application_source_to_native}/selected_sources.omg;
@@ -502,6 +503,7 @@ data BatchWorkspace {
 }
 
 domain<T> T::ProjectMemory;
+domain<T> T::PublicationMemory;
 
 machine execute_targets(
     entry: @[u8],
@@ -696,11 +698,54 @@ machine prepare_snapshot(
     terminates?
     crashes? Trap
     crashes? Abort {
+    let size: u64 = size_of::<|executable|::PublicationBatch>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition rounded >= size && rounded > 0 {
+        false -> { unavailable(); false },
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("omega: publication storage allocation failed");
+                    false
+                },
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<|executable|::PublicationBatch in PublicationMemory, |executable|::PublicationBatch> in |run|::Run::Live<|executable|::PublicationBatch in PublicationMemory, |executable|::PublicationBatch> = |run|::Run::initialize_zeroed::<|executable|::PublicationBatch in PublicationMemory, |executable|::PublicationBatch>(move extent);
+                    let slots: @mutable [|executable|::PublicationBatch] = |run|::Run::as_mut_slice::<|executable|::PublicationBatch in PublicationMemory, |executable|::PublicationBatch>(@mutable storage);
+                    let ok: bool = match slots.length > 0 {
+                        true -> blocks? prepare_publication(artifact, ids, entry, directory, targets, request, inputs, batch, slabs, @mutable slots[0]),
+                        false -> { unavailable(); false }
+                    };
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|executable|::PublicationBatch in PublicationMemory, |executable|::PublicationBatch>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    ok
+                }
+            }
+        }
+    }
+}
+
+machine prepare_publication(
+    artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
+    entry: @[u8],
+    directory: @[u8],
+    targets: |compile|::RequestedTargets,
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    batch: @mutable BatchWorkspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
+    publication: @mutable |executable|::PublicationBatch
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     let host_id: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
     let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
     transition {
-        request.input.saved && !|saved|::check(artifact, ids, request.input, @mutable batch.project.emission) -> false,
+        request.input.saved && !|saved|::check(artifact, ids, request.input, @mutable publication.emission) -> false,
         parts.parent_end <= entry.length -> {
             blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
             transition batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
@@ -735,7 +780,7 @@ machine prepare_snapshot(
                                 @batch.path[..],
                                 request,
                                 inputs,
-                                @mutable batch.project,
+                                @mutable batch.project, publication,
                                 slabs
                             ),
                         |inventory|::Admission::Refused -> false
@@ -746,7 +791,7 @@ machine prepare_snapshot(
                                 request.report_arg_index,
                                 entry,
                                 @rows[..],
-                                @batch.project.portable.manifest[..],
+                                @publication.portable.manifest[..],
                                 request.floor_only,
                                 request.verify,
                                 windows
@@ -776,6 +821,7 @@ machine compile_batch(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    publication: @mutable |executable|::PublicationBatch,
     slabs: @mutable |page_slabs|::ProjectSlabs
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -809,7 +855,7 @@ machine compile_batch(
             };
             project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, slabs, @mutable failed[..], 0, 0);
+            let count: u64 = blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, publication, slabs, @mutable failed[..], 0, 0);
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
@@ -823,7 +869,7 @@ machine compile_batch(
             };
             transition {
                 count > 0 -> false,
-                request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(project, @rows[..], request.psi),
+                request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> blocks? |build|::save_portable(publication, @rows[..], request.psi),
                 _ -> true
             }
         }
@@ -888,6 +934,7 @@ machine plan_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
+    publication: @mutable |executable|::PublicationBatch,
     slabs: @mutable |page_slabs|::ProjectSlabs,
     failed: @mutable [bool],
     index: u64,
@@ -918,14 +965,14 @@ machine plan_targets(
                     report_preparation(@rows[index], |staged|::Preparation::Unavailable, entry, path, request.verbose);
                     false
                 },
-                request.input.saved -> blocks? |build|::compile_saved(project, @rows[index], batch, artifact, ids, request.input.identity),
+                request.input.saved -> blocks? |build|::compile_saved(project, publication, @rows[index], batch, artifact, ids, request.input.identity),
                 _ ->
                     match result {
                         |staged|::Preparation::Ready { root_end, name_start, end } ->
                             match project.loaded && root_end <= name_start && name_start <= end && end <= path.length {
                                 true ->
                                     blocks? |build|::plan_target(
-                                        project,
+                                        project, publication,
                                         slabs,
                                         entry,
                                         @path[..root_end],
@@ -969,8 +1016,8 @@ machine plan_targets(
                 false -> {}
             };
             transition ok {
-                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, slabs, failed, index + 1, failures),
-                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, slabs, failed, index + 1, failures + 1)
+                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, publication, slabs, failed, index + 1, failures),
+                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, publication, slabs, failed, index + 1, failures + 1)
             }
         }
     }

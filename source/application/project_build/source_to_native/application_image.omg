@@ -20,7 +20,7 @@ use {omega_source}/source.omg as text;
 
 // Use the same artifact envelope as hosted run and inspect. The caller's
 // output quota applies to the written prefix, independently of workspace size.
-public const MAX_ARTIFACT_BYTES: u64 = 8388608u64;
+public const MAX_ARTIFACT_BYTES: u64 = 134217728u64;
 
 // A portable batch owns a single unpublished product. Compare the complete
 // canonical bytes as well as the identity before the CLI touches its path.
@@ -29,6 +29,13 @@ public data SharedPsi {
     length: u64;
     manifest: [u8; 32];
     disagree: bool;
+}
+
+// One OS-page allocation per target batch retains the first product while
+// subsequent targets reuse the emission scratch.
+public data PublicationBatch {
+    emission: Workspace;
+    portable: SharedPsi;
 }
 
 public data Workspace {
