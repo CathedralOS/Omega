@@ -279,4 +279,95 @@ public machine test_verify_macho64_positive_and_tamper_twins()
     // Negative twin 4: Entry offset outside executable segment
     write_u64_le(@mutable img[..], 184u64, 1200u64);
     assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+    write_u64_le(@mutable img[..], 184u64, 512u64);
+
+    // Negative twin 5: Entry offset inside Mach-O header or load commands (< cmds_end = 216)
+    write_u64_le(@mutable img[..], 184u64, 0u64);
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+    write_u64_le(@mutable img[..], 184u64, 64u64);
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+    write_u64_le(@mutable img[..], 184u64, 512u64);
+
+    // Negative twin 6: initprot exceeding maxprot and unknown Mach-O VM_PROT bits
+    write_u32_le(@mutable img[..], 88u64, 1u32); // maxprot R while initprot RX
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_HEADER);
+    write_u32_le(@mutable img[..], 88u64, 13u32); // unknown bit 8
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_HEADER);
+    write_u32_le(@mutable img[..], 88u64, 5u32);
+
+    // Negative twin 7 & positive twin: SuperBlob count overflow, out-of-bounds BlobIndex, and valid 1-blob SuperBlob
+    write_u32_be(@mutable img[..], 1544u64, 10u32); // 10 * 8 + 12 = 92 > sb_len (64)
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_CODE_SIGNATURE);
+    write_u32_be(@mutable img[..], 1544u64, 1u32); // 1 entry -> index_end = 20
+    write_u32_be(@mutable img[..], 1552u64, 16u32); // blob_off = 16 overlaps index table
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_CODE_SIGNATURE);
+    write_u32_be(@mutable img[..], 1552u64, 20u32); // blob_off = 20
+    write_u32_be(@mutable img[..], 1560u64, 60u32); // blob_len = 60 -> 20 + 60 > 64
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_CODE_SIGNATURE);
+    write_u32_be(@mutable img[..], 1560u64, 16u32); // valid blob_len = 16 -> 20 + 16 <= 64
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).ok);
+}
+
+public machine test_verify_elf64_and_pe64_entry_precision_twins()
+    satisfies ObjVerifyTests::run
+    crashes? Trap {
+    // ELF64 with PT_LOAD starting at file offset 0 (covering header + PHDR table):
+    // entry inside ELF header (file_off < 64) or PHDR table ([64, 120)) must fail;
+    // entry at file_off 256 must pass.
+    mutable elf: [u8; 4096];
+    elf[0u64] = 127u8;
+    elf[1u64] = 69u8;
+    elf[2u64] = 76u8;
+    elf[3u64] = 70u8;
+    elf[4u64] = 2u8;
+    elf[5u64] = 1u8;
+    elf[6u64] = 1u8;
+    write_u16_le(@mutable elf[..], 16u64, 2u16); // ET_EXEC
+    write_u16_le(@mutable elf[..], 18u64, |ov|::ELF_MACHINE_AARCH64);
+    write_u64_le(@mutable elf[..], 24u64, 4194560u64); // 0x400100 (file_off = 256)
+    write_u64_le(@mutable elf[..], 32u64, 64u64); // phoff = 64
+    write_u16_le(@mutable elf[..], 54u64, 56u16);
+    write_u16_le(@mutable elf[..], 56u64, 1u16);
+    write_u32_le(@mutable elf[..], 64u64, 1u32); // PT_LOAD
+    write_u32_le(@mutable elf[..], 68u64, 5u32); // PF_R | PF_X
+    write_u64_le(@mutable elf[..], 72u64, 0u64); // p_offset = 0
+    write_u64_le(@mutable elf[..], 80u64, 4194304u64); // p_vaddr = 0x400000
+    write_u64_le(@mutable elf[..], 96u64, 512u64); // p_filesz = 512
+    write_u64_le(@mutable elf[..], 104u64, 512u64); // p_memsz = 512
+    write_u64_le(@mutable elf[..], 112u64, 4096u64);
+
+    assert_true(|ov|::verify_elf64_image(@elf[..], elf.length).ok);
+    // Entry inside ELF64 header (offset 0) fails closed.
+    write_u64_le(@mutable elf[..], 24u64, 4194304u64);
+    assert_true(|ov|::verify_elf64_image(@elf[..], elf.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+    // Entry inside program header table (offset 80) fails closed.
+    write_u64_le(@mutable elf[..], 24u64, 4194384u64);
+    assert_true(|ov|::verify_elf64_image(@elf[..], elf.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+
+    // PE32+ with VirtualSize (64) < SizeOfRawData (512): entry in file padding fails, entry in active code passes.
+    mutable pe: [u8; 1024];
+    pe[0u64] = 77u8;
+    pe[1u64] = 90u8;
+    write_u32_le(@mutable pe[..], 60u64, 64u32);
+    pe[64u64] = 80u8;
+    pe[65u64] = 69u8;
+    write_u16_le(@mutable pe[..], 68u64, |ov|::PE_MACHINE_ARM64);
+    write_u16_le(@mutable pe[..], 70u64, 1u16);
+    write_u16_le(@mutable pe[..], 84u64, 112u16);
+    write_u16_le(@mutable pe[..], 88u64, 523u16);
+    write_u32_le(@mutable pe[..], 104u64, 4128u32); // 0x1020 (offset 32 < VirtualSize 64)
+    write_u32_le(@mutable pe[..], 120u64, 4096u32);
+    write_u32_le(@mutable pe[..], 124u64, 512u32);
+    write_u32_le(@mutable pe[..], 144u64, 8192u32);
+    write_u32_le(@mutable pe[..], 148u64, 512u32);
+    write_u32_le(@mutable pe[..], 208u64, 64u32); // VirtualSize = 64
+    write_u32_le(@mutable pe[..], 212u64, 4096u32); // VirtualAddress = 0x1000
+    write_u32_le(@mutable pe[..], 216u64, 512u32); // SizeOfRawData = 512
+    write_u32_le(@mutable pe[..], 220u64, 512u32); // PointerToRawData = 512
+    write_u32_le(@mutable pe[..], 236u64, 1610612736u32); // RX
+
+    assert_true(|ov|::verify_pe64_image(@pe[..], pe.length).ok);
+    // Entry inside dead file-alignment padding (0x1080 = 4224, offset 128 >= VirtualSize 64) fails closed.
+    write_u32_le(@mutable pe[..], 104u64, 4224u32);
+    assert_true(|ov|::verify_pe64_image(@pe[..], pe.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
 }
