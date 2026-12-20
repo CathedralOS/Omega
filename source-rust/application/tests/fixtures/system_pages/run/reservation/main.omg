@@ -1,0 +1,87 @@
+use {omega}/language/core/memory/run.omg as runs;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/pages.omg;
+
+data TestCell {
+    first: u8;
+    padding: [u8; 4095];
+    second: u8;
+}
+domain TestCell::TestStorage;
+
+machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage {
+    let address_before: u64 = reservation.region.base;
+    transition |pages|::commit(reservation) {
+        |pages|::CommitResult::Failed { reservation as remaining } -> {
+            _ = |pages|::release(remaining);
+            false
+        },
+        |pages|::CommitResult::Ok { pages as writable } -> {
+            mutable active: |pages|::Writable = move writable;
+            mutable run: |runs|::Run<TestCell in TestCell::TestStorage, TestCell> in |runs|::Run::Live<TestCell in TestCell::TestStorage, TestCell> = |runs|::Run::initialize_zeroed::<TestCell in TestCell::TestStorage, TestCell>(move active.storage);
+            let bytes: @mutable [TestCell] = |runs|::Run::as_mut_slice::<TestCell in TestCell::TestStorage, TestCell>(@mutable run);
+            let touched: bool = match bytes.length > 0 {
+                true -> {
+                    bytes[0].first = 73;
+                    bytes[0].second = 41;
+                    bytes[0].first == 73 && bytes[0].second == 41
+                },
+                false -> false
+            };
+            active.storage = |runs|::Run::retire_plain::<TestCell in TestCell::TestStorage, TestCell>(move run);
+            let valid: bool = touched && (active.storage.base as u64) == address_before && active.storage.length >= 4097;
+            let mode: |pages|::Protection = match stage {
+                3 -> |pages|::Protection::ReadOnly,
+                2 -> |pages|::Protection::NoAccess,
+                _ -> |pages|::Protection::Decommit
+            };
+            match |pages|::retire(active, mode) {
+                |pages|::RetireResult::Mismatch { pages as rejected } -> {
+                    crash Trap;
+                },
+                |pages|::RetireResult::Returned { reservation as retained, applied } -> match valid && applied && stage > 0 {
+                    true -> exercise(retained, stage - 1),
+                    false -> {
+                        let released: bool = |pages|::release(retained);
+                        released && stage == 0 && valid && applied
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check() -> bool
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let refused: bool = match |pages|::reserve(0) {
+        |pages|::ReserveResult::Failed -> true,
+        |pages|::ReserveResult::Ok { reservation } -> {
+            _ = |pages|::release(reservation);
+            false
+        }
+    };
+    transition |pages|::reserve(4097) {
+        |pages|::ReserveResult::Failed -> false,
+        |pages|::ReserveResult::Ok { reservation } -> {
+            let passed: bool = exercise(reservation, 3);
+            refused && passed
+        }
+    }
+}
+
+public machine main()
+    reaches |vm|::OsPageMemory + |proc_exit|::ProcessExit
+    crashes? Trap
+    crashes? Abort {
+    transition check() {
+        true -> |proc_exit|::ProcessExit::exit_process(0),
+        false -> |proc_exit|::ProcessExit::exit_process(1)
+    }
+}

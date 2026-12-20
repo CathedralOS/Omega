@@ -1,9 +1,18 @@
+use virtual_memory/pages.omg;
 use virtual_memory/virtual_memory.omg as vm;
 use {omega}/language/core/memory/extent.omg;
 
 // Windows `kernel32.dll` `VirtualAlloc` / `VirtualFree`, shared by `windows_x86_64` and `windows_arm64`.
 // MEM_COMMIT | MEM_RESERVE = 0x3000 = 12288; PAGE_READWRITE = 0x04 = 4; MEM_RELEASE = 0x8000 = 32768.
 boundary trait WindowsVirtualMemoryIo {
+    machine virtual_protect(
+        base: u64,
+        length: u64,
+        protection: u32,
+        prior: @mutable u32
+    ) -> i32
+        reaches |vm|::OsPageMemory;
+
     machine virtual_alloc(
         address: u64,
         size: u64,
@@ -194,5 +203,46 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
         machine noop()
             reaches none {
         }
+    }
+}
+
+public WindowsPages satisfies |pages|::NativePages {
+    machine reserve(
+        length: u64
+    ) -> u64
+        reaches |vm|::OsPageMemory {
+        WindowsVirtualMemoryIo::virtual_alloc(0, length, 8192, 1)
+    }
+
+    machine writable(
+        base: u64,
+        length: u64
+    ) -> bool
+        reaches |vm|::OsPageMemory {
+        // Recommitting already committed pages need not restore their access.
+        mutable prior: u32;
+        WindowsVirtualMemoryIo::virtual_alloc(base, length, 4096, 4) == base && WindowsVirtualMemoryIo::virtual_protect(base, length, 4, @mutable prior) != 0
+    }
+
+    machine restrict_pages(
+        base: u64,
+        length: u64,
+        protection: |pages|::Protection
+    ) -> bool
+        reaches |vm|::OsPageMemory {
+        mutable prior: u32;
+        transition protection {
+            |pages|::Protection::Decommit -> WindowsVirtualMemoryIo::virtual_free(base, length, 16384) != 0,
+            |pages|::Protection::ReadOnly -> WindowsVirtualMemoryIo::virtual_protect(base, length, 2, @mutable prior) != 0,
+            |pages|::Protection::NoAccess -> WindowsVirtualMemoryIo::virtual_protect(base, length, 1, @mutable prior) != 0
+        }
+    }
+
+    machine release(
+        base: u64,
+        length: u64
+    ) -> bool
+        reaches |vm|::OsPageMemory {
+        WindowsVirtualMemoryIo::virtual_free(base, 0, 32768) != 0
     }
 }

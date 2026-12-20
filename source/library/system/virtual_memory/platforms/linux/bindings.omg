@@ -1,3 +1,4 @@
+use virtual_memory/pages.omg;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use virtual_memory/platforms/linux/arm64/virtual_memory.omg as linux_arm64_virtual_memory_impl;
@@ -30,5 +31,27 @@ machine configure(
         builder,
         linux_arm64,
         |native|::ForeignBinding::Syscall { number: 215 }
+    );
+    Build::select_provider::<|pages|::NativePages, |linux_x86_64_virtual_memory_impl|::LinuxX64Pages>(builder, linux_x86_64);
+    Build::bind_native::<|linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemoryIo::mprotect>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 10 }
+    );
+    Build::bind_native::<|linux_x86_64_virtual_memory_impl|::LinuxX64VirtualMemoryIo::madvise>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 28 }
+    );
+    Build::select_provider::<|pages|::NativePages, |linux_arm64_virtual_memory_impl|::LinuxArm64Pages>(builder, linux_arm64);
+    Build::bind_native::<|linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemoryIo::mprotect>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 226 }
+    );
+    Build::bind_native::<|linux_arm64_virtual_memory_impl|::LinuxArm64VirtualMemoryIo::madvise>(
+        builder,
+        linux_arm64,
+        |native|::ForeignBinding::Syscall { number: 233 }
     );
 }

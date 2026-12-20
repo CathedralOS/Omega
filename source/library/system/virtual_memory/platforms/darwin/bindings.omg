@@ -1,3 +1,4 @@
+use virtual_memory/pages.omg;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 use virtual_memory/platforms/darwin/arm64/virtual_memory.omg as macos_virtual_memory_impl;
@@ -41,6 +42,48 @@ machine configure(
             import: |native|::DllImport::MachODylibSymbol {
                 install_name: "/usr/lib/libSystem.B.dylib",
                 symbol: "_munmap"
+            }
+        }
+    );
+    Build::select_provider::<|pages|::NativePages, |macos_virtual_memory_impl|::DarwinPages>(builder, macos_x86_64);
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mprotect>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mprotect"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::madvise>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_madvise"
+            }
+        }
+    );
+    Build::select_provider::<|pages|::NativePages, |macos_virtual_memory_impl|::DarwinPages>(builder, macos_arm64);
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::mprotect>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_mprotect"
+            }
+        }
+    );
+    Build::bind_native::<|macos_virtual_memory_impl|::DarwinVirtualMemoryIo::madvise>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_madvise"
             }
         }
     );
