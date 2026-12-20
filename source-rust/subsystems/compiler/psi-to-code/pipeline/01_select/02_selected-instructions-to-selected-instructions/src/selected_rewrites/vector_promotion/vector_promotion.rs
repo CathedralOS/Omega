@@ -1489,7 +1489,10 @@ impl ChunkBitset {
     }
 }
 
-fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
+fn analyze_cfg(
+    function: &SelectedFunction,
+    blocks_promotion: fn(&SelectedInstructionKind) -> bool,
+) -> CfgInfo {
     let n = function.blocks.len();
     let mut id_to_idx = selected_instructions::scratch::StampMap::new();
     for (i, b) in function.blocks.iter().enumerate() {
@@ -1567,7 +1570,7 @@ fn analyze_cfg(function: &SelectedFunction) -> CfgInfo {
         let block_has_call = block
             .instructions
             .iter()
-            .any(|i| is_call_like_inst(&i.kind))
+            .any(|instruction| blocks_promotion(&instruction.kind))
             || matches!(
                 block.terminator,
                 SelectedTerminator::InvokeNoNormal { .. }
@@ -2075,7 +2078,7 @@ fn promote_function(
         .saturating_add(1);
     let mut next_value_id = max_used_value_id(function).saturating_add(1).max(1);
 
-    let cfg = analyze_cfg(function);
+    let cfg = analyze_cfg(function, is_call_like_inst);
     let n = function.blocks.len();
     let entry_idx = function.block_index(function.entry_block).unwrap_or(0);
 

@@ -140,6 +140,7 @@ fn unchanged_point_limit(
 pub(crate) fn compute_reusing(
     function_index: usize,
     function: &FunctionLiveRanges,
+    blocks: &selected_instructions::SelectedBlocks,
     evex_eligible: &[bool],
     availability: &ValidatedAllocatorAvailability,
     physical: &ValidatedPhysicalRegisterModel,
@@ -199,6 +200,30 @@ pub(crate) fn compute_reusing(
         }
         (offsets, items)
     };
+    // The after-point of a direct call can lose every view to ABI clobbers.
+    // Retain that exact point for bottom-up IPRA. No view is admitted here.
+    let after_direct_call = |block: selected_instructions::SelectedBlockId,
+                             point: LiveRangePoint| {
+        let index = block.0 as usize;
+        let Some(selected) = blocks.get(index).filter(|row| row.id == block) else {
+            return false;
+        };
+        let Some(domain) = function
+            .block_domains
+            .get(index)
+            .filter(|domain| domain.block == block)
+        else {
+            return false;
+        };
+        let Some(offset) = point.0.checked_sub(domain.start.0) else {
+            return false;
+        };
+        offset % 2 == 1
+            && selected
+                .instructions
+                .get((offset / 2) as usize)
+                .is_some_and(|instruction| instruction.kind.machine_callee().is_some())
+    };
     let virtual_registers = function
         .virtual_registers
         .iter()
@@ -231,6 +256,10 @@ pub(crate) fn compute_reusing(
                 && prev_reg.class == register.class
                 && prev_leg.virtual_register == register.virtual_register
                 && prev_leg.class == register.class
+                && prev_leg
+                    .spans
+                    .iter()
+                    .all(|span| !span.candidates.is_empty())
                 && prev_reg.fragments == register.fragments
                 && prev_reg.fixed_constraints == register.fixed_constraints
                 && prev_reg.occurrences == register.occurrences
@@ -258,6 +287,7 @@ pub(crate) fn compute_reusing(
                 available,
                 entry_point,
                 candidates,
+                &after_direct_call,
             )?;
             let early_reg_slot = register.virtual_register.0 as usize;
             let early_slice = if early_reg_slot + 1 < early_offsets.len() {
@@ -394,6 +424,7 @@ mod tests {
         let prev_legality = compute_reusing(
             0,
             &prev_ranges,
+            &selected_instructions::SelectedBlocks::default(),
             &[],
             &availability,
             env.physical(),
@@ -416,6 +447,7 @@ mod tests {
         let fresh = compute_reusing(
             0,
             &next_ranges,
+            &selected_instructions::SelectedBlocks::default(),
             &[],
             &availability,
             env.physical(),
@@ -426,6 +458,7 @@ mod tests {
         let reused = compute_reusing(
             0,
             &next_ranges,
+            &selected_instructions::SelectedBlocks::default(),
             &[],
             &availability,
             env.physical(),

@@ -19,7 +19,9 @@ pub fn compute(
     available: &[RegisterViewId],
     entry_point: Option<(SelectedBlockId, LiveRangePoint)>,
     views: &mut CandidateViews<'_>,
+    after_direct_call: &impl Fn(SelectedBlockId, LiveRangePoint) -> bool,
 ) -> Result<Vec<VirtualLegalitySpan>, AllocationLegalityError> {
+    let physical = views.physical();
     let pinned_owner = fixed_views::pinned_execution_owner(register, available, views.physical());
     let has_extra_write_units = views.has_extra_write_units(class.id);
     let mut write_points: Vec<LiveRangePoint> = Vec::new();
@@ -143,7 +145,18 @@ pub fn compute(
                 fixed,
                 is_write,
             )?;
-            if candidates.is_empty() {
+            // Empty is a hard constraint until IPRA replaces it with proven
+            // candidates. Without a summary, home assignment must spill.
+            if candidates.is_empty()
+                && (fixed.is_some()
+                    || !available.first().is_some_and(|&view| {
+                        use target_x86_64::X86VectorBank::{Ymm, Zmm};
+                        Ymm.encoding(physical, view).is_some()
+                            || Zmm.encoding(physical, view).is_some()
+                    })
+                    || end.0 - point.0 != 1
+                    || !after_direct_call(fragment.block, point))
+            {
                 return Err(AllocationLegalityError::NoCandidateViews {
                     function: function_index,
                     register: register.virtual_register.0,
@@ -155,7 +168,8 @@ pub fn compute(
             // from `CandidateViews`; checking the raw `(ptr, len)` avoids
             // comparing slice contents on the common path.
             let cand_key = (candidates.as_ptr(), candidates.len());
-            if spans.len() > fragment_offset
+            if !candidates.is_empty()
+                && spans.len() > fragment_offset
                 && (last_candidates_ptr == Some(cand_key)
                     || spans.last().is_some_and(|span| {
                         Arc::ptr_eq(&span.candidates, candidates)

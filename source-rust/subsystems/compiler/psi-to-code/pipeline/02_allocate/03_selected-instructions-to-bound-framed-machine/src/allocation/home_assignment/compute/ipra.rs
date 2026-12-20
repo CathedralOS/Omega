@@ -1488,6 +1488,142 @@ mod tests {
     }
 
     #[test]
+    fn ipra_keeps_wide_values_in_registers_disjoint_from_callee_writes() {
+        let target = NativeTarget::linux_x64();
+        let env = baseline_target_register_environment(target).unwrap();
+        let keys = env.selected_keys();
+        let leaf_id = MachineId::new(2).unwrap();
+        for (bits, load_key, load, store_key, store) in [
+            (
+                256,
+                keys.packed_load_256.unwrap(),
+                SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+                keys.packed_store_256.unwrap(),
+                SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+            ),
+            (
+                512,
+                keys.packed_load_512.unwrap(),
+                SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
+                keys.packed_store_512.unwrap(),
+                SelectedInstructionKind::PackedStore512 { byte_offset: 0 },
+            ),
+        ] {
+            let class = env.constraint(load_key).unwrap().operands[1].class;
+            let mut vector = make_vreg(1, class, 1);
+            vector.scalar_type =
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
+            let pointer = VirtualRegisterId(0);
+            let mut caller = make_leaf_fn(MachineId::new(1).unwrap(), &env);
+            let mut leaf = make_leaf_fn(leaf_id, &env);
+            for function in [&mut caller, &mut leaf] {
+                function.virtual_registers.push(vector.clone());
+                function.blocks[0].instructions.push(make_inst(
+                    1,
+                    &env,
+                    load_key,
+                    load,
+                    &[pointer, vector.id],
+                ));
+            }
+            caller.blocks[0].instructions.push(make_inst(
+                2,
+                &env,
+                keys.call_unit[0],
+                SelectedInstructionKind::CallUnit {
+                    target: SelectedCallTarget::Machine(leaf_id),
+                },
+                &[],
+            ));
+            caller.blocks[0].instructions.push(make_inst(
+                3,
+                &env,
+                store_key,
+                store,
+                &[pointer, vector.id],
+            ));
+            for (function, id) in [(&mut caller, 4), (&mut leaf, 2)] {
+                if let SelectedTerminator::Return { instruction, .. } =
+                    &mut function.blocks[0].terminator
+                {
+                    instruction.id = SelectedInstructionId(id);
+                }
+            }
+            // VZeroUpper destroys every low-bank wide home even when the
+            // callee has no vector operands. High ZMM homes remain legal.
+            let mut clearing = make_leaf_fn(leaf_id, &env);
+            let clear = make_inst(
+                0,
+                &env,
+                keys.vzeroupper.unwrap(),
+                SelectedInstructionKind::VZeroUpper,
+                &[],
+            );
+            let destroyed = clear.clobbers.clone();
+            clearing.blocks[0].instructions[0] = clear;
+            clearing.virtual_registers.clear();
+            let program = make_program(target, vec![caller.clone(), clearing]);
+            let (_, legality, ranges) = allocation_inputs(&env, &program);
+            let mut reuse = super::super::FunctionHomeReuse::with_options(true, false);
+            let result = crate::allocation::home_assignment::assign_register_homes_reusing(
+                &legality,
+                &ranges,
+                &env,
+                Some(&mut reuse),
+            );
+            if bits == 256 {
+                assert!(matches!(
+                    result,
+                    Err(crate::allocation::RegisterHomeError::NoCommonCandidate {
+                        function: 0,
+                        register: 1
+                    })
+                ));
+            } else {
+                let homes = result.unwrap();
+                let home = homes.plan().functions[0]
+                    .assignments
+                    .iter()
+                    .find(|assignment| assignment.virtual_register == vector.id)
+                    .unwrap();
+                let view = env.physical().model().view(home.view).unwrap();
+                assert!(view.units.iter().all(|unit| !destroyed.contains(unit)));
+            }
+
+            for callee in [make_leaf_fn(leaf_id, &env), leaf] {
+                let program = make_program(target, vec![caller.clone(), callee]);
+                let (_, legality, ranges) = allocation_inputs(&env, &program);
+                assert!(matches!(
+                    assign_register_homes(&legality, &ranges, &env),
+                    Err(crate::allocation::RegisterHomeError::NoCommonCandidate {
+                        function: 0,
+                        register: 1
+                    })
+                ));
+                let homes = run_alloc(&env, &program);
+                let assigned = |index: usize| {
+                    let assignment = homes.plan().functions[index]
+                        .assignments
+                        .iter()
+                        .find(|assignment| assignment.virtual_register == vector.id)
+                        .unwrap();
+                    &env.physical().model().views[usize::from(assignment.view.0)]
+                };
+                let live = assigned(0);
+                if program.plan.functions[1].virtual_registers.len() > 1 {
+                    let written = assigned(1);
+                    assert!(
+                        live.units
+                            .iter()
+                            .all(|unit| !written.write_units.contains(unit)
+                                && !written.units.contains(unit))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn leaf_internal_callee_narrows_clobbers_and_keeps_caller_in_caller_saved_regs_on_arm64_and_x86_64()
      {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {

@@ -56,6 +56,7 @@ pub(crate) fn compute_terminal_allocation_legality(
         function::compute_reusing(
             function_index,
             live_ranges,
+            &ranges.plan().selected.functions[function_index].blocks,
             &evex.eligible(function_index),
             availability,
             physical,

@@ -1,11 +1,18 @@
 // 256-bit (YMM) and 512-bit (ZMM) wide-vector slot promotion for
 // `vector_promotion`: promotes non-escaping local slots across loops via wide
 // `BlockParameter`s, forwards repeated loads and splat runs in registers, and
-// flushes pending chunks before calls or `VZeroUpper`.
+// flushes pending chunks before opaque calls or `VZeroUpper`.
 
 use super::*;
 
 const MAX_WIDE_PARAMETERS_PER_BLOCK: usize = 8;
+
+fn wide_promotion_barrier(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::VZeroUpper | SelectedInstructionKind::NormalizedForeignCall { .. }
+    ) || (super::is_call_like_inst(kind) && kind.machine_callee().is_none())
+}
 
 /// The scalar type of every `VECTOR256` register this pass creates. A promoted
 /// register holds 32 raw bytes of lanes, so it carries an unsigned 256-bit type:
@@ -1170,7 +1177,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     }
 
     let analysis = analyze_wide_slots(function, slot_sizes, multi_def_vregs);
-    let cfg = analyze_cfg(function);
+    let cfg = analyze_cfg(function, wide_promotion_barrier);
     let n = function.blocks.len();
     let entry_idx = function.block_index(function.entry_block).unwrap_or(0);
     let flag_units: &[register_model::RegisterUnitId] = environment
@@ -2419,16 +2426,7 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 } else if writes {
                     external_vectors.clear();
                 }
-            } else if matches!(
-                inst.kind,
-                SelectedInstructionKind::VZeroUpper
-                    | SelectedInstructionKind::NormalizedForeignCall { .. }
-            ) || super::is_call_like_inst(&inst.kind)
-            {
-                // x86-64 has no callee-saved YMM registers and every call / VZeroUpper
-                // clobbers all YMM upper halves. Flush every pending promoted chunk to
-                // its stack slot before the call and drop all tracked YMM registers so no
-                // wide vector live range crosses a call or VZeroUpper.
+            } else if wide_promotion_barrier(&inst.kind) {
                 if !pending_flush.is_empty() {
                     pending_scratch.clear();
                     pending_scratch.extend_from_slice(&pending_flush);
@@ -2452,8 +2450,13 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
                 slot_splats.clear();
                 gpr_qword.clear();
                 external_vectors.clear();
+            } else if inst.kind.machine_callee().is_some() {
+                // analyze_wide_slots rejects every local whose address reaches a call.
+                // Keep those private values virtual. Allocation sees late VZeroUpper
+                // and uses IPRA (or full ABI clobbers) to choose safe homes or spill.
+                external_vectors.clear();
             } else if register_op_purity(&inst.kind).is_none() {
-                // Any call or unknown memory op invalidates external vector cache, and
+                // An unknown memory op invalidates external vector cache, and
                 // defensively flushes any local slot whose pointer it consumes.
                 external_vectors.clear();
                 for op in &inst.operands {
@@ -2900,7 +2903,7 @@ mod wide_chunk_liveness_worklist_tests {
     // 256-bit (YMM) and 512-bit (ZMM) wide-vector slot promotion for
     // `vector_promotion`: promotes non-escaping local slots across loops via wide
     // `BlockParameter`s, forwards repeated loads and splat runs in registers, and
-    // flushes pending chunks before calls or `VZeroUpper`.
+    // flushes pending chunks before opaque calls or `VZeroUpper`.
 
     use super::*;
 
