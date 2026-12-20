@@ -599,8 +599,51 @@ machine OmegaScalarCompiler::prove_word_ceiling(
     }
     machine sentinel_init(lroot: i32, init: i32) {
         transition (init >= 0) {
-            true -> sentinel_kind(lroot, init)
+            true -> init_call_param(lroot, init)
             _ -> place_upper()
+        }
+    }
+    machine init_call_param(lroot: i32, init: i32) {
+        transition self.value_kinds[init] {
+            OmegaCheckedValueKind::Call -> init_call_param_callee(lroot, init, self.value_payloads[init],
+                self.parser.call_expressions[self.parser.expressions[init].payload0])
+            _ -> sentinel_kind(lroot, init)
+        }
+    }
+    machine init_call_param_callee(lroot: i32, init: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (self.result_param_upper[callee] >= 0) &&
+            (self.result_param_upper[callee] < crow.argument_count) &&
+            (self.pure_arguments(crow.first_argument, crow.argument_count) == 1) {
+            true -> init_call_param_arg(lroot, init, callee,
+                self.parser.call_arguments[crow.first_argument + self.result_param_upper[callee]])
+            _ -> sentinel_kind(lroot, init)
+        }
+    }
+    machine init_call_param_arg(lroot: i32, init: i32, callee: i32, arg: i32) {
+        transition (arg >= 0) && (self.pure_value(arg) == 1) &&
+            (self.stable_predicate(state_index, arg) == 1) {
+            true -> init_call_param_strict(lroot, init, callee, arg)
+            _ -> sentinel_kind(lroot, init)
+        }
+    }
+    machine init_call_param_strict(lroot: i32, init: i32, callee: i32, arg: i32) {
+        transition self.result_param_strict[callee] {
+            0 -> init_call_param_check(lroot, init, arg, maximum, cap_high)
+            _ -> init_call_param_inc(lroot, init, arg)
+        }
+    }
+    machine init_call_param_inc(lroot: i32, init: i32, arg: i32) {
+        transition (maximum == -1) && (cap_high == -1) {
+            true -> 1
+            _ -> init_call_param_check(lroot, init, arg,
+                omega_next_limb(maximum), omega_next_high(maximum, cap_high))
+        }
+    }
+    machine init_call_param_check(lroot: i32, init: i32, arg: i32, cap_low: i32, cap_hi: i32) {
+        transition self.prove_word_ceiling(source, state_index, before, arg, cap_low, cap_hi, guard, truth) {
+            1 -> 1
+            _ -> sentinel_kind(lroot, init)
         }
     }
     machine sentinel_kind(lroot: i32, init: i32) {
