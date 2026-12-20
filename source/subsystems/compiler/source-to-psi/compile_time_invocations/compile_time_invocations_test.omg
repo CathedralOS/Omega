@@ -1620,7 +1620,7 @@ machine check_layout_plans(
 public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
     satisfies CompileTimeInvocationsTests::run
     crashes? Trap {
-    let ok_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_INT, int_bits: 64u16, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
+    let ok_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_INT, value_bits: 64, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
     let retired_ids: [u64; 2] = [9u64, 5u64];
     mutable ok_members: [|layout_reflect_pkg|::ReflectedMember; 2] = [
         |layout_reflect_pkg|::ReflectedMember {
@@ -1671,7 +1671,7 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
     require_ok(ok_out.tagged_storage_size == 16u64);
 
     // Negative twin 1 (reflection): unbounded integer type fails closed.
-    let bad_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_UNBOUNDED_INT, int_bits: 0u16, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
+    let bad_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_UNBOUNDED_INT, value_bits: 0, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
     let bad_geom_out: |layouts_stage|::FixedLayoutPlanValidationOutcome = check_layout_plans(
         @bad_types[..],
         @retired_ids[..],
@@ -1725,6 +1725,47 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
     );
     require_ok(dup_tag_out.refusal.code == |ref|::CTI_ERR_LAYOUT_TAGGED_SUM_FAILED);
     require_ok(dup_tag_out.refusal.detail == 8u8);
+}
+
+public machine test_boolean_fragment_coverage_uses_declared_bits()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap {
+    require_ok(placement(1, 1) == |layout_validate_pkg|::VAL_ERR_NONE);
+    require_ok(placement(8, 1) == |layout_validate_pkg|::VAL_ERR_INCOMPLETE_FRAGMENTS);
+    require_ok(placement(8, 8) == |layout_validate_pkg|::VAL_ERR_NONE);
+
+    machine placement(
+        declared: u64,
+        placed: u64
+    ) -> u8
+        crashes? Trap {
+        let types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: declared,.. }];
+        let fields: [|layout_reflect_pkg|::NestedFieldRef; 0] = [];
+        let cases: [|layout_reflect_pkg|::NestedCaseRef; 0] = [];
+        let field: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::resolve_field_geometry(
+            @types[..],
+            @fields[..],
+            @cases[..],
+            0,
+            |layout_reflect_pkg|::LayoutTargetFacts { .. }
+        );
+        require_ok(field.error == |layout_reflect_pkg|::REFL_OK);
+        let schema: [|layout_validate_pkg|::RecordSchemaField; 1] = [|layout_validate_pkg|::record_schema_field(1, field.geometry.byte_size, field.geometry.byte_alignment, true, types[0].value_bits)];
+        let entries: [|layout_validate_pkg|::ReturnedRecordEntry; 1] = [|layout_validate_pkg|::returned_record_bits(1, 0, 8, 0, 0, placed)];
+        mutable offsets: [u64; 1];
+        mutable keys: [u64; 1];
+        mutable groups: [u64; 1];
+        let checked: |layout_validate_pkg|::RecordPlanOutcome = |layout_validate_pkg|::validate_record_plan(
+            |layout_validate_pkg|::ReturnedRecordHeader { size: 1, align: 1, entry_count: 1 },
+            @entries[..],
+            @schema[..],
+            true,
+            @mutable offsets[..],
+            @mutable keys[..],
+            @mutable groups[..]
+        );
+        checked.error
+    }
 }
 
 public machine test_fixed_layout_field_geometry_and_offsets()
@@ -2555,7 +2596,7 @@ machine wide_plans(
         case_tag_size: 1u64,
         case_tag_alignment: 1u64
     };
-    let ok_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_INT, int_bits: 64u16, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
+    let ok_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_INT, value_bits: 64, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
     let nested_fields: [|layout_reflect_pkg|::NestedFieldRef; 0] = [];
     let nested_cases: [|layout_reflect_pkg|::NestedCaseRef; 0] = [];
 
