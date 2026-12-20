@@ -1777,15 +1777,25 @@ machine OmegaScalarCompiler::test_group_declaration(@mutable self, source: @[u8]
     machine package(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, unit: i32) {
         transition unit < owner {
             true -> represented(owner, name, member, unit, self.parser.sources.units[unit].package)
-            _ -> lookup(owner, -1, name, member)
+            _ -> complete(owner, name, member)
+        }
+    }
+    machine complete(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
+        transition self.construction.demand_head == self.construction.demand_tail {
+            true -> lookup(owner, -1, name, member)
+            _ -> -3
         }
     }
     machine represented(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, unit: i32, package_id: i32) {
         transition ((package_id == self.parser.sources.units[owner].package) || (self.parser.sources.packages[package_id].role == 1)) &&
             (self.parser.sources.unit_included(unit) == 0) {
-            true -> -3
+            true -> candidate(owner, name, member, unit)
             _ -> package(owner, name, member, unit + 1)
         }
+    }
+    machine candidate(owner: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan, unit: i32) {
+        self.enqueue_demanded_unit(unit, owner);
+        transition true { true -> package(owner, name, member, unit + 1) }
     }
     machine lookup(owner: i32, unit: i32, name: OmegaRelativeSpan, member: OmegaRelativeSpan) {
         transition requirement {

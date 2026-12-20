@@ -1456,6 +1456,30 @@ def ocreq_multifile_cases():
             request, _ = ocreq_multi_package_request(ordered, edges, root_package=2)
             yield "refuse-product-demand-invalid", request, None
 
+    # A qualified group uses only its own signature. A bare one must
+    # establish uniqueness even if an indirect sibling has the same name.
+    signature = b"public trait Checks{machine run();}"
+    bare = group.replace(b"|checks|::", b"")
+    indirect = b"use sibling.omg;public trait Checks{machine run() reaches |sibling|::Clock;}"
+    for label, registration, checks, sibling, expected in (
+        ("build-demand-local", group, indirect, b"public boundary trait Clock{}", 42),
+        ("refuse-local-build-demand-local-private", group, indirect, b"boundary trait Clock{}", None),
+        ("build-demand-local-unused", group, b"use sibling.omg;" + signature, b"machine broken(", 42),
+        ("refuse-local-build-demand-local", group, indirect, b"machine broken(", None),
+        ("refuse-local-build-demand-local-name", group, indirect, b"boundary trait Other{}", None),
+        ("build-demand-bare", bare, b"use sibling.omg;", signature, 42),
+        ("refuse-local-build-demand-bare-ambiguous", bare, b"use sibling.omg;" + signature, signature, None),
+    ):
+        build = (b"use checks.omg;machine build(builder:@mutable BuildPlan){"
+                 b'builder.product=BuildProduct::Package{name:"pkg"};' + registration + b"}")
+        request, _ = ocreq_multi_package_request([
+            dict(name=b"pkg", lineage_payload=ws_lineage(b"pkg"), build=1, role=1,
+                 snapshots=[(2, b"build.omg", (0, build)), (2, b"checks.omg", (0, checks)),
+                            (2, b"sibling.omg", (0, sibling))]),
+            dict(owner=2, build=2, role=2, snapshots=[(2, b"main.omg", (0, b"machine main()->u8 {42}"))]),
+        ], edges=[(1, 1, b"pkg", 0)], root_package=1)
+        yield label, request, expected
+
     # Refusal: executable .omg in dependency package.
     req_exec, _ = ocreq_multi_package_request(
         [
