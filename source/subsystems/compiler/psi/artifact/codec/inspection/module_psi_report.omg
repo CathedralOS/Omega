@@ -5917,6 +5917,17 @@ public machine execution_review(
     classify_calls(semantic, summary, tables, expected_calls, CallReview::Execution)
 }
 
+public machine matches_execution_calls_with_exits(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expected_calls: u64,
+    expected_exits: u64,
+    allow_process_exits: bool
+) -> bool {
+    classify_calls_with_exits(semantic, summary, tables, expected_calls, expected_exits, allow_process_exits, CallReview::Execution).dispatch in ExecutionCalls::Ready
+}
+
 data CallReview {
     case NoEffects;
     case Direct;
@@ -5928,6 +5939,18 @@ machine classify_calls(
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     expected_calls: u64,
+    review: CallReview
+) -> ExecutionReview {
+    classify_calls_with_exits(semantic, summary, tables, expected_calls, 0u64, false, review)
+}
+
+machine classify_calls_with_exits(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expected_calls: u64,
+    expected_exits: u64,
+    allow_process_exits: bool,
     review: CallReview
 ) -> ExecutionReview {
     // The scan includes dormant bodies. A local descriptor call can
@@ -5955,8 +5978,9 @@ machine classify_calls(
             let outstanding: u64 = stats.obligations -| reviewed;
             let dispatch: ExecutionCalls = match {
                 !stats.out_ok || stats.rows == 0 || reviewed > stats.obligations -> ExecutionCalls::Refused,
-                outstanding == expected_calls && stats.boundary_calls == expected_calls && stats.has_slots == (expected_calls != 0) -> ExecutionCalls::Ready,
-                allow_catalog && expected_calls == 0 && stats.has_slots && stats.boundary_calls != 0 && outstanding == stats.boundary_calls ->
+                outstanding == expected_calls +| stats.boundary_exits && stats.boundary_calls == expected_calls && stats.boundary_exits >= expected_exits && (stats.boundary_exits == 0 || allow_process_exits) && stats.has_slots == (expected_calls != 0 || stats.boundary_exits != 0) ->
+                    ExecutionCalls::Ready,
+                allow_catalog && expected_calls == 0 && expected_exits == 0 && !allow_process_exits && stats.has_slots && stats.boundary_calls != 0 && outstanding == stats.boundary_calls ->
                     ExecutionCalls::NeedsProviders,
                 _ -> ExecutionCalls::Refused
             };

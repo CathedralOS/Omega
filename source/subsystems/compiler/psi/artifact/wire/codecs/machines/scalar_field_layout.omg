@@ -20,13 +20,13 @@ public machine field_layout(
         },
         index >= |sets|::CAPACITY || locals.total > out.fields.length -> false,
         // An array after a full table consumes no field slots.
-        index < locals.count && locals.slots[index].first > 64 -> false,
+        index < locals.count && locals.slots[index].first > out.fields.length -> false,
         _ -> {
             match index < locals.count {
                 true -> {
                     out.first[index] = match locals.slots[index].element.tag == 0 {
-                        true -> locals.slots[index].first as u8,
-                        false -> out.fields.length as u8
+                        true -> locals.slots[index].first as u16,
+                        false -> out.fields.length as u16
                     };
                     out.array_elements[index] = |scalar|::admitted_type(locals.slots[index].element);
                     out.byte_views = |sets|::set(out.byte_views, index + 1, locals.slots[index].byte_view);
@@ -146,7 +146,7 @@ public machine record_result(
                     match base == layout.fields.length {
                         true -> {
                             fill(@mutable layout.fields[first..first + home.extent], scalar, 0);
-                            layout.first[source - 1] = first as u8;
+                            layout.first[source - 1] = first as u16;
                             layout.field_count = first + home.extent;
                         },
                         false -> {}

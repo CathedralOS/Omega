@@ -808,6 +808,7 @@ machine lower_block_exit(
         |scalar_body|::ScalarExit::ReturnStructural { source,.. } -> |record_fields|::return_fields(locals, source, operands, operations, cursor),
         |scalar_body|::ScalarExit::ReturnUnit { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_UNIT, .. },
         |scalar_body|::ScalarExit::Crash { .. } -> |abstract_ir|::AdmittedBlockInput { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. },
+        |scalar_body|::ScalarExit::ExternalCompletion { .. } -> refused,
         |scalar_body|::ScalarExit::Jump { successor } ->
             match append_bindings(table, first, count, arguments, successor, transfers.taken, locals, operations, cursor, bindings) {
                 false -> refused,

@@ -1,4 +1,5 @@
 use {wire}/codec_bytes.omg;
+use integer_evidence.omg as evidence;
 use publication/provider_candidates.omg as candidates;
 use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
@@ -335,20 +336,41 @@ machine write_boundary_machines(
                                             has_owning_service: spec.has_owning_service,
                                             owning_service: spec.owning_service
                                         };
-                                        let st: u8 = |acall|::encode_boundary_machine_minimal(
-                                            writer,
-                                            @mutable scratch.semantic_bytes[..],
-                                            @hdr,
-                                            @scratch.boundary_sources[bm_index],
-                                            @scratch.boundary_parameter_types[fpo..fpo + poc],
-                                            @input.boundary_param_order[fpo..fpo + poc],
-                                            @input.boundary_scalar_params[fsc..fsc + scc],
-                                            @wire_structs[0u64..stc],
-                                            @wire_reqs[0u64..rqc],
-                                            @input.boundary_service_ids[ffr..ffr + frc],
-                                            @input.boundary_service_ids[fcl..fcl + clc],
-                                            @input.boundary_service_ids[fsy..fsy + syc]
-                                        );
+                                        mutable scalar_req_buf: [u8; 4096];
+                                        let srf: u64 = spec.scalar_require_first as u64;
+                                        let src: u64 = spec.scalar_require_count as u64;
+                                        let sr_res: |codec_bytes|::WriteResult = match src == 0u64 {
+                                            true -> |codec_bytes|::WriteResult { ok: true, next_pos: 0u64 },
+                                            false ->
+                                                match srf <= input.contract_require_count && src <= input.contract_require_count - srf && srf + src <= input.contract_requires.length {
+                                                    true ->
+                                                        |evidence|::write_contract_requires_list(
+                                                            @mutable scalar_req_buf[..],
+                                                            0u64,
+                                                            @input.contract_requires[srf..srf + src]
+                                                        ),
+                                                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 }
+                                                }
+                                        };
+                                        let st: u8 = match sr_res.ok && sr_res.next_pos <= scalar_req_buf.length {
+                                            false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                            true ->
+                                                |acall|::encode_boundary_machine_with_scalar_requires(
+                                                    writer,
+                                                    @mutable scratch.semantic_bytes[..],
+                                                    @hdr,
+                                                    @scratch.boundary_sources[bm_index],
+                                                    @scratch.boundary_parameter_types[fpo..fpo + poc],
+                                                    @input.boundary_param_order[fpo..fpo + poc],
+                                                    @input.boundary_scalar_params[fsc..fsc + scc],
+                                                    @wire_structs[0u64..stc],
+                                                    @wire_reqs[0u64..rqc],
+                                                    @scalar_req_buf[..sr_res.next_pos],
+                                                    @input.boundary_service_ids[ffr..ffr + frc],
+                                                    @input.boundary_service_ids[fcl..fcl + clc],
+                                                    @input.boundary_service_ids[fsy..fsy + syc]
+                                                )
+                                        };
                                         match st == |decl_err|::CODEC_OK {
                                             true -> walk_boundary_machines_out(input, scratch, writer, bm_index + 1u64),
                                             false -> st

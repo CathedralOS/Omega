@@ -329,8 +329,8 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     |fixtures|::require_true(|homes|::add_open_view(@mutable locals, 3u64));
 
     mutable layout: |body|::FieldLayout;
-    layout.first[4] = 0u8;
-    layout.first[5] = 2u8;
+    layout.first[4] = 0u16;
+    layout.first[5] = 2u16;
     layout.fields[0] = |body|::boolean_type();
     layout.fields[1] = |body|::unsigned_type(32);
     layout.fields[2] = |body|::unsigned_type(64);

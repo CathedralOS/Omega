@@ -525,6 +525,7 @@ machine write_terminator(
             head.primary_id = condition;
         },
         |scalar|::ScalarExit::StructuralCase { .. } -> {},
+        |scalar|::ScalarExit::ExternalCompletion { .. } -> {},
         |scalar|::ScalarExit::Crash { edge, cause } -> {
             head.tag = |terminator|::TAG_CRASH;
             head.primary_id = edge;
@@ -537,7 +538,7 @@ machine write_terminator(
         true -> write_guarded_crash(out, offset, head, guard),
         false -> |terminator|::encode_terminator_head(out, offset, head)
     };
-    transition prefix.code == |terminator|::OK && !(exit in |scalar|::ScalarExit::StructuralCase) {
+    transition prefix.code == |terminator|::OK && !(exit in |scalar|::ScalarExit::StructuralCase) && !(exit in |scalar|::ScalarExit::ExternalCompletion) {
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         true -> {
             let result: |codec_bytes|::WriteResult = match exit {

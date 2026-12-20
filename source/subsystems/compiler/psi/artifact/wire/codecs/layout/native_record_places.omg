@@ -453,11 +453,11 @@ public data Locals {
     cases: [CaseFields; 64];
     case_count: u64;
     // At most one member per scalar per representable path segment.
-    keys: [FieldKey; 64];
+    keys: [FieldKey; 320];
     members: [Member; 1024];
     member_count: u64;
-    first_member: [u64; 64];
-    scalars: [|places|::ScalarTypeWire; 64];
+    first_member: [u64; 320];
+    scalars: [|places|::ScalarTypeWire; 320];
     view_fields: [ViewField; 64];
     view_field_count: u64;
     count: u64;
@@ -2090,7 +2090,7 @@ machine read_fields(
                     false -> records.length
                 };
                 let sum: bool = target < records.length && plain_sum(@records[target]);
-                let nested: bool = allow_records && target < records.length && (sum || packed_record(@records[target]));
+                let nested: bool = target < records.length && (sum || (allow_records && packed_record(@records[target])));
                 let next: FieldCursor = FieldCursor {
                     clauses: current.clauses,
                     cases: current.cases,

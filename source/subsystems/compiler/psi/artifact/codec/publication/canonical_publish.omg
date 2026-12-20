@@ -192,6 +192,8 @@ public data PublishedBoundaryMachineSpec [copy] {
     result: |acall|::BoundaryCallResultWire;
     first_require: u64;
     require_count: u64;
+    scalar_require_first: u32;
+    scalar_require_count: u32;
     first_fixed_reach: u64;
     fixed_reach_count: u64;
     service_reach_is_installation_bound: bool;
@@ -3775,6 +3777,94 @@ machine encode_publication(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retain_direct_boundary_sources(
+    input: @mutable CanonicalPublishInput
+) -> bool {
+    let count: u64 = input.boundary_machine_count;
+    transition count <= input.boundary_machines.length {
+        false -> false,
+        true -> walk(input, count, 0u64)
+    }
+
+    machine push_span(
+        input: @mutable CanonicalPublishInput,
+        text: @[u8]
+    ) -> |entry_wire|::ByteSpan {
+        let start: u64 = push_name_bytes(input, text);
+        transition start < CANONICAL_MAX_NAMES {
+            true -> |entry_wire|::ByteSpan { start: start, len: text.length },
+            false -> |entry_wire|::ByteSpan { .. }
+        }
+    }
+
+    machine fill_params(
+        input: @mutable CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        index: u64
+    ) -> bool
+        requires index <= count
+        terminates by count - index {
+        transition index == count {
+            true -> true,
+            false -> {
+                let slot: u64 = first +| index;
+                let text: @[u8] = match slot < input.boundary_param_order.length && input.boundary_param_order[slot] == 0u8 {
+                    true -> "scalar",
+                    false -> "place"
+                };
+                let span: |entry_wire|::ByteSpan = push_span(input, text);
+                transition span.len != 0 && slot < input.boundary_parameter_types.length {
+                    false -> false,
+                    true -> {
+                        input.boundary_parameter_types[slot] = span;
+                        fill_params(input, first, count, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        input: @mutable CanonicalPublishInput,
+        count: u64,
+        index: u64
+    ) -> bool
+        requires index <= count && count <= input.boundary_machines.length
+        terminates by count - index {
+        transition index == count {
+            true -> true,
+            false -> {
+                let spec: PublishedBoundaryMachineSpec = input.boundary_machines[index];
+                transition spec.source.present {
+                    true -> walk(input, count, index + 1u64),
+                    false -> {
+                        let result_name: @[u8] = match {
+                            spec.completion == |acall|::BOUNDARY_COMPLETION_PROCESS_EXIT -> "Never",
+                            spec.result.tag == 0u8 -> "unit",
+                            spec.result.tag == 1u8 -> "scalar",
+                            _ -> "place"
+                        };
+                        let result_span: |entry_wire|::ByteSpan = push_span(input, result_name);
+                        let req_span: |entry_wire|::ByteSpan = |entry_wire|::ByteSpan { start: spec.name_start, len: spec.name_len };
+                        transition {
+                            result_span.len == 0 || req_span.len == 0 -> false,
+                            !fill_params(input, spec.first_param_order, spec.param_order_count, 0u64) -> false,
+                            _ -> {
+                                input.boundary_machines[index].source.present = true;
+                                input.boundary_machines[index].source.path = req_span;
+                                input.boundary_machines[index].source.requirement = req_span;
+                                input.boundary_machines[index].source.result = result_span;
+                                walk(input, count, index + 1u64)
                             }
                         }
                     }

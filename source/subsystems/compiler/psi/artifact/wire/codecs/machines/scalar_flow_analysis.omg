@@ -78,6 +78,7 @@ machine analyze(
                     |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } ->
                         edge(table, body, walk, when_true.target) && edge(table, body, walk, when_false.target),
                     |scalar|::ScalarExit::StructuralCase { dispatch } -> case_edges(table, body, walk, dispatch.first, dispatch.count),
+                    |scalar|::ScalarExit::ExternalCompletion { .. } -> true,
                     |scalar|::ScalarExit::Crash { cause,.. } -> !body.declared_must_crash || |crash_guards|::declared_crash(body.crash_mask, cause),
                     _ -> !body.declared_must_crash
                 };

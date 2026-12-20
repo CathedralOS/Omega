@@ -28,21 +28,67 @@ public machine read_formations(
     runtime: @mutable RuntimeSites,
     native_admission: bool
 ) -> bool {
+    let empty_exits: [u64; 0] = [];
+    read_formations_with_exits(bytes, pos, sites, @empty_exits[..], owner, tails, runtime, native_admission)
+}
+
+public machine read_formations_with_exits(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    sites: @[|scalar|::CallSite],
+    exit_edges: @[u64],
+    owner: u64,
+    tails: @mutable TailSites,
+    runtime: @mutable RuntimeSites,
+    native_admission: bool
+) -> bool {
     mutable ids: [u64; |scalar|::MAX_CALL_SITES];
     mutable blocking: [bool; |scalar|::MAX_CALL_SITES];
+    mutable sorted_exits: [u64; 32];
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
     let total: u64 = count.value as u64;
     let operations: u64 = order_call_sites(sites, @mutable ids[..], 0, 0);
     transition {
-        !count.ok || total < sites.length || sites.length > ids.length || operations > sites.length -> false,
-        !native_admission && operations != sites.length -> false,
+        !count.ok || exit_edges.length > sorted_exits.length || total < sites.length || total < sites.length +| exit_edges.length || sites.length > ids.length || operations > sites.length ->
+            false,
+        !native_admission && (operations != sites.length || exit_edges.length != 0) -> false,
+        exit_edges.length != 0 && (!copy_exit_edges(exit_edges, @mutable sorted_exits[..], 0) || |foundation|::order_unique_identities(@mutable sorted_exits[..exit_edges.length]) != |foundation|::ERR_OK) ->
+            false,
         !mark_blocking(sites, @ids[..sites.length], operations, @mutable blocking[..sites.length], 0) -> false,
         !formations(bytes, pos, @ids[..operations], @blocking[..operations], runtime, total, 0, 0) -> false,
         runtime.count > total - operations || (!native_admission && runtime.count != 0) || total - operations - runtime.count > |scalar|::MAX_BLOCKS -> false,
         _ -> {
             tails.count = 0;
             tails.owner_edge = 0;
-            edges(bytes, pos, owner, tails, @ids[operations..sites.length], @blocking[operations..sites.length], total - operations - runtime.count, 0, 0)
+            edges(
+                bytes,
+                pos,
+                owner,
+                tails,
+                @ids[operations..sites.length],
+                @blocking[operations..sites.length],
+                @sorted_exits[..exit_edges.length],
+                total - operations - runtime.count,
+                0,
+                0,
+                0
+            )
+        }
+    }
+
+    machine copy_exit_edges(
+        src: @[u64],
+        dst: @mutable [u64],
+        at: u64
+    ) -> bool
+        requires at <= src.length && src.length <= dst.length
+        terminates by src.length - at {
+        transition at < src.length {
+            true -> {
+                dst[at] = src[at];
+                copy_exit_edges(src, dst, at + 1)
+            },
+            false -> true
         }
     }
 
@@ -53,13 +99,15 @@ public machine read_formations(
         tails: @mutable TailSites,
         calls: @[u64],
         blocking: @[bool],
+        exits: @[u64],
         remaining: u64,
         index: u64,
+        exit_index: u64,
         previous: u64
     ) -> bool
         terminates by remaining {
         transition {
-            remaining == 0 -> index == calls.length,
+            remaining == 0 -> index == calls.length && exit_index == exits.length,
             _ -> {
                 let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, pos.offset);
                 let row: |formation|::CallFormationRecord = decoded.value;
@@ -69,9 +117,12 @@ public machine read_formations(
                     decoded.code != |formation|::OK || !local_formation(row) || row.site.tag != |formation|::TAG_CALL_SITE_EDGE || row.site.id <= previous ->
                         false,
                     !row.has_tail_callee -> {
-                        transition index < calls.length && calls[index] == row.site.id && index < blocking.length && permits_blocking(row, blocking[index]) {
-                            true -> edges(bytes, pos, owner, tails, calls, blocking, remaining - 1, index + 1, row.site.id),
-                            false -> false
+                        transition {
+                            index < calls.length && calls[index] == row.site.id && index < blocking.length && permits_blocking(row, blocking[index]) ->
+                                edges(bytes, pos, owner, tails, calls, blocking, exits, remaining - 1, index + 1, exit_index, row.site.id),
+                            exit_index < exits.length && exits[exit_index] == row.site.id && row.acknowledgement.block_modality == |formation|::TAG_MODALITY_NEVER ->
+                                edges(bytes, pos, owner, tails, calls, blocking, exits, remaining - 1, index, exit_index + 1, row.site.id),
+                            _ -> false
                         }
                     },
                     // A folded jump has no direct proof call to discharge an effect.
@@ -86,10 +137,48 @@ public machine read_formations(
                             },
                             _ -> {}
                         };
-                        edges(bytes, pos, owner, tails, calls, blocking, remaining - 1, index, row.site.id)
+                        edges(bytes, pos, owner, tails, calls, blocking, exits, remaining - 1, index, exit_index, row.site.id)
                     }
                 }
             }
+        }
+    }
+}
+
+public machine matches_external_exit_edges(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    exit_edges: @[u64],
+    index: u64
+) -> bool
+    requires index <= |scalar|::MAX_BLOCKS
+    terminates by |scalar|::MAX_BLOCKS - index {
+    transition {
+        index == body.block_count -> true,
+        index >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - index -> false,
+        _ ->
+            match table.rows[body.first_block + index].exit {
+                |scalar|::ScalarExit::ExternalCompletion { edge,.. } -> {
+                    transition has_u64(exit_edges, edge, 0) {
+                        true -> matches_external_exit_edges(table, body, exit_edges, index + 1),
+                        false -> false
+                    }
+                },
+                _ -> matches_external_exit_edges(table, body, exit_edges, index + 1)
+            }
+    }
+
+    machine has_u64(
+        items: @[u64],
+        wanted: u64,
+        at: u64
+    ) -> bool
+        requires at <= items.length
+        terminates by items.length - at {
+        transition {
+            at == items.length -> false,
+            items[at] == wanted -> true,
+            _ -> has_u64(items, wanted, at + 1)
         }
     }
 }
@@ -188,6 +277,7 @@ public machine unique_edge_source(
                 |scalar|::ScalarExit::ReturnStructural { edge as id,.. } -> id == edge,
                 |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.edge == edge || when_false.edge == edge,
                 |scalar|::ScalarExit::StructuralCase { dispatch } -> !|cases|::fresh_edge(@table.cases, dispatch.first, dispatch.count, edge),
+                |scalar|::ScalarExit::ExternalCompletion { edge as id,.. } -> id == edge,
                 |scalar|::ScalarExit::Crash { edge as id, cause as _ } -> id == edge
             };
             transition {

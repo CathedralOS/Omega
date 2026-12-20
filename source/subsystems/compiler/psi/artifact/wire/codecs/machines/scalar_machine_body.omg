@@ -182,6 +182,7 @@ public data CallSite [copy] {
     block: u64;
     location: |formation|::CallSiteRecord;
     callee: u64;
+    external_import: u64;
 }
 
 // The checked graph models scalar values and unit results.
@@ -350,6 +351,7 @@ public data ScalarOperation [copy] {
     // SelectMachine names a descriptor here. CallMachine names the
     // contract here and reads the callable SSA value from left.
     callee: u64;
+    external_import: u64;
     argument_count: u64;
     argument_start: u64;
     left: u64;
@@ -407,7 +409,7 @@ public machine crash_cause_count(
 public data FieldLayout [copy] {
     domains: |local_records|::Domains;
     parameters: |inputs|::Formals;
-    first: [u8; |sets|::CAPACITY];
+    first: [u16; |sets|::CAPACITY];
     // Only arrays crossing the structural return boundary need scalar
     // result fields. Reserve their ranges after ordinary record layouts.
     field_count: u64;
@@ -415,11 +417,11 @@ public data FieldLayout [copy] {
     // Materialize at construction so the address dominates every indexed load and conditional borrow.
     frame_required: [bool; |sets|::CAPACITY];
     byte_views: |sets|::PlaceSet;
-    fields: [ScalarType; 64];
-    field_keys: [|local_records|::FieldKey; 64];
+    fields: [ScalarType; 320];
+    field_keys: [|local_records|::FieldKey; 320];
     // A record element occupies at least one field. Its checked source
     // is a local place, separate from the dense scalar argument table.
-    element_sources: [u16; 64];
+    element_sources: [u16; 320];
 }
 
 public machine local_field_type(
@@ -452,6 +454,7 @@ public data ScalarBodyResult [copy] {
     call_obligation_count: u64;
     reference_obligation_count: u64;
     has_indirect_call: bool;
+    has_opaque_local_write: bool;
     has_guarded_call: bool;
     has_trapping_integer: bool;
     has_safety_obligations: bool;
@@ -499,6 +502,7 @@ public data ScalarExit [copy] {
     case Conditional(condition: u64, when_true: ScalarSuccessor, when_false: ScalarSuccessor);
     case StructuralCase(dispatch: |cases|::Dispatch);
     case Crash(edge: u64, cause: u8);
+    case ExternalCompletion(edge: u64, boundary: u64, value: u64);
 }
 
 public data ScalarBlock [copy] {
@@ -1048,7 +1052,7 @@ public machine supports_native_output(
         // The publisher cannot infer an empty frame through a boundary or callable.
         // Preserve the conservative frame. Every resolved call still
         // checks the callee's writes against the caller in covers_call.
-        false -> body.has_empty_write_frame || body.frame.writable || (body.has_indirect_call && !body.frame.precise)
+        false -> body.has_empty_write_frame || body.frame.writable || ((body.has_indirect_call || body.has_opaque_local_write) && !body.frame.precise)
     };
     body.ok && frame && (!body.has_safety_obligations || checked_integers)
 }
@@ -1196,6 +1200,51 @@ public machine read_with_records(
     records: @[|record_types|::StructuralRow],
     contract: ContractSpans
 ) -> ScalarBodyResult {
+    let empty_exits: [u64; 0] = [];
+    read_with_records_and_exits(
+        bytes,
+        qualifications,
+        identities,
+        start,
+        machine_id,
+        decl_start,
+        decl_end,
+        parameter_types,
+        parameters,
+        operations,
+        sites,
+        @empty_exits[..],
+        arguments,
+        argument_start,
+        table,
+        heads,
+        native_admission,
+        records,
+        contract
+    )
+}
+
+public machine read_with_records_and_exits(
+    bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
+    identities: @[|names|::IdentitySlot],
+    start: u64,
+    machine_id: u64,
+    decl_start: u64,
+    decl_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [ScalarValue],
+    operations: @mutable [ScalarOperation],
+    sites: @[CallSite],
+    exit_edges: @[u64],
+    arguments: @mutable [u64],
+    argument_start: u64,
+    table: @mutable ScalarBlocks,
+    heads: @mutable [u64],
+    native_admission: bool,
+    records: @[|record_types|::StructuralRow],
+    contract: ContractSpans
+) -> ScalarBodyResult {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
         layout: FieldLayout { .. },
@@ -1237,10 +1286,10 @@ public machine read_with_records(
         !native_admission && locals.count != 0 -> body,
         !|field_layout|::field_layout(@locals, @mutable body.layout, 0) || !|field_layout|::field_memberships(qualifications, @locals, @mutable body.layout, locals.member_count) ->
             body,
-        !|formations|::read_formations(bytes, @mutable pos, sites, machine_id, @mutable tails, @mutable runtime, native_admission) || !|row_fields|::empty_lists(bytes, @mutable pos, 3) ->
+        !|formations|::read_formations_with_exits(bytes, @mutable pos, sites, exit_edges, machine_id, @mutable tails, @mutable runtime, native_admission) || !|row_fields|::empty_lists(bytes, @mutable pos, 3) ->
             body,
         !|contracts|::entry_requirements(bytes, contract.requirements, @mutable locals, @mutable body) -> body,
-        !|block_rows|::read_blocks(qualifications, @mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
+        !|block_rows|::read_blocks(qualifications, @mutable locals, bytes, @mutable pos, operations, sites, arguments, table, @mutable body) || !|formations|::matches_external_exit_edges(table, @body, exit_edges, 0) || locals.established +| match locals.result_place != 0 { true -> 1u64, false -> 0u64 } != locals.count || !|sets|::empty(locals.roots) ->
             body,
         locals.ordered && !|block_rows|::ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
         !|signatures|::signature(native_admission, operations, qualifications, contract, bytes, identities, @mutable pos, decl_start, decl_end, parameter_types, parameters, @table.records, @locals, records, @mutable body) ->
