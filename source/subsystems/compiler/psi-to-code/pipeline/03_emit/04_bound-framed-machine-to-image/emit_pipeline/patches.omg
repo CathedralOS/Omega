@@ -254,9 +254,32 @@ machine apply_call_patches(
 ) -> bool
     requires function_count <= function_ids.length && function_count <= function_offsets.length {
     let count: u64 = workspace.call_patch_count;
-    transition count <= call_patch_offsets.length && count <= call_target_machines.length {
-        true -> patch_loop(text_store, function_ids, function_offsets, call_patch_offsets, call_target_machines, function_count, architecture, 0, count),
-        false -> false
+    transition {
+        count == 0 -> true,
+        count > call_patch_offsets.length || count > call_target_machines.length || function_count == 0 -> false,
+        _ -> {
+            let ids: @[u64] = @function_ids[..function_count];
+            let prefix: u64 = match count == 1 {
+                true -> 1,
+                false -> dense_prefix(ids, 1)
+            };
+            patch_loop(text_store, ids, @function_offsets[..function_count], call_patch_offsets, call_target_machines, prefix, architecture, 0, count)
+        }
+    }
+
+    // Check the completed layout once across all batches. Only the initial
+    // consecutive IDs can be indexed directly without assuming layout order.
+    machine dense_prefix(
+        ids: @[u64],
+        row: u64
+    ) -> u64
+        requires 0 < row && row <= ids.length
+        ensures result <= ids.length
+        terminates by ids.length - row {
+        transition row < ids.length && ids[row] -% ids[0] == row {
+            true -> dense_prefix(ids, row + 1),
+            false -> row
+        }
     }
 
     machine patch_loop(
@@ -265,20 +288,30 @@ machine apply_call_patches(
         offsets: @[u64],
         patch_offsets: @[u64],
         target_machines: @[u64],
-        functions: u64,
+        prefix: u64,
         target_architecture: u8,
         index: u64,
         limit: u64
     ) -> bool
-        requires index <= limit && limit <= patch_offsets.length && limit <= target_machines.length && functions <= ids.length && functions <= offsets.length
+        requires index <= limit
+            && limit <= patch_offsets.length
+            && limit <= target_machines.length
+            && ids.length > 0
+            && prefix <= ids.length
+            && ids.length == offsets.length
         terminates by limit - index {
         transition index < limit {
             false -> true,
             true -> {
-                let callee: u64 = find_function_text_offset(ids, offsets, functions, target_machines[index]);
+                let target: u64 = target_machines[index];
+                let row: u64 = target -% ids[0];
+                let callee: u64 = match row < prefix {
+                    true -> offsets[row],
+                    false -> find_function_text_offset(@ids[prefix..], @offsets[prefix..], ids.length - prefix, target)
+                };
                 transition |image_emission|::resolve_direct_call(target_architecture, text, patch_offsets[index], callee) {
                     false -> false,
-                    true -> patch_loop(text, ids, offsets, patch_offsets, target_machines, functions, target_architecture, index + 1, limit)
+                    true -> patch_loop(text, ids, offsets, patch_offsets, target_machines, prefix, target_architecture, index + 1, limit)
                 }
             }
         }
