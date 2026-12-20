@@ -18,9 +18,9 @@ machine symlink_metadata(
     blocks? |filesystem|::Filesystem::symlink_metadata(path as + |paths|::Path)
 }
 
-// directory_prefix includes the last separator from the selected source path.
-// Reuse the staging path while checking for an interrupted rewrite.
-machine check_journal(
+// Recovery belongs to the requested root, even for a nested Product.
+// Include the trailing separator in directory_prefix.
+public machine check_journal(
     directory_prefix: @[u8],
     scratch: @mutable [u8]
 ) -> u8
@@ -132,6 +132,7 @@ machine verify_file(
 
 public machine commit_file_edit(
     path: @[u8],
+    root_length: u64,
     name_start: u64,
     original: @[u8],
     replacement: @[u8]
@@ -139,12 +140,12 @@ public machine commit_file_edit(
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
     terminates? {
-    transition name_start < path.length && |bytes|::no_nul(path) {
+    transition root_length <= name_start && name_start < path.length && |bytes|::no_nul(path) {
         false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         true -> {
             // The journal and staging names each fit in 23 bytes beyond the resolved path.
             mutable sibling: [u8; 8215];
-            let journal: u8 = blocks? check_journal(@path[..name_start], @mutable sibling[..]);
+            let journal: u8 = blocks? check_journal(@path[..root_length], @mutable sibling[..]);
             match journal == |transaction|::TXN_OK {
                 false -> journal,
                 true ->

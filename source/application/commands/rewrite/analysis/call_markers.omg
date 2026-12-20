@@ -71,22 +71,45 @@ machine scan(
     }
 }
 
+// Ordinary free calls resolve the callee name. Other direct calls can
+// bind the call node itself. As in entry_plan.callee, prefer that binding
+// and only follow a callee handle on this syntax page when it is absent.
+machine direct_symbol(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    selected: u32,
+    call: |values|::TableCallExpression
+) -> u32 {
+    transition selected != |symbols|::SYMBOL_NONE {
+        true -> selected,
+        false -> {
+            let slot: u64 = |values|::expression_slot(@roots.tables.expressions, call.callee, roots.tables.text.sources[0].generation);
+            transition {
+                slot >= roots.tables.expressions.nodes.length || slot >= resolved.expr_syms.length -> |symbols|::SYMBOL_NONE,
+                roots.tables.expressions.nodes[slot] in |values|::ExpressionNode::Name -> resolved.expr_syms[slot],
+                _ -> |symbols|::SYMBOL_NONE
+            }
+        }
+    }
+}
+
 machine select_markers(
     roots: @|parser|::ParsedRootItems,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     table: @|headers|::Table,
     nodes: @[|analysis|::MachineEffectNode],
-    symbol: u32,
+    selected: u32,
     call: |values|::TableCallExpression
 ) -> |analysis|::CallMarkerStripDecision {
     let keep: |analysis|::CallMarkerStripDecision = |analysis|::CallMarkerStripDecision { .. };
     let acknowledgement: |semantics|::CallOperationalAcknowledgement = call.operational_acknowledgement;
     let target: |spans|::SyntaxSourceSpan = call.target.source_span;
+    let symbol: u32 = direct_symbol(roots, resolved, selected, call);
     let identifier: u64 = symbol as u64;
     transition {
         acknowledgement.origin != |semantics|::ACK_ORIGIN_SOURCE || !|semantics|::ack_has_waiting_acknowledgement(acknowledgement) -> keep,
         !call.target_is_static || call.receiver.arena_index != 0 || target.source_id != 0 || target.span.start >= target.span.end -> keep,
-        identifier == 0 || identifier > resolved.symbol_decl_index.length || symbol > resolved.symbol_count -> keep,
+        identifier == 0 || identifier > resolved.symbol_decl_index.length || symbol > resolved.symbol_count || |symbols|::overloaded(resolved, symbol) -> keep,
         _ -> {
             let root: u64 = resolved.symbol_decl_index[identifier - 1] as u64;
             transition root >= table.items.length || table.items[root].symbol != symbol || table.items[root].has_type_parameters || table.items[root].slot >= nodes.length {

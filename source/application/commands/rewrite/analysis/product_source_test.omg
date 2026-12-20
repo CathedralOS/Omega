@@ -1,0 +1,79 @@
+use product_source.omg as product;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {omega_source_text}/source_text.omg as text;
+use {source_admission}/custody.omg;
+
+public trait ProductSourceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine expect(
+    ok: bool
+)
+    crashes? Trap {
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine same(
+    a: @[u8],
+    b: @[u8]
+) -> bool {
+    |text|::source_bytes_eq(a, |text|::SourceByteRange { start: 0, end: a.length }, b, |text|::SourceByteRange { start: 0, end: b.length })
+}
+
+machine primary(
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+        path: |custody|::TextSpan { start: 1, len: 12 },
+        source: |custody|::TextSpan { start: 13, len: 4 },
+        ..
+    }
+}
+
+public machine nested_capture()
+    satisfies ProductSourceTests::run
+    crashes? Trap {
+    let pool: @[u8] = "#src/main.omgold!";
+    mutable path: [u8; 20];
+    match |product|::select(primary(), pool, "/repo/", @mutable path[..]) {
+        |product|::Target::Invalid -> {
+            crash Trap;
+        },
+        |product|::Target::Selected { name_start, end } -> {
+            expect(name_start == 10 && end == 18);
+            expect(same(@path[..18], "/repo/src/main.omg"));
+        }
+    };
+    expect(|product|::select(primary(), pool, "C:\\", @mutable path[..]) in |product|::Target::Selected);
+    expect(same(@path[..15], "C:\\src\\main.omg"));
+    expect(|product|::select(primary(), pool, "/repo/", @mutable path[..17]) in |product|::Target::Invalid);
+    expect(|product|::select(primary(), "#../xmain.omgold!", "/repo/", @mutable path[..]) in |product|::Target::Invalid);
+    expect(|product|::select(primary(), @pool[..16], "/repo/", @mutable path[..]) in |product|::Target::Invalid);
+    mutable build: |custody|::SourceFile = primary();
+    build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    expect(|product|::select(build, pool, "/repo/", @mutable path[..]) in |product|::Target::Invalid)
+}
+
+public machine staged_body_keeps_snapshot_and_siblings()
+    satisfies ProductSourceTests::run
+    crashes? Trap {
+    mutable pool: [u8; 21];
+    _ = |text|::append_bytes(@mutable pool[..], 0, "#src/main.omgold!next");
+    mutable original: [u8; 4];
+    mutable file: |custody|::SourceFile = primary();
+    expect(!|product|::stage(@mutable file, @mutable pool[..], "large", @mutable original[..]));
+    expect(!|product|::stage(@mutable file, @mutable pool[..], "new", @mutable original[..3]));
+    expect(|product|::stage(@mutable file, @mutable pool[..], "new", @mutable original[..]));
+    expect(file.source.start == 13 && file.source.len == 3);
+    expect(same(@original[..], "old!"));
+    expect(same(@pool[..16], "#src/main.omgnew"));
+    expect(same(@pool[17..], "next"))
+}

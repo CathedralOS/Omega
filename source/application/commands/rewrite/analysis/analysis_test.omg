@@ -1,4 +1,5 @@
 use analysis.omg;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -315,6 +316,38 @@ machine require_replacement(
             crash Trap;
         }
     }
+}
+
+// Exercise real resolver bindings. Manually writing the symbol on the
+// call node skips the ordinary free-call route through its callee name.
+public machine test_free_call_uses_resolved_callee(
+    workspace: @mutable TestWorkspace
+)
+    satisfies AnalysisTests::run
+    crashes? Trap {
+    let source: @[u8] = "machine helper() {}\nmachine main() blocks? { blocks? helper(); }\n";
+    require_true(|syntax|::parse_text(source, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
+    |resolver|::resolve_parsed_file(source, @workspace.parsed.roots, @mutable workspace.resolved);
+    require_true(|symbols|::is_ok(@workspace.resolved));
+    let name: u32 = |symbols|::lookup_name_id(@workspace.resolved.names, "helper");
+    let helper: u32 = |symbols|::lookup_lexical(@workspace.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE);
+    require_true(helper != |symbols|::SYMBOL_NONE);
+    workspace.program.machine_count = 1;
+    workspace.program.machines[0].sym_id = helper;
+    workspace.program.machines[0].block_count = 1;
+    workspace.program.block_count = 1;
+    workspace.program.blocks[0].terminator_kind = |lowered|::TERM_RETURN;
+    let outcome: |analysis|::Outcome = |analysis|::plan(
+        source,
+        |source|::REWRITE_MASK_CALL_MARKERS,
+        @workspace.parsed.roots,
+        @workspace.resolved,
+        @workspace.program,
+        @mutable workspace.scratch,
+        @mutable workspace.planned,
+        @mutable workspace.replacement[..]
+    );
+    require_replacement(workspace, outcome, 1, "machine helper() {}\nmachine main() blocks? { helper(); }\n")
 }
 
 public machine test_call_markers_follow_the_remaining_contract(
