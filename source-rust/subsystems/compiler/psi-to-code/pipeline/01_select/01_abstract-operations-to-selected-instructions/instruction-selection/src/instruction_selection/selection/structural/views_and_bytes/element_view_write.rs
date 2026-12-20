@@ -142,11 +142,12 @@ pub(crate) fn write(
             accepted_fact,
         },
     )?;
-    builder.emit_store(
-        byte_offset,
-        u8::try_from(byte_count).map_err(|_| invalid())?,
+    crate::instruction_selection::selection::construction::scalar_graph::aggregate_memory::store(
+        builder,
         address,
         value_register,
+        byte_offset,
+        byte_count,
         operation_provenance(row, vec![index, value, length]),
     )
 }

@@ -4,8 +4,7 @@ use super::{Optimization, OptimizationProfile, TargetProfile, composable_full_op
 use std::fmt::Write;
 use std::process::{Command, Stdio};
 
-#[path = "../../support/project.rs"]
-mod project;
+use crate::project;
 
 const OUTPUT: &str = "reaches |process_authority|::StandardOutput";
 

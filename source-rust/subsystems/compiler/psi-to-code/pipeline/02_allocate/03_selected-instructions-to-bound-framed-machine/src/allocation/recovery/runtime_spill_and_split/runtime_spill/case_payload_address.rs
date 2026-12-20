@@ -40,7 +40,7 @@ pub(crate) fn case_payload_address_corresponds(
     if field_byte_offset
         .checked_add(byte_count)
         .is_none_or(|end| end > byte_bound)
-        || !field_byte_offset.is_multiple_of(byte_count)
+        || !field_byte_offset.is_multiple_of(byte_count.next_power_of_two())
     {
         return false;
     }
@@ -66,11 +66,46 @@ pub(crate) fn case_payload_address_corresponds(
             && instruction.implicit_defs.is_empty()
             && instruction.clobbers.is_empty()
     };
-    let [pointer_operand, result_operand] = load.operands.as_slice() else {
+    let [pointer_operand, result_operand, rest @ ..] = load.operands.as_slice() else {
         return false;
     };
-    if !clean_edge_instruction(load)
-        || pointer_operand.operand != 0
+    if let SelectedInstructionKind::LoadPacked { width, .. } = load.kind {
+        let Some(constraint) = environment
+            .selected_keys()
+            .load_packed
+            .and_then(|key| environment.constraint(key))
+        else {
+            return false;
+        };
+        let [scratch] = rest else {
+            return false;
+        };
+        if u32::from(width.byte_size()) != byte_count
+            || load.provenance.edges != [edge]
+            || load.constraint != constraint.key
+            || load.implicit_uses != constraint.implicit_uses
+            || load.implicit_defs != constraint.implicit_defs
+            || load.clobbers != constraint.clobbers
+            || scratch.virtual_register == pointer_operand.virtual_register
+            || scratch.virtual_register == result_operand.virtual_register
+            || scratch.operand != 2
+            || scratch.access != RegisterOperandAccess::Def
+            || !function
+                .virtual_register(scratch.virtual_register)
+                .is_some_and(|register| {
+                    register.origin
+                        == selected_instructions::VirtualRegisterOrigin::InstructionScratch {
+                            instruction: load.id,
+                            operand: 2,
+                        }
+                })
+        {
+            return false;
+        }
+    } else if !rest.is_empty() || !clean_edge_instruction(load) {
+        return false;
+    }
+    if pointer_operand.operand != 0
         || pointer_operand.access != RegisterOperandAccess::Use
         || result_operand.operand != 1
         || result_operand.access != RegisterOperandAccess::Def

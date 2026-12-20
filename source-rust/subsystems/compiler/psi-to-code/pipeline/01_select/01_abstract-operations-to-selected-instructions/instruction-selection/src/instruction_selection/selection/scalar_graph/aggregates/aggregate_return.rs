@@ -252,6 +252,7 @@ pub(crate) fn build(
                 register,
                 displacement,
                 *byte_size,
+                Default::default(),
             )?;
             push_register(register);
         }

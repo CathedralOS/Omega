@@ -8,7 +8,6 @@ use super::{
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
-use crate::instruction_selection::selection::scalar_call_abi::scalar_shape;
 use selected_instructions::SelectedSuccessor;
 use selected_instructions::{
     FrameStorageSlotId, SelectedCasePayloadTransport, SelectedLocalStorageSlot,
@@ -103,16 +102,33 @@ pub(crate) fn snapshot(
                 destination.class,
             )
         };
-        let shape = scalar_shape(payload.semantic.parameter.scalar_type).ok_or_else(invalid)?;
+        let shape = calling_conventions::terminal_layout::register_storage_shape(
+            payload.semantic.parameter.scalar_type,
+        )
+        .ok_or_else(invalid)?;
         let byte_count = shape.byte_size;
         let field_offset = payload.semantic.field_byte_offset;
-        let displacement = if environment.admits_pointer_displacement(field_offset, byte_count) {
+        let packed = selected_instructions::PackedByteWidth::from_byte_size(
+            byte_count.try_into().map_err(|_| invalid())?,
+        );
+        let displacement = if packed.is_none()
+            && environment.admits_pointer_displacement(field_offset, byte_count)
+        {
             field_offset
         } else {
             0
         };
-        let (load_kind, load_key) =
-            load_transfer(&constraints.keys, byte_count, displacement).ok_or_else(invalid)?;
+        let (load_kind, load_key) = if let Some(width) = packed {
+            (
+                SelectedInstructionKind::LoadPacked {
+                    byte_offset: displacement,
+                    width,
+                },
+                constraints.keys.load_packed,
+            )
+        } else {
+            load_transfer(&constraints.keys, byte_count, displacement).ok_or_else(invalid)?
+        };
         if destination_scalar_type != payload.semantic.parameter.scalar_type.as_checking()
             || destination_definition_site != Some(payload.semantic.parameter.definition_site)
             || payload
@@ -120,7 +136,7 @@ pub(crate) fn snapshot(
                 .field_byte_offset
                 .checked_add(byte_count)
                 .is_none_or(|end| end > byte_bound)
-            || payload.semantic.field_byte_offset % byte_count != 0
+            || !field_offset.is_multiple_of(u32::from(shape.alignment))
         {
             return Err(invalid());
         }
@@ -258,12 +274,25 @@ pub(crate) fn snapshot(
             definition_site: None,
             entry_fixed_view: None,
         });
+        let mut operands = vec![pointer, loaded];
+        if packed.is_some() {
+            operands.push(
+                crate::instruction_selection::selection::construction::scalar_graph::push_scratch(
+                    registers,
+                    load_output_class,
+                    IntegerSign::Unsigned,
+                    load_instruction,
+                    2,
+                )
+                .ok_or_else(invalid)?,
+            );
+        }
         instructions.push(
             crate::instruction_selection::selection::constraints::instruction(
                 load_instruction,
                 load_kind,
                 load_key,
-                &[pointer, loaded],
+                &operands,
                 edge_provenance.clone(),
                 catalog,
             )?,
@@ -321,12 +350,9 @@ pub(crate) fn snapshot(
                 )?,
             );
             converted
-        } else if matches!(closed_scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
-            if integer.sign() == IntegerSign::Signed && matches!(integer.bits(), 8 | 16 | 32))
-        {
-            // Sub-word loads zero-extend into the 64-bit register carrier;
-            // sign-extend signed narrow integers so downstream ops see a
-            // canonical 64-bit value.
+        } else if let Some(kind) = SelectedInstructionKind::case_payload_extension(closed_scalar) {
+            // Restore the semantic width after loading whole bytes. Padding
+            // contributes to neither signed nor unsigned values.
             let normalization =
                 SelectedInstructionId((*next_instruction).try_into().map_err(|_| invalid())?);
             *next_instruction += 1;
@@ -343,9 +369,9 @@ pub(crate) fn snapshot(
                 definition_site: None,
                 entry_fixed_view: None,
             });
-            let (kind, key) =
-                crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
-                    closed_scalar,
+            let key =
+                crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
+                    kind,
                     &constraints.keys,
                 );
             instructions.push(
