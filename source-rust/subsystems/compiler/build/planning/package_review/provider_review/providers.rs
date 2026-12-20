@@ -732,7 +732,17 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             let mut requirement = schema_declaration.clone();
             requirement.path.push_str("::");
             requirement.path.push_str(&row.method);
-            if req_text != declared_req_text && !req_text.is_empty() {
+            if req_text.is_empty() || declared_req_text.is_empty() {
+                return Err(incomplete());
+            }
+            // Separate closed instances even when each already owns its
+            // declared identity. Identical keys must still collide.
+            if req_text != declared_req_text
+                || plan.rows.iter().any(|other| {
+                    other.method == row.method
+                        && other.requirement_identity != row.requirement_identity
+                })
+            {
                 requirement.path.push_str("::");
                 requirement.path.push_str(req_text);
             }
@@ -877,6 +887,12 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             });
         }
         methods.sort_by(|left, right| left.requirement.cmp(&right.requirement));
+        if methods
+            .windows(2)
+            .any(|pair| pair[0].requirement == pair[1].requirement)
+        {
+            return Err(unavailable("service schema repeats an exact requirement"));
+        }
         rows.sort_by(|left, right| left.requirement.cmp(&right.requirement));
         plans.push(PackagePolicyProviderPlan {
             plan_name: plan.name.clone(),

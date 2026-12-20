@@ -1211,7 +1211,24 @@ pub fn attach_native_services(
             .iter_mut()
             .find(|row| row.id == service_id)
         {
-            existing.identity = service_identity;
+            if existing.identity != service_identity {
+                let previous = existing.identity;
+                existing.identity = service_identity;
+                if module
+                    .interfaces
+                    .services
+                    .iter()
+                    .any(|row| row.identity == previous)
+                {
+                    return Err("ambiguous service identity before native qualification");
+                }
+                let previous_name = identities
+                    .text(previous)
+                    .ok_or("missing service identity")?;
+                for schema in &mut module.interfaces.service_schemas {
+                    qualify_service_references(&mut schema.surface, previous_name, owner_name)?;
+                }
+            }
         } else {
             module.interfaces.services.push(ServiceDeclaration {
                 id: service_id,
@@ -2021,6 +2038,59 @@ impl PolicySignatureBuckets {
     }
 }
 
+// Provider surfaces freeze names from the checked ServiceId ceilings before
+// native attachment qualifies the same service. Preserve that exact mapping
+// for both forms of authority without inferring ownership from a suffix.
+fn qualify_service_references(
+    surface: &mut Arc<ServiceSurface>,
+    previous: &str,
+    qualified: &str,
+) -> Result<(), &'static str> {
+    use semantic_vocabulary::SynchronousInvocation::Service;
+    let references = |method: &ServiceMethod| {
+        method.service_reach.iter().any(|name| name == previous)
+            || method
+                .synchronous_invocations
+                .iter()
+                .any(|entry| matches!(entry, Service(name) if name == previous))
+    };
+    if !surface.methods.iter().any(references) {
+        return Ok(());
+    }
+    for method in Arc::make_mut(surface)
+        .methods
+        .iter_mut()
+        .filter(|method| references(method))
+    {
+        for name in &mut method.service_reach {
+            if name == previous {
+                qualified.clone_into(name);
+            }
+        }
+        for entry in &mut method.synchronous_invocations {
+            if let Service(name) = entry
+                && name == previous
+            {
+                qualified.clone_into(name);
+            }
+        }
+        method.service_reach.sort_unstable();
+        method.synchronous_invocations.sort_unstable();
+        if method
+            .service_reach
+            .windows(2)
+            .any(|pair| pair[0] == pair[1])
+            || method
+                .synchronous_invocations
+                .windows(2)
+                .any(|pair| pair[0] == pair[1])
+        {
+            return Err("native service qualification collides with an existing authority");
+        }
+    }
+    Ok(())
+}
+
 fn rewrite_boundary_requirement_identity(
     module: &mut terminal_psi::TerminalModule,
     previous_identity: terminal_psi::TerminalIdentityIndex,
@@ -2057,6 +2127,33 @@ fn rewrite_boundary_requirement_identity(
 mod tests {
     use super::PolicySignatureBuckets;
     use semantic_vocabulary::{CallingOperandKind, CallingSignatureId};
+
+    #[test]
+    fn qualification_preserves_exact_service_authority_and_rejects_collisions() {
+        use super::{Arc, ServiceMethod, ServiceSurface, qualify_service_references};
+        use semantic_vocabulary::SynchronousInvocation::{Parameter, Service};
+
+        let mut surface = Arc::new(ServiceSurface {
+            methods: vec![ServiceMethod {
+                service_reach: vec!["Bytes".into(), "Other::Bytes".into()],
+                synchronous_invocations: vec![Parameter(0), Service("Bytes".into())],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let original = Arc::clone(&surface);
+        qualify_service_references(&mut surface, "Bytes", "package::Bytes").unwrap();
+        let method = &surface.methods[0];
+        assert_eq!(method.service_reach, ["Other::Bytes", "package::Bytes"]);
+        assert_eq!(
+            method.synchronous_invocations,
+            [Parameter(0), Service("package::Bytes".into())]
+        );
+        assert_eq!(original.methods[0].service_reach[0], "Bytes");
+        assert!(
+            qualify_service_references(&mut surface, "package::Bytes", "Other::Bytes").is_err()
+        );
+    }
 
     #[test]
     fn native_requirement_distinguishes_integer_arguments() {

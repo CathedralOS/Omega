@@ -5189,6 +5189,37 @@ fn lower_from_side_tables_internal(
             );
         }
     }
+    // Opaque records acquire their carrier fields after ordinary records
+    // have been laid out. Their original type IDs can precede later records.
+    // Repack only out-of-order catalogs, retaining every field and target row.
+    let layouts = &mut elaboration.module.layouts.native_layouts;
+    if !layouts.records().is_sorted_by_key(|layout| layout.record) {
+        let mut records: Vec<_> = layouts.records().collect();
+        records.sort_unstable_by_key(|layout| layout.record);
+        let mut ordered = terminal_psi::NativeLayoutCatalog::default();
+        let invalid = |_| {
+            refuse(
+                entry,
+                Construct::Machine,
+                Unserved::Declaration("opaque representation has stale native layout storage"),
+            )
+        };
+        for layout in records {
+            ordered.insert(
+                layout.record,
+                layout.data_identity,
+                layout.policy_identity,
+                layout.semantic_identity,
+                layouts.fields(layout).map_err(invalid)?.iter().cloned(),
+                layouts
+                    .realizations(layout)
+                    .map_err(invalid)?
+                    .iter()
+                    .cloned(),
+            );
+        }
+        *layouts = ordered;
+    }
     for &(record, _) in &context.finite_contracts {
         let declarations = &mut elaboration.module.types.structural_types;
         let missing = || {
