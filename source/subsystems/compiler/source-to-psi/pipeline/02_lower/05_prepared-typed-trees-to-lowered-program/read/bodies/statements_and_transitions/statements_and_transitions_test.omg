@@ -458,3 +458,29 @@ public machine test_plan_transition_condition_above_128_tests()
     let bad_row: |trans|::TransitionConditionPlan = |ep|::plan_transition_condition(true, true, true, false, true, @flags[..]);
     assert_true(bad_row.status == |trans|::TRANS_FOREIGN && bad_row.non_empty_tests == 50u64);
 }
+
+// #23894 & #23958: Suspending dispatch hoisting, unreachable block-value statements,
+// and borrowed single-subject capture mutability twins.
+public machine test_dispatch_hoist_block_reachability_and_borrowed_captures()
+    satisfies Stage05StatementsAndTransitionsTests::run
+    crashes? Trap {
+    // #23894: single-subject suspending/blocking dispatch is hoisted; pure or multi-subject is not.
+    assert_true(|trans|::should_hoist_single_subject_dispatch(1u64, true, false));
+    assert_true(|trans|::should_hoist_single_subject_dispatch(1u64, false, true));
+    assert_true(!|trans|::should_hoist_single_subject_dispatch(1u64, false, false));
+    assert_true(!|trans|::should_hoist_single_subject_dispatch(2u64, true, false));
+
+    // #23958: statements or tail values after an unconditional diverging arm are rejected.
+    assert_true(|trans|::validate_block_value_statement_reachability(false, true) == |trans|::TRANS_OK);
+    assert_true(|trans|::validate_block_value_statement_reachability(true, false) == |trans|::TRANS_OK);
+    assert_true(|trans|::validate_block_value_statement_reachability(true, true) == |trans|::TRANS_REJECT);
+
+    // #23958: borrowed single-subject captures cannot upgrade immutable/shared backing storage.
+    assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_IMMUTABLE_OR_SHARED, |trans|::CAPTURE_SHARED) == |trans|::TRANS_OK);
+    assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_MUTABLE, |trans|::CAPTURE_MUTABLE) == |trans|::TRANS_OK);
+    assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_MUTABLE, |trans|::CAPTURE_WRITE_ONLY) == |trans|::TRANS_OK);
+    assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_WRITE_ONLY, |trans|::CAPTURE_WRITE_ONLY) == |trans|::TRANS_OK);
+    assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_IMMUTABLE_OR_SHARED, |trans|::CAPTURE_MUTABLE) == |trans|::TRANS_REJECT);
+    assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_IMMUTABLE_OR_SHARED, |trans|::CAPTURE_WRITE_ONLY) == |trans|::TRANS_REJECT);
+    assert_true(|trans|::validate_borrowed_subject_capture_access(|trans|::BACKING_WRITE_ONLY, |trans|::CAPTURE_SHARED) == |trans|::TRANS_REJECT);
+}

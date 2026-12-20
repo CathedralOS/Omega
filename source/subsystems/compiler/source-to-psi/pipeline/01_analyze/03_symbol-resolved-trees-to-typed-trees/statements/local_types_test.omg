@@ -286,3 +286,54 @@ public machine test_local_types_open_table_inline_and_spill()
     let gen2_hit: |lt|::LookupTypeResult = |lt|::lookup_local_type_open(@table, @rows[..], @slots[..], gen2_sym);
     expect_true(gen2_hit.found && gen2_hit.type_ref == 999u32);
 }
+
+// #23958 & #24028: Record pattern header validation and destructured field domain preservation twins.
+public machine test_record_pattern_header_and_destructured_field_domains()
+    satisfies Stage03LocalTypesTests::run
+    crashes? Trap {
+    let valid_positional: |lt|::RecordPatternHeaderInput = |lt|::RecordPatternHeaderInput {
+        subject_is_record: true,
+        subject_is_sum: false,
+        has_explicit_case_head: false,
+        pattern_head_symbol: 40u64,
+        subject_owner_symbol: 40u64,
+        is_positional: true,
+        pattern_field_count: 2u64,
+        declared_field_count: 2u64,
+        subject_is_borrowed: true,
+        declared_lifetime_count: 1u64,
+        supplied_lifetime_count: 1u64
+    };
+    expect_true(|lt|::validate_record_pattern_header(valid_positional) == |lt|::PATTERN_OK);
+
+    // Sum subject with explicit case head passes; without case head fails.
+    mutable sum_with_case: |lt|::RecordPatternHeaderInput = valid_positional;
+    sum_with_case.subject_is_sum = true;
+    sum_with_case.has_explicit_case_head = true;
+    expect_true(|lt|::validate_record_pattern_header(sum_with_case) == |lt|::PATTERN_OK);
+
+    mutable sum_no_case: |lt|::RecordPatternHeaderInput = sum_with_case;
+    sum_no_case.has_explicit_case_head = false;
+    expect_true(|lt|::validate_record_pattern_header(sum_no_case) == |lt|::PATTERN_ERR_NON_RECORD_OR_SUM);
+
+    // Distinct record head fails.
+    mutable wrong_head: |lt|::RecordPatternHeaderInput = valid_positional;
+    wrong_head.pattern_head_symbol = 41u64;
+    expect_true(|lt|::validate_record_pattern_header(wrong_head) == |lt|::PATTERN_ERR_HEAD_MISMATCH);
+
+    // Positional arity mismatch fails.
+    mutable wrong_arity: |lt|::RecordPatternHeaderInput = valid_positional;
+    wrong_arity.pattern_field_count = 1u64;
+    expect_true(|lt|::validate_record_pattern_header(wrong_arity) == |lt|::PATTERN_ERR_POSITIONAL_ARITY);
+
+    // Borrowed record pattern lifetime mismatch fails.
+    mutable wrong_lifetimes: |lt|::RecordPatternHeaderInput = valid_positional;
+    wrong_lifetimes.supplied_lifetime_count = 2u64;
+    expect_true(|lt|::validate_record_pattern_header(wrong_lifetimes) == |lt|::PATTERN_ERR_BORROW_LIFETIME);
+
+    // #24028: Destructured non-variant record field bind records valid field type ref.
+    expect_true(|lt|::should_record_destructured_field_type_ref(false, true, true));
+    expect_true(!|lt|::should_record_destructured_field_type_ref(true, true, true));
+    expect_true(!|lt|::should_record_destructured_field_type_ref(false, false, true));
+    expect_true(!|lt|::should_record_destructured_field_type_ref(false, true, false));
+}

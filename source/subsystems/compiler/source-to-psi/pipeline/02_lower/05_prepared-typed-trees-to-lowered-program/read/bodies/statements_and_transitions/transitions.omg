@@ -175,3 +175,64 @@ public machine is_case_arm(
         false -> (pattern_count == 1u64 && head_valid && !names_domain && (names_case || !is_structural)) || has_empty_dispatch_subject
     }
 }
+
+// --- #23894 & #23958 Single-subject suspending hoist, block-value reachability, and borrowed capture access ---
+
+public const BACKING_IMMUTABLE_OR_SHARED: u8 = 0u8;
+public const BACKING_MUTABLE: u8 = 1u8;
+public const BACKING_WRITE_ONLY: u8 = 2u8;
+
+public const CAPTURE_SHARED: u8 = 0u8;
+public const CAPTURE_MUTABLE: u8 = 1u8;
+public const CAPTURE_WRITE_ONLY: u8 = 2u8;
+
+// Mirrors `#23894` `bodies/statements.rs`: bind a single-subject `suspends?` or
+// `blocks?` dispatch expression to a temporary slot once before lowering arms
+// so Build waits are reviewed once and never duplicated across arm guards.
+public machine should_hoist_single_subject_dispatch(
+    subject_count: u64,
+    subject_may_suspend: bool,
+    subject_may_block: bool
+) -> bool {
+    subject_count == 1u64 && (subject_may_suspend || subject_may_block)
+}
+
+// Mirrors `#23958` `bodies/statements.rs`: reject statements or tail values
+// that appear after an unconditional diverging arm inside a block value.
+public machine validate_block_value_statement_reachability(
+    prior_unconditional_arm_diverged: bool,
+    has_following_statement_or_tail: bool
+) -> u64 {
+    match prior_unconditional_arm_diverged && has_following_statement_or_tail {
+        true -> TRANS_REJECT,
+        false -> TRANS_OK
+    }
+}
+
+// Mirrors `#23958` `bodies/statements.rs`: refuse `@mutable` or `@write_only`
+// reference captures on immutable or shared backing storage during borrowed
+// single-subject transitions.
+public machine validate_borrowed_subject_capture_access(
+    backing_access: u8,
+    requested_capture_access: u8
+) -> u64 {
+    match requested_capture_access {
+        0u8 ->
+            match backing_access {
+                0u8 -> TRANS_OK,
+                1u8 -> TRANS_OK,
+                _ -> TRANS_REJECT
+            },
+        1u8 ->
+            match backing_access == BACKING_MUTABLE {
+                true -> TRANS_OK,
+                false -> TRANS_REJECT
+            },
+        2u8 ->
+            match backing_access == BACKING_MUTABLE || backing_access == BACKING_WRITE_ONLY {
+                true -> TRANS_OK,
+                false -> TRANS_REJECT
+            },
+        _ -> TRANS_REJECT
+    }
+}

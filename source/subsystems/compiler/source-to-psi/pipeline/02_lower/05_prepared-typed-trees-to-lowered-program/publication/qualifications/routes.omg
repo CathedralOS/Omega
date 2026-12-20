@@ -419,3 +419,63 @@ public machine build_boundary_requirement_route(
         original_ordinal: original_ordinal
     }
 }
+
+// --- #24028 BoundaryRequirement establishment-route identity synchronization ---
+
+machine rewrite_boundary_routes_loop(
+    routes: @mutable [EstablishmentRouteRow],
+    route_count: u64,
+    previous_identity: u64,
+    updated_identity: u64,
+    route_index: u64,
+    rewritten_count: u64
+) -> u64
+    requires route_count <= routes.length
+    requires route_index <= route_count
+    terminates by route_count - route_index {
+    match route_index == route_count {
+        true -> rewritten_count,
+        false -> {
+            let row: EstablishmentRouteRow = routes[route_index];
+            match row.kind == ROUTE_KIND_BOUNDARY_REQUIREMENT && row.callable_identity_id == previous_identity {
+                true -> {
+                    routes[route_index] = EstablishmentRouteRow {
+                        kind: row.kind,
+                        declaration_id: row.declaration_id,
+                        callable_identity_id: updated_identity,
+                        original_ordinal: row.original_ordinal
+                    };
+                    rewrite_boundary_routes_loop(routes, route_count, previous_identity, updated_identity, route_index + 1u64, rewritten_count +| 1u64)
+                },
+                false -> rewrite_boundary_routes_loop(routes, route_count, previous_identity, updated_identity, route_index + 1u64, rewritten_count)
+            }
+        }
+    }
+}
+
+// Mirrors `#24028` `native_services.rs::rewrite_boundary_requirement_identity`:
+// keeps `BoundaryRequirement` establishment routes synchronized when a boundary
+// machine identity is rewritten to its canonical package-qualified callable key.
+public machine rewrite_boundary_requirement_identity(
+    routes: @mutable [EstablishmentRouteRow],
+    route_count: u64,
+    previous_identity: u64,
+    updated_identity: u64
+) -> u64
+    requires route_count <= routes.length {
+    match previous_identity == updated_identity {
+        true -> 0u64,
+        false -> rewrite_boundary_routes_loop(routes, route_count, previous_identity, updated_identity, 0u64, 0u64)
+    }
+}
+
+// Mirrors `#24028` `native_services.rs::attach_native_services`:
+// preserve pre-existing structured `named-callable(...)` keys on unspecialized
+// native boundary declarations unless the requirement key is itself structured.
+public machine should_rewrite_ordinary_native_callable(
+    has_specialization: bool,
+    requirement_is_named_callable: bool,
+    declaration_is_named_callable: bool
+) -> bool {
+    !has_specialization && (requirement_is_named_callable || !declaration_is_named_callable)
+}
