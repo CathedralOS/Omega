@@ -1,0 +1,277 @@
+use {psi_artifact_wire}/codecs/sections/structure/structural_domain_catalog.omg as sdomain;
+use publication/canonical_publish.omg as canon;
+use publication/identity_table.omg;
+use publication/structural_identities.omg;
+
+machine has_duplicate_domain_carrier_semantic(
+    input: @|canon|::CanonicalPublishInput,
+    limit: u64,
+    carrier: u64,
+    semantic_domain: u64,
+    idx: u64
+) -> bool
+    requires idx <= limit, limit <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    terminates by limit - idx {
+    transition idx == limit {
+        true -> false,
+        _ -> {
+            let row: |canon|::PublishedStructuralDomainSpec = input.structural_domains[idx];
+            transition row.carrier == carrier && row.semantic_domain == semantic_domain {
+                true -> true,
+                _ -> has_duplicate_domain_carrier_semantic(input, limit, carrier, semantic_domain, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_domain_by_carrier_semantic(
+    input: @|canon|::CanonicalPublishInput,
+    carrier: u64,
+    semantic_domain: u64,
+    idx: u64
+) -> u64
+    requires idx <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    ensures result <= input.structural_domain_count
+    terminates by input.structural_domain_count - idx {
+    transition idx == input.structural_domain_count {
+        true -> input.structural_domain_count,
+        _ -> {
+            let row: |canon|::PublishedStructuralDomainSpec = input.structural_domains[idx];
+            transition row.carrier == carrier && row.semantic_domain == semantic_domain {
+                true -> idx,
+                _ -> find_domain_by_carrier_semantic(input, carrier, semantic_domain, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine validate_domain_prereq_slice(
+    input: @|canon|::CanonicalPublishInput,
+    carrier: u64,
+    first: u64,
+    count: u64,
+    offset: u64,
+    prev_req: u64
+) -> bool
+    requires offset <= count, first <= input.domain_prereq_count, count <= input.domain_prereq_count - first, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
+    terminates by count - offset {
+    transition offset == count {
+        true -> true,
+        _ -> {
+            let req: u64 = input.domain_prereqs[first + offset];
+            transition req > prev_req && find_domain_by_carrier_semantic(input, carrier, req, 0u64) < input.structural_domain_count {
+                true -> validate_domain_prereq_slice(input, carrier, first, count, offset + 1u64, req),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine validate_domain_route_slice(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    first: u64,
+    count: u64,
+    offset: u64,
+    has_prev: bool,
+    prev_tag: u8,
+    prev_decl: u32,
+    prev_target: u32
+) -> bool
+    requires offset <= count, first <= input.domain_route_count, count <= input.domain_route_count - first, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+    terminates by count - offset {
+    transition offset == count {
+        true -> true,
+        _ -> {
+            let idx: u64 = first + offset;
+            let r: |canon|::PublishedStructuralDomainRoute = input.domain_routes[idx];
+            let tag_ok: bool = r.tag == |sdomain|::ROUTE_CHECKED_REQUIREMENT || r.tag == |sdomain|::ROUTE_EXACT_MACHINE || r.tag == |sdomain|::ROUTE_BOUNDARY_REQUIREMENT;
+            let ds: u64 = r.decl_name_start;
+            let dl: u64 = r.decl_name_len;
+            let ts: u64 = r.target_name_start;
+            let tl: u64 = r.target_name_len;
+            transition tag_ok && dl > 0u64 && ds <= input.name_len && dl <= input.name_len - ds && tl > 0u64 && ts <= input.name_len && tl <= input.name_len - ts {
+                false -> false,
+                _ -> {
+                    let decl_idx: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ds..ds + dl]);
+                    let target_idx: u32 = |identity_table|::intern_identity(scratch, @input.name_pool[ts..ts + tl]);
+                    scratch.domain_route_decl_idx[idx] = decl_idx;
+                    scratch.domain_route_target_idx[idx] = target_idx;
+                    let ordered: bool = !has_prev || r.tag > prev_tag || (r.tag == prev_tag && (decl_idx > prev_decl || (decl_idx == prev_decl
+                        && target_idx > prev_target)));
+                    transition decl_idx != 0u32 && target_idx != 0u32 && ordered {
+                        true -> validate_domain_route_slice(input, scratch, first, count, offset + 1u64, true, r.tag, decl_idx, target_idx),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_structural_domains(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    domain_index: u64,
+    prev_id: u64
+) -> bool
+    requires domain_index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.domain_route_count <= |canon|::CANONICAL_MAX_DOMAIN_ROUTES, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES, input.name_len <= |canon|::CANONICAL_MAX_NAMES
+    terminates by input.structural_domain_count - domain_index {
+    transition domain_index == input.structural_domain_count {
+        true -> true,
+        _ -> {
+            let spec: |canon|::PublishedStructuralDomainSpec = input.structural_domains[domain_index];
+            let ns: u64 = spec.name_start;
+            let nl: u64 = spec.name_len;
+            let mask_ok: bool = spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NONE || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_VALID_UTF8
+                || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NO_NUL || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_ASCII_ONLY
+                || spec.byte_predicate_mask == |sdomain|::BYTE_PREDICATE_NON_EMPTY;
+            let subj_bounds_ok: bool = !spec.has_subject_identity || (spec.subject_name_len > 0u64 && spec.subject_name_start <= input.name_len
+                && spec.subject_name_len <= input.name_len - spec.subject_name_start);
+            transition spec.id > prev_id && spec.semantic_domain != 0u64 && nl > 0u64 && ns <= input.name_len && nl <= input.name_len - ns && |structural_identities|::has_structural_type_id(
+                    input,
+                    spec.carrier,
+                    0u64
+                ) && !has_duplicate_domain_carrier_semantic(input, domain_index, spec.carrier, spec.semantic_domain, 0u64) && mask_ok && subj_bounds_ok {
+                false -> false,
+                _ -> {
+                    let name: @[u8] = @input.name_pool[ns..ns + nl];
+                    let name_id: u32 = |identity_table|::intern_identity(scratch, name);
+                    let dup: bool = |structural_identities|::has_duplicate_u32(@scratch.structural_domain_id_idx[..], 0u64, domain_index, name_id);
+                    scratch.structural_domain_id_idx[domain_index] = name_id;
+                    let subj_id: u32 = match spec.has_subject_identity {
+                        false -> 0u32,
+                        true ->
+                            match spec.subject_name_start <= input.name_len && spec.subject_name_len <= input.name_len - spec.subject_name_start {
+                                true ->
+                                    |identity_table|::intern_identity(
+                                        scratch,
+                                        @input.name_pool[spec.subject_name_start..spec.subject_name_start + spec.subject_name_len]
+                                    ),
+                                false -> 0u32
+                            }
+                    };
+                    scratch.structural_domain_subject_idx[domain_index] = subj_id;
+                    let prereqs_ok: bool = match spec.has_required_memberships {
+                        false -> true,
+                        true ->
+                            match spec.first_prereq <= input.domain_prereq_count && spec.prereq_count <= input.domain_prereq_count - spec.first_prereq {
+                                true -> validate_domain_prereq_slice(input, spec.carrier, spec.first_prereq, spec.prereq_count, 0u64, 0u64),
+                                false -> false
+                            }
+                    };
+                    let routes_ok: bool = match spec.has_establishment_routes {
+                        false -> true,
+                        true ->
+                            match spec.first_route <= input.domain_route_count && spec.route_count <= input.domain_route_count - spec.first_route {
+                                true -> validate_domain_route_slice(input, scratch, spec.first_route, spec.route_count, 0u64, false, 0u8, 0u32, 0u32),
+                                false -> false
+                            }
+                    };
+                    transition name_id != 0u32 && !dup && (!spec.has_subject_identity || subj_id != 0u32) && prereqs_ok && routes_ok {
+                        true -> walk_structural_domains(input, scratch, domain_index + 1u64, spec.id),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_dfs_visits(
+    visits: @mutable [|canon|::DfsVisit],
+    count: u64
+)
+    requires count <= visits.length
+    terminates by count {
+    transition count > 0u64 {
+        true -> {
+            visits[count - 1u64] = |canon|::DfsVisit { color: 0u8, caller: 0u64, next_edge: 0u64 };
+            clear_dfs_visits(visits, count - 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine validate_domain_prereq_acyclic(
+    input: @|canon|::CanonicalPublishInput
+) -> bool
+    requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS {
+    mutable visits: [|canon|::DfsVisit; 32];
+    clear_dfs_visits(@mutable visits[..], input.structural_domain_count);
+    scan_domain_roots(input, @mutable visits[..], 0u64)
+
+    machine scan_domain_roots(
+        input: @|canon|::CanonicalPublishInput,
+        visits: @mutable [|canon|::DfsVisit],
+        slot: u64
+    ) -> bool
+        requires slot <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= visits.length
+        terminates by input.structural_domain_count - slot {
+        transition slot == input.structural_domain_count {
+            true -> true,
+            _ -> {
+                let ok: bool = match visits[slot].color == 0u8 {
+                    false -> true,
+                    true -> {
+                        visits[slot] = |canon|::DfsVisit {
+                            color: 1u8,
+                            caller: input.structural_domain_count,
+                            next_edge: 0u64
+                        };
+                        walk_domain_dfs(input, visits, slot, 2080u64)
+                    }
+                };
+                transition ok {
+                    true -> scan_domain_roots(input, visits, slot + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine walk_domain_dfs(
+        input: @|canon|::CanonicalPublishInput,
+        visits: @mutable [|canon|::DfsVisit],
+        slot: u64,
+        remaining: u64
+    ) -> bool
+        requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS, input.domain_prereq_count <= |canon|::CANONICAL_MAX_DOMAIN_PREREQS, input.structural_domain_count <= visits.length
+        terminates by remaining {
+        transition {
+            slot == input.structural_domain_count -> true,
+            slot > input.structural_domain_count || remaining == 0u64 -> false,
+            _ -> {
+                let spec: |canon|::PublishedStructuralDomainSpec = input.structural_domains[slot];
+                let frame: |canon|::DfsVisit = visits[slot];
+                let edge: u64 = frame.next_edge;
+                let edge_count: u64 = match spec.has_required_memberships {
+                    true -> spec.prereq_count,
+                    false -> 0u64
+                };
+                transition {
+                    edge == edge_count -> {
+                        visits[slot].color = 2u8;
+                        walk_domain_dfs(input, visits, frame.caller, remaining - 1u64)
+                    },
+                    spec.first_prereq > input.domain_prereq_count || edge >= input.domain_prereq_count - spec.first_prereq || spec.first_prereq > |canon|::CANONICAL_MAX_DOMAIN_PREREQS || edge >= |canon|::CANONICAL_MAX_DOMAIN_PREREQS - spec.first_prereq ->
+                        false,
+                    _ -> {
+                        let req: u64 = input.domain_prereqs[spec.first_prereq + edge];
+                        let child: u64 = find_domain_by_carrier_semantic(input, spec.carrier, req, 0u64);
+                        visits[slot].next_edge = edge + 1u64;
+                        transition {
+                            child >= input.structural_domain_count -> false,
+                            visits[child].color == 1u8 -> false,
+                            visits[child].color == 2u8 -> walk_domain_dfs(input, visits, slot, remaining - 1u64),
+                            _ -> {
+                                visits[child] = |canon|::DfsVisit { color: 1u8, caller: slot, next_edge: 0u64 };
+                                walk_domain_dfs(input, visits, child, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

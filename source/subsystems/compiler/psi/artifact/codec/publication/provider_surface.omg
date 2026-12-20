@@ -14,6 +14,7 @@ use {psi_wire_service_schema_wire}/methods/receiver.omg;
 use {psi_wire_service_schema_wire}/methods/service_method.omg as method;
 use {psi_wire_service_schema_wire}/methods/method_body.omg as body;
 use publication/canonical_publish.omg as canon;
+use publication/publication_lists.omg as lists;
 
 public data Method [copy] {
     boundary: u64;
@@ -274,7 +275,7 @@ machine insert(
     transition {
         index >= order.length || id == 0 -> false,
         index != 0 && order[index - 1] == id -> false,
-        index != 0 && |canon|::bytes_less_than(identity(table, id), identity(table, order[index - 1]), 0) -> {
+        index != 0 && |lists|::bytes_less_than(identity(table, id), identity(table, order[index - 1]), 0) -> {
             order[index] = order[index - 1];
             insert(table, order, index - 1, id)
         },
@@ -389,7 +390,7 @@ machine write_method(
     let split: |service|::OwnerNameSplit = |service|::split_nominated_entry_requirement(requirement);
     transition {
         !split.ok || split.owner_end > requirement.length || split.name_start >= requirement.length -> 0,
-        !|canon|::bytes_equal(@requirement[..split.owner_end], identity(table, root.trait_name), 0) -> 0,
+        !|lists|::bytes_equal(@requirement[..split.owner_end], identity(table, root.trait_name), 0) -> 0,
         start > parameters.length || count > parameters.length - start || count > 4294967295 -> 0,
         start > parameter_ids.length || count > parameter_ids.length - start -> 0,
         _ -> {

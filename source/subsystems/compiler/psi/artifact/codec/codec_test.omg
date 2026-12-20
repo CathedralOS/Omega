@@ -944,6 +944,46 @@ public machine with_publish_bufs<const Test: PublishTestFn>()
     Test(@mutable bufs);
 }
 
+public trait PublicationEntryTests {
+    machine run(
+        bufs: @mutable PublishTestBufs
+    )
+        crashes? Trap;
+}
+
+// With no field paths to bind, both entry points must publish identical artifacts.
+public machine test_publication_entry_bytes(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublicationEntryTests::run
+    crashes? Trap {
+    unit_program(bufs);
+    mutable source_bytes: [u8; 16384];
+    let source: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(@mutable bufs.input, @mutable bufs.scratch, @mutable source_bytes[..]);
+    require_ok(source.ok && source.written > 0 && source.written <= source_bytes.length);
+    unit_program(bufs);
+    let canonical: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(canonical.ok && canonical.written == source.written && canonical.written <= bufs.artifact.length);
+    compare(@source_bytes[..source.written], @bufs.artifact[..canonical.written], 0);
+
+    machine compare(
+        source: @[u8],
+        canonical: @[u8],
+        index: u64
+    )
+        requires index <= source.length, source.length == canonical.length
+        terminates by source.length - index
+        crashes? Trap {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                require_ok(source[index] == canonical[index]);
+                compare(source, canonical, index + 1)
+            }
+        }
+    }
+}
+
 public trait PublishTests {
     machine run(
         bufs: @mutable PublishTestBufs

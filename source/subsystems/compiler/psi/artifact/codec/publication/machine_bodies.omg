@@ -1,0 +1,278 @@
+use {wire}/codec_bytes.omg;
+use {psi_wire_machine_wire}/machine_wire.omg as mwire;
+use publication/block_encoding.omg;
+use publication/canonical_publish.omg as canon;
+use publication/machine_signatures.omg;
+use publication/publication_lists.omg;
+use publication/structural_arguments.omg;
+
+machine write_ranked_scc(
+    input: @|canon|::CanonicalPublishInput,
+    out: @mutable [u8],
+    offset: u64,
+    spec: |canon|::PublishedMachineSpec
+) -> |codec_bytes|::WriteResult {
+    match spec.ranked_component_count == 0u64 {
+        true -> |codec_bytes|::write_byte(out, offset, |mwire|::TAG_RANKED_SCC_NONE),
+        false -> {
+            let frc: u64 = spec.first_ranked_component;
+            let rcc: u64 = spec.ranked_component_count;
+            let ok_bounds: bool = input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS && input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
+                && input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES && input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
+                && frc <= input.ranked_component_count && rcc <= input.ranked_component_count - frc;
+            match ok_bounds {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                true -> {
+                    let hdr: |mwire|::WireCursor = |mwire|::encode_ranked_scc_header(
+                        out,
+                        offset,
+                        |mwire|::RankedSccHeader { is_present: true, component_count: rcc as u32 }
+                    );
+                    match hdr.code == |mwire|::OK {
+                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                        true -> write_ranked_components_out(input, out, hdr.offset, frc, rcc, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_rank_entries(
+        input: @|canon|::CanonicalPublishInput,
+        first: u64,
+        count: u64,
+        offset: u64,
+        dest: @mutable [|mwire|::RankValueEntry]
+    )
+        requires offset <= count, count <= dest.length
+        requires first <= input.rank_value_count, count <= input.rank_value_count - first
+        requires input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
+        terminates by count - offset {
+        transition offset == count {
+            true -> {},
+            _ -> {
+                let rv: |canon|::PublishedRankValue = input.rank_values[first + offset];
+                dest[offset] = |mwire|::RankValueEntry {
+                    integer_type: |canon|::scalar_spec_to_wire(rv.spec),
+                    value_id: rv.value_id
+                };
+                fill_rank_entries(input, first, count, offset + 1u64, dest)
+            }
+        }
+    }
+
+    machine write_ranked_blocks_out(
+        input: @|canon|::CanonicalPublishInput,
+        out: @mutable [u8],
+        offset: u64,
+        first: u64,
+        count: u64,
+        idx: u64
+    ) -> |codec_bytes|::WriteResult
+        requires idx <= count, first <= input.ranked_block_count, count <= input.ranked_block_count - first
+        requires input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
+        terminates by count - idx {
+        transition idx == count {
+            true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            _ -> {
+                let rb: |canon|::PublishedRankedBlock = input.ranked_blocks[first + idx];
+                let fv: u64 = rb.first_value;
+                let vc: u64 = rb.value_count;
+                transition vc > 0u64 && vc <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    true -> {
+                        mutable entries: [|mwire|::RankValueEntry; 8];
+                        fill_rank_entries(input, fv, vc, 0u64, @mutable entries[..]);
+                        let cur: |mwire|::WireCursor = |mwire|::encode_ranked_block_rank(out, offset, rb.block_id, @entries[0u64..vc]);
+                        transition cur.code == |mwire|::OK {
+                            true -> write_ranked_blocks_out(input, out, cur.offset, first, count, idx + 1u64),
+                            _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_ranked_edges_out(
+        input: @|canon|::CanonicalPublishInput,
+        out: @mutable [u8],
+        offset: u64,
+        first: u64,
+        count: u64,
+        idx: u64
+    ) -> |codec_bytes|::WriteResult
+        requires idx <= count, first <= input.ranked_edge_count, count <= input.ranked_edge_count - first
+        requires input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
+        terminates by count - idx {
+        transition idx == count {
+            true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            _ -> {
+                let re: |canon|::PublishedRankedEdge = input.ranked_edges[first + idx];
+                let fv: u64 = re.first_value;
+                let vc: u64 = re.value_count;
+                transition vc > 0u64 && vc <= |canon|::CANONICAL_MAX_RANK_TUPLE_WIDTH && fv <= input.rank_value_count && vc <= input.rank_value_count - fv {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    true -> {
+                        mutable entries: [|mwire|::RankValueEntry; 8];
+                        fill_rank_entries(input, fv, vc, 0u64, @mutable entries[..]);
+                        let ehdr: |mwire|::RankedEdgeHeader = |mwire|::RankedEdgeHeader {
+                            edge_id: re.edge_id,
+                            source_block: re.source_block,
+                            target_block: re.target_block,
+                            comparison: re.comparison
+                        };
+                        let cur: |mwire|::WireCursor = |mwire|::encode_ranked_edge(out, offset, ehdr, @entries[0u64..vc]);
+                        transition cur.code == |mwire|::OK {
+                            true -> write_ranked_edges_out(input, out, cur.offset, first, count, idx + 1u64),
+                            _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_ranked_components_out(
+        input: @|canon|::CanonicalPublishInput,
+        out: @mutable [u8],
+        offset: u64,
+        first: u64,
+        count: u64,
+        idx: u64
+    ) -> |codec_bytes|::WriteResult
+        requires idx <= count, first <= input.ranked_component_count, count <= input.ranked_component_count - first
+        requires input.ranked_component_count <= |canon|::CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_block_count <= |canon|::CANONICAL_MAX_RANKED_BLOCKS
+        requires input.ranked_edge_count <= |canon|::CANONICAL_MAX_RANKED_EDGES, input.rank_value_count <= |canon|::CANONICAL_MAX_RANK_VALUES
+        terminates by count - idx {
+        transition idx == count {
+            true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            _ -> {
+                let comp: |canon|::PublishedRankedComponent = input.ranked_components[first + idx];
+                let bf: u64 = comp.first_block_rank;
+                let bc: u64 = comp.block_rank_count;
+                let ef: u64 = comp.first_edge;
+                let ec: u64 = comp.edge_count;
+                transition bf <= input.ranked_block_count && bc <= input.ranked_block_count - bf && ef <= input.ranked_edge_count && ec <= input.ranked_edge_count - ef
+                        && bc <= |canon|::CANONICAL_MAX_RANKED_BLOCKS && ec <= |canon|::CANONICAL_MAX_RANKED_EDGES {
+                    false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                    true -> {
+                        let c0: |mwire|::WireCursor = |mwire|::encode_ranked_component_header(out, offset, bc as u32);
+                        let w_blks: |codec_bytes|::WriteResult = match c0.code == |mwire|::OK {
+                            true -> write_ranked_blocks_out(input, out, c0.offset, bf, bc, 0u64),
+                            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                        };
+                        let c1: |mwire|::WireCursor = match w_blks.ok {
+                            true -> |mwire|::encode_ranked_edge_count(out, w_blks.next_pos, ec as u32),
+                            false -> |mwire|::WireCursor { code: |mwire|::ERR_BUFFER_TOO_SMALL, offset: offset }
+                        };
+                        let w_edges: |codec_bytes|::WriteResult = match c1.code == |mwire|::OK {
+                            true -> write_ranked_edges_out(input, out, c1.offset, ef, ec, 0u64),
+                            false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                        };
+                        transition w_edges.ok {
+                            true -> write_ranked_components_out(input, out, w_edges.next_pos, first, count, idx + 1u64),
+                            _ -> w_edges
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_machine_bodies(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    offset: u64,
+    machine_index: u64
+) -> |codec_bytes|::WriteResult
+    requires machine_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+    terminates by input.machine_count - machine_index {
+    transition machine_index == input.machine_count {
+        true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+        _ -> {
+            let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
+            let calls: u64 = scratch.direct_call_count[machine_index];
+            let ext_exits: u64 = scratch.ext_exit_count[machine_index];
+            transition calls > |canon|::CANONICAL_MAX_OPS || ext_exits > |canon|::CANONICAL_MAX_OPS {
+                true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                _ -> {
+                    let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(@mutable scratch.semantic_bytes[..], offset, spec.id);
+                    // Field 2: assembly_target_requirement = 0 (Any)
+                    let w1_tgt: |codec_bytes|::WriteResult = match w0.ok {
+                        true -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w0.next_pos, 0u8),
+                        _ -> w0
+                    };
+                    // Field 3: optional attachment (0 or 1 + u64 structural type ID)
+                    let w1a: |codec_bytes|::WriteResult = match w1_tgt.ok {
+                        false -> w1_tgt,
+                        true ->
+                            match spec.has_attachment {
+                                false -> |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w1_tgt.next_pos, 0u8),
+                                true -> {
+                                    let wa: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(@mutable scratch.semantic_bytes[..], w1_tgt.next_pos, 1u8);
+                                    match wa.ok {
+                                        true -> |codec_bytes|::write_u64(@mutable scratch.semantic_bytes[..], wa.next_pos, spec.attachment_type),
+                                        _ -> wa
+                                    }
+                                }
+                            }
+                    };
+                    // Field 4: ranked_scc
+                    let w1b: |codec_bytes|::WriteResult = match w1a.ok {
+                        true -> write_ranked_scc(input, @mutable scratch.semantic_bytes[..], w1a.next_pos, spec),
+                        _ -> w1a
+                    };
+                    // Field 5: structural_places
+                    let w1p: |codec_bytes|::WriteResult = match w1b.ok {
+                        true -> |structural_arguments|::write_structural_places(input, @mutable scratch.semantic_bytes[..], w1b.next_pos, spec),
+                        _ -> w1b
+                    };
+                    // Field 6: block_entry_claims (0)
+                    let w1c: |codec_bytes|::WriteResult = match w1p.ok {
+                        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w1p.next_pos, 0u32),
+                        _ -> w1p
+                    };
+                    // Field 7: call_formations
+                    let w2: |codec_bytes|::WriteResult = match w1c.ok {
+                        true -> |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], w1c.next_pos, (calls + ext_exits) as u32),
+                        _ -> w1c
+                    };
+                    let w3: |codec_bytes|::WriteResult = match w2.ok {
+                        true ->
+                            |block_encoding|::write_blocks(
+                                input,
+                                @mutable scratch.calls,
+                                @mutable scratch.semantic_bytes[..],
+                                w2.next_pos,
+                                spec,
+                                |canon|::BLOCK_SECTION_FORMATIONS,
+                                0
+                            ),
+                        _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+                    };
+                    // Fields 8..10: loan_completions, content_reshuffles, content_partitions (0, 0, 0)
+                    let w4: |codec_bytes|::WriteResult = match w3.ok {
+                        true -> |publication_lists|::write_zero_u32s(@mutable scratch.semantic_bytes[..], w3.next_pos, 3u64),
+                        _ -> w3
+                    };
+                    // Fields 11..12: entry + blocks
+                    let w5: |codec_bytes|::WriteResult = match w4.ok {
+                        true -> |block_encoding|::write_machine_blocks(input, @mutable scratch.calls, @mutable scratch.semantic_bytes[..], w4.next_pos, spec),
+                        _ -> w4
+                    };
+                    // Field 13: contract
+                    let w6: |codec_bytes|::WriteResult = match w5.ok {
+                        true -> |machine_signatures|::write_machine_signature(input, scratch, w5.next_pos, machine_index, spec),
+                        _ -> w5
+                    };
+                    transition w6.ok {
+                        true -> write_machine_bodies(input, scratch, w6.next_pos, machine_index + 1u64),
+                        _ -> w6
+                    }
+                }
+            }
+        }
+    }
+}

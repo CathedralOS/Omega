@@ -8,6 +8,7 @@ use codec_test.omg as fixture;
 use tests/fixtures/entry/program.omg;
 use publication/provider_candidates.omg as candidates;
 use publication/canonical_publish.omg as canon;
+use publication/publication_lists.omg as lists;
 use publication/closed_module.omg as cm;
 use envelope.omg as env;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -121,7 +122,7 @@ machine verify(
     check(index < module.identity_count && index < ids.length);
     let name: |prefix|::IdentitySlot = ids[index];
     check(name.start < name.end && name.end <= bytes.length);
-    check(|canon|::bytes_equal(@bytes[name.start..name.end], "pkg::Actual::run", 0));
+    check(|lists|::bytes_equal(@bytes[name.start..name.end], "pkg::Actual::run", 0));
 }
 
 public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
@@ -246,7 +247,7 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
         134,
         205
     ];
-    check(|canon|::bytes_equal(@bufs.scratch.boundary_sources[0].source.contract[..], @digest[..], 0));
+    check(|lists|::bytes_equal(@bufs.scratch.boundary_sources[0].source.contract[..], @digest[..], 0));
     let artifact: @[u8] = @bufs.artifact[..published.written];
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
