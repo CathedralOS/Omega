@@ -1,0 +1,57 @@
+data MatchHit [copy] {
+    count: u64;
+    index: u64;
+}
+
+machine find_match(
+    items: @[u8],
+    idx: u64,
+    needle: u8,
+    found_count: u64,
+    found_idx: u64
+) -> MatchHit
+    requires idx <= items.length
+    requires found_count == 0u64 || found_idx < items.length
+    ensures result.count != 1u64 || result.index < items.length
+    terminates by items.length - idx {
+    match idx < items.length {
+        false -> MatchHit { count: found_count, index: found_idx },
+        true ->
+            match items[idx] == needle {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_match(items, idx + 1u64, needle, 1u64, idx),
+                        false -> MatchHit { count: 2u64, index: 0u64 }
+                    },
+                false -> find_match(items, idx + 1u64, needle, found_count, found_idx)
+            }
+    }
+}
+
+machine pick_page(
+    isa: u8
+) -> u64
+    ensures result == 0x4000u64 || result == 0x1000u64 {
+    match isa {
+        1u8 -> 0x4000u64,
+        _ -> 0x1000u64
+    }
+}
+
+machine page_in_range(
+    isa: u8
+) -> u64
+    ensures result >= 4096u64 && result <= 16384u64 {
+    pick_page(isa)
+}
+
+public machine main(
+) -> u8 {
+    let items: [u8; 4] = [1u8, 7u8, 3u8, 9u8];
+    let hit: MatchHit = find_match(@items[..], 0u64, 7u8, 0u64, 0u64);
+    let page: u64 = page_in_range(1u8);
+    match hit.count == 1u64 && hit.index == 1u64 && page == 16384u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
