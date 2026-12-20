@@ -36,42 +36,55 @@ machine Main::main(@mutable self) {
     assert self.parser.data_members[16384].item_index == 0;
     assert self.parser.data_cases[0].name.start == 35;
 
+    // Mixed tables can cross both previous limits on the same file.
+    self.parser.begin_unit_set(1);
+    self.parser.data_count = 8191;
+    self.parser.type_alias_count = 1;
+    self.parser.data_member_count = 32768;
+    self.parser.data_field_count = 32767;
+    self.parser.data_case_count = 1;
+    self.parser.append_unit(field, 0);
+    self.complete();
+    assert self.parser.data_items[8191].first_member == 32768;
+    assert self.parser.data_members[32768].item_index == 32767;
+    assert self.parser.data_fields[32767].name.start == 12;
+
     // Each declaration table can own the last pooled row. A different
     // kind of declaration must still refuse when their shared pool fills.
     self.parser.begin_unit_set(1);
-    self.parser.data_count = 8191;
+    self.parser.data_count = 16383;
     self.parser.append_unit(field, 0);
     self.complete();
-    assert self.parser.data_items[8191].name.end == 9;
+    assert self.parser.data_items[16383].name.end == 9;
     self.parser.append_unit(alias, 0);
-    self.full(8192);
+    self.full(16384);
     self.parser.begin_unit_set(1);
-    self.parser.type_alias_count = 8191;
+    self.parser.type_alias_count = 16383;
     self.parser.append_unit(alias, 0);
     self.complete();
-    assert self.parser.type_aliases[8191].name.end == 9;
+    assert self.parser.type_aliases[16383].name.end == 9;
     self.parser.append_unit(field, 0);
-    self.full(8192);
+    self.full(16384);
 
     self.parser.begin_unit_set(1);
-    self.parser.data_member_count = 32767;
-    self.parser.data_field_count = 32767;
+    self.parser.data_member_count = 65535;
+    self.parser.data_field_count = 65535;
     self.parser.append_unit(field, 0);
     self.complete();
-    assert self.parser.data_members[32767].item_index == 32767;
-    assert self.parser.data_fields[32767].name.start == 12;
+    assert self.parser.data_members[65535].item_index == 65535;
+    assert self.parser.data_fields[65535].name.start == 12;
     self.parser.append_unit(pair, 21);
-    self.full(32768);
+    self.full(65536);
     assert self.parser.diagnostic_start == 39;
     self.parser.begin_unit_set(1);
-    self.parser.data_member_count = 32767;
-    self.parser.data_case_count = 32767;
+    self.parser.data_member_count = 65535;
+    self.parser.data_case_count = 65535;
     self.parser.append_unit(variant, 0);
     self.complete();
-    assert self.parser.data_members[32767].item_index == 32767;
-    assert self.parser.data_cases[32767].name.start == 19;
+    assert self.parser.data_members[65535].item_index == 65535;
+    assert self.parser.data_cases[65535].name.start == 19;
     self.parser.append_unit(field, 0);
-    self.full(32768);
+    self.full(65536);
 
     // A single file must still fit its original budgets.
     self.parser.begin_unit_set(1);
@@ -125,6 +138,6 @@ machine Main::full(@mutable self, limit: i32) {
             _ -> self.console.exit_process(12)
         }
     }
-    machine assert_roots() { assert limit <= 8192; }
-    machine assert_members() { assert limit >= 16384; }
+    machine assert_roots() { assert (limit == 4096) || (limit == 16384); }
+    machine assert_members() { assert (limit == 16384) || (limit == 65536); }
 }
