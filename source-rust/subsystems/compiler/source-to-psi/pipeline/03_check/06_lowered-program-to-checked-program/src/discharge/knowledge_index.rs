@@ -1703,7 +1703,7 @@ pub(crate) fn search_proof_evidence_with_witnesses(
                             format_raw_counterexample(&counterexample)
                         ),
                     };
-                    return unproved(id, obligation, UnprovedCause::NoDerivation, detail);
+                    return unproved(id, obligation, UnprovedCause::OrderCounterexample, detail);
                 }
                 if prover.floor_only() {
                     let mut probe_activity = ProofSearchActivity::default();

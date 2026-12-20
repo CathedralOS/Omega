@@ -379,7 +379,7 @@ pub(crate) fn decide_identity<T>(
     };
     if !matches!(
         refused.reason,
-        RefusalReason::Unproved(UnprovedCause::NoDerivation)
+        RefusalReason::Unproved(UnprovedCause::NoDerivation | UnprovedCause::OrderCounterexample)
     ) || !clause.is_portable()
     {
         return Err(refused);
@@ -394,7 +394,9 @@ pub(crate) fn decide_identity<T>(
             if matches!(
                 error.reason,
                 RefusalReason::Unproved(
-                    UnprovedCause::NoDerivation | UnprovedCause::NoRuleForGoalForm
+                    UnprovedCause::NoDerivation
+                        | UnprovedCause::OrderCounterexample
+                        | UnprovedCause::NoRuleForGoalForm
                 )
             ) =>
         {

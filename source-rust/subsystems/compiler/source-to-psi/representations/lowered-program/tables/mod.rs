@@ -218,6 +218,9 @@ pub enum UnprovedCause {
     /// The prover supports this goal form but found no derivation from
     /// available facts.
     NoDerivation,
+    /// The prover found no derivation and produced an order counterexample
+    /// witness for this obligation.
+    OrderCounterexample,
     /// Proof search or kernel conversion hit its configured work limit.
     BudgetExhausted,
     /// Proof search for one goal hit its step budget (`limit` steps,
@@ -243,7 +246,9 @@ impl UnprovedCause {
                 "mathematical proof budget exhausted"
             }
             Self::GoalStepsExhausted { .. } => "proof search step budget exhausted",
-            Self::NoDerivation => "no proof found from the facts available here",
+            Self::NoDerivation | Self::OrderCounterexample => {
+                "no proof found from the facts available here"
+            }
             Self::NoRuleForGoalForm => "the prover has no rule for this form of goal",
             Self::KernelRefused => "invalid proof: the proof kernel refused the proof evidence",
             Self::ReturnDoesNotEstablish => "not shown to hold on every normal return",

@@ -497,11 +497,7 @@ pub(super) fn conclude(
                 .iter()
                 .find(|(id, _)| *id == obligation)
             {
-                Some((_, counterexample))
-                    if refused
-                        .detail
-                        .starts_with("does not follow from the premises in scope") =>
-                {
+                Some((_, counterexample)) if cause == UnprovedCause::OrderCounterexample => {
                     format!(
                         "does not follow from the premises in scope (counterexample: {})",
                         describe::counterexample(
