@@ -2,6 +2,12 @@
 
 use super::*;
 
+enum DomainOperand<'a> {
+    Binding(&'a LocalBindingEntry),
+    DeclaredConstant(TypeReferenceHandle),
+    Expression(ExpressionHandle),
+}
+
 impl<'input> SideTableTyper<'input> {
     pub(super) fn lookup_local(
         &self,
@@ -129,12 +135,72 @@ impl<'input> SideTableTyper<'input> {
         )
     }
 
+    // Inference diagnoses cycles, but a later use can still query the domains
+    // of a refused constant. Follow each initializer at most once per query.
+    fn domain_operand(
+        &self,
+        mut value: ExpressionHandle,
+        visited: &mut Vec<SymbolId>,
+    ) -> Option<DomainOperand<'_>> {
+        while value.is_valid() {
+            if !matches!(
+                self.ast.expressions.expression(value),
+                ExpressionNode::Name { .. }
+            ) {
+                return Some(DomainOperand::Expression(value));
+            }
+            if let Some(binding) = self.named_binding(value) {
+                return Some(DomainOperand::Binding(binding));
+            }
+            let symbol = self.resolved.expression_symbol(self.dense_index, value)?;
+            if visited.contains(&symbol) {
+                return None;
+            }
+            let item =
+                self.ast.roots.items.iter().copied().find(|&item| {
+                    self.resolved.item_symbol(self.dense_index, item) == Some(symbol)
+                })?;
+            let Item::Const(constant) = self.ast.items.item(item) else {
+                return None;
+            };
+            if constant.type_reference.is_valid() {
+                return Some(DomainOperand::DeclaredConstant(constant.type_reference));
+            }
+            visited.push(symbol);
+            value = constant.value();
+        }
+        None
+    }
+
     pub(super) fn known_supplied_domain(
         &self,
         value: ExpressionHandle,
     ) -> Option<Option<SymbolId>> {
         use language_core::cast_form::{CastEntryKind, CastForm};
 
+        let value = match self.domain_operand(value, &mut Vec::new())? {
+            DomainOperand::Binding(binding) => {
+                if binding.domain_unknown
+                    || self.binding_has_compound_domain(binding)
+                    || binding
+                        .domain
+                        .is_some_and(|symbol| self.is_compound_domain_symbol(symbol))
+                {
+                    return None;
+                }
+                return Some(binding.domain);
+            }
+            DomainOperand::DeclaredConstant(reference) => {
+                if self.has_compound_domain_constraint(reference) {
+                    return None;
+                }
+                return Some(
+                    self.resolved
+                        .constraint_domain(self.dense_index, reference, 0),
+                );
+            }
+            DomainOperand::Expression(value) => value,
+        };
         match self.ast.expressions.expression(value) {
             ExpressionNode::Cast(cast) => {
                 if matches!(cast.form, CastForm::Entry(_))
@@ -179,49 +245,8 @@ impl<'input> SideTableTyper<'input> {
             | ExpressionNode::Float(_)
             | ExpressionNode::Boolean(_)
             | ExpressionNode::Membership(_) => Some(None),
-            ExpressionNode::Name { .. } => {
-                if let Some(binding) = self.named_binding(value) {
-                    if binding.domain_unknown
-                        || self.binding_has_compound_domain(binding)
-                        || binding
-                            .domain
-                            .is_some_and(|sym| self.is_compound_domain_symbol(sym))
-                    {
-                        None
-                    } else {
-                        Some(binding.domain)
-                    }
-                } else if let Some(sym) = self.resolved.expression_symbol(self.dense_index, value) {
-                    let const_def = self.ast.roots.items.iter().find_map(|&item_handle| {
-                        if self.resolved.item_symbol(self.dense_index, item_handle) != Some(sym) {
-                            return None;
-                        }
-                        if let Item::Const(c) = self.ast.items.item(item_handle) {
-                            Some(c)
-                        } else {
-                            None
-                        }
-                    })?;
-                    if const_def.type_reference.is_valid() {
-                        if self.has_compound_domain_constraint(const_def.type_reference) {
-                            None
-                        } else {
-                            Some(self.resolved.constraint_domain(
-                                self.dense_index,
-                                const_def.type_reference,
-                                0,
-                            ))
-                        }
-                    } else if const_def.value().is_valid() {
-                        self.known_supplied_domain(const_def.value())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            }
-            ExpressionNode::Match(_)
+            ExpressionNode::Name { .. }
+            | ExpressionNode::Match(_)
             | ExpressionNode::Block(_)
             | ExpressionNode::SavedSubject(_)
             | ExpressionNode::ArrayLiteral(_)
@@ -497,87 +522,79 @@ impl<'input> SideTableTyper<'input> {
         None
     }
 
-    pub(super) fn known_supplied_domains(&self, value: ExpressionHandle) -> Option<Vec<SymbolId>> {
+    pub(super) fn known_supplied_domains(
+        &self,
+        mut value: ExpressionHandle,
+    ) -> Option<Vec<SymbolId>> {
         use language_core::cast_form::{CastEntryKind, CastForm};
 
-        if !value.is_valid() {
-            return None;
-        }
-        match self.ast.expressions.expression(value) {
-            ExpressionNode::Integer(_)
-            | ExpressionNode::Float(_)
-            | ExpressionNode::Boolean(_)
-            | ExpressionNode::Membership(_) => Some(Vec::new()),
-            ExpressionNode::Name { .. } => {
-                if let Some(binding) = self.named_binding(value) {
+        let mut visited = Vec::new();
+        let mut entries = Vec::new();
+        let mut domains = loop {
+            value = match self.domain_operand(value, &mut visited)? {
+                DomainOperand::Binding(binding) => {
                     let reference = self.unwrap_transparent_alias_ref(binding.type_reference);
                     if !reference.is_valid() {
                         return None;
                     }
-                    return self.binding_domains(reference);
+                    break self.binding_domains(reference)?;
                 }
-                if let Some(symbol) = self.resolved.expression_symbol(self.dense_index, value)
-                    && let Some(const_def) = self.ast.roots.items.iter().find_map(|&item| {
-                        if let Item::Const(constant) = self.ast.items.item(item)
-                            && self.resolved.item_symbol(self.dense_index, item) == Some(symbol)
-                        {
-                            Some(constant)
-                        } else {
-                            None
+                DomainOperand::DeclaredConstant(reference) => {
+                    break self.binding_domains(reference)?;
+                }
+                DomainOperand::Expression(value) => value,
+            };
+            match self.ast.expressions.expression(value) {
+                ExpressionNode::Integer(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Membership(_) => break Vec::new(),
+                ExpressionNode::Cast(cast) => match cast.form {
+                    CastForm::Value => break Vec::new(),
+                    CastForm::Entry(entry) if !entry.slice_element => {
+                        let symbol = self.resolved.expression_symbol(self.dense_index, value)?;
+                        if !self.is_tracked_domain(symbol) {
+                            return None;
                         }
-                    })
-                {
-                    if const_def.type_reference.is_valid() {
-                        return self.binding_domains(const_def.type_reference);
-                    } else if const_def.value().is_valid() {
-                        return self.known_supplied_domains(const_def.value());
+                        entries.push((entry.kind, symbol));
+                        value = cast.value;
                     }
-                }
-                None
+                    CastForm::Recast(_) | CastForm::Entry(_) => return None,
+                },
+                ExpressionNode::Name { .. }
+                | ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Member(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => return None,
             }
-            ExpressionNode::Cast(cast) => match cast.form {
-                CastForm::Value => Some(Vec::new()),
-                CastForm::Entry(entry) if !entry.slice_element => {
-                    let mut set = self.known_supplied_domains(cast.value)?;
-                    let sym = self.resolved.expression_symbol(self.dense_index, value)?;
-                    if !self.is_tracked_domain(sym) {
-                        return None;
-                    }
-                    match entry.kind {
-                        CastEntryKind::Add => {
-                            self.expand_domain_symbol_full(sym, &mut set);
-                        }
-                        CastEntryKind::Remove => {
-                            let mut leaves = Vec::new();
-                            let mut seen = Vec::new();
-                            self.expand_domain_alias_leaves(sym, &mut leaves, &mut seen);
-                            set.retain(|existing| !leaves.contains(existing));
-                        }
-                        CastEntryKind::Keep => {}
-                    }
-                    Some(set)
+        };
+        // Apply inner casts first, even when a constant separates two casts.
+        for (kind, symbol) in entries.into_iter().rev() {
+            match kind {
+                CastEntryKind::Add => self.expand_domain_symbol_full(symbol, &mut domains),
+                CastEntryKind::Remove => {
+                    let mut leaves = Vec::new();
+                    self.expand_domain_alias_leaves(symbol, &mut leaves, &mut Vec::new());
+                    domains.retain(|existing| !leaves.contains(existing));
                 }
-                CastForm::Recast(_) | CastForm::Entry(_) => None,
-            },
-            ExpressionNode::Match(_)
-            | ExpressionNode::Block(_)
-            | ExpressionNode::SavedSubject(_)
-            | ExpressionNode::ArrayLiteral(_)
-            | ExpressionNode::Atomic(_)
-            | ExpressionNode::Binary(_)
-            | ExpressionNode::Call(_)
-            | ExpressionNode::UndeterminedNaN(_)
-            | ExpressionNode::Indexed(_)
-            | ExpressionNode::Member(_)
-            | ExpressionNode::Borrow(_)
-            | ExpressionNode::Range(_)
-            | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
-            | ExpressionNode::String(_)
-            | ExpressionNode::Unary(_)
-            | ExpressionNode::TypeExpression(_)
-            | ExpressionNode::ZeroValue(_) => None,
+                CastEntryKind::Keep => {}
+            }
         }
+        Some(domains)
     }
 
     pub(super) fn check_cast_run(&mut self, handle: ExpressionHandle) {
