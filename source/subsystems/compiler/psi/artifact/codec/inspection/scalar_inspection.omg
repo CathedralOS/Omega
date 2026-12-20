@@ -754,7 +754,7 @@ machine check_calls(
 
             transition {
                 source >= graph.rows.length -> false,
-                !runtime && op.external_import != 0 -> {
+                !runtime && !(op.external in |scalar|::ExternalCall::None) -> {
                     caller_ops[operation_index].preserves_inputs = false;
                     caller_ops[operation_index].result_interval = |ranges|::full_range(op.result.scalar_type);
                     check_calls(bytes, graph, reach, summary, params, caller_params, caller_ops, arguments, caller, resolved, operation_index + 1, ordinal +| 1)
@@ -1026,10 +1026,12 @@ machine call_rows(
             _ -> {
                 let runtime: bool = ops[index].kind == |scalar|::CALL_MACHINE;
                 let site: u64 = row.first_call +| ordinal;
-                transition !runtime && ops[index].external_import != 0 {
+                transition !runtime && !(ops[index].external in |scalar|::ExternalCall::None) {
                     true -> {
-                        transition ordinal < row.call_count && site < graph.sites.length && graph.sites[site].external_import == ops[index].external_import
-                                && (!graph.sites[site].may_block || row.decl.may_block) {
+                        transition ordinal < row.call_count && site < graph.sites.length && |scalar|::same_external(
+                                graph.sites[site].external,
+                                ops[index].external
+                            ) && (!graph.sites[site].may_block || row.decl.may_block) {
                             true -> calls(graph, targets, formal, row, ops, descriptors, index + 1, ordinal +| 1),
                             false -> false
                         }

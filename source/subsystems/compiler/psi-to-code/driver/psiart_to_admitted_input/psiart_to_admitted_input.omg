@@ -1,3 +1,4 @@
+use {backend_target}/alpha_abi.omg as alpha;
 use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 // Hosted source builds and saved programs share target selection here.
@@ -310,6 +311,30 @@ machine pack_external_call_arguments(
     }
 }
 
+// Import slots and Alpha service numbers occupy different target domains.
+// A checked call retains its operation until this target-dependent step.
+machine supports_call(
+    target: u8,
+    types: @|value_types|::ValueTypeTable,
+    arguments: @[u64],
+    op: |scalar_body|::ScalarOperation
+) -> bool {
+    let alpha_target: bool = target == |abstract_ir|::TARGET_ARCH_ALPHA;
+    match op.external {
+        |scalar_body|::ExternalCall::None -> op.callee != 0,
+        |scalar_body|::ExternalCall::Import { .. } -> !alpha_target && op.callee == 0,
+        |scalar_body|::ExternalCall::AlphaReadByte ->
+            alpha_target && op.callee == 0 && op.kind == |scalar_body|::SCALAR_CALL && op.argument_count == 0 && op.record_arguments.count == 0
+                && op.record_result.count == 0 && |scalar_body|::same_type(op.result.scalar_type, |scalar_body|::signed_type(32)),
+        |scalar_body|::ExternalCall::AlphaWriteByte ->
+            alpha_target && op.callee == 0 && op.kind == |scalar_body|::UNIT_CALL && op.argument_count == 1 && op.record_arguments.count == 0
+                && op.record_result.count == 0 && op.argument_start < arguments.length && |scalar_body|::same_type(
+                |value_types|::get(types, arguments[op.argument_start]),
+                |scalar_body|::unsigned_type(8)
+            )
+    }
+}
+
 machine lower_one_scalar_op(
     types: @|value_types|::ValueTypeTable,
     records: @|inputs|::Table,
@@ -468,15 +493,21 @@ machine lower_one_scalar_op(
             let arg_count: u64 = |dense_values|::arity(records, op.record_arguments) +| op.argument_count;
             let start: u64 = out_input.arguments.count;
             transition {
+                !supports_call(out_input.target_arch, types, arguments, op) -> failed_scalar_op(dest_cursor),
                 arg_start > arguments.length || op.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > out_input.arguments.values.length || arg_count > out_input.arguments.values.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
                     failed_scalar_op(dest_cursor),
                 _ -> {
                     let end: u64 = start + arg_count;
                     mutable call_at: u64 = dest_cursor;
-                    let is_external: bool = op.external_import != 0u64;
-                    let ext_idx: u64 = op.external_import -| 1u64;
-                    let packed: bool = match is_external {
+                    let is_external: bool = !(op.external in |scalar_body|::ExternalCall::None);
+                    let ext_idx: u64 = match op.external {
+                        |scalar_body|::ExternalCall::None -> op.callee,
+                        |scalar_body|::ExternalCall::Import { index } -> index,
+                        |scalar_body|::ExternalCall::AlphaReadByte -> |alpha|::ALPHA_SERVICE_CONSOLE_READ,
+                        |scalar_body|::ExternalCall::AlphaWriteByte -> |alpha|::ALPHA_SERVICE_CONSOLE_WRITE_BYTE
+                    };
+                    let packed: bool = match op.external in |scalar_body|::ExternalCall::Import {
                         true ->
                             ext_idx < external_imports.count && ext_idx < external_imports.entries.length && pack_external_call_arguments(
                                 op.id,
@@ -525,10 +556,7 @@ machine lower_one_scalar_op(
                                 result_field_count: op.record_result.count,
                                 result_scalar_type: res_ty,
                                 register_class: |abstract_ir|::REG_CLASS_GPR64,
-                                call_target_id: match is_external {
-                                    true -> ext_idx,
-                                    false -> op.callee
-                                },
+                                call_target_id: ext_idx,
                                 arguments: |abstract_ir|::CallArgumentSpan { start: start, count: arg_count },
                                 ..
                             };
@@ -1428,7 +1456,7 @@ public machine lower_input_with_externals(
     let machine_count: u64 = program.count;
     let entry: |semantic_prefix|::CallableEntry = program.entry;
     transition {
-        target_arch == 255 || (target_arch != |abstract_ir|::TARGET_ARCH_WASM && !profile_has_register_abi(selected_profile)) ->
+        (target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && external_imports.count != 0) || target_arch == 255 || (target_arch != |abstract_ir|::TARGET_ARCH_WASM && !profile_has_register_abi(selected_profile)) ->
             BlockTranslationStatus {
                 error_code: BRIDGE_ERR_UNSUPPORTED_PROFILE,
                 error_site: selected_profile as u64,

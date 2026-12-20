@@ -173,6 +173,31 @@ public machine leaf_arity(
 
 public const MAX_CALL_SITES: u64 = 1024;
 
+// A sealed operation is selected by the target, independently of the
+// host's import table. Preserve this choice through graph and body decoding.
+public data ExternalCall [copy] {
+    case None;
+    case Import(index: u64);
+    case AlphaReadByte;
+    case AlphaWriteByte;
+}
+
+public machine same_external(
+    left: ExternalCall,
+    right: ExternalCall
+) -> bool {
+    match left {
+        ExternalCall::None -> right in ExternalCall::None,
+        ExternalCall::Import { index } ->
+            match right {
+                ExternalCall::Import { index as other } -> index == other,
+                _ -> false
+            },
+        ExternalCall::AlphaReadByte -> right in ExternalCall::AlphaReadByte,
+        ExternalCall::AlphaWriteByte -> right in ExternalCall::AlphaWriteByte
+    }
+}
+
 // A boundary site retains the logical target even when installation
 // later gives it an executable callee. A direct site has boundary zero.
 public data CallSite [copy] {
@@ -182,7 +207,7 @@ public data CallSite [copy] {
     block: u64;
     location: |formation|::CallSiteRecord;
     callee: u64;
-    external_import: u64;
+    external: ExternalCall;
 }
 
 // The checked graph models scalar values and unit results.
@@ -351,7 +376,7 @@ public data ScalarOperation [copy] {
     // SelectMachine names a descriptor here. CallMachine names the
     // contract here and reads the callable SSA value from left.
     callee: u64;
-    external_import: u64;
+    external: ExternalCall;
     argument_count: u64;
     argument_start: u64;
     left: u64;
