@@ -141,12 +141,46 @@ fn write_diagnostic(
             message_bytes.len() - displayed_byte_count
         )?;
     }
-    write_location(formatter, diagnostic)
+    write_location_with_escaping(formatter, diagnostic, true)
+}
+
+fn write_control_escaped_str(writer: &mut impl fmt::Write, text: &str) -> fmt::Result {
+    let mut plain_start = 0usize;
+    for (index, ch) in text.char_indices() {
+        if !ch.is_control() {
+            continue;
+        }
+        if plain_start < index {
+            writer.write_str(&text[plain_start..index])?;
+        }
+        match ch {
+            '\n' => writer.write_str("\\n")?,
+            '\r' => writer.write_str("\\r")?,
+            '\t' => writer.write_str("\\t")?,
+            _ if (ch as u32) <= 0x7f => write!(writer, "\\x{:02x}", ch as u32)?,
+            _ => write!(writer, "\\u{{{:x}}}", ch as u32)?,
+        }
+        plain_start = index + ch.len_utf8();
+    }
+    if plain_start < text.len() {
+        writer.write_str(&text[plain_start..])?;
+    }
+    Ok(())
 }
 
 #[cold]
 #[inline(never)]
 pub(crate) fn write_location(writer: &mut impl fmt::Write, diagnostic: &Diagnostic) -> fmt::Result {
+    write_location_with_escaping(writer, diagnostic, false)
+}
+
+#[cold]
+#[inline(never)]
+fn write_location_with_escaping(
+    writer: &mut impl fmt::Write,
+    diagnostic: &Diagnostic,
+    escape_controls: bool,
+) -> fmt::Result {
     if let Some(context) = diagnostic.build_context {
         if let Some(stage) = diagnostic.stage {
             write!(
@@ -162,15 +196,25 @@ pub(crate) fn write_location(writer: &mut impl fmt::Write, diagnostic: &Diagnost
     if let Some(location) = &diagnostic.resolved_location {
         let path = location.path.to_string_lossy();
         match &location.package {
-            Some(package) => write!(writer, "\n    in package `{package}`, "),
-            None => writer.write_str("\n    at "),
-        }?;
-        write_path_position(
-            writer,
-            diagnostic_path_parts(&path),
-            location.line,
-            location.column,
-        )?;
+            Some(package) => {
+                writer.write_str("\n    in package `")?;
+                if escape_controls {
+                    write_control_escaped_str(writer, package)?;
+                } else {
+                    writer.write_str(package)?;
+                }
+                writer.write_str("`, ")?;
+            }
+            None => writer.write_str("\n    at ")?,
+        }
+        let (prefix, remainder) = diagnostic_path_parts(&path);
+        if escape_controls {
+            write_control_escaped_str(writer, prefix)?;
+            write_control_escaped_str(writer, remainder)?;
+            write!(writer, ":{}:{}", location.line, location.column)?;
+        } else {
+            write_path_position(writer, (prefix, remainder), location.line, location.column)?;
+        }
         if diagnostic.build_context.is_some()
             && let Some(source) = diagnostic.source_span
         {
@@ -348,5 +392,25 @@ mod tests {
         let mut full = String::new();
         write_full_diagnostic(&mut full, &long_diagnostic).unwrap();
         assert_eq!(full.len(), "\n  error: ".len() + MAXIMUM_MESSAGE_BYTES + 7);
+    }
+
+    #[test]
+    fn bounded_diagnostic_escapes_control_characters_in_package_and_path_locations() {
+        let mut injected = Diagnostic::error("bad input");
+        injected.resolved_location = Some(crate::ResolvedSourceLocation {
+            package: Some("pkg\x1b[31m\nfake".into()),
+            path: r"\\?\C:\dir\α\x\r\u{9b}main.omg"
+                .replace(r"\r", "\r")
+                .replace(r"\u{9b}", "\u{9b}")
+                .into(),
+            line: 4,
+            column: 9,
+        });
+        let mut rendered = String::new();
+        write_one_diagnostic(&mut rendered, &injected).unwrap();
+        assert_eq!(
+            rendered,
+            "\n  error: bad input\n    in package `pkg\\x1b[31m\\nfake`, C:\\dir\\α\\x\\r\\u{9b}main.omg:4:9"
+        );
     }
 }
