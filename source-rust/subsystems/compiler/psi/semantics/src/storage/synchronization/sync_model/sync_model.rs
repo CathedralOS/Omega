@@ -29,3 +29,7 @@ pub(in crate::storage::synchronization) use masked_cycles::{
 pub(in crate::storage::synchronization) use predicates::{
     ValuePredicate, WriteEffect, scalar_to_u64,
 };
+
+// Task 3 will connect the closed-composition checker to the compiler callers.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) mod token_wait_dag;
