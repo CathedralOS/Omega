@@ -80,8 +80,7 @@ machine check_sorted_bindings_step(
     requires binding_count <= bindings.length
     requires read_index <= binding_count
     ensures result.unique_count <= binding_count
-    terminates by binding_count - read_index
-{
+    terminates by binding_count - read_index {
     match read_index < binding_count {
         false -> DedupHostBindingsResult {
                 status: ADMISSION_OK,
@@ -138,8 +137,7 @@ machine dedup_sorted_bindings_step(
     requires write_index >= 1u64
     requires write_index <= read_index
     ensures result.unique_count <= binding_count
-    terminates by binding_count - read_index
-{
+    terminates by binding_count - read_index {
     match read_index < binding_count {
         true -> {
             let current: BoundaryHostBinding = bindings[read_index];
@@ -181,8 +179,7 @@ public machine dedup_and_check_sorted_host_bindings(
     binding_count: u64
 ) -> DedupHostBindingsResult
     requires binding_count <= bindings.length
-    ensures result.unique_count <= binding_count
-{
+    ensures result.unique_count <= binding_count {
     let precheck: DedupHostBindingsResult = check_sorted_bindings_step(@bindings[..], binding_count, 0u64);
     match precheck.status != ADMISSION_OK {
         true -> precheck,
@@ -261,8 +258,7 @@ machine binary_search_u64(
 ) -> bool
     requires high_index <= sorted_values.length
     requires low_index <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> false,
         false -> {
@@ -301,8 +297,7 @@ machine binary_search_binding_index(
     requires high_index <= binding_count
     requires low_index <= high_index
     ensures result <= binding_count
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     match low_index == high_index {
         true -> binding_count,
         false -> {
@@ -335,8 +330,7 @@ machine contains_sorted_u64(
     count: u64,
     target_value: u64
 ) -> bool
-    requires count <= sorted_values.length
-{
+    requires count <= sorted_values.length {
     transition count == 0u64 {
         true -> false,
         false -> {
@@ -382,8 +376,7 @@ machine lookup_sorted_binding_index(
     target_boundary: u64
 ) -> u64
     requires binding_count <= sorted_bindings.length
-    ensures result <= binding_count
-{
+    ensures result <= binding_count {
     transition binding_count == 0u64 {
         true -> 0u64,
         false -> {
@@ -431,8 +424,7 @@ machine u64_slice_non_decreasing_step(
     requires count <= values.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> true,
         true ->
@@ -447,8 +439,7 @@ machine u64_slice_non_decreasing(
     values: @[u64],
     count: u64
 ) -> bool
-    requires count <= values.length
-{
+    requires count <= values.length {
     match count <= 1u64 {
         true -> true,
         false -> u64_slice_non_decreasing_step(values, count, 1u64)
@@ -463,8 +454,7 @@ machine bindings_non_decreasing_step(
     requires count <= bindings.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> true,
         true ->
@@ -479,8 +469,7 @@ machine bindings_non_decreasing(
     bindings: @[BoundaryHostBinding],
     count: u64
 ) -> bool
-    requires count <= bindings.length
-{
+    requires count <= bindings.length {
     match count <= 1u64 {
         true -> true,
         false -> bindings_non_decreasing_step(bindings, count, 1u64)
@@ -494,8 +483,7 @@ machine bindings_have_valid_kinds(
 ) -> bool
     requires count <= bindings.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> true,
         true ->
@@ -514,8 +502,7 @@ machine contains_linear_u64(
 ) -> bool
     requires count <= values.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> false,
         true ->
@@ -532,8 +519,7 @@ machine contains_u64_checked(
     is_sorted: bool,
     target_value: u64
 ) -> bool
-    requires count <= values.length
-{
+    requires count <= values.length {
     match is_sorted {
         true -> contains_sorted_u64(values, count, target_value),
         false -> contains_linear_u64(values, count, 0u64, target_value)
@@ -551,8 +537,7 @@ machine lookup_linear_binding_step(
     requires index <= count
     requires found_index <= count
     ensures result.index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false ->
             match found_index < count {
@@ -584,8 +569,7 @@ machine lookup_candidate_binding(
     target_boundary: u64
 ) -> CandidateLookupResult
     requires candidate_count <= candidates.length
-    ensures result.index <= candidate_count
-{
+    ensures result.index <= candidate_count {
     match is_sorted {
         true -> {
             let candidate_index: u64 = lookup_sorted_binding_index(candidates, candidate_count, target_boundary);
@@ -615,8 +599,7 @@ machine precheck_demanded_imports_step(
     requires awaited_count <= sorted_awaited.length
     requires candidate_count <= sorted_candidates.length
     requires missing_count <= 2000000u64
-    terminates by demanded_count - import_index
-{
+    terminates by demanded_count - import_index {
     match import_index < demanded_count {
         false ->
             match missing_count == 0u64 {
@@ -703,8 +686,7 @@ machine write_settled_imports_step(
     requires candidate_count <= sorted_candidates.length
     requires demanded_count <= settled_out.length
     requires settled_count <= import_index
-    terminates by demanded_count - import_index
-{
+    terminates by demanded_count - import_index {
     match import_index < demanded_count {
         false -> SettledHostBindingsResult {
                 status: ADMISSION_OK,
@@ -774,8 +756,7 @@ public machine settle_demanded_host_bindings(
     requires initial_missing_provider_count <= 1024u64
     requires awaited_count <= sorted_awaited.length
     requires candidate_count <= sorted_candidates.length
-    requires demanded_count <= settled_out.length
-{
+    requires demanded_count <= settled_out.length {
     match bindings_have_valid_kinds(sorted_candidates, candidate_count, 0u64) {
         false -> SettledHostBindingsResult {
                 status: ADMISSION_INVALID_HOST_BINDING,
@@ -829,5 +810,111 @@ public machine settle_demanded_host_bindings(
                 }
             }
         }
+    }
+}
+
+public const BUILD_REACH_OK: u8 = 0u8;
+public const BUILD_REACH_ERR_UNAUTHORIZED_SERVICE: u8 = 1u8;
+public const BUILD_REACH_ERR_UNRESOLVED_SERVICE: u8 = 2u8;
+
+public const NATIVE_BINDING_OK: u8 = 0u8;
+public const NATIVE_BINDING_SKIPPED_UNREACHED: u8 = 1u8;
+public const NATIVE_BINDING_ERR_MISSING_REQUIREMENT: u8 = 2u8;
+public const NATIVE_BINDING_ERR_DEFAULT_BODY_TARGET: u8 = 3u8;
+public const NATIVE_BINDING_ERR_CONFLICTING_PRECEDENCE: u8 = 4u8;
+
+machine protocol_bytes_equal_loop(
+    left_bytes: @[u8],
+    right_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires left_bytes.length == right_bytes.length
+    requires byte_index <= left_bytes.length
+    terminates by left_bytes.length - byte_index {
+    match byte_index == left_bytes.length {
+        true -> true,
+        false ->
+            match left_bytes[byte_index] == right_bytes[byte_index] {
+                false -> false,
+                true -> protocol_bytes_equal_loop(left_bytes, right_bytes, byte_index + 1u64)
+            }
+    }
+}
+
+machine protocol_bytes_equal(
+    left_bytes: @[u8],
+    right_bytes: @[u8]
+) -> bool {
+    match left_bytes.length == right_bytes.length {
+        false -> false,
+        true -> protocol_bytes_equal_loop(left_bytes, right_bytes, 0u64)
+    }
+}
+
+// Mirrors `#24122` `provider_execution.rs`: Build-stage edges admit the three
+// Build-host prelude protocols while checking all other dependency services.
+public machine is_build_host_prelude_protocol(
+    protocol_name: @[u8]
+) -> bool {
+    protocol_bytes_equal(protocol_name, "BuildRequestOperations") || protocol_bytes_equal(protocol_name, "BuildBindingOperations") || protocol_bytes_equal(
+        protocol_name,
+        "BuildProductOperations"
+    )
+}
+
+// Mirrors `#24122` `BuildProviderExecution` dependency reach enforcement:
+// runs whenever `reach_policy.edges` is non-empty, admits Build-host prelude
+// protocols, and refuses unresolved or unauthorized dependency services.
+public machine check_build_stage_dependency_reach(
+    reach_policy_edge_count: u64,
+    service_name: @[u8],
+    service_resolved_in_interfaces: bool,
+    authorized_in_policy: bool
+) -> u8 {
+    match reach_policy_edge_count == 0u64 {
+        true -> BUILD_REACH_OK,
+        false ->
+            match is_build_host_prelude_protocol(service_name) {
+                true -> BUILD_REACH_OK,
+                false ->
+                    match service_resolved_in_interfaces {
+                        false -> BUILD_REACH_ERR_UNRESOLVED_SERVICE,
+                        true ->
+                            match authorized_in_policy {
+                                true -> BUILD_REACH_OK,
+                                false -> BUILD_REACH_ERR_UNAUTHORIZED_SERVICE
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `#24122` `native_binding_declarations.rs` & `compile_product.rs`:
+// refuses missing requirements, duplicate `(requirement, target, precedence)`
+// conflicts, local bindings targeting default-body requirements (even uncalled),
+// and reached dependency bindings targeting default-body requirements while
+// leaving unreached dependency bindings unjudged.
+public machine validate_native_binding_admission(
+    requirement_visible: bool,
+    requirement_has_default_body: bool,
+    binding_is_local: bool,
+    binding_is_reached: bool,
+    duplicate_same_target_and_precedence: bool
+) -> u8 {
+    match requirement_visible {
+        false -> NATIVE_BINDING_ERR_MISSING_REQUIREMENT,
+        true ->
+            match duplicate_same_target_and_precedence {
+                true -> NATIVE_BINDING_ERR_CONFLICTING_PRECEDENCE,
+                false ->
+                    match requirement_has_default_body {
+                        false -> NATIVE_BINDING_OK,
+                        true ->
+                            match binding_is_local || binding_is_reached {
+                                true -> NATIVE_BINDING_ERR_DEFAULT_BODY_TARGET,
+                                false -> NATIVE_BINDING_SKIPPED_UNREACHED
+                            }
+                    }
+            }
     }
 }

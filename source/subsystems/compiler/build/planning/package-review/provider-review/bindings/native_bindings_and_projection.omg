@@ -1141,3 +1141,114 @@ public machine native_requirement_identity_matches_canonical(
             ) || bytes_ends_with_colon_colon_suffix(abi_identity, exact_path) || bytes_ends_with_colon_colon_suffix(abi_identity, short_requirement)
     }
 }
+
+public const INT_TYPE_U8: u8 = 0u8;
+public const INT_TYPE_U16: u8 = 1u8;
+public const INT_TYPE_U32: u8 = 2u8;
+public const INT_TYPE_U64: u8 = 3u8;
+public const INT_TYPE_I8: u8 = 4u8;
+public const INT_TYPE_I16: u8 = 5u8;
+public const INT_TYPE_I32: u8 = 6u8;
+public const INT_TYPE_I64: u8 = 7u8;
+public const INT_TYPE_USIZE: u8 = 8u8;
+public const INT_TYPE_ISIZE: u8 = 9u8;
+public const INT_TYPE_UNSPECIFIED: u8 = 255u8;
+
+public const OUTPUT_MODE_EMIT_PSI: u8 = 0u8;
+public const OUTPUT_MODE_EXECUTE: u8 = 1u8;
+
+// Mirrors `#24143` `capture_applied_provider_operand`:
+// validates integer literal landing type suffixes against the declared
+// `TypeParameterKind::Const` integer type, failing closed on unknown tags or
+// mismatched suffixes.
+public machine validate_applied_provider_const_integer_type(
+    declared_param_int_type: u8,
+    literal_suffix_int_type: u8,
+    literal_fits_declared_range: bool
+) -> bool {
+    match declared_param_int_type > INT_TYPE_ISIZE {
+        true -> false,
+        false ->
+            match literal_suffix_int_type == INT_TYPE_UNSPECIFIED {
+                true -> literal_fits_declared_range,
+                false ->
+                    match literal_suffix_int_type > INT_TYPE_ISIZE {
+                        true -> false,
+                        false -> literal_suffix_int_type == declared_param_int_type && literal_fits_declared_range
+                    }
+            }
+    }
+}
+
+// Mirrors `#24143` `plan_specialized_provider_conformance_members`:
+// when a generic conformance with integer `const` type parameters is
+// specialized at a concrete value, also plan a symbolic verification instance
+// so Stage 06 verifies `ensures` obligations across unselected tags too.
+public machine needs_symbolic_const_tag_verification(
+    is_generic_conformance: bool,
+    has_integer_const_type_params: bool,
+    specialized_at_concrete_value: bool,
+    has_ensures_obligations: bool
+) -> bool {
+    is_generic_conformance && has_integer_const_type_params && specialized_at_concrete_value && has_ensures_obligations
+}
+
+machine constrained_operand_domains_match_loop(
+    carrier_type_id: u64,
+    domain_carriers: @[u64],
+    domain_count: u64,
+    domain_index: u64
+) -> bool
+    requires domain_count <= domain_carriers.length
+    requires domain_index <= domain_count
+    terminates by domain_count - domain_index {
+    match domain_index == domain_count {
+        true -> true,
+        false ->
+            match domain_carriers[domain_index] == carrier_type_id {
+                false -> false,
+                true -> constrained_operand_domains_match_loop(carrier_type_id, domain_carriers, domain_count, domain_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `#24143` `package_selections::capture_operand_type`:
+// validates that every domain constraint in `ProductOperandType::Constrained`
+// qualifies the operand's base carrier type.
+public machine validate_constrained_provider_operand_domains(
+    carrier_type_id: u64,
+    domain_carriers: @[u64],
+    domain_count: u64
+) -> bool
+    requires domain_count <= domain_carriers.length {
+    constrained_operand_domains_match_loop(carrier_type_id, domain_carriers, domain_count, 0u64)
+}
+
+// Mirrors `#24033` `product-publication/output.rs`:
+// `--emit-psi` admits via `admit_psi_preparation`, whereas execution requires
+// both Psi preparation and full publication admission. Fails closed on unknown mode.
+public machine admit_build_output_publication(
+    output_mode: u8,
+    psi_preparation_admitted: bool,
+    full_publication_admitted: bool
+) -> bool {
+    match output_mode == OUTPUT_MODE_EMIT_PSI {
+        true -> psi_preparation_admitted,
+        false ->
+            match output_mode == OUTPUT_MODE_EXECUTE {
+                true -> psi_preparation_admitted && full_publication_admitted,
+                false -> false
+            }
+    }
+}
+
+// Mirrors `#24033` Stage 03 `domain_unknown` tracking:
+// unannotated bindings from generic fields or untracked expressions defer
+// domain checking to Stage 05/06 unless a concrete carrier mismatch is known.
+public machine should_defer_stage03_domain_check_to_lowering(
+    binding_has_explicit_annotation: bool,
+    source_is_generic_field_or_untracked: bool,
+    carrier_has_known_domain_mismatch: bool
+) -> bool {
+    !binding_has_explicit_annotation && source_is_generic_field_or_untracked && !carrier_has_known_domain_mismatch
+}

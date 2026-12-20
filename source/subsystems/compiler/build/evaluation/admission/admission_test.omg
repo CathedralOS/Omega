@@ -12,8 +12,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_provider_execution_host_binding_dedup_and_settlement()
     satisfies BuildEvaluationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sorted_bindings: [|provider_execution|::BoundaryHostBinding; 4] = [
         |provider_execution|::BoundaryHostBinding {
             boundary_identity: 10u64,
@@ -123,8 +121,7 @@ public machine test_provider_execution_host_binding_dedup_and_settlement()
 
 public machine test_program_launch_admission()
     satisfies BuildEvaluationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|program_admission|::ProgramCallSummary; 3] = [
         |program_admission|::ProgramCallSummary {
             is_imported: true,
@@ -179,8 +176,7 @@ public machine test_program_launch_admission()
 
 public machine test_rejoined_constant_settlement_provisional_owner_and_admission_guards()
     satisfies BuildEvaluationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Pre-checks for `settle_rejoined_build_slice` (`checking.rs::tests`).
     let empty_reads: [|checking_and_admission|::ConstantReadRow; 1] = [|checking_and_admission|::ConstantReadRow { origin_is_toolchain: false, has_declaration: true, has_value: true, path_key: 1u64, span_start: 0u64, span_end: 5u64, value_hash: 42u64 }];
     let noop: |checking_and_admission|::SettlePrecheckOutcome = |checking_and_admission|::precheck_rejoined_build_slice(
@@ -311,8 +307,7 @@ public machine test_rejoined_constant_settlement_provisional_owner_and_admission
 
 public machine test_admission_fail_closed_guards()
     satisfies BuildEvaluationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. dedup_and_check_sorted_host_bindings rejects unsorted inputs, invalid binding_kind,
     //    and conflicts without mutating the caller's buffer.
     mutable unsorted_bindings: [|provider_execution|::BoundaryHostBinding; 2] = [
@@ -537,8 +532,7 @@ public machine test_admission_fail_closed_guards()
 
 public machine test_side_table_build_receiver_validation_and_admission()
     satisfies BuildEvaluationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Virtual `<build-prelude>` path matcher (`is_build_prelude_path` in Rust).
     let p_root: [u8; 15] = [
         60u8,
@@ -800,8 +794,7 @@ public machine test_side_table_build_receiver_validation_and_admission()
 
 public machine test_settle_rejoined_build_slice_from_side_tables()
     satisfies BuildEvaluationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let family: [|checking_and_admission|::ConstDeclFamilyRow; 2] = [
         |checking_and_admission|::ConstDeclFamilyRow {
             path_key: 1u64,
@@ -928,8 +921,7 @@ public machine test_settle_rejoined_build_slice_from_side_tables()
 
 public machine test_wired_admission_entrypoints()
     satisfies BuildEvaluationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_reads: [|checking_and_admission|::ConstantReadRow; 0] = [];
     let pre_ok: |checking_and_admission|::SettlePrecheckOutcome = |entrypoints|::precheck_rejoined_build_slice(
         false,
@@ -962,8 +954,7 @@ machine fill_sorted_const_family(
     slot_index: u64
 )
     requires family.length <= 128u64 && slot_index <= family.length
-    terminates by family.length - slot_index
-{
+    terminates by family.length - slot_index {
     transition slot_index < family.length {
         false -> {},
         true -> {
@@ -985,8 +976,7 @@ machine fill_reverse_const_reads(
     rotate_offset: u64
 )
     requires reads.length <= 128u64 && rotate_offset <= 128u64 && slot_index <= reads.length
-    terminates by reads.length - slot_index
-{
+    terminates by reads.length - slot_index {
     transition slot_index < reads.length {
         false -> {},
         true -> {
@@ -1008,8 +998,7 @@ machine fill_reverse_const_reads(
 
 public machine test_compare_rejoined_constants_heapsort_large()
     satisfies BuildEvaluationAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable family: [|checking_and_admission|::ConstDeclFamilyRow; 48];
     mutable orig_reads: [|checking_and_admission|::ConstantReadRow; 64];
     mutable curr_reads: [|checking_and_admission|::ConstantReadRow; 64];
@@ -1039,4 +1028,33 @@ public machine test_compare_rejoined_constants_heapsort_large()
         @mutable orig_buf[..],
         @mutable curr_buf[..]
     ) == |checking_and_admission|::CHECK_ERR_CONSTANT_DIFFERS);
+}
+
+// #24122: Build-stage dependency reach ceilings and native binding default-body admission.
+public machine test_build_stage_dependency_reach_and_native_binding_admission()
+    satisfies BuildEvaluationAdmissionTests::run
+    crashes? Trap {
+    // Build-host prelude protocols are admitted even when not explicitly listed in reach policy.
+    require_true(|provider_execution|::is_build_host_prelude_protocol("BuildRequestOperations"));
+    require_true(|provider_execution|::is_build_host_prelude_protocol("BuildBindingOperations"));
+    require_true(|provider_execution|::is_build_host_prelude_protocol("BuildProductOperations"));
+    require_true(!|provider_execution|::is_build_host_prelude_protocol("AuditEffect"));
+
+    // Positive twins: empty reach policy skips check; prelude protocol and authorized service pass.
+    require_true(|provider_execution|::check_build_stage_dependency_reach(0u64, "AuditEffect", false, false) == |provider_execution|::BUILD_REACH_OK);
+    require_true(|provider_execution|::check_build_stage_dependency_reach(2u64, "BuildRequestOperations", true, false) == |provider_execution|::BUILD_REACH_OK);
+    require_true(|provider_execution|::check_build_stage_dependency_reach(2u64, "AuditEffect", true, true) == |provider_execution|::BUILD_REACH_OK);
+
+    // Negative twins: unresolved or unauthorized dependency service fails closed when policy edges exist.
+    require_true(|provider_execution|::check_build_stage_dependency_reach(2u64, "AuditEffect", false, true) == |provider_execution|::BUILD_REACH_ERR_UNRESOLVED_SERVICE);
+    require_true(|provider_execution|::check_build_stage_dependency_reach(2u64, "AuditEffect", true, false) == |provider_execution|::BUILD_REACH_ERR_UNAUTHORIZED_SERVICE);
+
+    // Native binding default-body & conflict rules (#24122).
+    require_true(|provider_execution|::validate_native_binding_admission(true, false, true, false, false) == |provider_execution|::NATIVE_BINDING_OK);
+    require_true(|provider_execution|::validate_native_binding_admission(true, true, false, false, false) == |provider_execution|::NATIVE_BINDING_SKIPPED_UNREACHED);
+    // Negative twins: missing requirement, duplicate conflict, local default-body (even uncalled), reached dep default-body.
+    require_true(|provider_execution|::validate_native_binding_admission(false, false, true, false, false) == |provider_execution|::NATIVE_BINDING_ERR_MISSING_REQUIREMENT);
+    require_true(|provider_execution|::validate_native_binding_admission(true, false, true, true, true) == |provider_execution|::NATIVE_BINDING_ERR_CONFLICTING_PRECEDENCE);
+    require_true(|provider_execution|::validate_native_binding_admission(true, true, true, false, false) == |provider_execution|::NATIVE_BINDING_ERR_DEFAULT_BODY_TARGET);
+    require_true(|provider_execution|::validate_native_binding_admission(true, true, false, true, false) == |provider_execution|::NATIVE_BINDING_ERR_DEFAULT_BODY_TARGET);
 }
