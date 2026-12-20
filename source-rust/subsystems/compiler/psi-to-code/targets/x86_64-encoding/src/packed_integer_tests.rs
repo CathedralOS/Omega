@@ -2276,6 +2276,24 @@ fn evex_integer_opcodes_pin_high_register_forms() {
     for (instruction, expected) in [
         (
             BinaryZmm {
+                operation: ZmmBinary::AverageUnsignedByte,
+                destination_zmm: 16,
+                left_zmm: 16,
+                right_zmm: 17,
+            },
+            &[0x62, 0xa1, 0x7d, 0x40, 0xe0, 0xc1][..],
+        ),
+        (
+            BinaryZmm {
+                operation: ZmmBinary::AndNot,
+                destination_zmm: 16,
+                left_zmm: 16,
+                right_zmm: 17,
+            },
+            &[0x62, 0xa1, 0xfd, 0x40, 0xdf, 0xc1][..],
+        ),
+        (
+            BinaryZmm {
                 operation: ZmmBinary::AddSignedWordSaturating,
                 destination_zmm: 16,
                 left_zmm: 16,

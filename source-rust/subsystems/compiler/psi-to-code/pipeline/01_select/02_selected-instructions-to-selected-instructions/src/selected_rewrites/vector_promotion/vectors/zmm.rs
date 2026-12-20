@@ -22,6 +22,7 @@ enum Operation {
     Unary(Unary),
     Widen,
     Quarters(Unary),
+    BinaryQuarters(Binary),
 }
 
 fn operation(kind: Kind) -> Option<Operation> {
@@ -31,6 +32,16 @@ fn operation(kind: Kind) -> Option<Operation> {
         reason = "Only independent pure packed operations can form a wider instruction"
     )]
     Some(match kind {
+        // u8x32::avg is itself two 128-bit averages.
+        Kind::PackedAvgU8x16Reg => Operation::BinaryQuarters(Binary::AverageUnsignedByte),
+        Kind::PackedAndNotU8x32Reg => Pair(Binary::AndNot),
+        Kind::PackedAndU8x32Reg => Pair(Binary::And),
+        Kind::PackedOrU8x32Reg => Pair(Binary::Or),
+        Kind::PackedXorU8x32Reg => Pair(Binary::Xor),
+        Kind::PackedAddI16x16Reg => Pair(Binary::AddWord),
+        Kind::PackedSubI16x16Reg => Pair(Binary::SubWord),
+        Kind::PackedAddI32x8Reg => Pair(Binary::AddDword),
+        Kind::PackedSubI32x8Reg => Pair(Binary::SubDword),
         Kind::PackedMinU8x32Reg => Pair(Binary::MinUnsignedByte),
         Kind::PackedMaxU8x32Reg => Pair(Binary::MaxUnsignedByte),
         Kind::PackedAddU8x32Reg => Pair(Binary::AddByte),
@@ -168,25 +179,6 @@ fn can_advance_load(rows: &[SelectedInstruction], start: usize, load: usize) -> 
         })
 }
 
-fn function_uses_512_bit_vectors(function: &SelectedFunction) -> bool {
-    function.instructions().any(|instruction| {
-        matches!(
-            instruction.kind,
-            Kind::PackedLoad512 { .. }
-                | Kind::PackedStore512 { .. }
-                | Kind::PackedLoadInteger512 { .. }
-                | Kind::PackedStoreInteger512 { .. }
-                | Kind::PackedBroadcastGpr512 { .. }
-                | Kind::PackedCopy512Reg
-                | Kind::PackedInsertHigh256Of512Reg
-                | Kind::PackedExtract256Of512Reg { .. }
-                | Kind::PackedWidenU8x32ToI16x32Reg
-                | Kind::PackedIntegerBinary512 { .. }
-                | Kind::PackedIntegerUnary512 { .. }
-        )
-    })
-}
-
 pub(super) fn promote(
     functions: &mut [SelectedFunction],
     contracts: &SelectedProgramContracts,
@@ -223,11 +215,7 @@ pub(super) fn promote(
         }
         let facts = (!byte_word && function.instructions().any(probes))
             .then(|| analyze_feature_availability(function, policies));
-        let already_wide = function_uses_512_bit_vectors(function);
         let has_wide_storage = halves::Copies::has_wide_storage(function);
-        if !already_wide && !has_wide_storage {
-            continue;
-        }
         let mut next = function
             .instructions_and_terminators()
             .map(|row| row.id.0)
@@ -250,7 +238,6 @@ pub(super) fn promote(
                 continue;
             }
             let has_bw = byte_word || available(Avx512bw);
-            let mut promoted_halves = false;
             if has_wide_storage
                 && block.instructions.len() >= 32
                 && !function
@@ -276,12 +263,8 @@ pub(super) fn promote(
                         .virtual_registers,
                     prefix: Vec::new(),
                 };
-                promoted_halves =
+                changed |=
                     copies.rewrite(&mut function.blocks[index].instructions, &mut builder)?;
-                changed |= promoted_halves;
-            }
-            if !already_wide && !promoted_halves {
-                continue;
             }
             let mut start = 0;
             while start < function.blocks[index].instructions.len() {
@@ -293,20 +276,30 @@ pub(super) fn promote(
                 if !has_bw
                     && !matches!(
                         candidate,
-                        Operation::Binary(Binary::MinSignedDword | Binary::MaxSignedDword)
-                            | Operation::Unary(
-                                Unary::AbsDword
-                                    | Unary::LeftDword(_)
-                                    | Unary::RightDword(_)
-                                    | Unary::RightArithmeticDword(_)
-                            )
-                            | Operation::Quarters(Unary::AbsDword | Unary::LeftDword(_))
+                        Operation::Binary(
+                            Binary::MinSignedDword
+                                | Binary::MaxSignedDword
+                                | Binary::AddDword
+                                | Binary::SubDword
+                                | Binary::And
+                                | Binary::AndNot
+                                | Binary::Or
+                                | Binary::Xor
+                        ) | Operation::Unary(
+                            Unary::AbsDword
+                                | Unary::LeftDword(_)
+                                | Unary::RightDword(_)
+                                | Unary::RightArithmeticDword(_)
+                        ) | Operation::Quarters(Unary::AbsDword | Unary::LeftDword(_))
                     )
                 {
                     start += 1;
                     continue;
                 }
-                let count = if matches!(candidate, Operation::Quarters(_)) {
+                let count = if matches!(
+                    candidate,
+                    Operation::Quarters(_) | Operation::BinaryQuarters(_)
+                ) {
                     4
                 } else {
                     2
@@ -521,10 +514,25 @@ impl Builder<'_> {
                 )
             })
         };
+        let join_operand = |builder: &mut Self, operand| {
+            if positions.len() == 2 {
+                return builder.join(inputs(operand, 0));
+            }
+            let mut join_pair = |first| {
+                builder.emit(
+                    Kind::PackedInsertHigh128Of256Reg,
+                    builder.keys.packed_insert_high_128_of_256_reg,
+                    &inputs(operand, first),
+                    256,
+                )
+            };
+            let halves = [join_pair(0)?, join_pair(2)?];
+            builder.join(halves)
+        };
         let result = match operation {
-            Operation::Binary(operation) => {
-                let left = self.join(inputs(0, 0))?;
-                let right = self.join(inputs(1, 0))?;
+            Operation::Binary(operation) | Operation::BinaryQuarters(operation) => {
+                let left = join_operand(self, 0)?;
+                let right = join_operand(self, 1)?;
                 let product = self.emit(
                     Kind::PackedIntegerBinary512 { operation },
                     self.keys.packed_add_f32x16,
@@ -548,8 +556,8 @@ impl Builder<'_> {
                     product
                 }
             }
-            Operation::Unary(operation) => {
-                let source = self.join(inputs(0, 0))?;
+            Operation::Unary(operation) | Operation::Quarters(operation) => {
+                let source = join_operand(self, 0)?;
                 self.unary(operation, source)?
             }
             Operation::Widen => {
@@ -565,22 +573,6 @@ impl Builder<'_> {
                     &[source],
                     512,
                 )?
-            }
-            Operation::Quarters(operation) => {
-                let low = self.emit(
-                    Kind::PackedInsertHigh128Of256Reg,
-                    self.keys.packed_insert_high_128_of_256_reg,
-                    &inputs(0, 0),
-                    256,
-                )?;
-                let high = self.emit(
-                    Kind::PackedInsertHigh128Of256Reg,
-                    self.keys.packed_insert_high_128_of_256_reg,
-                    &inputs(0, 2),
-                    256,
-                )?;
-                let source = self.join([low, high])?;
-                self.unary(operation, source)?
             }
         };
         let linear_pack = matches!(
