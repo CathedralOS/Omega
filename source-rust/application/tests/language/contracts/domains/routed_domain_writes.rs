@@ -847,27 +847,27 @@ DECLARATIONS
 public data Counter { value: u32; }
 public boundary trait Change {
     machine update(counter: @mutable Counter) -> bool
-        reaches |unsafe|::ForeignCodeExecution;
+        BLOCK reaches |unsafe|::ForeignCodeExecution;
 }
 
 public Provider satisfies Change {
-    machine update(counter: @mutable Counter) -> bool {
+    machine update(counter: @mutable Counter) -> bool BLOCK {
         counter.value = 9;
         true
     }
 }
 
 machine forward(counter: @mutable Counter) -> bool
-    reaches |unsafe|::ForeignCodeExecution {
-    Change::update(counter)
+    BLOCK reaches |unsafe|::ForeignCodeExecution {
+    BLOCK Change::update(counter)
 }
 
 public machine main()
-    reaches |unsafe|::ForeignCodeExecution
+    BLOCK reaches |unsafe|::ForeignCodeExecution
     crashes? Trap {
     mutable fixed: Ticket in Stamped = stamp(Ticket { amount: Counter { value: 1 } });
     mutable scratch: Ticket = Ticket { amount: Counter { value: 0 } };
-    let changed: bool = forward(@mutable FIELD.amount);
+    let changed: bool = BLOCK forward(@mutable FIELD.amount);
     transition changed && scratch.amount.value == 9 {
         true -> {},
         false -> { crash Trap; }
@@ -883,13 +883,16 @@ machine build(builder: @mutable BuildPlan) {
     Build::select_provider::<|app|::Change, |app|::Provider>(builder, windows_x86_64);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
 }"#;
-    for (label, field, allowed) in [
-        ("open-host-record", "scratch", true),
-        ("protected-host-record", "fixed", false),
+    for (label, field, effect, allowed) in [
+        ("open-host-record", "scratch", "", true),
+        ("protected-host-record", "fixed", "", false),
+        ("open-blocking-record", "scratch", "blocks?", true),
+        ("protected-blocking-record", "fixed", "blocks?", false),
     ] {
         let main = source
             .replace("DECLARATIONS", &declarations)
-            .replace("FIELD", field);
+            .replace("FIELD", field)
+            .replace("BLOCK", effect);
         let (ok, report) = project::check(
             label,
             &[("main.omg", &main), ("build.omg", build)],
