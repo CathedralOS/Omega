@@ -12,6 +12,7 @@ use selected_instructions::SelectedBlockId;
 
 use super::cost::LoopCandidateEvaluation;
 use super::dependence::DependenceRefusalReason;
+use super::probe_diagnostics::LoopFeatureProbeDiagnostic;
 
 /// Iteration count classification for a counted loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,5 +243,15 @@ impl fmt::Display for LoopOptimizationDecision {
         }
         writeln!(formatter)?;
         write!(formatter, "  selected         {}", self.selected)
+    }
+}
+
+impl fmt::Display for LoopFeatureProbeDiagnostic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "function {:?}: runtime probe {:?} (instruction #{} in block #{}) executes every iteration of loop #{}",
+            self.function, self.feature, self.instruction.0, self.block.0, self.loop_header.0
+        )
     }
 }

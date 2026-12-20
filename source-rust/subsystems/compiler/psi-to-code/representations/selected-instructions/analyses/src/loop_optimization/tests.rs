@@ -385,3 +385,265 @@ fn loop_score_twice_saturates_without_overflow() {
         }
     );
 }
+
+mod probe_diagnostics {
+    use std::sync::Arc;
+
+    use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+    use selected_instructions::{
+        RegisterOperation, SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+        SelectedFunction, SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, SelectedInstructionProvenanceData,
+        SelectedOperand, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
+    };
+    use target::{CpuFeature, X86TargetFeature};
+    use target_vocabulary::TerminalPsiProvenance;
+
+    use super::super::probe_diagnostics::{
+        LoopFeatureProbeDiagnostic, diagnose_function_loop_feature_probes,
+    };
+
+    const AVX2: CpuFeature = CpuFeature::X86_64(X86TargetFeature::Avx2);
+    const SSE2: CpuFeature = CpuFeature::X86_64(X86TargetFeature::Sse2);
+
+    fn instruction(
+        id: u32,
+        kind: SelectedInstructionKind,
+        operands: Vec<SelectedOperand>,
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: RegisterConstraintKey::instruction(0),
+            operands,
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::from_data(
+                SelectedInstructionProvenanceData {
+                    operations: Vec::new(),
+                    edges: Vec::new(),
+                    work: Vec::new(),
+                    obligations: Vec::new(),
+                    values: Vec::new(),
+                },
+            ),
+        }
+    }
+
+    fn probe(id: u32, feature: CpuFeature) -> SelectedInstruction {
+        instruction(
+            id,
+            SelectedInstructionKind::RegisterAccess {
+                operation: RegisterOperation::CpuFeatureProbe(feature),
+            },
+            vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(0),
+                access: RegisterOperandAccess::Def,
+                class: RegisterClassId(0),
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+        )
+    }
+
+    fn successor(target: u32) -> SelectedSuccessor {
+        SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: Some(EdgeId::new(u64::from(target) + 1).unwrap()),
+            block: SelectedBlockId(target),
+            source_target: BlockId::new(u64::from(target) + 1).unwrap(),
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        }
+    }
+
+    fn jump(id: u32, target: u32) -> SelectedTerminator {
+        SelectedTerminator::Jump {
+            instruction: instruction(id, SelectedInstructionKind::Jump, Vec::new()),
+            successor: successor(target),
+        }
+    }
+
+    fn branch(id: u32, when_nonzero: u32, when_zero: u32) -> SelectedTerminator {
+        SelectedTerminator::ConditionalBranch {
+            instruction: instruction(
+                id,
+                SelectedInstructionKind::ConditionalBranchNonZero,
+                Vec::new(),
+            ),
+            when_nonzero: successor(when_nonzero),
+            when_zero: successor(when_zero),
+        }
+    }
+
+    fn ret(id: u32) -> SelectedTerminator {
+        SelectedTerminator::Return {
+            instruction: instruction(id, SelectedInstructionKind::ReturnUnit, Vec::new()),
+            psi_return_edge: EdgeId::new(99).unwrap(),
+        }
+    }
+
+    fn block(
+        id: u32,
+        instructions: Vec<SelectedInstruction>,
+        terminator: SelectedTerminator,
+    ) -> SelectedBlock {
+        SelectedBlock {
+            id: SelectedBlockId(id),
+            origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+            instructions,
+            terminator,
+        }
+    }
+
+    fn function(blocks: Vec<SelectedBlock>) -> SelectedFunction {
+        let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        SelectedFunction {
+            contracts: Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(7).unwrap(),
+                attachment: None,
+                provenance: TerminalPsiProvenance {
+                    operations: Vec::new(),
+                    edges: Vec::new(),
+                },
+                structural: None,
+                structural_block_parameters: Vec::new(),
+                local_storage_slots: Vec::new(),
+                outgoing_arguments: Vec::new(),
+                calls: Vec::new(),
+                normalized_foreign_calls: Vec::new(),
+                memory_accesses: Vec::new(),
+                boundary_settlements: Vec::new(),
+                virtual_registers: vec![VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    scalar_type: scalar,
+                    class: RegisterClassId(0),
+                    origin: VirtualRegisterOrigin::InstructionResult {
+                        instruction: SelectedInstructionId(0),
+                        source_value: ValueId::new(1).unwrap(),
+                    },
+                    entry_fixed_view: None,
+                    definition_site: None,
+                }],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: SelectedBlocks::from(blocks),
+        }
+    }
+
+    fn diagnostic(
+        header: u32,
+        block: u32,
+        feature: CpuFeature,
+        instruction: u32,
+    ) -> LoopFeatureProbeDiagnostic {
+        LoopFeatureProbeDiagnostic {
+            function: MachineId::new(7).unwrap(),
+            loop_header: SelectedBlockId(header),
+            block: SelectedBlockId(block),
+            feature,
+            instruction: SelectedInstructionId(instruction),
+        }
+    }
+
+    #[test]
+    fn reports_surviving_probe_in_loop_body_with_header_and_instruction() {
+        // bb0 -> bb1 (header) -> bb2 (body, probe) -> bb1 | bb3
+        let function = function(vec![
+            block(0, Vec::new(), jump(1, 1)),
+            block(1, Vec::new(), branch(2, 2, 3)),
+            block(2, vec![probe(3, AVX2)], jump(4, 1)),
+            block(3, Vec::new(), ret(5)),
+        ]);
+        assert_eq!(
+            diagnose_function_loop_feature_probes(&function),
+            vec![diagnostic(1, 2, AVX2, 3)]
+        );
+    }
+
+    #[test]
+    fn reports_probe_in_self_loop_header() {
+        let function = function(vec![
+            block(0, Vec::new(), jump(1, 1)),
+            block(1, vec![probe(2, SSE2)], branch(3, 1, 2)),
+            block(2, Vec::new(), ret(4)),
+        ]);
+        assert_eq!(
+            diagnose_function_loop_feature_probes(&function),
+            vec![diagnostic(1, 1, SSE2, 2)]
+        );
+    }
+
+    #[test]
+    fn assigns_nested_loop_probes_to_the_innermost_header() {
+        // bb1 outer header, bb2 inner header (probe in bb3), bb4 outer latch.
+        let function = function(vec![
+            block(0, Vec::new(), jump(1, 1)),
+            block(1, vec![probe(2, SSE2)], branch(3, 2, 5)),
+            block(2, Vec::new(), jump(4, 3)),
+            block(3, vec![probe(5, AVX2)], branch(6, 2, 4)),
+            block(4, Vec::new(), jump(7, 1)),
+            block(5, Vec::new(), ret(8)),
+        ]);
+        assert_eq!(
+            diagnose_function_loop_feature_probes(&function),
+            vec![diagnostic(1, 1, SSE2, 2), diagnostic(2, 3, AVX2, 5)]
+        );
+    }
+
+    #[test]
+    fn stays_silent_for_entry_and_preheader_dispatch_and_loops_without_probes() {
+        // Probe in entry block and in a preheader; the loop itself is probe-free.
+        let function = function(vec![
+            block(0, vec![probe(1, AVX2)], jump(2, 1)),
+            block(1, vec![probe(3, AVX2)], jump(4, 2)),
+            block(2, Vec::new(), branch(5, 3, 4)),
+            block(3, Vec::new(), jump(6, 2)),
+            block(4, Vec::new(), ret(7)),
+        ]);
+        assert!(diagnose_function_loop_feature_probes(&function).is_empty());
+    }
+
+    #[test]
+    fn stays_silent_when_probes_were_folded_out_of_the_loop() {
+        let function = function(vec![
+            block(0, Vec::new(), jump(1, 1)),
+            block(1, Vec::new(), branch(2, 2, 3)),
+            block(2, Vec::new(), jump(4, 1)),
+            block(3, Vec::new(), ret(5)),
+        ]);
+        assert!(diagnose_function_loop_feature_probes(&function).is_empty());
+    }
+
+    #[test]
+    fn ignores_probes_in_unreachable_cycles_and_unreachable_loop_predecessors() {
+        // bb2 <-> bb3 form an unreachable cycle; bb4 is an unreachable predecessor of
+        // a reachable loop body block bb5 -> bb6 -> bb5.
+        let function = function(vec![
+            block(0, Vec::new(), jump(1, 5)),
+            block(1, Vec::new(), ret(2)),
+            block(2, vec![probe(3, AVX2)], jump(4, 3)),
+            block(3, Vec::new(), jump(5, 2)),
+            block(4, vec![probe(6, AVX2)], jump(7, 6)),
+            block(5, Vec::new(), branch(8, 6, 1)),
+            block(6, Vec::new(), jump(9, 5)),
+        ]);
+        assert!(diagnose_function_loop_feature_probes(&function).is_empty());
+    }
+
+    #[test]
+    fn rendering_names_function_loop_feature_and_instruction() {
+        let text = diagnostic(1, 2, AVX2, 3).to_string();
+        assert!(text.contains("loop #1") && text.contains("instruction #3"));
+        assert!(text.contains("Avx2") && text.contains("block #2"));
+    }
+}

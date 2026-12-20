@@ -48,6 +48,8 @@ use crate::selected_rewrites::{
     stage_optimized_live_ranges, stage_optimized_liveness,
 };
 use optimization_core::{OptimizationExecutionPhase, OptimizationSelections};
+pub use selected_instruction_analyses::loop_optimization::probe_diagnostics::LoopFeatureProbeDiagnostic;
+use selected_instruction_analyses::loop_optimization::probe_diagnostics::diagnose_loop_feature_probes;
 use selected_instruction_analyses::{
     AllocatorAvailabilityRequirement, SelectedOptimizationRecord, SelectedProgramRef,
     StagedOptimizedAllocationLegality, ValidatedAllocationLegality, ValidatedLiveRanges,
@@ -62,6 +64,18 @@ use selected_instructions::SelectedProgram;
 pub struct OptimizedSelection {
     pub program: selected_body::SelectedBody,
     pub replay: Option<Box<RetainedSelection>>, // Populated only when `body.retains_stage_inputs()` is true.
+    /// Runtime feature probes that survive optimization inside loops. Populated only on the
+    /// same explicit request as `replay` (`body.retains_stage_inputs()`); empty otherwise.
+    pub loop_feature_probe_diagnostics: Vec<LoopFeatureProbeDiagnostic>,
+}
+
+/// Report runtime `CpuFeatureProbe` instructions that remain inside reachable loops of an
+/// optimized plan, after target-policy folding. Folded probes and probes outside loops
+/// (function-entry or preheader dispatch) are not reported. Never changes the plan.
+pub fn loop_feature_probe_diagnostics(
+    plan: &selected_instructions::SelectedInstructionPlan,
+) -> Vec<LoopFeatureProbeDiagnostic> {
+    diagnose_loop_feature_probes(plan)
 }
 
 /// A caller must supply the result issued by instruction selection.
@@ -132,7 +146,13 @@ pub fn optimize_selected_instructions(
         stage_optimized_liveness(input).map_err(SelectedInstructionOptimizationError::Liveness)?;
     let ranges = stage_optimized_live_ranges(liveness)
         .map_err(SelectedInstructionOptimizationError::LiveRanges)?;
+    let retains_inputs = after_simd.is_some();
     let publish = |facts: selected_body::SelectedFactsParts| {
+        let loop_feature_probe_diagnostics = if retains_inputs {
+            diagnose_loop_feature_probes(&facts.selected.plan)
+        } else {
+            Vec::new()
+        };
         let replay = after_simd.map(|after_simd| {
             Box::new(RetainedSelection {
                 selected: initial_plan,
@@ -143,6 +163,7 @@ pub fn optimize_selected_instructions(
             })
         });
         OptimizedSelection {
+            loop_feature_probe_diagnostics,
             program: selected_body::SelectedBody::new(
                 selected_body::issuer::SELECTED_BODY,
                 body,
@@ -1416,5 +1437,187 @@ mod tests {
                 .any(|inst| matches!(inst.kind, SelectedInstructionKind::Load64Frame { .. })),
             "SelectedScalarCleanup must fold FrameAddress + Load64 into Load64Frame"
         );
+    }
+
+    mod probe_diagnostics {
+        use super::*;
+        use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
+        use selected_instructions::{
+            RegisterOperation, SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
+            SelectedFunction, SelectedFunctionContracts, SelectedOperand, SelectedSuccessor,
+            SelectedSuccessorRole, SelectedTerminator,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, IntegerSign, IntegerType, MachineId};
+        use target::{CpuFeature, X86TargetFeature};
+        use target_vocabulary::TerminalPsiProvenance;
+
+        const AVX2: CpuFeature = CpuFeature::X86_64(X86TargetFeature::Avx2);
+
+        fn instruction(
+            id: u32,
+            kind: SelectedInstructionKind,
+            operands: Vec<SelectedOperand>,
+        ) -> SelectedInstruction {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: RegisterConstraintKey::instruction(0),
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::from_data(
+                    selected_instructions::SelectedInstructionProvenanceData {
+                        operations: Vec::new(),
+                        edges: Vec::new(),
+                        work: Vec::new(),
+                        obligations: Vec::new(),
+                        values: Vec::new(),
+                    },
+                ),
+            }
+        }
+
+        fn probe(id: u32) -> SelectedInstruction {
+            instruction(
+                id,
+                SelectedInstructionKind::RegisterAccess {
+                    operation: RegisterOperation::CpuFeatureProbe(AVX2),
+                },
+                vec![SelectedOperand {
+                    operand: 0,
+                    virtual_register: VirtualRegisterId(0),
+                    access: RegisterOperandAccess::Def,
+                    class: RegisterClassId(0),
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }],
+            )
+        }
+
+        fn successor(target: u32) -> SelectedSuccessor {
+            SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(u64::from(target) + 1).unwrap()),
+                block: SelectedBlockId(target),
+                source_target: BlockId::new(u64::from(target) + 1).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            }
+        }
+
+        fn block(
+            id: u32,
+            instructions: Vec<SelectedInstruction>,
+            terminator: SelectedTerminator,
+        ) -> SelectedBlock {
+            SelectedBlock {
+                id: SelectedBlockId(id),
+                origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(id) + 1).unwrap()),
+                instructions,
+                terminator,
+            }
+        }
+
+        fn jump(id: u32, target: u32) -> SelectedTerminator {
+            SelectedTerminator::Jump {
+                instruction: instruction(id, SelectedInstructionKind::Jump, Vec::new()),
+                successor: successor(target),
+            }
+        }
+
+        /// bb0 (entry probe) -> bb1 (header) -> bb2 (body) -> bb1 | bb3 (return),
+        /// with the body probe present only when `probe_in_loop` is set.
+        fn plan_with_loop(probe_in_loop: bool) -> selected_instructions::SelectedInstructionPlan {
+            let body_probes = if probe_in_loop {
+                vec![probe(4)]
+            } else {
+                Vec::new()
+            };
+            let blocks = vec![
+                block(0, vec![probe(0)], jump(1, 1)),
+                block(
+                    1,
+                    Vec::new(),
+                    SelectedTerminator::ConditionalBranch {
+                        instruction: instruction(
+                            2,
+                            SelectedInstructionKind::ConditionalBranchNonZero,
+                            Vec::new(),
+                        ),
+                        when_nonzero: successor(2),
+                        when_zero: successor(3),
+                    },
+                ),
+                block(2, body_probes, jump(5, 1)),
+                block(
+                    3,
+                    Vec::new(),
+                    SelectedTerminator::Return {
+                        instruction: instruction(
+                            6,
+                            SelectedInstructionKind::ReturnUnit,
+                            Vec::new(),
+                        ),
+                        psi_return_edge: EdgeId::new(99).unwrap(),
+                    },
+                ),
+            ];
+            let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+            let function = SelectedFunction {
+                contracts: Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: TerminalPsiProvenance {
+                        operations: Vec::new(),
+                        edges: Vec::new(),
+                    },
+                    structural: None,
+                    structural_block_parameters: Vec::new(),
+                    local_storage_slots: Vec::new(),
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    virtual_registers: vec![VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: scalar,
+                        class: RegisterClassId(0),
+                        origin: VirtualRegisterOrigin::InstructionResult {
+                            instruction: SelectedInstructionId(0),
+                            source_value: ValueId::new(1).unwrap(),
+                        },
+                        entry_fixed_view: None,
+                        definition_site: None,
+                    }],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: SelectedBlocks::from(blocks),
+            };
+            let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+            plan.functions = vec![function].into();
+            plan
+        }
+
+        #[test]
+        fn reports_the_loop_probe_but_not_the_entry_dispatch_probe() {
+            let diagnostics = loop_feature_probe_diagnostics(&plan_with_loop(true));
+            assert_eq!(diagnostics.len(), 1);
+            let diagnostic = diagnostics[0];
+            assert_eq!(diagnostic.function, MachineId::new(1).unwrap());
+            assert_eq!(diagnostic.loop_header, SelectedBlockId(1));
+            assert_eq!(diagnostic.block, SelectedBlockId(2));
+            assert_eq!(diagnostic.feature, AVX2);
+            assert_eq!(diagnostic.instruction, SelectedInstructionId(4));
+        }
+
+        #[test]
+        fn is_silent_once_the_loop_probe_is_folded_away() {
+            assert!(loop_feature_probe_diagnostics(&plan_with_loop(false)).is_empty());
+        }
     }
 }

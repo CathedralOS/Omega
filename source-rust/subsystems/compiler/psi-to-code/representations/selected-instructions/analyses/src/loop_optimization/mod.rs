@@ -18,6 +18,7 @@ pub mod dependence;
 pub mod diagnostic;
 pub mod legality;
 pub mod pairing;
+pub mod probe_diagnostics;
 pub mod versioning;
 
 #[cfg(test)]
@@ -39,6 +40,9 @@ pub use legality::{
 pub use pairing::{
     JointShapeEvaluation, PairAccess, PairComputation, PairedLoopWorkload, classify_pair_access,
     evaluate_paired_shape, select_best_paired_shape,
+};
+pub use probe_diagnostics::{
+    LoopFeatureProbeDiagnostic, diagnose_function_loop_feature_probes, diagnose_loop_feature_probes,
 };
 pub use versioning::{
     VersioningCostBreakdown, VersioningDispatchPlan, VersioningRefusalReason, plan_loop_versioning,
