@@ -1,0 +1,76 @@
+// Carry the failure of one registered test through group aggregation.
+// Only a stream mismatch has a byte position. Offset zero is significant.
+use {build_registered_tests_observations}/result_assessment.omg as assess;
+use {omega_source_text}/source_text.omg as text;
+
+public data Failure [copy] {
+    case None;
+    case PsiCrashed;
+    case PsiWorkExhausted;
+    case PsiFailed;
+    case NativeUnavailable;
+    case NativeEmissionFailed;
+    case NativeStageFailed;
+    case NativeSpawnFailed;
+    case NativeIncomplete;
+    case NativeFailed;
+    case TerminationDiffers;
+    case StdoutDiffers(offset: u64);
+    case StderrDiffers(offset: u64);
+    case FilesDiffer;
+    case TerminationUnverified;
+    case MissingObservation;
+}
+
+public machine from_verdict(
+    assessed: |assess|::AssessmentOutcome,
+    comparison: |assess|::CompareObservationsResult
+) -> Failure {
+    match assessed.compare_verdict {
+        |assess|::OBS_CMP_TERMINATION_DIFFERS -> Failure::TerminationDiffers,
+        |assess|::OBS_CMP_STDOUT_DIFFERS -> Failure::StdoutDiffers { offset: comparison.diff_offset },
+        |assess|::OBS_CMP_STDERR_DIFFERS -> Failure::StderrDiffers { offset: comparison.diff_offset },
+        |assess|::OBS_CMP_FILE_NAMES_DIFFER -> Failure::FilesDiffer,
+        |assess|::OBS_CMP_FILE_PRESENCE_DIFFERS -> Failure::FilesDiffer,
+        |assess|::OBS_CMP_FILE_BYTES_DIFFER -> Failure::FilesDiffer,
+        |assess|::OBS_CMP_TERMINATION_UNVERIFIED -> Failure::TerminationUnverified,
+        _ -> Failure::MissingObservation
+    }
+}
+
+public machine write(
+    reason: Failure,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let cursor: u64 = |text|::append_bytes(output, 0, description(reason));
+    match reason {
+        Failure::StdoutDiffers { offset } -> |text|::append_u64_decimal(output, cursor, offset),
+        Failure::StderrDiffers { offset } -> |text|::append_u64_decimal(output, cursor, offset),
+        _ -> cursor
+    }
+}
+
+machine description(
+    reason: Failure
+) -> @[u8] {
+    match reason {
+        Failure::PsiCrashed -> "registered test crashed on Psi interpreter",
+        Failure::PsiWorkExhausted -> "registered test exhausted Psi work budget",
+        Failure::PsiFailed -> "registered test failed on Psi interpreter",
+        Failure::NativeUnavailable -> "native/Psi comparison unavailable because native execution requires the host target",
+        Failure::NativeEmissionFailed -> "could not compile registered test to native executable",
+        Failure::NativeStageFailed -> "could not stage registered native test executable",
+        Failure::NativeSpawnFailed -> "could not start registered native test executable",
+        Failure::NativeIncomplete -> "registered test has an incomplete result on the native engine",
+        Failure::NativeFailed -> "registered test failed on the native engine",
+        Failure::TerminationDiffers -> "native/Psi comparison differs in termination",
+        Failure::StdoutDiffers { .. } -> "native/Psi comparison differs at stdout byte ",
+        Failure::StderrDiffers { .. } -> "native/Psi comparison differs at stderr byte ",
+        Failure::FilesDiffer -> "native/Psi comparison differs in observed files",
+        Failure::TerminationUnverified -> "native/Psi comparison unavailable because the host cannot distinguish the exact termination",
+        Failure::MissingObservation -> "native/Psi comparison unavailable because both observations are required",
+        Failure::None -> "registered test comparison failed"
+    }
+}

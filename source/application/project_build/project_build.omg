@@ -6,6 +6,7 @@ use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/dependency_ceilings.omg as ceilings;
 use {application_test_groups}/entries.omg as test_entries;
+use {application_test_groups}/comparison_diagnostic.omg;
 use project_build/compare_tests.omg as test_compare;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {build_entry}/product/group_imports.omg;
@@ -5106,7 +5107,9 @@ machine compare_registered_test_groups(
                 |test_compare|::CompareGroupResult::Completed { admitted_groups, totals, last_failure } -> {
                     transition totals.failed > 0 {
                         true -> {
-                            source_error(command, "", display_path, "", ": ", |test_compare|::failure_message(last_failure));
+                            mutable reason: [u8; 256];
+                            let length: u64 = |comparison_diagnostic|::write(last_failure, @mutable reason[..]);
+                            source_error(command, "", display_path, "", ": ", @reason[..length]);
                             TestGroupOutcome::Failed
                         },
                         false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }

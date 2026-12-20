@@ -34,6 +34,7 @@ use {system}/console_process/console_process.omg as cp;
 use {system}/console/stderr.omg as err;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {application_test_groups}/comparison_diagnostic.omg as diagnostic;
 use project_build/build_directory.omg as output;
 use project_build/host_target.omg as hosted;
 use project_build/native_capture.omg;
@@ -42,53 +43,11 @@ use read_file.omg as input;
 
 const INITIAL_TEST_IMAGE_BYTES: u64 = 65536u64;
 
-public data ComparisonFailure [copy] {
-    case None;
-    case PsiCrashed;
-    case PsiWorkExhausted;
-    case PsiFailed;
-    case NativeUnavailable;
-    case NativeEmissionFailed;
-    case NativeStageFailed;
-    case NativeSpawnFailed;
-    case NativeIncomplete;
-    case NativeFailed;
-    case TerminationDiffers;
-    case StdoutDiffers;
-    case StderrDiffers;
-    case FilesDiffer;
-    case TerminationUnverified;
-    case MissingObservation;
-}
-
 public data CompareGroupResult [copy] {
     case AdmissionRefused(status: u8);
     case DiscoveryFailed;
     case UnsupportedGroup(group: u64);
-    case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: ComparisonFailure);
-}
-
-public machine failure_message(
-    reason: ComparisonFailure
-) -> @[u8] {
-    match reason {
-        ComparisonFailure::PsiCrashed -> "registered test crashed on Psi interpreter",
-        ComparisonFailure::PsiWorkExhausted -> "registered test exhausted Psi work budget",
-        ComparisonFailure::PsiFailed -> "registered test failed on Psi interpreter",
-        ComparisonFailure::NativeUnavailable -> "native/Psi comparison unavailable because native execution requires the host target",
-        ComparisonFailure::NativeEmissionFailed -> "could not compile registered test to native executable",
-        ComparisonFailure::NativeStageFailed -> "could not stage registered native test executable",
-        ComparisonFailure::NativeSpawnFailed -> "could not start registered native test executable",
-        ComparisonFailure::NativeIncomplete -> "registered test has an incomplete result on the native engine",
-        ComparisonFailure::NativeFailed -> "registered test failed on the native engine",
-        ComparisonFailure::TerminationDiffers -> "native/Psi comparison differs in termination",
-        ComparisonFailure::StdoutDiffers -> "native/Psi comparison differs at stdout",
-        ComparisonFailure::StderrDiffers -> "native/Psi comparison differs at stderr",
-        ComparisonFailure::FilesDiffer -> "native/Psi comparison differs in observed files",
-        ComparisonFailure::TerminationUnverified -> "native/Psi comparison unavailable because the host cannot distinguish the exact termination",
-        ComparisonFailure::MissingObservation -> "native/Psi comparison unavailable because both observations are required",
-        ComparisonFailure::None -> "registered test comparison failed"
-    }
+    case Completed(admitted_groups: u64, totals: |counts|::Totals, last_failure: |diagnostic|::Failure);
 }
 
 data NativeRunResult [copy] {
@@ -103,7 +62,7 @@ data NativeRunResult [copy] {
 data CompareStep [copy] {
     executed: u64;
     failed: u64;
-    last_failure: ComparisonFailure;
+    last_failure: |diagnostic|::Failure;
 }
 
 machine u32_to_i32(
@@ -314,26 +273,11 @@ machine psi_engine_status(
 
 machine psi_failure_reason(
     event: |engine|::RunEvent
-) -> ComparisonFailure {
+) -> |diagnostic|::Failure {
     match event {
-        |engine|::RunEvent::Crashed { .. } -> ComparisonFailure::PsiCrashed,
-        |engine|::RunEvent::WorkExhausted { .. } -> ComparisonFailure::PsiWorkExhausted,
-        _ -> ComparisonFailure::PsiFailed
-    }
-}
-
-machine comparison_verdict_failure(
-    verdict: u8
-) -> ComparisonFailure {
-    match verdict {
-        |assess|::OBS_CMP_TERMINATION_DIFFERS -> ComparisonFailure::TerminationDiffers,
-        |assess|::OBS_CMP_STDOUT_DIFFERS -> ComparisonFailure::StdoutDiffers,
-        |assess|::OBS_CMP_STDERR_DIFFERS -> ComparisonFailure::StderrDiffers,
-        |assess|::OBS_CMP_FILE_NAMES_DIFFER -> ComparisonFailure::FilesDiffer,
-        |assess|::OBS_CMP_FILE_PRESENCE_DIFFERS -> ComparisonFailure::FilesDiffer,
-        |assess|::OBS_CMP_FILE_BYTES_DIFFER -> ComparisonFailure::FilesDiffer,
-        |assess|::OBS_CMP_TERMINATION_UNVERIFIED -> ComparisonFailure::TerminationUnverified,
-        _ -> ComparisonFailure::MissingObservation
+        |engine|::RunEvent::Crashed { .. } -> |diagnostic|::Failure::PsiCrashed,
+        |engine|::RunEvent::WorkExhausted { .. } -> |diagnostic|::Failure::PsiWorkExhausted,
+        _ -> |diagnostic|::Failure::PsiFailed
     }
 }
 
@@ -482,7 +426,7 @@ machine allocate_and_compare_groups(
                         slots,
                         0u64,
                         |counts|::Totals { .. },
-                        ComparisonFailure::None
+                        |diagnostic|::Failure::None
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<StreamBuffers in StreamBuffers::Storage, StreamBuffers>(move storage);
                     |vm|::VirtualMemoryHost::deallocate(move retired);
@@ -513,7 +457,7 @@ machine compare_groups_loop(
     slots: @mutable [StreamBuffers],
     group_index: u64,
     totals: |counts|::Totals,
-    last_failure: ComparisonFailure
+    last_failure: |diagnostic|::Failure
 ) -> CompareGroupResult
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -578,9 +522,9 @@ machine compare_groups_loop(
                 root_count,
                 0u64,
                 0u64,
-                ComparisonFailure::None
+                |diagnostic|::Failure::None
             );
-            let next_failure: ComparisonFailure = match step.failed > 0 {
+            let next_failure: |diagnostic|::Failure = match step.failed > 0 {
                 true -> step.last_failure,
                 false -> last_failure
             };
@@ -630,7 +574,7 @@ machine compare_group_entries(
     root_count: u64,
     executed: u64,
     failed: u64,
-    last_failure: ComparisonFailure
+    last_failure: |diagnostic|::Failure
 ) -> CompareStep
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
@@ -669,7 +613,7 @@ machine compare_group_entries(
             ),
         _ -> {
             let symbol: u32 = discovered[root_index].symbol;
-            let failure: ComparisonFailure = blocks? compare_single_entry(
+            let failure: |diagnostic|::Failure = blocks? compare_single_entry(
                 source,
                 product,
                 binding,
@@ -689,12 +633,12 @@ machine compare_group_entries(
                 @mutable buffers.native_stdout[..],
                 @mutable buffers.native_stderr[..]
             );
-            let passed: bool = failure in ComparisonFailure::None;
+            let passed: bool = failure in |diagnostic|::Failure::None;
             let next_failed: u64 = match passed {
                 true -> failed,
                 false -> failed +| 1u64
             };
-            let next_failure: ComparisonFailure = match passed {
+            let next_failure: |diagnostic|::Failure = match passed {
                 true -> last_failure,
                 false -> failure
             };
@@ -743,7 +687,7 @@ machine compare_single_entry(
     psi_stderr: @mutable [u8],
     native_stdout: @mutable [u8],
     native_stderr: @mutable [u8]
-) -> ComparisonFailure
+) -> |diagnostic|::Failure
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
     terminates?
@@ -761,7 +705,7 @@ machine compare_single_entry(
         @mutable emission.artifact[..]
     );
     transition !published.ok || published.written == 0 || published.written > emission.artifact.length || published.entry_machine_id == 0 {
-        true -> ComparisonFailure::PsiFailed,
+        true -> |diagnostic|::Failure::PsiFailed,
         false -> {
             vm_state.cpu_observations = |storage|::CpuFeatureObservations::Absent;
             let psi_run: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
@@ -807,11 +751,11 @@ machine compare_single_entry(
             };
             let empty_files: [|file_obs|::ObservedFileEntry; 0] = [];
             match native_run {
-                NativeRunResult::Unavailable -> ComparisonFailure::NativeUnavailable,
-                NativeRunResult::EmissionFailed -> ComparisonFailure::NativeEmissionFailed,
-                NativeRunResult::StageFailed -> ComparisonFailure::NativeStageFailed,
-                NativeRunResult::SpawnFailed -> ComparisonFailure::NativeSpawnFailed,
-                NativeRunResult::Incomplete -> ComparisonFailure::NativeIncomplete,
+                NativeRunResult::Unavailable -> |diagnostic|::Failure::NativeUnavailable,
+                NativeRunResult::EmissionFailed -> |diagnostic|::Failure::NativeEmissionFailed,
+                NativeRunResult::StageFailed -> |diagnostic|::Failure::NativeStageFailed,
+                NativeRunResult::SpawnFailed -> |diagnostic|::Failure::NativeSpawnFailed,
+                NativeRunResult::Incomplete -> |diagnostic|::Failure::NativeIncomplete,
                 NativeRunResult::Observed { status as native_exit, stdout_length as native_out_len, stderr_length as native_err_len } -> {
                     let native_term: |assess|::NativeTermination = |assess|::NativeTermination {
                         target_profile: target,
@@ -852,12 +796,12 @@ machine compare_single_entry(
                     transition {
                         !assessed.failed -> {
                             |err|::ErrorConsole::write_line("passed on Psi interpreter, native; native/Psi comparison agrees");
-                            ComparisonFailure::None
+                            |diagnostic|::Failure::None
                         },
                         psi_status != |assess|::ENGINE_OK -> psi_failure_reason(psi_run.event),
-                        native_status == |assess|::ENGINE_INCOMPLETE -> ComparisonFailure::NativeIncomplete,
-                        native_status != |assess|::ENGINE_OK -> ComparisonFailure::NativeFailed,
-                        _ -> comparison_verdict_failure(assessed.compare_verdict)
+                        native_status == |assess|::ENGINE_INCOMPLETE -> |diagnostic|::Failure::NativeIncomplete,
+                        native_status != |assess|::ENGINE_OK -> |diagnostic|::Failure::NativeFailed,
+                        _ -> |diagnostic|::from_verdict(assessed, comparison)
                     }
                 }
             }
