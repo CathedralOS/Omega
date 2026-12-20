@@ -4381,20 +4381,25 @@ machine run_gate(
                     ((exp_c >> 24u32) & 255u32) as u8
                 ];
                 match observation.length >= 5u64 && |byte_buffer|::bytes_equal(@observation[0..5], @expected_prefix[..]) {
-                    false -> blocks? fail_exit_blocking(),
+                    false -> {
+                        write_stderr_line(|wire_frames|::unexpected_compiler_outcome(observation));
+                        blocks? fail_exit_blocking()
+                    },
                     true -> {
                         let tail: @[u8] = @observation[5..observation.length];
                         match config.expect_compile > 0u64 {
                             true ->
                                 match request_route {
                                     true ->
-                                        match (tail.length == 40u64 || tail.length == 48u64) && |byte_buffer|::bytes_equal(@tail[0..8], "\xffOCOUT\x01\x00")
-                                                && tail[8] == (config.expect_compile as u8) {
+                                        match |wire_frames|::ocout_refusal(config.expect_compile as u8, tail) {
                                             true -> {
                                                 write_stdout_line("Expected compiler refusal with its OCOUT frame");
                                                 blocks? pass_exit_blocking()
                                             },
-                                            false -> blocks? fail_exit_blocking()
+                                            false -> {
+                                                write_stderr_line("Compiler refusal lacks a matching OCOUT v1 frame");
+                                                blocks? fail_exit_blocking()
+                                            }
                                         },
                                     false ->
                                         match tail.length == 0u64 {
@@ -4407,7 +4412,10 @@ machine run_gate(
                                 },
                             false ->
                                 match tail.length == 0u64 {
-                                    true -> blocks? fail_exit_blocking(),
+                                    true -> {
+                                        write_stderr_line("Compiler exited successfully without an Alpha tape");
+                                        blocks? fail_exit_blocking()
+                                    },
                                     false ->
                                         match is_fixed {
                                             true ->

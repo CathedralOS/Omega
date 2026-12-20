@@ -185,3 +185,65 @@ public machine test_epsilon_historical_at()
             }
     }
 }
+
+public machine test_ocout_uses_the_assigned_coordinate_extent()
+    satisfies GateLibTests::run
+    crashes? Trap {
+    mutable frame: [u8; 49];
+    frame[0] = 255u8;
+    frame[1] = 79u8;
+    frame[2] = 67u8;
+    frame[3] = 79u8;
+    frame[4] = 85u8;
+    frame[5] = 84u8;
+    frame[6] = 1u8;
+    frame[8] = 1u8;
+    frame[9] = 1u8;
+    frame[12] = 1u8;
+    require_true(|wire_frames|::ocout_refusal(1u8, @frame[..40]));
+    require_true(!|wire_frames|::ocout_refusal(2u8, @frame[..40]));
+    require_true(!|wire_frames|::ocout_refusal(1u8, @frame[..39]));
+    require_true(!|wire_frames|::ocout_refusal(1u8, @frame[..48]));
+    frame[11] = 1u8;
+    require_true(!|wire_frames|::ocout_refusal(1u8, @frame[..40]));
+    frame[11] = 0u8;
+    frame[9] = 4u8;
+    require_true(!|wire_frames|::ocout_refusal(1u8, @frame[..48]));
+    frame[12] = 2u8;
+    require_true(|wire_frames|::ocout_refusal(1u8, @frame[..48]));
+    require_true(!|wire_frames|::ocout_refusal(1u8, @frame[..40]));
+    require_true(!|wire_frames|::ocout_refusal(1u8, @frame[..]));
+    frame[39] = 1u8;
+    require_true(!|wire_frames|::ocout_refusal(1u8, @frame[..48]));
+    frame[39] = 0u8;
+    frame[8] = 2u8;
+    frame[9] = 0u8;
+    frame[12] = 25u8;
+    frame[32] = 1u8;
+    require_true(|wire_frames|::ocout_refusal(2u8, @frame[..40]));
+    frame[16] = 1u8;
+    require_true(!|wire_frames|::ocout_refusal(2u8, @frame[..40]));
+    frame[9] = 3u8;
+    frame[12] = 39u8;
+    require_true(!|wire_frames|::ocout_refusal(2u8, @frame[..40]));
+    frame[12] = 36u8;
+    require_true(|wire_frames|::ocout_refusal(2u8, @frame[..40]));
+    frame[8] = 3u8;
+    frame[12] = 1u8;
+    frame[32] = 0u8;
+    require_true(|wire_frames|::ocout_refusal(3u8, @frame[..40]));
+    frame[7] = 1u8;
+    require_true(!|wire_frames|::ocout_refusal(3u8, @frame[..40]));
+}
+
+public machine test_compiler_halt_is_distinct_from_runner_success()
+    satisfies GateLibTests::run
+    crashes? Trap {
+    require_true(|byte_buffer|::bytes_equal(
+        |wire_frames|::unexpected_compiler_outcome("\x00\x02\x00\x00\x00"),
+        "Unexpected compiler outcome Incomplete (exit 2)"
+    ));
+    require_true(|byte_buffer|::bytes_equal(|wire_frames|::unexpected_compiler_outcome("\x00\x02"), "Truncated compiler observation"));
+    require_true(|byte_buffer|::bytes_equal(|wire_frames|::unexpected_compiler_outcome("\x01\x02\x00\x00\x00"), "Evaluator did not report a compiler exit"));
+    require_true(|byte_buffer|::bytes_equal(|wire_frames|::unexpected_compiler_outcome("\x00\x02\x00\x00\x01"), "Unexpected compiler exit code"));
+}
