@@ -35,7 +35,6 @@ machine incomplete(
                 |policy|::Reason::Adapter -> reason in |policy|::Reason::Adapter,
                 |policy|::Reason::PrivateFilesystem -> reason in |policy|::Reason::PrivateFilesystem,
                 |policy|::Reason::PsiDisabled -> reason in |policy|::Reason::PsiDisabled,
-                |policy|::Reason::NativeDisabled -> reason in |policy|::Reason::NativeDisabled,
                 |policy|::Reason::NativeRequired -> reason in |policy|::Reason::NativeRequired,
                 |policy|::Reason::NativeUnavailable -> reason in |policy|::Reason::NativeUnavailable,
                 |policy|::Reason::NoEngine -> reason in |policy|::Reason::NoEngine
@@ -99,7 +98,7 @@ public machine test_only_matching_selected_registrations_need_an_engine()
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..1], @entries[..], 2, psi) in |policy|::Result::Invalid);
 }
 
-public machine test_comparison_needs_both_engines_and_psi_cannot_satisfy_required_native()
+public machine test_comparison_schedules_permitted_engines_and_psi_cannot_satisfy_required_native()
     satisfies EnginePolicyTests::run
     crashes? Trap {
     mutable roster: |roster|::Plan;
@@ -119,10 +118,14 @@ public machine test_comparison_needs_both_engines_and_psi_cannot_satisfy_require
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
     check(roster.groups[1].engines.psi && roster.groups[1].engines.native && roster.groups[1].engines.native_required);
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 2));
-    check(incomplete(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, compare), |policy|::Reason::NativeDisabled));
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
+    check(roster.groups[1].engines.psi && !roster.groups[1].engines.native && roster.groups[1].engines.native_disabled);
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, psi) in |policy|::Result::Ready);
     check(|engines|::configure(@mutable groups[1].engines, 1, 1, 0));
     check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
+    check(|engines|::configure(@mutable groups[1].engines, 1, 0, 2));
+    check(|policy|::prepare(@mutable roster, @groups[..], @rows[..], @selected[..], @entries[..], 2, compare) in |policy|::Result::Ready);
+    check(!roster.groups[1].engines.psi && roster.groups[1].engines.native);
 }
 
 public machine test_build_schedules_each_permitted_host_engine()

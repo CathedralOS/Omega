@@ -304,7 +304,9 @@ machine run_single_entry(
             let native: |results|::Native = match {
                 plan.native_disabled -> |results|::Native::Disabled,
                 !plan.native || target != host -> |results|::Native::Unavailable,
-                compare -> blocks? |native_test|::run(directory, target, published, emission, native_stdout, native_stderr),
+                // A native-only invocation still needs service and exit
+                // checks when comparison was requested but Psi is disabled.
+                compare && plan.psi -> blocks? |native_test|::run(directory, target, published, emission, native_stdout, native_stderr),
                 _ -> {
                     let admission: |native_admission|::Result = |native_admission|::inspect(
                         @emission.artifact[..published.written],

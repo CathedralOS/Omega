@@ -38,7 +38,7 @@ public machine judge(
     native_stderr: @[u8]
 ) -> |diagnostic|::Failure {
     transition {
-        plan.psi != (psi in Psi::Ran) || (compare && !plan.psi) -> |diagnostic|::Failure::PsiFailed,
+        plan.psi != (psi in Psi::Ran) -> |diagnostic|::Failure::PsiFailed,
         _ -> {
             let psi_result: |diagnostic|::Failure = match psi {
                 Psi::Disabled -> |diagnostic|::Failure::None,
@@ -50,9 +50,10 @@ public machine judge(
             };
             match native {
                 Native::Disabled ->
-                    match plan.native_disabled && !plan.native && plan.psi && !plan.native_required && !compare {
-                        true -> psi_result,
-                        false -> |diagnostic|::Failure::NativeUnavailable { required: plan.native_required }
+                    match {
+                        !plan.native_disabled || plan.native || !plan.psi || plan.native_required ->
+                            |diagnostic|::Failure::NativeUnavailable { required: plan.native_required },
+                        _ -> single(psi_result, |diagnostic|::Failure::Disabled, compare)
                     },
                 Native::Unavailable -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeUnavailable { required: plan.native_required }),
                 Native::Unsupported -> missing(plan, compare, psi_result, |diagnostic|::Failure::NativeUnsupported),
@@ -71,7 +72,11 @@ public machine judge(
                         _ ->
                             match psi {
                                 Psi::Disabled ->
-                                    |expectations|::native(expected, registration, term, stdout_length, stderr_length, native_stdout, native_stderr),
+                                    single(
+                                        |diagnostic|::Failure::Disabled,
+                                        |expectations|::native(expected, registration, term, stdout_length, stderr_length, native_stdout, native_stderr),
+                                        compare
+                                    ),
                                 Psi::Ran { capture } ->
                                     |expectations|::pair(
                                         compare,
@@ -96,6 +101,19 @@ public machine judge(
     }
 }
 
+// One engine was explicitly disabled and the other ran. Keep the
+// observation even when the requested comparison cannot be made.
+machine single(
+    psi: |diagnostic|::Failure,
+    native: |diagnostic|::Failure,
+    compare: bool
+) -> |diagnostic|::Failure {
+    match {
+        !compare && (psi in |diagnostic|::Failure::None || native in |diagnostic|::Failure::None) -> |diagnostic|::Failure::None,
+        _ -> |diagnostic|::partial(psi, native, compare)
+    }
+}
+
 // Only pre-start unavailability may be skipped, and only after a
 // successful Psi run. A missing observation never permits comparison.
 machine missing(
@@ -106,7 +124,7 @@ machine missing(
 ) -> |diagnostic|::Failure {
     let unavailable: bool = native in |diagnostic|::Failure::NativeUnavailable || native in |diagnostic|::Failure::NativeUnsupported || native in |diagnostic|::Failure::NativeSpawnFailed;
     transition {
-        !plan.psi -> native,
+        !plan.psi -> |diagnostic|::partial(|diagnostic|::Failure::Disabled, native, compare),
         unavailable && !compare && !plan.native_required && psi in |diagnostic|::Failure::None -> psi,
         _ -> |diagnostic|::partial(psi, native, compare)
     }

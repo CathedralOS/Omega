@@ -7,6 +7,7 @@ use stream_difference.omg as streams;
 
 public data Failure [copy] {
     case None;
+    case Disabled;
     case PsiInvalid;
     case PsiWorkExhausted;
     case PsiFailed;
@@ -47,6 +48,7 @@ machine psi_report(
 ) -> |streams|::Report {
     match result {
         Failure::Expectations { psi,.. } -> psi,
+        Failure::Disabled -> |streams|::Report { termination: |streams|::End::Disabled, .. },
         Failure::None -> |streams|::Report { termination: |streams|::End::Returned, .. },
         Failure::PsiWorkExhausted -> |streams|::Report { termination: |streams|::End::WorkExhausted, .. },
         Failure::PsiIncomplete -> |streams|::Report { termination: |streams|::End::Incomplete, .. },
@@ -59,6 +61,7 @@ machine native_report(
 ) -> |streams|::Report {
     match result {
         Failure::Expectations { native,.. } -> native,
+        Failure::Disabled -> |streams|::Report { termination: |streams|::End::Disabled, .. },
         Failure::None -> |streams|::Report { termination: |streams|::End::Returned, .. },
         Failure::NativeUnavailable { required } ->
             |streams|::Report {
@@ -165,6 +168,7 @@ machine description(
         Failure::FilesDiffer -> "native/Psi comparison differs in observed files",
         Failure::TerminationUnverified -> "native/Psi comparison unavailable because the host cannot distinguish the exact termination",
         Failure::MissingObservation -> "native/Psi comparison unavailable because both observations are required",
+        Failure::Disabled -> "explicitly disabled by the Build group",
         Failure::None -> "registered test comparison failed"
     }
 }
