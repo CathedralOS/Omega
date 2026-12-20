@@ -507,6 +507,16 @@ pub fn selected_checked_provider_bodies(
     module: &TerminalModule,
     declaration: &BoundaryMachineDeclaration,
 ) -> Option<Vec<semantic_vocabulary::MachineId>> {
+    checked_provider_bodies(module, declaration).filter(|bodies| !bodies.is_empty())
+}
+
+/// An empty set means there is no installation for this requirement. Source
+/// operand checks can still use its public contract. It supplies no callee
+/// for effect inference and no evidence that a target can execute the call.
+pub(crate) fn checked_provider_bodies(
+    module: &TerminalModule,
+    declaration: &BoundaryMachineDeclaration,
+) -> Option<Vec<semantic_vocabulary::MachineId>> {
     let mut installations: Vec<(&str, _)> = Vec::new();
     selected_provider_choices(module, declaration, |target, identity, provider| {
         let key = (identity, provider);
@@ -565,11 +575,10 @@ fn selected_provider_choices<'a>(
         terminal_psi::TerminalIdentityIndex,
     ) -> Option<()>,
 ) -> Option<()> {
-    if module.interfaces.provider_selections.is_empty()
-        || !declaration
-            .declaration
-            .as_ref()
-            .is_some_and(|decl| decl.execution == terminal_psi::CheckedBoundaryExecution::Provider)
+    if !declaration
+        .declaration
+        .as_ref()
+        .is_some_and(|decl| decl.execution == terminal_psi::CheckedBoundaryExecution::Provider)
     {
         return None;
     }
@@ -590,10 +599,12 @@ fn selected_provider_choices<'a>(
         .identity;
     let service_text = module.identities.text(service_identity)?;
     let mut matched = false;
+    let mut complete = true;
     for choice in &module.interfaces.provider_selections {
         let Ok(schema) =
             module.service_schema(choice.schema_declaration, choice.schema_application)
         else {
+            complete = false;
             continue;
         };
         let covers_service = module.identities.text(choice.schema_application)
@@ -612,7 +623,8 @@ fn selected_provider_choices<'a>(
         )?;
         matched = true;
     }
-    matched.then_some(())
+    // A malformed schema cannot prove the absence of a selection.
+    (matched || complete).then_some(())
 }
 
 fn checked_candidate_body(
