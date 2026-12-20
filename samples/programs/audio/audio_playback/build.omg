@@ -1,5 +1,4 @@
 use audio_playback/audio_playback.omg;
-use {omega}/build/dependency.omg;
 use {omega}/language/core/memory/unsafe.omg as trust;
 use {omega}/language/core/process/external_binding.omg as native;
 
@@ -13,7 +12,6 @@ machine build(
     Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
     Build::enable_unsafe::<|trust|::RawMemoryRead>(builder);
     Build::enable_unsafe::<|trust|::RawMemoryWrite>(builder);
-    let system_registration: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
 
     Build::select_provider::<|audio_playback|::AudioPlayback, |audio_playback|::WindowsAudioPlayback>(builder, windows_x86_64);
     Build::select_provider::<|audio_playback|::AudioPlayback, |audio_playback|::WindowsAudioPlayback>(builder, windows_arm64);
