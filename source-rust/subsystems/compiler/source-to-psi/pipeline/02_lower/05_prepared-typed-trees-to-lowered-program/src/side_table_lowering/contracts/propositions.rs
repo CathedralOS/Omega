@@ -2244,8 +2244,8 @@ pub(super) fn const_bindings_from_type_params(
             }
             continue;
         }
-        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg) {
-            if let Some(const_val) = context.prepared.const_value(const_id)
+        if prepared_source::side_table::decode_spec_const_value(raw_arg).is_some() {
+            if let Some(const_val) = context.resolve_spec_const_value(raw_arg)
                 && let Some((term, scalar_ty)) =
                     scalar_term_from_prepared_const(const_val, carrier_from_param)
             {

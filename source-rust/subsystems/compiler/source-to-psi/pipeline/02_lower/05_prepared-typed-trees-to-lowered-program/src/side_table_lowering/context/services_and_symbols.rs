@@ -18,6 +18,32 @@ pub(super) enum EvaluatedConstArg {
 }
 
 impl<'a> SideTableContext<'a> {
+    /// Resolves both Stage 04 `PreparedConstValue` handles (`SPEC_ARG_CONST_VALUE_TAG`)
+    /// and Stage 05 locally interned `u64`/`bool` const arguments (`LOCAL_EVALUATED_CONST_ARG_BIT`).
+    pub(in super::super) fn resolve_spec_const_value(
+        &self,
+        raw_arg: u32,
+    ) -> Option<PreparedConstValue> {
+        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_TRUE {
+            return Some(PreparedConstValue::Bool(true));
+        }
+        if raw_arg == LOCAL_EVALUATED_CONST_BOOL_FALSE {
+            return Some(PreparedConstValue::Bool(false));
+        }
+        if (raw_arg & 0xE000_0000)
+            == (prepared_source::side_table::SPEC_ARG_CONST_VALUE_TAG
+                | LOCAL_EVALUATED_CONST_ARG_BIT)
+        {
+            return self
+                .evaluated_const_u64_args
+                .get((raw_arg & 0x1fff_ffff) as usize)
+                .copied()
+                .map(PreparedConstValue::Uint);
+        }
+        let const_id = prepared_source::side_table::decode_spec_const_value(raw_arg)?;
+        self.prepared.const_value(const_id)
+    }
+
     pub(super) fn intern_evaluated_const_bool_arg(&self, value: bool) -> u32 {
         if value {
             LOCAL_EVALUATED_CONST_BOOL_TRUE
