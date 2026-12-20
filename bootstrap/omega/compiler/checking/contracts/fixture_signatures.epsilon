@@ -259,9 +259,15 @@ machine OmegaScalarCompiler::required_signature_parameter(@mutable self, source:
     }
 }
 
+machine OmegaSourceSet::owns_fixture_declaration(@mutable self, file: i32, coordinate: i32) -> i32 {
+    let unit: i32 = self.unit_at(coordinate);
+    return (unit >= 0) && (self.units[unit].package == self.units[file].package);
+}
+
 // Ordinary publication joins declarations only. The test runner owns
-// specialization and execution. Keep the callback alias and adapter in the
-// requirement's file so a same-spelled fixture in another file cannot match.
+// specialization and execution. Resolve each signature in its declaring
+// file. The adapter and callback must belong to the requirement's package,
+// and the parameter carriers below must identify the same declarations.
 machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], file: i32,
     required: OmegaCallableSignatureSyntax, fixture: i32) -> i32 {
     transition fixture >= 0 {
@@ -271,7 +277,7 @@ machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], 
     machine adapter(item: OmegaMachineSyntax) {
         // A callback can take no arguments. Compare arity and effects at
         // the callable signature, including for parameterless requirements.
-        transition (self.parser.sources.unit_at(item.start) == file) && (item.state_count > 0) {
+        transition (self.parser.sources.owns_fixture_declaration(file, item.start) == 1) && (item.state_count > 0) {
             true -> header(item, self.parser.machine_states[item.first_state])
             _ -> 0
         }
@@ -293,7 +299,7 @@ machine OmegaScalarCompiler::registration_fixture(@mutable self, source: @[u8], 
         }
     }
     machine declaration(item: OmegaMachineSyntax, row: OmegaTypeAliasSyntax) {
-        transition (self.parser.sources.unit_at(row.start) == file) && (row.static_parameter_count == 0) &&
+        transition (self.parser.sources.owns_fixture_declaration(file, row.start) == 1) && (row.static_parameter_count == 0) &&
             (row.asserts_multiplicity == 0) && ((item.is_public == 0) || (row.is_public == 1)) {
             true -> target(item, self.parser.type_references[row.target])
             _ -> 0

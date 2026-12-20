@@ -1356,6 +1356,7 @@ CLI_DEPENDENCIES = {
         'compiler_psi_to_code',
     ),
     'application_test_groups': (
+        'build_evaluation_host_test_groups',
         'build_entry', 'compiler_source_to_psi', 'compiler_driver_product_declarations',
         'symbol_table', 'typed_trees_type_system_indices', 'syntax_trees_text',
         'source_admission', 'build_evaluation_host_results', 'build_evaluation_result',
@@ -1407,7 +1408,7 @@ CLI_DEPENDENCIES = {
     'build_evaluation_host_product_queries': ('compiler_foundation', 'wire',),
     'build_evaluation_host_test_groups': (),
     'build_host_requests': ('compiler_foundation', 'omega_source_text', 'source_admission',),
-    'build_evaluation_host_results': ('build_host_requests', 'compiler_foundation', 'psi_artifact_wire',),
+    'build_evaluation_host_results': ('build_evaluation_host_test_groups', 'build_host_requests', 'compiler_foundation', 'psi_artifact_wire',),
     'build_evaluation_result': (
         'omega_record_storage', 'build_evaluation_host_results', 'symbol_table', 'psi_artifact_wire',
     ),

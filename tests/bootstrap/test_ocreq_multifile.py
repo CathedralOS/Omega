@@ -30,6 +30,7 @@ class OcreqMultifileTests(unittest.TestCase):
                 "service-grant",
                 "service-grant-child",
                 "service-grant-transitive",
+                "cross-file-fixture",
                 "local-build-dep-group",
                 "local-build-app-group",
                 "local-build-dep-group-fixture",
