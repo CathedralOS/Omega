@@ -2916,16 +2916,32 @@ machine OmegaScalarCompiler::same_unsigned_term(@mutable self, a: i32, b: i32) -
 
 // If a <= limit - b, the mathematical sum a+b fits wherever limit fits.
 // The subtraction must already have passed its own Exact underflow check.
+// When strength == 0 (non-strict SumWithinCarrier) and either unsigned addend
+// is <= 0 (e.g., from `count == 0u64`), a + b equals the other addend and
+// fits in `width` bits whenever both addends fit in `width` bits.
 machine OmegaScalarCompiler::prove_sum_from_difference(
     @mutable self, left: i32, right: i32, width: i32, subject: i32, other: i32,
     strength: i32, strict: i32, scope: i32, scope_truth: i32, depth: i32, use_active: i32, stable_only: i32
 ) -> i32 {
     let value: i32 = self.immutable_value_source(other);
-    transition self.value_kinds[value] {
-        OmegaCheckedValueKind::ExactSubtraction -> difference(value, self.parser.binary_expressions[self.value_payloads[value]])
-        OmegaCheckedValueKind::ExactWordArithmetic -> word_sub(value, self.parser.binary_expressions[self.parser.expressions[value].payload0])
-        OmegaCheckedValueKind::WidthBoundArithmetic -> word_sub(value, self.parser.binary_expressions[self.parser.expressions[value].payload0])
-        _ -> 0
+    transition (strength == 0) && (self.literal_equals_word(value, 0, 0) == 1) {
+        true -> zero_addend()
+        _ -> diff_kind(value)
+    }
+    machine zero_addend() {
+        let lw: i32 = omega_unsigned_width(self.cell_types[98304 + left]);
+        let rw: i32 = omega_unsigned_width(self.cell_types[98304 + right]);
+        return (lw > 0) && (lw <= width) && (rw > 0) && (rw <= width) &&
+            ((self.same_sum_place_at(subject, left, 0, -1) == 1) ||
+             (self.same_sum_place_at(subject, right, 0, -1) == 1));
+    }
+    machine diff_kind(value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::ExactSubtraction -> difference(value, self.parser.binary_expressions[self.value_payloads[value]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_sub(value, self.parser.binary_expressions[self.parser.expressions[value].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_sub(value, self.parser.binary_expressions[self.parser.expressions[value].payload0])
+            _ -> 0
+        }
     }
     machine word_sub(value: i32, row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
@@ -6163,6 +6179,8 @@ machine OmegaScalarCompiler::call_bool_implies_goal(
         OmegaGuardGoal::SumCeiling{left, right, low, high} ->
             check_sum_call(left, right, low, high, 0, self.value_payloads[expression],
                 self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        OmegaGuardGoal::SumCeilingAt{left, left_offset, left_field, right, right_offset, right_field, low, high} ->
+            check_sum_at(left, left_offset, left_field, right, right_offset, right_field, low, high)
         OmegaGuardGoal::SumWithinCarrier{left, right, width} ->
             check_sum_carrier(left, right, width, 0, self.value_payloads[expression],
                 self.parser.call_expressions[self.parser.expressions[expression].payload0])
@@ -6170,6 +6188,14 @@ machine OmegaScalarCompiler::call_bool_implies_goal(
             check_sum_carrier(left, right, width, 1, self.value_payloads[expression],
                 self.parser.call_expressions[self.parser.expressions[expression].payload0])
         _ -> 0
+    }
+    machine check_sum_at(left: i32, left_offset: i32, left_field: i32,
+        right: i32, right_offset: i32, right_field: i32, low: i32, high: i32) {
+        transition (left_offset <= 0) && (left_field < 0) && (right_offset <= 0) && (right_field < 0) {
+            true -> check_sum_call(left, right, low, high, 0, self.value_payloads[expression],
+                self.parser.call_expressions[self.parser.expressions[expression].payload0])
+            _ -> 0
+        }
     }
     machine check_sum_carrier(left: i32, right: i32, width: i32, strict: i32,
         callee: i32, call: OmegaCallExpressionSyntax) {

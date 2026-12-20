@@ -1,0 +1,103 @@
+data OutTable {
+    rows: [u64; 16];
+    count: u64;
+}
+
+data Scratch [copy] {
+    bytes: u64;
+}
+
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+machine touch(
+    st: @mutable Scratch
+) -> bool {
+    st.bytes = 7u64;
+    true
+}
+
+machine contains_span(
+    table: @OutTable,
+    span: Span
+) -> bool
+    ensures !result || (span.start <= table.rows.length && span.count <= table.rows.length - span.start) {
+    transition {
+        span.start > table.rows.length || span.count > table.rows.length - span.start -> false,
+        _ -> true
+    }
+}
+
+machine update_joined(
+    out: @mutable OutTable,
+    st: @mutable Scratch,
+    count: u64
+) -> u64 {
+    let first: u64 = out.count;
+    let args_ok: bool = match count == 0u64 {
+        true -> {
+            st.bytes = 0u64;
+            true
+        },
+        false ->
+            first <= out.rows.length && count <= out.rows.length - first && touch(st)
+    };
+    transition !args_ok {
+        true -> 0u64,
+        false -> {
+            out.count = first + count;
+            out.count
+        }
+    }
+}
+
+machine update_swapped_zero(
+    out: @mutable OutTable,
+    st: @mutable Scratch,
+    count: u64
+) -> u64 {
+    let first: u64 = out.count;
+    let args_ok: bool = match 0u64 == count {
+        true -> {
+            st.bytes = 1u64;
+            true
+        },
+        false ->
+            first <= out.rows.length && count <= out.rows.length - first
+    };
+    transition !args_ok {
+        true -> 0u64,
+        false -> first + count
+    }
+}
+
+machine slice_len_via_call(
+    table: @OutTable,
+    span: Span
+) -> u64 {
+    let start: u64 = span.start;
+    let count: u64 = span.count;
+    transition contains_span(table, span) {
+        false -> 0u64,
+        true -> {
+            let view: @[u64] = @table.rows[start..start + count];
+            view.length
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable out: OutTable;
+    out.count = 10u64;
+    mutable st: Scratch = Scratch { bytes: 9u64 };
+    let r1: u64 = update_joined(@mutable out, @mutable st, 0u64);
+    let r2: u64 = update_joined(@mutable out, @mutable st, 5u64);
+    let r3: u64 = update_swapped_zero(@mutable out, @mutable st, 0u64);
+    let r4: u64 = slice_len_via_call(@out, Span { start: 2u64, count: 4u64 });
+    transition r1 == 10u64 && r2 == 15u64 && r3 == 15u64 && r4 == 4u64 && st.bytes == 1u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}

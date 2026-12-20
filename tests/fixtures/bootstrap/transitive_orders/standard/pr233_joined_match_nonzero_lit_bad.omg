@@ -1,0 +1,30 @@
+data OutTable {
+    rows: [u64; 16];
+    count: u64;
+}
+
+data Scratch [copy] {
+    bytes: u64;
+}
+
+public machine main() -> u8 {
+    mutable out: OutTable;
+    out.count = 18446744073709551615u64;
+    mutable st: Scratch = Scratch { bytes: 0u64 };
+    let first: u64 = out.count;
+    let count: u64 = 1u64;
+    let args_ok: bool = match count == 1u64 {
+        true -> {
+            st.bytes = 0u64;
+            true
+        },
+        false -> first <= out.rows.length && count <= out.rows.length - first
+    };
+    transition !args_ok {
+        true -> 1u8,
+        false -> {
+            out.count = first + count;
+            42u8
+        }
+    }
+}

@@ -1,0 +1,38 @@
+data OutTable {
+    rows: [u64; 16];
+    count: u64;
+}
+
+data Scratch [copy] {
+    bytes: u64;
+}
+
+machine bad_mutated(
+    out: @mutable OutTable,
+    st: @mutable Scratch,
+    init_count: u64
+) -> u64 {
+    let first: u64 = out.count;
+    mutable count: u64 = init_count;
+    let args_ok: bool = match count == 0u64 {
+        true -> {
+            st.bytes = 0u64;
+            true
+        },
+        false -> first <= out.rows.length && count <= out.rows.length - first
+    };
+    count = 1u64;
+    transition !args_ok {
+        true -> 0u64,
+        false -> first + count
+    }
+}
+
+public machine main() -> u8 {
+    mutable out: OutTable;
+    mutable st: Scratch = Scratch { bytes: 0u64 };
+    transition bad_mutated(@mutable out, @mutable st, 0u64) == 1u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
