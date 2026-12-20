@@ -130,6 +130,9 @@ const STATUS_OBJECT_PATH_NOT_FOUND: i32 = -1073741766; // 0xC000003A
 const STATUS_NOT_SAME_DEVICE: i32 = -1073741612; // 0xC00000D4
 const STATUS_TOO_MANY_OPENED_FILES: i32 = -1073741537; // 0xC000011F
 
+const FILE_DIRECTORY_INFO_CLASS: u32 = 1;
+const FILE_NAMES_INFO_CLASS: u32 = 12;
+
 const FILE_BASIC_INFO_CLASS: i32 = 0;
 const FILE_STANDARD_INFO_CLASS: u32 = 1;
 const FILE_DISPOSITION_INFO_CLASS: i32 = 4;
@@ -1105,6 +1108,9 @@ impl WindowsFilesystem {
             Ok(issued) => issued.handle.as_raw_handle() as HANDLE,
             Err(_) => return (STATUS_INVALID_HANDLE, i64::from(STATUS_INVALID_HANDLE), 0),
         };
+        if class != FILE_DIRECTORY_INFO_CLASS && class != FILE_NAMES_INFO_CLASS {
+            return (STATUS_ACCESS_DENIED, i64::from(STATUS_ACCESS_DENIED), 0);
+        }
         let Ok(len) = u32::try_from(output.len()) else {
             return (
                 STATUS_INVALID_PARAMETER,
@@ -1986,6 +1992,13 @@ mod tests {
                 0
             );
             assert_eq!(fs.last_error(), ERROR_ACCESS_DENIED);
+        }
+        // Unadmitted `NtQueryDirectoryFile` information classes are refused.
+        for forbidden_dir_class in [2u32, 3, 37] {
+            assert_eq!(
+                fs.nt_query_directory_file(root_handle, forbidden_dir_class, &mut leak_buf, 1, 1),
+                (STATUS_ACCESS_DENIED, i64::from(STATUS_ACCESS_DENIED), 0)
+            );
         }
         assert_eq!(fs.close_handle(root_handle), 1);
 

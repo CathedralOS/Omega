@@ -23,6 +23,17 @@ fn clamp_pipe_timeout_millis(timeout: std::time::Duration) -> u32 {
     timeout.as_millis().clamp(1, u128::from(u32::MAX - 1)) as u32
 }
 
+#[cfg(any(windows, test))]
+fn encode_wide_pipe_name(text: &str) -> std::io::Result<Vec<u16>> {
+    if text.contains('\0') {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "native worker pipe name contains NUL",
+        ));
+    }
+    Ok(text.encode_utf16().chain([0]).collect())
+}
+
 #[cfg(unix)]
 mod unix {
     use super::{MINIMUM_PRIVATE_FD, validate_private_descriptor};
@@ -145,8 +156,8 @@ mod windows {
         timeout: Duration,
     }
 
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain([0]).collect()
+    fn wide(text: &str) -> io::Result<Vec<u16>> {
+        super::encode_wide_pipe_name(text)
     }
     fn milliseconds(timeout: Duration) -> u32 {
         super::clamp_pipe_timeout_millis(timeout)
@@ -178,9 +189,10 @@ mod windows {
             r"\\.\pipe\omega-native-provider-{}-{instant}-{ordinal}",
             std::process::id()
         );
+        let wide_name = wide(&name)?;
         let handle = owned(unsafe {
             CreateNamedPipeW(
-                wide(&name).as_ptr(),
+                wide_name.as_ptr(),
                 PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_REJECT_REMOTE_CLIENTS,
                 1,
@@ -238,9 +250,10 @@ mod windows {
         parent_process: u32,
         timeout: Duration,
     ) -> io::Result<Channel> {
+        let wide_name = wide(name)?;
         let handle = owned(unsafe {
             CreateFileW(
-                wide(name).as_ptr(),
+                wide_name.as_ptr(),
                 GENERIC_READ | GENERIC_WRITE,
                 0,
                 std::ptr::null(),
@@ -411,6 +424,19 @@ mod tests {
         assert_eq!(
             clamp_pipe_timeout_millis(Duration::from_secs(u64::from(u32::MAX))),
             u32::MAX - 1
+        );
+
+        assert_eq!(
+            encode_wide_pipe_name(r"\\.\pipe\omega-test").unwrap(),
+            "\\\\.\\pipe\\omega-test\0"
+                .encode_utf16()
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            encode_wide_pipe_name("\\\\.\\pipe\\omega\0tail")
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::InvalidInput
         );
     }
 }

@@ -347,6 +347,9 @@ impl PrivateLinuxFilesystem {
                     K::Value(flags),
                 ],
             ) => {
+                if *flags & !(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH) != 0 {
+                    return Err(EINVAL);
+                }
                 let node = if path.to_bytes().is_empty() && *flags & AT_EMPTY_PATH != 0 {
                     self.directory_operand_node(*at)?
                 } else {
@@ -447,6 +450,9 @@ impl PrivateLinuxFilesystem {
                     K::Value(flags),
                 ],
             ) => {
+                if *flags & !AT_SYMLINK_NOFOLLOW != 0 {
+                    return Err(EINVAL);
+                }
                 let follow = *flags & AT_SYMLINK_NOFOLLOW == 0;
                 let node = self.existing(*at, path.to_bytes(), follow)?;
                 self.chown(node, *uid, *gid).map(|()| 0)
