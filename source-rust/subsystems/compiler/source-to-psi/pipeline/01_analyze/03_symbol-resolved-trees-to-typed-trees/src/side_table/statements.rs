@@ -1537,6 +1537,7 @@ impl<'input> SideTableTyper<'input> {
                     let borrows_local = local.initial_value.is_valid()
                         && self.expression_borrows_local(local.initial_value);
                     self.local_bindings.push(LocalBindingEntry {
+                        type_reference: local.type_reference,
                         symbol_id: local_symbol,
                         name_text: local_name.to_owned(),
                         type_id: local_type,
@@ -2206,6 +2207,7 @@ impl<'input> SideTableTyper<'input> {
                 self.bind_symbol_type(s, bound_ty);
             }
             self.local_bindings.push(LocalBindingEntry {
+                type_reference: destructure.application_type,
                 symbol_id: sym,
                 name_text: ident.as_str(self.ast).to_owned(),
                 type_id: bound_ty,
@@ -2257,6 +2259,7 @@ impl<'input> SideTableTyper<'input> {
                 match &field.action {
                     MatchFieldAction::Bind(bound_ident) => {
                         self.local_bindings.push(LocalBindingEntry {
+                            type_reference: TypeReferenceHandle::invalid(),
                             symbol_id: None,
                             name_text: bound_ident.as_str(self.ast).to_owned(),
                             type_id: TypeId::UNIT,
@@ -2624,7 +2627,7 @@ impl<'input> SideTableTyper<'input> {
 
         for (position, field) in self.ast.expressions.match_fields(fields).iter().enumerate() {
             let field_name = field.member.as_str(self.ast);
-            let raw_field_type = owner_symbol.and_then(|owner| {
+            let field_declaration = owner_symbol.and_then(|owner| {
                 if let Some(var_name) = variant_name
                     && let Some(variant) = self.lookup_variant_by_owner_and_name(owner, var_name)
                 {
@@ -2635,18 +2638,20 @@ impl<'input> SideTableTyper<'input> {
                             (!field_name.is_empty() && pf.field_name == field_name)
                                 || (field_name.is_empty() && pf.field_index == position as u32)
                         })
-                        .map(|pf| pf.field_type);
+                        .map(|payload| (payload.field_type, payload.field_type_ref));
                 }
-                if !field_name.is_empty() {
-                    self.lookup_data_field_by_name(owner, field_name)
-                        .map(|(_, ty)| ty)
+                let &index = if field_name.is_empty() {
+                    self.data_field_by_position.get((owner, position as u32))?
                 } else {
-                    self.lookup_data_field_by_position(owner, position as u32)
-                        .map(|(_, ty)| ty)
-                }
+                    self.data_field_by_name.get(owner, field_name)?
+                };
+                let declaration = self.data_fields.get(index)?;
+                Some((declaration.field_type, declaration.field_type_ref))
             });
-            let mut field_type =
-                raw_field_type.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
+            let field_reference = field_declaration
+                .map_or(TypeReferenceHandle::invalid(), |(_, reference)| reference);
+            let mut field_type = field_declaration
+                .map(|(ty, _)| substitute_type(&mut self.typed.type_pool, ty, &bindings));
             let target_is_mutable_ref = self.typed.type_pool.row(target_type).is_some_and(|row| {
                 row.kind == TypeKind::Reference && row.data_second == REFERENCE_ACCESS_MUTABLE
             });
@@ -2666,6 +2671,7 @@ impl<'input> SideTableTyper<'input> {
             match &field.action {
                 MatchFieldAction::Bind(bound_ident) => {
                     self.local_bindings.push(LocalBindingEntry {
+                        type_reference: field_reference,
                         symbol_id: None,
                         name_text: bound_ident.as_str(self.ast).to_owned(),
                         type_id: field_type.unwrap_or(TypeId::UNIT),

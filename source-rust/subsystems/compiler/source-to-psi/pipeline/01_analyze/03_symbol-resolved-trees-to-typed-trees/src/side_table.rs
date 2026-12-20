@@ -608,6 +608,7 @@ struct TypeAliasEntry {
 
 #[derive(Debug, Clone)]
 struct LocalBindingEntry {
+    type_reference: TypeReferenceHandle,
     symbol_id: Option<SymbolId>,
     name_text: String,
     type_id: TypeId,
@@ -813,8 +814,8 @@ struct SideTableTyper<'input> {
         Vec<TypeId>,
     )>,
     data_fields: Vec<DataFieldEntry<'input>>,
-    data_field_by_name: FlatStrFnvMap<'input, (u32, TypeId)>,
-    data_field_by_position: FlatFnvMap<(u32, u32), (u32, TypeId)>,
+    data_field_by_name: FlatStrFnvMap<'input, usize>,
+    data_field_by_position: FlatFnvMap<(u32, u32), usize>,
     data_variants: Vec<DataVariantEntry<'input>>,
     data_variant_by_name: FlatStrFnvMap<'input, usize>,
     data_variant_by_ordinal: FlatFnvMap<(u32, u32), usize>,
@@ -1068,11 +1069,11 @@ impl<'input> SideTableTyper<'input> {
         self.data_field_by_name.insert(
             entry.owner_symbol,
             entry.field_name,
-            (entry.field_index, entry.field_type),
+            self.data_fields.len(),
         );
         self.data_field_by_position.insert(
             (entry.owner_symbol, entry.field_index),
-            (entry.field_index, entry.field_type),
+            self.data_fields.len(),
         );
         self.data_fields.push(entry);
     }
@@ -1083,9 +1084,9 @@ impl<'input> SideTableTyper<'input> {
         owner_symbol: u32,
         field_name: &str,
     ) -> Option<(u32, TypeId)> {
-        self.data_field_by_name
-            .get(owner_symbol, field_name)
-            .copied()
+        let &index = self.data_field_by_name.get(owner_symbol, field_name)?;
+        let field = self.data_fields.get(index)?;
+        Some((field.field_index, field.field_type))
     }
 
     #[inline]
@@ -1094,9 +1095,9 @@ impl<'input> SideTableTyper<'input> {
         owner_symbol: u32,
         position: u32,
     ) -> Option<(u32, TypeId)> {
-        self.data_field_by_position
-            .get((owner_symbol, position))
-            .copied()
+        let &index = self.data_field_by_position.get((owner_symbol, position))?;
+        let field = self.data_fields.get(index)?;
+        Some((field.field_index, field.field_type))
     }
 
     fn push_lifetimes(

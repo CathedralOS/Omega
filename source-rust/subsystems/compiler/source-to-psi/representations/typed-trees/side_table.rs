@@ -1664,6 +1664,7 @@ pub struct TypedSideTable {
     pub expr_result_routes: Vec<u8>,
     pub coercions: Vec<CoercionEntry>,
     pub member_fields: Vec<MemberFieldEntry>,
+    generic_binding_references: Vec<(u32, u32)>,
     pub call_targets: Vec<CallTargetEntry>,
     carrier_domains: Vec<(u32, u32)>,
     build_only_machines: Vec<u32>,
@@ -1681,6 +1682,8 @@ pub struct TypedSideTable {
     coercions_index: SparseEntryIndex,
     #[record(skip)]
     member_fields_index: ExpressionEntryIndex,
+    #[record(skip)]
+    generic_binding_references_index: SparseEntryIndex,
     #[record(skip)]
     call_targets_index: ExpressionEntryIndex,
     #[record(skip)]
@@ -1706,6 +1709,7 @@ impl PartialEq for TypedSideTable {
             && self.expr_result_routes == other.expr_result_routes
             && self.coercions == other.coercions
             && self.member_fields == other.member_fields
+            && self.generic_binding_references == other.generic_binding_references
             && self.call_targets == other.call_targets
             && self.carrier_domains == other.carrier_domains
             && self.build_only_machines == other.build_only_machines
@@ -1740,6 +1744,7 @@ impl TypedSideTable {
             expr_result_routes: vec![0; counts.expression_count],
             coercions: Vec::new(),
             member_fields: Vec::new(),
+            generic_binding_references: Vec::new(),
             call_targets: Vec::new(),
             carrier_domains: Vec::new(),
             build_only_machines: Vec::new(),
@@ -1755,6 +1760,7 @@ impl TypedSideTable {
             metrics: TypedMetrics::default(),
             coercions_index: SparseEntryIndex::default(),
             member_fields_index: ExpressionEntryIndex::Empty,
+            generic_binding_references_index: SparseEntryIndex::default(),
             call_targets_index: ExpressionEntryIndex::Empty,
             trait_method_calls_index: ExpressionEntryIndex::Empty,
             applied_call_arguments_index: SparseEntryIndex::default(),
@@ -1862,6 +1868,31 @@ impl TypedSideTable {
             hash_u32_key,
         )?;
         Some(self.coercions[position])
+    }
+
+    /// Keep the declaration behind a generic binding use. Its pooled type
+    /// can share a carrier with a differently qualified application.
+    pub fn record_generic_binding_reference(
+        &mut self,
+        expression_slot: u32,
+        type_reference_slot: u32,
+    ) {
+        self.generic_binding_references_index.record(
+            &mut self.generic_binding_references,
+            (expression_slot, type_reference_slot),
+            |entry| entry.0,
+            hash_u32_key,
+        );
+    }
+
+    pub fn generic_binding_reference(&self, expression_slot: u32) -> Option<u32> {
+        let position = self.generic_binding_references_index.find(
+            &self.generic_binding_references,
+            expression_slot,
+            |entry| entry.0,
+            hash_u32_key,
+        )?;
+        Some(self.generic_binding_references[position].1)
     }
 
     /// Records or updates a sparse member-field binding keyed by `expression_slot` in O(1) amortized time.

@@ -1392,10 +1392,18 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                 }
-                if let Some(local_type) = self
-                    .lookup_local(resolved_symbol, name_text)
-                    .map(|entry| entry.type_id)
-                {
+                if let Some(binding) = self.lookup_local(resolved_symbol, name_text) {
+                    let local_type = binding.type_id;
+                    let pool = &self.typed.type_pool;
+                    if binding.type_reference.is_valid()
+                        && pool.kind(pool.peel_references(local_type))
+                            == Some(TypeKind::GenericInstance)
+                        && let Some(slot) = self.dense_index.expression_slot(handle)
+                        && let Some(reference) =
+                            self.dense_index.type_reference_slot(binding.type_reference)
+                    {
+                        self.typed.record_generic_binding_reference(slot, reference);
+                    }
                     Some(local_type)
                 } else if let Some(symbol) = resolved_symbol {
                     if let Some(symbol_type) = self.symbol_type(symbol) {
