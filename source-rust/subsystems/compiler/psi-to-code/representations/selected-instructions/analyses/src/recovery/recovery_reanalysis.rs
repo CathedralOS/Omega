@@ -99,6 +99,7 @@ impl PartialLegalityRecoveryFacts {
             let legality = match allocation_legality::compute::compute_function_reusing(
                 index,
                 &ranges,
+                &function.blocks,
                 &evex.eligible(index),
                 availability,
                 physical,
@@ -228,6 +229,7 @@ pub fn reanalyze_single_function_legality(
     match allocation_legality::compute::compute_function_reusing(
         0,
         &ranges,
+        &function.blocks,
         &allocation_legality::compute::EvexVl::new(plan).eligible(0),
         availability,
         physical,
@@ -391,6 +393,7 @@ impl UnsealedRecoveryFacts {
                 let legality = allocation_legality::compute::compute_function_reusing(
                     index,
                     &ranges,
+                    &function.blocks,
                     &evex.eligible(index),
                     availability,
                     physical,

@@ -1457,6 +1457,16 @@ fn promotes_vec256_chained_ops_and_eliminates_local_slot_round_trips() {
 
 #[test]
 fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
+    check_wide_accumulator(false, false);
+}
+
+#[test]
+fn promotes_ymm_and_zmm_loop_accumulators_across_direct_calls() {
+    check_wide_accumulator(false, true);
+    check_wide_accumulator(true, true);
+}
+
+fn check_wide_accumulator(use_zmm: bool, with_call: bool) {
     use register_model::RegisterClassId;
     use selected_instructions::{SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole};
     use semantic_vocabulary::{OperationId, PlaceId};
@@ -1468,9 +1478,27 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
     let fa_key = keys.frame_address.unwrap();
     let load64_key = keys.load64.unwrap();
     let store_key = keys.store.unwrap();
-    let load256_key = keys.packed_load_256.unwrap();
-    let store256_key = keys.packed_store_256.unwrap();
-    let fma_key = keys.packed_fma_f32x8_reg.unwrap();
+    let (width, load_key, store_wide_key, fma_key, load, store, fma) = if use_zmm {
+        (
+            64,
+            keys.packed_load_512.unwrap(),
+            keys.packed_store_512.unwrap(),
+            keys.packed_fma_f32x16.unwrap(),
+            SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
+            SelectedInstructionKind::PackedStore512 { byte_offset: 0 },
+            SelectedInstructionKind::PackedFmaF32x16,
+        )
+    } else {
+        (
+            32,
+            keys.packed_load_256.unwrap(),
+            keys.packed_store_256.unwrap(),
+            keys.packed_fma_f32x8_reg.unwrap(),
+            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
+            SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+            SelectedInstructionKind::PackedFmaF32x8Reg,
+        )
+    };
     let jump_key = keys.jump;
     let br_key = keys.conditional_branch;
     let ret_key = keys.return_unit;
@@ -1478,14 +1506,15 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
     let fa_row = env.constraint(fa_key).unwrap();
     let load64_row = env.constraint(load64_key).unwrap();
     let store_row = env.constraint(store_key).unwrap();
-    let load256_row = env.constraint(load256_key).unwrap();
-    let store256_row = env.constraint(store256_key).unwrap();
+    let load_row = env.constraint(load_key).unwrap();
+    let store_wide_row = env.constraint(store_wide_key).unwrap();
     let fma_row = env.constraint(fma_key).unwrap();
     let br_row = env.constraint(br_key).unwrap();
 
     let gpr_class = fa_row.operands[0].class;
-    let vec256_class = load256_row.operands[1].class;
-    let u256_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 256).unwrap());
+    let vector_class = load_row.operands[1].class;
+    let vector_type =
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, width * 8).unwrap());
 
     let acc_slot = LocalStorageSlotId::StructuralBlockParameter {
         block: BlockId::new(2).unwrap(),
@@ -1505,12 +1534,8 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
     let p_next_body = VirtualRegisterId(6);
     let v_acc = VirtualRegisterId(7);
     let v_next = VirtualRegisterId(8);
-    let q0 = VirtualRegisterId(9);
-    let q1 = VirtualRegisterId(10);
-    let q2 = VirtualRegisterId(11);
-    let q3 = VirtualRegisterId(12);
-    let p_acc_exit = VirtualRegisterId(13);
-    let e0 = VirtualRegisterId(14);
+    let p_acc_exit = VirtualRegisterId(9);
+    let e0 = VirtualRegisterId(10);
 
     let scratch = |id: VirtualRegisterId,
                    class: RegisterClassId,
@@ -1528,7 +1553,7 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
         entry_fixed_view: None,
     };
 
-    let vregs = vec![
+    let mut vregs = vec![
         VirtualRegister {
             id: init_ptr,
             class: gpr_class,
@@ -1563,17 +1588,13 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
             entry_fixed_view: None,
         },
         scratch(p_acc_entry, gpr_class, i64_ty(), 0, 0),
-        scratch(v_init, vec256_class, u256_ty, 1, 1),
+        scratch(v_init, vector_class, vector_type, 1, 1),
         scratch(p_acc_body, gpr_class, i64_ty(), 10, 0),
         scratch(p_next_body, gpr_class, i64_ty(), 11, 0),
-        scratch(v_acc, vec256_class, u256_ty, 12, 1),
-        scratch(v_next, vec256_class, u256_ty, 13, 3),
-        scratch(q0, gpr_class, i64_ty(), 15, 1),
-        scratch(q1, gpr_class, i64_ty(), 17, 1),
-        scratch(q2, gpr_class, i64_ty(), 19, 1),
-        scratch(q3, gpr_class, i64_ty(), 21, 1),
-        scratch(p_acc_exit, gpr_class, i64_ty(), 30, 0),
-        scratch(e0, gpr_class, i64_ty(), 31, 1),
+        scratch(v_acc, vector_class, vector_type, 12, 1),
+        scratch(v_next, vector_class, vector_type, 13, 3),
+        scratch(p_acc_exit, gpr_class, i64_ty(), 40, 0),
+        scratch(e0, gpr_class, i64_ty(), 41, 1),
     ];
 
     let mk = |id: u32,
@@ -1618,17 +1639,55 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
         },
     };
 
+    let mut backedge = Vec::new();
+    if with_call {
+        let call_key = keys.call_unit[0];
+        backedge.push(mk(
+            15,
+            SelectedInstructionKind::CallUnit {
+                target: selected_instructions::SelectedCallTarget::Machine(
+                    MachineId::new(2).unwrap(),
+                ),
+            },
+            call_key,
+            env.constraint(call_key).unwrap(),
+            &[],
+        ));
+    }
+    for index in 0..u32::from(width / 8) {
+        let instruction = 16 + index * 2;
+        let byte_offset = index * 8;
+        let word = VirtualRegisterId(vregs.len() as u32);
+        vregs.push(scratch(word, gpr_class, i64_ty(), instruction, 1));
+        backedge.push(mk(
+            instruction,
+            SelectedInstructionKind::Load64 { byte_offset },
+            load64_key,
+            load64_row,
+            &[p_next_body, word],
+        ));
+        backedge.push(mk(
+            instruction + 1,
+            SelectedInstructionKind::Store {
+                byte_offset,
+                byte_size: 8,
+            },
+            store_key,
+            store_row,
+            &[p_acc_body, word],
+        ));
+    }
     let mut func = base_function(
         vec![
             SelectedLocalStorageSlot {
                 id: acc_slot,
-                byte_size: 32,
-                alignment: 32,
+                byte_size: width.into(),
+                alignment: width,
             },
             SelectedLocalStorageSlot {
                 id: next_slot,
-                byte_size: 32,
-                alignment: 32,
+                byte_size: width.into(),
+                alignment: width,
             },
         ],
         vregs,
@@ -1652,18 +1711,12 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
                     fa_row,
                     &[p_acc_entry],
                 ),
-                mk(
-                    1,
-                    SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-                    load256_key,
-                    load256_row,
-                    &[init_ptr, v_init],
-                ),
+                mk(1, load, load_key, load_row, &[init_ptr, v_init]),
                 mk(
                     2,
-                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
-                    store256_key,
-                    store256_row,
+                    store,
+                    store_wide_key,
+                    store_wide_row,
                     &[p_acc_entry, v_init],
                 ),
             ],
@@ -1708,7 +1761,7 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
             },
         },
         // Block 2 (body): fma(acc_slot, acc_slot, acc_slot) -> next_slot,
-        //                 4x8-byte copy next_slot -> acc_slot, jump header (Block 1)
+        //                 qword copy next_slot -> acc_slot, jump header (Block 1)
         SelectedBlock {
             id: SelectedBlockId(2),
             origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
@@ -1733,97 +1786,20 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
                     fa_row,
                     &[p_next_body],
                 ),
-                mk(
-                    12,
-                    SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-                    load256_key,
-                    load256_row,
-                    &[p_acc_body, v_acc],
-                ),
-                mk(
-                    13,
-                    SelectedInstructionKind::PackedFmaF32x8Reg,
-                    fma_key,
-                    fma_row,
-                    &[v_acc, v_acc, v_acc, v_next],
-                ),
+                mk(12, load, load_key, load_row, &[p_acc_body, v_acc]),
+                mk(13, fma, fma_key, fma_row, &[v_acc, v_acc, v_acc, v_next]),
                 mk(
                     14,
-                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
-                    store256_key,
-                    store256_row,
+                    store,
+                    store_wide_key,
+                    store_wide_row,
                     &[p_next_body, v_next],
                 ),
-                mk(
-                    15,
-                    SelectedInstructionKind::Load64 { byte_offset: 0 },
-                    load64_key,
-                    load64_row,
-                    &[p_next_body, q0],
-                ),
-                mk(
-                    16,
-                    SelectedInstructionKind::Store {
-                        byte_offset: 0,
-                        byte_size: 8,
-                    },
-                    store_key,
-                    store_row,
-                    &[p_acc_body, q0],
-                ),
-                mk(
-                    17,
-                    SelectedInstructionKind::Load64 { byte_offset: 8 },
-                    load64_key,
-                    load64_row,
-                    &[p_next_body, q1],
-                ),
-                mk(
-                    18,
-                    SelectedInstructionKind::Store {
-                        byte_offset: 8,
-                        byte_size: 8,
-                    },
-                    store_key,
-                    store_row,
-                    &[p_acc_body, q1],
-                ),
-                mk(
-                    19,
-                    SelectedInstructionKind::Load64 { byte_offset: 16 },
-                    load64_key,
-                    load64_row,
-                    &[p_next_body, q2],
-                ),
-                mk(
-                    20,
-                    SelectedInstructionKind::Store {
-                        byte_offset: 16,
-                        byte_size: 8,
-                    },
-                    store_key,
-                    store_row,
-                    &[p_acc_body, q2],
-                ),
-                mk(
-                    21,
-                    SelectedInstructionKind::Load64 { byte_offset: 24 },
-                    load64_key,
-                    load64_row,
-                    &[p_next_body, q3],
-                ),
-                mk(
-                    22,
-                    SelectedInstructionKind::Store {
-                        byte_offset: 24,
-                        byte_size: 8,
-                    },
-                    store_key,
-                    store_row,
-                    &[p_acc_body, q3],
-                ),
-            ],
-            terminator: mk_jump(23, 1, 2, 4),
+            ]
+            .into_iter()
+            .chain(backedge)
+            .collect(),
+            terminator: mk_jump(32, 1, 2, 4),
         },
         // Block 3 (exit): read first qword of acc_slot and store to out_ptr
         SelectedBlock {
@@ -1831,7 +1807,7 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
             origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
             instructions: vec![
                 mk(
-                    30,
+                    40,
                     SelectedInstructionKind::FrameAddress {
                         slot: FrameStorageSlotId::Local(acc_slot),
                         byte_offset: 0,
@@ -1841,14 +1817,14 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
                     &[p_acc_exit],
                 ),
                 mk(
-                    31,
+                    41,
                     SelectedInstructionKind::Load64 { byte_offset: 0 },
                     load64_key,
                     load64_row,
                     &[p_acc_exit, e0],
                 ),
                 mk(
-                    32,
+                    42,
                     SelectedInstructionKind::Store {
                         byte_offset: 0,
                         byte_size: 8,
@@ -1860,7 +1836,7 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
             ],
             terminator: SelectedTerminator::Return {
                 instruction: SelectedInstruction {
-                    id: SelectedInstructionId(33),
+                    id: SelectedInstructionId(43),
                     kind: SelectedInstructionKind::ReturnUnit,
                     constraint: ret_key,
                     operands: vec![],
@@ -1876,13 +1852,13 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
 
     promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
 
-    // Header (Block 1) must receive a VECTOR256 BlockParameter with u256 scalar type.
-    let header_vec256_params: Vec<_> = func
+    // Header (Block 1) must receive a wide vector parameter.
+    let header_parameters: Vec<_> = func
         .virtual_registers
         .iter()
         .filter(|r| {
-            r.class == vec256_class
-                && r.scalar_type == u256_ty
+            r.class == vector_class
+                && r.scalar_type == vector_type
                 && matches!(
                     r.origin,
                     VirtualRegisterOrigin::BlockParameter { block, .. }
@@ -1891,22 +1867,30 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
         })
         .collect();
     assert_eq!(
-        header_vec256_params.len(),
+        header_parameters.len(),
         1,
-        "expected 1 VECTOR256 BlockParameter on loop header"
+        "expected 1 wide BlockParameter on loop header"
     );
 
-    // Loop body (Block 2) must have ZERO loads and ZERO stores — only PackedFmaF32x8Reg!
+    // The accumulator stays live through the call and the qword copy.
     let body_kinds: Vec<SelectedInstructionKind> =
         func.blocks[2].instructions.iter().map(|i| i.kind).collect();
+    assert_eq!(
+        body_kinds
+            .iter()
+            .any(|kind| kind.machine_callee().is_some()),
+        with_call
+    );
     assert!(
-        body_kinds.contains(&SelectedInstructionKind::PackedFmaF32x8Reg),
-        "body must retain PackedFmaF32x8Reg: {body_kinds:?}"
+        body_kinds.contains(&fma),
+        "body must retain the FMA: {body_kinds:?}"
     );
     assert!(
         !body_kinds.iter().any(|k| matches!(
             k,
-            SelectedInstructionKind::PackedLoad256 { .. }
+            SelectedInstructionKind::PackedLoad512 { .. }
+                | SelectedInstructionKind::PackedStore512 { .. }
+                | SelectedInstructionKind::PackedLoad256 { .. }
                 | SelectedInstructionKind::PackedStore256 { .. }
                 | SelectedInstructionKind::Load64 { .. }
                 | SelectedInstructionKind::Store { .. }
@@ -1914,12 +1898,12 @@ fn promotes_vec256_loop_carried_accumulator_with_4x8_byte_copy_backedge() {
         "expected zero memory ops in promoted loop body, got {body_kinds:?}"
     );
 
-    // Exit block (Block 3) must flush acc_slot via PackedStore256 before its Load64.
+    // Exit block (Block 3) must flush acc_slot via a wide store before its Load64.
     let exit_kinds: Vec<SelectedInstructionKind> =
         func.blocks[3].instructions.iter().map(|i| i.kind).collect();
     let flush_pos = exit_kinds
         .iter()
-        .position(|k| matches!(k, SelectedInstructionKind::PackedStore256 { .. }))
+        .position(|k| *k == store)
         .expect("exit block must flush acc_slot before raw Load64");
     let load_pos = exit_kinds
         .iter()
@@ -6378,7 +6362,7 @@ fn vec256_promotion_forwarded_param_across_split_block_avoids_same_home_interfer
 }
 
 #[test]
-fn vec256_promotion_flushes_and_drops_ymm_cache_across_calls() {
+fn vec256_forwards_only_private_slots_across_direct_calls() {
     use semantic_vocabulary::{OperationId, PlaceId};
     let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
         .unwrap();
@@ -6522,9 +6506,9 @@ fn vec256_promotion_flushes_and_drops_ymm_cache_across_calls() {
         mk(
             3,
             SelectedInstructionKind::CallUnit {
-                target: selected_instructions::SelectedCallTarget::Machine(
-                    MachineId::new(2).unwrap(),
-                ),
+                target: selected_instructions::SelectedCallTarget::Callable {
+                    contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+                },
             },
             call_key,
             call_row,
@@ -6546,7 +6530,7 @@ fn vec256_promotion_flushes_and_drops_ymm_cache_across_calls() {
         ),
     ];
 
-    let mut func = base_function(
+    let func = base_function(
         vec![SelectedLocalStorageSlot {
             id: slot,
             byte_size: 32,
@@ -6558,21 +6542,46 @@ fn vec256_promotion_flushes_and_drops_ymm_cache_across_calls() {
         ret_key,
     );
 
-    promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
-
-    let call_pos = func.blocks[0]
-        .instructions
-        .iter()
-        .position(|i| matches!(i.kind, SelectedInstructionKind::CallUnit { .. }))
-        .expect("CallUnit must remain");
-    let has_reload_after_call = func.blocks[0].instructions[call_pos + 1..]
-        .iter()
-        .any(|i| matches!(i.kind, SelectedInstructionKind::PackedLoad256 { .. }));
-    assert!(
-        has_reload_after_call,
-        "vec256_promotion must not forward v_in across CallUnit; expected PackedLoad256 reload after call: {:?}",
-        func.blocks[0].instructions
+    let mut direct = func.clone();
+    direct.blocks[0].instructions[3].kind = SelectedInstructionKind::CallUnit {
+        target: selected_instructions::SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
+    };
+    let mut escaped = direct.clone();
+    let argument_key = keys.call_unit[1];
+    escaped.blocks[0].instructions[3] = mk(
+        3,
+        direct.blocks[0].instructions[3].kind,
+        argument_key,
+        env.constraint(argument_key).unwrap(),
+        &[slot_ptr],
     );
+    promote_and_simplify(std::slice::from_mut(&mut direct), &env).unwrap();
+    assert!(
+        !direct.blocks[0]
+            .instructions
+            .iter()
+            .any(|instruction| matches!(
+                instruction.kind,
+                SelectedInstructionKind::FrameAddress { .. }
+            ))
+    );
+    for mut func in [func, escaped] {
+        promote_and_simplify(std::slice::from_mut(&mut func), &env).unwrap();
+
+        let call_pos = func.blocks[0]
+            .instructions
+            .iter()
+            .position(|i| matches!(i.kind, SelectedInstructionKind::CallUnit { .. }))
+            .expect("CallUnit must remain");
+        let has_reload_after_call = func.blocks[0].instructions[call_pos + 1..]
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::PackedLoad256 { .. }));
+        assert!(
+            has_reload_after_call,
+            "vec256_promotion must not forward v_in across CallUnit; expected PackedLoad256 reload after call: {:?}",
+            func.blocks[0].instructions
+        );
+    }
 }
 
 #[test]

@@ -1,0 +1,91 @@
+use {hardware}/simd/simd.omg;
+use {hardware}/simd/i32x8.omg;
+
+public trait WideTests {
+    machine run()
+        crashes? Trap;
+}
+
+// The high lane of a separate vector computation feeds the next iteration.
+machine vector_helper(
+    value: i32,
+    remaining: u64
+) -> i32
+    crashes? Trap
+    terminates by remaining {
+    transition remaining > 0u64 {
+        true -> {
+            let lanes: |simd|::Lanes<i32, 8> = |i32x8|::splat(value);
+            let doubled: |simd|::Lanes<i32, 8> = |i32x8|::wrapping_add(@lanes, @lanes);
+            vector_helper(doubled.values[7], remaining - 1u64)
+        },
+        false -> value
+    }
+}
+
+machine accumulate_vector(
+    accumulator: |simd|::Lanes<i32, 8>,
+    seed: i32,
+    remaining: u64
+)
+    crashes? Trap
+    terminates by remaining {
+    transition remaining > 0u64 {
+        true -> {
+            let next: |simd|::Lanes<i32, 8> = |i32x8|::wrapping_add(@accumulator, @accumulator);
+            let updated: i32 = vector_helper(seed, 2u64);
+            accumulate_vector(next, updated, remaining - 1u64)
+        },
+        false -> {
+            transition seed == 64i32 && accumulator.values[0] == 64i32 && accumulator.values[1] == 128i32 && accumulator.values[2] == 192i32 && accumulator.values[3] == 256i32
+                    && accumulator.values[4] == 320i32 && accumulator.values[5] == 384i32 && accumulator.values[6] == 448i32 && accumulator.values[7] == 512i32 {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+machine scalar_helper(
+    value: i32,
+    remaining: u64
+) -> i32
+    terminates by remaining {
+    transition remaining > 0u64 {
+        true -> scalar_helper(value +% 1i32, remaining - 1u64),
+        false -> value
+    }
+}
+
+machine accumulate_scalar(
+    accumulator: |simd|::Lanes<i32, 8>,
+    seed: i32,
+    remaining: u64
+)
+    crashes? Trap
+    terminates by remaining {
+    transition remaining > 0u64 {
+        true -> {
+            let next: |simd|::Lanes<i32, 8> = |i32x8|::wrapping_add(@accumulator, @accumulator);
+            let updated: i32 = scalar_helper(seed, 2u64);
+            accumulate_scalar(next, updated, remaining - 1u64)
+        },
+        false -> {
+            transition seed == 7i32 {
+                true -> accumulate_vector(accumulator, 1i32, 3u64),
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
+public machine main()
+    satisfies WideTests::run
+    crashes? Trap {
+    let initial: |simd|::Lanes<i32, 8> = |i32x8|::load(@[1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32]);
+    accumulate_scalar(initial, 1i32, 3u64);
+}
