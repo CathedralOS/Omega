@@ -353,6 +353,21 @@ impl TerminalExecution<'_> {
             {
                 return Err(malformed());
             }
+            if let ByteSequenceBinding::MutableArray {
+                array,
+                offset,
+                length,
+                ..
+            } = &binding
+            {
+                checked_array_write_end(
+                    *offset,
+                    byte_index,
+                    width,
+                    Some(*length),
+                    self.stored_byte_array_length(array)?,
+                )?;
+            }
             // Multi-byte unsigned writes (`u32`/`u64`) are serialized in little-endian byte order.
             for offset in 0..width {
                 let byte = ((raw_value >> (offset * 8)) & 0xff) as u8;
@@ -399,6 +414,13 @@ impl TerminalExecution<'_> {
                 self.invalidate_stored_provenance(&field.parent);
             }
             MutableByteSequenceStorage::Array { backing, offset } => {
+                checked_array_write_end(
+                    offset,
+                    byte_index,
+                    width,
+                    None,
+                    self.stored_byte_array_length(&backing)?,
+                )?;
                 for lane in 0..width {
                     let index =
                         usize::try_from(offset.checked_add(byte_index + lane).ok_or(malformed())?)
@@ -488,5 +510,40 @@ impl TerminalExecution<'_> {
             operand,
             IntegerType::new(IntegerSign::Unsigned, bits).map_err(|_| malformed())?,
         )
+    }
+}
+
+fn checked_array_write_end(
+    offset: u64,
+    byte_index: u64,
+    width: u64,
+    window_length: Option<u64>,
+    backing_length: usize,
+) -> Result<usize, TerminalInterpretError> {
+    let end = byte_index.checked_add(width).ok_or(malformed())?;
+    if window_length.is_some_and(|length| end > length) {
+        return Err(malformed());
+    }
+    let abs_end = offset
+        .checked_add(end)
+        .and_then(|value| usize::try_from(value).ok())
+        .ok_or(malformed())?;
+    if abs_end > backing_length {
+        return Err(malformed());
+    }
+    Ok(abs_end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_array_write_end;
+
+    #[test]
+    fn array_write_preflight_rejects_partial_overrun_and_offset_overflow() {
+        assert_eq!(checked_array_write_end(4, 2, 4, Some(8), 10).unwrap(), 10);
+        assert!(checked_array_write_end(4, 2, 4, Some(8), 9).is_err());
+        assert!(checked_array_write_end(4, 6, 4, Some(8), 16).is_err());
+        assert!(checked_array_write_end(u64::MAX - 2, 0, 4, None, usize::MAX).is_err());
+        assert!(checked_array_write_end(0, u64::MAX - 1, 4, None, usize::MAX).is_err());
     }
 }

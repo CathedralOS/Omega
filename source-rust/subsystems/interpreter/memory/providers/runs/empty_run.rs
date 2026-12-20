@@ -367,6 +367,28 @@ impl TerminalExecution<'_> {
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
+        enum PendingSplitResident {
+            None,
+            Live {
+                old_handle: arena::Handle<super::ResidentStorageSlot>,
+                cut_index: usize,
+                left_window: super::ProviderStorageBinding,
+                right_window: super::ProviderStorageBinding,
+                right_lease: Option<build_model::accounting::EvaluationStorageLease>,
+            },
+            PlainElements {
+                old_handle: arena::Handle<super::ResidentStorageSlot>,
+                left_window: super::ProviderStorageBinding,
+                right_window: super::ProviderStorageBinding,
+                left_seq: Arc<
+                    crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence,
+                >,
+                right_seq: Arc<
+                    crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence,
+                >,
+            },
+        }
+        let mut pending_split = PendingSplitResident::None;
         let (left_binding, right_binding) = if let Some(&binding) =
             self.provider_storage.descriptors.get(&backing_place)
         {
@@ -415,106 +437,65 @@ impl TerminalExecution<'_> {
                     resident: arena::Handle::default(),
                     ..binding
                 };
-                let (left_resident, right_resident) = if binding.resident
-                    != arena::Handle::default()
-                {
+                if binding.resident != arena::Handle::default() {
                     let cut_index = usize::try_from(cut).map_err(|_| malformed())?;
-                    match std::mem::take(self.provider_storage.residents.get_mut(binding.resident))
-                    {
-                        super::ResidentStorageSlot::Live {
-                            initialized_by,
-                            mut cells,
-                            compatibility,
-                            _lease,
-                            ..
-                        } => {
-                            if cells.len() != usize::try_from(count.1).map_err(|_| malformed())?
-                                || cut_index > cells.len()
-                            {
+                    let expected_count = usize::try_from(count.1).map_err(|_| malformed())?;
+                    match self.provider_storage.residents.get(binding.resident) {
+                        super::ResidentStorageSlot::Live { cells, .. } => {
+                            if cells.len() != expected_count || cut_index > cells.len() {
                                 return Err(TerminalInterpretError::ContentTransformationMismatch(
                                     "run split cell custody count does not match run count",
                                 ));
                             }
-                            let right_cells = cells.split_off(cut_index);
                             let right_lease = self
                                 .account
                                 .as_ref()
                                 .map(|account| account.reserve_storage(1, 0))
                                 .transpose()
                                 .map_err(TerminalInterpretError::Storage)?;
-                            let left_handle = self.provider_storage.residents.insert(
-                                super::ResidentStorageSlot::Live {
-                                    window: left_window,
-                                    initialized_by,
-                                    cells,
-                                    compatibility: compatibility.clone(),
-                                    _lease,
-                                },
-                            );
-                            let right_handle = self.provider_storage.residents.insert(
-                                super::ResidentStorageSlot::Live {
-                                    window: right_window,
-                                    initialized_by,
-                                    cells: right_cells,
-                                    compatibility,
-                                    _lease: right_lease,
-                                },
-                            );
-                            (left_handle, right_handle)
+                            pending_split = PendingSplitResident::Live {
+                                old_handle: binding.resident,
+                                cut_index,
+                                left_window,
+                                right_window,
+                                right_lease,
+                            };
                         }
                         super::ResidentStorageSlot::PlainElements { elements, .. } => {
-                            if elements.len()
-                                != usize::try_from(count.1).map_err(|_| malformed())?
-                                || cut_index > elements.len()
-                            {
+                            if elements.len() != expected_count || cut_index > elements.len() {
                                 return Err(TerminalInterpretError::ContentTransformationMismatch(
                                     "run split element count does not match run count",
                                 ));
                             }
                             let (left_slice, right_slice) = elements.as_slice().split_at(cut_index);
                             let left_seq = Arc::new(
-                                        crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
-                                            left_slice.len(),
-                                            left_slice.iter().cloned().map(Ok),
-                                            self.account.as_ref(),
-                                        )?,
-                                    );
+                                crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
+                                    left_slice.len(),
+                                    left_slice.iter().cloned().map(Ok),
+                                    self.account.as_ref(),
+                                )?,
+                            );
                             let right_seq = Arc::new(
-                                        crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
-                                            right_slice.len(),
-                                            right_slice.iter().cloned().map(Ok),
-                                            self.account.as_ref(),
-                                        )?,
-                                    );
-                            let left_handle = self.provider_storage.residents.insert(
-                                super::ResidentStorageSlot::PlainElements {
-                                    window: left_window,
-                                    elements: left_seq,
-                                },
+                                crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
+                                    right_slice.len(),
+                                    right_slice.iter().cloned().map(Ok),
+                                    self.account.as_ref(),
+                                )?,
                             );
-                            let right_handle = self.provider_storage.residents.insert(
-                                super::ResidentStorageSlot::PlainElements {
-                                    window: right_window,
-                                    elements: right_seq,
-                                },
-                            );
-                            (left_handle, right_handle)
+                            pending_split = PendingSplitResident::PlainElements {
+                                old_handle: binding.resident,
+                                left_window,
+                                right_window,
+                                left_seq,
+                                right_seq,
+                            };
                         }
                         super::ResidentStorageSlot::Empty => return Err(malformed()),
                     }
+                    (None, None)
                 } else {
-                    (arena::Handle::default(), arena::Handle::default())
-                };
-                (
-                    Some(super::ProviderStorageBinding {
-                        resident: left_resident,
-                        ..left_window
-                    }),
-                    Some(super::ProviderStorageBinding {
-                        resident: right_resident,
-                        ..right_window
-                    }),
-                )
+                    (Some(left_window), Some(right_window))
+                }
             }
         } else {
             (None, None)
@@ -568,7 +549,145 @@ impl TerminalExecution<'_> {
             storage.case_at_projection(self, &value, &region.path)
         })?;
         let retirement = self.prepare_constructor_operands(frontier, &consumed, claims)?;
-        storage.into_detached()?.install(self)?;
+        let detached = storage.into_detached()?;
+        // Commit the split resident slots only after all claim, frontier, and
+        // staging checks succeed so a rejected split never consumes live custody.
+        match pending_split {
+            PendingSplitResident::None => {}
+            PendingSplitResident::Live {
+                old_handle,
+                cut_index,
+                left_window,
+                right_window,
+                right_lease,
+            } => {
+                let mut left_backing_home = left_home;
+                left_backing_home
+                    .path
+                    .push(StructuralPathSegment::Field(contract.run.storage));
+                let mut right_backing_home = right_home;
+                right_backing_home
+                    .path
+                    .push(StructuralPathSegment::Field(contract.run.storage));
+                self.provider_storage
+                    .descriptors
+                    .insert_vacant(left_backing_home.clone(), left_window)?;
+                if let Err(error) = self
+                    .provider_storage
+                    .descriptors
+                    .insert_vacant(right_backing_home.clone(), right_window)
+                {
+                    self.provider_storage.descriptors.remove(&left_backing_home);
+                    return Err(error);
+                }
+                let super::ResidentStorageSlot::Live {
+                    initialized_by,
+                    mut cells,
+                    compatibility,
+                    _lease,
+                    ..
+                } = std::mem::take(self.provider_storage.residents.get_mut(old_handle))
+                else {
+                    self.provider_storage.descriptors.remove(&left_backing_home);
+                    self.provider_storage
+                        .descriptors
+                        .remove(&right_backing_home);
+                    return Err(malformed());
+                };
+                self.provider_storage.residents.free(old_handle);
+                let right_cells = cells.split_off(cut_index);
+                let left_handle =
+                    self.provider_storage
+                        .residents
+                        .insert(super::ResidentStorageSlot::Live {
+                            window: left_window,
+                            initialized_by,
+                            cells,
+                            compatibility: compatibility.clone(),
+                            _lease,
+                        });
+                let right_handle =
+                    self.provider_storage
+                        .residents
+                        .insert(super::ResidentStorageSlot::Live {
+                            window: right_window,
+                            initialized_by,
+                            cells: right_cells,
+                            compatibility,
+                            _lease: right_lease,
+                        });
+                if let Some(binding) = self
+                    .provider_storage
+                    .descriptors
+                    .get_mut(&left_backing_home)
+                {
+                    binding.resident = left_handle;
+                }
+                if let Some(binding) = self
+                    .provider_storage
+                    .descriptors
+                    .get_mut(&right_backing_home)
+                {
+                    binding.resident = right_handle;
+                }
+            }
+            PendingSplitResident::PlainElements {
+                old_handle,
+                left_window,
+                right_window,
+                left_seq,
+                right_seq,
+            } => {
+                let mut left_backing_home = left_home;
+                left_backing_home
+                    .path
+                    .push(StructuralPathSegment::Field(contract.run.storage));
+                let mut right_backing_home = right_home;
+                right_backing_home
+                    .path
+                    .push(StructuralPathSegment::Field(contract.run.storage));
+                self.provider_storage
+                    .descriptors
+                    .insert_vacant(left_backing_home.clone(), left_window)?;
+                if let Err(error) = self
+                    .provider_storage
+                    .descriptors
+                    .insert_vacant(right_backing_home.clone(), right_window)
+                {
+                    self.provider_storage.descriptors.remove(&left_backing_home);
+                    return Err(error);
+                }
+                let _ = std::mem::take(self.provider_storage.residents.get_mut(old_handle));
+                self.provider_storage.residents.free(old_handle);
+                let left_handle = self.provider_storage.residents.insert(
+                    super::ResidentStorageSlot::PlainElements {
+                        window: left_window,
+                        elements: left_seq,
+                    },
+                );
+                let right_handle = self.provider_storage.residents.insert(
+                    super::ResidentStorageSlot::PlainElements {
+                        window: right_window,
+                        elements: right_seq,
+                    },
+                );
+                if let Some(binding) = self
+                    .provider_storage
+                    .descriptors
+                    .get_mut(&left_backing_home)
+                {
+                    binding.resident = left_handle;
+                }
+                if let Some(binding) = self
+                    .provider_storage
+                    .descriptors
+                    .get_mut(&right_backing_home)
+                {
+                    binding.resident = right_handle;
+                }
+            }
+        }
+        detached.install(self)?;
         self.structural_values.insert(result.place, value)?;
         retirement.commit(self)?;
         self.local_structural_identities
@@ -655,6 +774,23 @@ impl TerminalExecution<'_> {
         if completion_receipts.len() != expected_receipts {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
+        enum PendingMergeResident {
+            None,
+            Live {
+                left_handle: arena::Handle<super::ResidentStorageSlot>,
+                right_handle: arena::Handle<super::ResidentStorageSlot>,
+                merged_window: super::ProviderStorageBinding,
+            },
+            PlainElements {
+                left_handle: arena::Handle<super::ResidentStorageSlot>,
+                right_handle: arena::Handle<super::ResidentStorageSlot>,
+                merged_window: super::ProviderStorageBinding,
+                merged_seq: Arc<
+                    crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence,
+                >,
+            },
+        }
+        let mut pending_merge = PendingMergeResident::None;
         let merged_binding = match (left_desc, right_desc) {
             (Some(lb), Some(rb)) => {
                 if !self.provider_storage.binding_is_live(lb)
@@ -690,33 +826,31 @@ impl TerminalExecution<'_> {
                         length: total_len,
                         resident: arena::Handle::default(),
                     };
-                    let merged_resident = if lb.resident != arena::Handle::default()
+                    if lb.resident != arena::Handle::default()
                         && rb.resident != arena::Handle::default()
                     {
-                        let left_slot =
-                            std::mem::take(self.provider_storage.residents.get_mut(lb.resident));
-                        let right_slot =
-                            std::mem::take(self.provider_storage.residents.get_mut(rb.resident));
-                        match (left_slot, right_slot) {
+                        if lb.resident == rb.resident {
+                            return Err(malformed());
+                        }
+                        match (
+                            self.provider_storage.residents.get(lb.resident),
+                            self.provider_storage.residents.get(rb.resident),
+                        ) {
                             (
                                 super::ResidentStorageSlot::Live {
                                     initialized_by: left_init,
-                                    mut cells,
-                                    compatibility: left_compat,
-                                    _lease: left_lease,
                                     ..
                                 },
                                 super::ResidentStorageSlot::Live {
                                     initialized_by: right_init,
-                                    cells: right_cells,
                                     ..
                                 },
                             ) => {
                                 if left_init != right_init {
                                     let plans = self.program.access_lifecycle_plans();
                                     let (Some(left_plan), Some(right_plan)) = (
-                                        plans.iter().find(|plan| plan.boundary == left_init),
-                                        plans.iter().find(|plan| plan.boundary == right_init),
+                                        plans.iter().find(|plan| plan.boundary == *left_init),
+                                        plans.iter().find(|plan| plan.boundary == *right_init),
                                     ) else {
                                         return Err(
                                             TerminalInterpretError::ContentTransformationMismatch(
@@ -730,16 +864,11 @@ impl TerminalExecution<'_> {
                                         "run merge requires matching cell initialization plans",
                                     )?;
                                 }
-                                cells.extend(right_cells);
-                                self.provider_storage.residents.insert(
-                                    super::ResidentStorageSlot::Live {
-                                        window: merged_window,
-                                        initialized_by: left_init,
-                                        cells,
-                                        compatibility: left_compat,
-                                        _lease: left_lease,
-                                    },
-                                )
+                                pending_merge = PendingMergeResident::Live {
+                                    left_handle: lb.resident,
+                                    right_handle: rb.resident,
+                                    merged_window,
+                                };
                             }
                             (
                                 super::ResidentStorageSlot::PlainElements {
@@ -751,9 +880,13 @@ impl TerminalExecution<'_> {
                                     ..
                                 },
                             ) => {
-                                let merged = Arc::new(
+                                let merged_len = left_elements
+                                    .len()
+                                    .checked_add(right_elements.len())
+                                    .ok_or(malformed())?;
+                                let merged_seq = Arc::new(
                                     crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence::from_values(
-                                        left_elements.len() + right_elements.len(),
+                                        merged_len,
                                         left_elements
                                             .as_slice()
                                             .iter()
@@ -763,15 +896,16 @@ impl TerminalExecution<'_> {
                                         self.account.as_ref(),
                                     )?,
                                 );
-                                self.provider_storage.residents.insert(
-                                    super::ResidentStorageSlot::PlainElements {
-                                        window: merged_window,
-                                        elements: merged,
-                                    },
-                                )
+                                pending_merge = PendingMergeResident::PlainElements {
+                                    left_handle: lb.resident,
+                                    right_handle: rb.resident,
+                                    merged_window,
+                                    merged_seq,
+                                };
                             }
                             _ => return Err(malformed()),
                         }
+                        None
                     } else if lb.resident != arena::Handle::default()
                         || rb.resident != arena::Handle::default()
                     {
@@ -779,12 +913,8 @@ impl TerminalExecution<'_> {
                             "run merge cannot combine an occupied resident run with an untracked run",
                         ));
                     } else {
-                        arena::Handle::default()
-                    };
-                    Some(super::ProviderStorageBinding {
-                        resident: merged_resident,
-                        ..merged_window
-                    })
+                        Some(merged_window)
+                    }
                 }
             }
             (Some(lb), None) if right_count.1 == 0 && right_len.1 == 0 => Some(lb),
@@ -830,7 +960,89 @@ impl TerminalExecution<'_> {
             storage.case_at_projection(self, &value, &region.path)
         })?;
         let retirement = self.prepare_constructor_operands(frontier, &consumed, claims)?;
-        storage.into_detached()?.install(self)?;
+        let detached = storage.into_detached()?;
+        // Commit the merged resident slot only after all claim, frontier, and
+        // staging checks succeed so a rejected merge never destroys either side.
+        match pending_merge {
+            PendingMergeResident::None => {}
+            PendingMergeResident::Live {
+                left_handle,
+                right_handle,
+                merged_window,
+            } => {
+                let mut backing_home = run_home;
+                backing_home
+                    .path
+                    .push(StructuralPathSegment::Field(contract.run.storage));
+                self.provider_storage
+                    .descriptors
+                    .insert_vacant(backing_home.clone(), merged_window)?;
+                let left_slot =
+                    std::mem::take(self.provider_storage.residents.get_mut(left_handle));
+                let right_slot =
+                    std::mem::take(self.provider_storage.residents.get_mut(right_handle));
+                self.provider_storage.residents.free(left_handle);
+                self.provider_storage.residents.free(right_handle);
+                let (
+                    super::ResidentStorageSlot::Live {
+                        initialized_by: left_init,
+                        mut cells,
+                        compatibility: left_compat,
+                        _lease: left_lease,
+                        ..
+                    },
+                    super::ResidentStorageSlot::Live {
+                        cells: right_cells, ..
+                    },
+                ) = (left_slot, right_slot)
+                else {
+                    self.provider_storage.descriptors.remove(&backing_home);
+                    return Err(malformed());
+                };
+                cells.extend(right_cells);
+                let merged_handle =
+                    self.provider_storage
+                        .residents
+                        .insert(super::ResidentStorageSlot::Live {
+                            window: merged_window,
+                            initialized_by: left_init,
+                            cells,
+                            compatibility: left_compat,
+                            _lease: left_lease,
+                        });
+                if let Some(binding) = self.provider_storage.descriptors.get_mut(&backing_home) {
+                    binding.resident = merged_handle;
+                }
+            }
+            PendingMergeResident::PlainElements {
+                left_handle,
+                right_handle,
+                merged_window,
+                merged_seq,
+            } => {
+                let mut backing_home = run_home;
+                backing_home
+                    .path
+                    .push(StructuralPathSegment::Field(contract.run.storage));
+                self.provider_storage
+                    .descriptors
+                    .insert_vacant(backing_home.clone(), merged_window)?;
+                let _ = std::mem::take(self.provider_storage.residents.get_mut(left_handle));
+                let _ = std::mem::take(self.provider_storage.residents.get_mut(right_handle));
+                self.provider_storage.residents.free(left_handle);
+                self.provider_storage.residents.free(right_handle);
+                let merged_handle = self.provider_storage.residents.insert(
+                    super::ResidentStorageSlot::PlainElements {
+                        window: merged_window,
+                        elements: merged_seq,
+                    },
+                );
+                if let Some(binding) = self.provider_storage.descriptors.get_mut(&backing_home) {
+                    binding.resident = merged_handle;
+                }
+            }
+        }
+        detached.install(self)?;
         self.structural_values.insert(result.place, value)?;
         retirement.commit(self)?;
         self.local_structural_identities
@@ -1325,9 +1537,13 @@ impl TerminalExecution<'_> {
                 )?);
             }
         }
-        let align = element_alignment.max(1);
-        let fits = length.1 >= element_size && (base.1 & (align - 1)) == 0;
+        let fits = base_fits_element(base.1, length.1, element_size, element_alignment);
         let count_val = if fits { 1_u64 } else { 0_u64 };
+        let mut pending_zero_fill: Option<(
+            arena::Handle<super::ProviderStorageSlot>,
+            usize,
+            usize,
+        )> = None;
         if let Some(binding) = resolved_binding {
             if !self.provider_storage.binding_is_live(binding)
                 || binding.resident != arena::Handle::default()
@@ -1338,32 +1554,17 @@ impl TerminalExecution<'_> {
                 ));
             }
             if fits && element_size > 0 {
-                let offset = usize::try_from(binding.offset).map_err(|_| malformed())?;
-                let zero_len = usize::try_from(element_size).map_err(|_| malformed())?;
-                let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } = self
-                    .provider_storage
-                    .allocations
-                    .get_mut(binding.allocation)
-                else {
+                let range = checked_provider_slice_range(binding.offset, element_size)?;
+                let (allocation, _, _) =
+                    self.provider_storage.live_provider_allocation(&binding)?;
+                let guard = allocation
+                    .bytes()
+                    .read()
+                    .map_err(TerminalInterpretError::ResidentStorage)?;
+                if guard.get(range.clone()).is_none() {
                     return Err(malformed());
-                };
-                match &mut allocation.bytes {
-                    crate::storage_providers::ProviderBytes::Owned(bytes) => {
-                        bytes
-                            .get_mut(offset..offset + zero_len)
-                            .ok_or(malformed())?
-                            .fill(0);
-                    }
-                    crate::storage_providers::ProviderBytes::Host(backing) => {
-                        let mut guard = backing
-                            .lock()
-                            .map_err(TerminalInterpretError::ResidentStorage)?;
-                        guard
-                            .get_mut(offset..offset + zero_len)
-                            .ok_or(malformed())?
-                            .fill(0);
-                    }
                 }
+                pending_zero_fill = Some((binding.allocation, range.start, range.end));
             }
         } else if fits && element_size > 0 {
             return Err(TerminalInterpretError::ContentTransformationMismatch(
@@ -1374,19 +1575,25 @@ impl TerminalExecution<'_> {
         // Non-u8 zeroed runs materialize a `PlainElements` resident sequence so
         // subsequent element views can project structured values without re-decoding bytes.
         let mut element_storage = None;
-        let mut final_binding = resolved_binding;
+        let mut pending_plain_elements: Option<(
+            super::ProviderStorageBinding,
+            Arc<crate::storage::element_views::immutable_sequence::ImmutableStructuralSequence>,
+        )> = None;
         if fits
             && !is_u8_element
             && let Some(base_binding) = resolved_binding
         {
             let zero_len = usize::try_from(element_size).map_err(|_| malformed())?;
-            let zeros = vec![0_u8; zero_len];
+            let zeros = crate::storage::byte_sequences::storage::ByteSequenceStorage::zeroed(
+                zero_len,
+                self.account.as_ref(),
+            )?;
             let element_val = self.mint_staged(&mut identity_cursor, element)?;
             let decoded = super::value_image::decoding::restore_structure(
                 self,
                 None,
                 element,
-                &zeros,
+                zeros.bytes(),
                 StructuralRuntimePlace::from(&element_val),
             )?;
             let sequence = Arc::new(
@@ -1396,17 +1603,7 @@ impl TerminalExecution<'_> {
                     self.account.as_ref(),
                 )?,
             );
-            let resident =
-                self.provider_storage
-                    .residents
-                    .insert(super::ResidentStorageSlot::PlainElements {
-                        window: base_binding,
-                        elements: sequence,
-                    });
-            final_binding = Some(super::ProviderStorageBinding {
-                resident,
-                ..base_binding
-            });
+            pending_plain_elements = Some((base_binding, sequence));
             element_storage = Some(decoded);
         }
 
@@ -1423,6 +1620,11 @@ impl TerminalExecution<'_> {
         value.projected_qualifications = result.projected_qualifications.clone();
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         let run_home = StructuralRuntimePlace::from(&value);
+        let staged_binding = if pending_plain_elements.is_some() {
+            None
+        } else {
+            resolved_binding
+        };
         Self::stage_run_descriptor_fields(
             &mut storage,
             &run_home,
@@ -1430,7 +1632,7 @@ impl TerminalExecution<'_> {
             base,
             length,
             (length.0, count_val),
-            final_binding,
+            staged_binding,
         )?;
         storage.validate_projected_memberships(self, &value, &result.projected_qualifications)?;
         let mut frontier = self.live_affine_frontier.clone();
@@ -1442,10 +1644,59 @@ impl TerminalExecution<'_> {
             storage.case_at_projection(self, &value, &region.path)
         })?;
         let retirement = self.prepare_constructor_operands(frontier, &consumed, claims)?;
-        if let Some(decoded) = element_storage {
-            decoded.into_detached()?.install(self)?;
+        let decoded_detached = element_storage
+            .map(ConstructorStorage::into_detached)
+            .transpose()?;
+        let detached = storage.into_detached()?;
+        let pending_plain = if let Some((base_binding, sequence)) = pending_plain_elements {
+            let mut backing_home = run_home;
+            backing_home
+                .path
+                .push(StructuralPathSegment::Field(contract.run.storage));
+            self.provider_storage
+                .descriptors
+                .insert_vacant(backing_home.clone(), base_binding)?;
+            Some((backing_home, base_binding, sequence))
+        } else {
+            None
+        };
+        if let Some((allocation_handle, offset, end)) = pending_zero_fill {
+            let zero_result: Result<(), TerminalInterpretError> = (|| {
+                let crate::storage_providers::ProviderStorageSlot::Live { allocation, .. } =
+                    self.provider_storage.allocations.get_mut(allocation_handle)
+                else {
+                    return Err(malformed());
+                };
+                let mut guard = allocation
+                    .bytes_mut()
+                    .write()
+                    .map_err(TerminalInterpretError::ResidentStorage)?;
+                guard.get_mut(offset..end).ok_or(malformed())?.fill(0);
+                Ok(())
+            })();
+            if let Err(error) = zero_result {
+                if let Some((backing_home, _, _)) = pending_plain {
+                    self.provider_storage.descriptors.remove(&backing_home);
+                }
+                return Err(error);
+            }
         }
-        storage.into_detached()?.install(self)?;
+        if let Some((backing_home, base_binding, sequence)) = pending_plain {
+            let resident =
+                self.provider_storage
+                    .residents
+                    .insert(super::ResidentStorageSlot::PlainElements {
+                        window: base_binding,
+                        elements: sequence,
+                    });
+            if let Some(binding) = self.provider_storage.descriptors.get_mut(&backing_home) {
+                binding.resident = resident;
+            }
+        }
+        if let Some(decoded) = decoded_detached {
+            decoded.install(self)?;
+        }
+        detached.install(self)?;
         self.structural_values.insert(result.place, value)?;
         retirement.commit(self)?;
         self.local_structural_identities
@@ -1558,13 +1809,12 @@ impl TerminalExecution<'_> {
                 ));
             }
             let (allocation, _, _) = self.provider_storage.live_provider_allocation(&binding)?;
-            let offset = usize::try_from(binding.offset).map_err(|_| malformed())?;
-            let len = usize::try_from(binding.length).map_err(|_| malformed())?;
+            let range = checked_provider_slice_range(binding.offset, binding.length)?;
             let guard = allocation
                 .bytes()
                 .read()
                 .map_err(TerminalInterpretError::ResidentStorage)?;
-            let slice = guard.get(offset..offset + len).ok_or(malformed())?;
+            let slice = guard.get(range).ok_or(malformed())?;
             if slice.iter().any(|&b| b != 0) {
                 return Err(TerminalInterpretError::ContentTransformationMismatch(
                     "byte run initialization requires zero-filled backing bytes",
@@ -1775,5 +2025,35 @@ impl TerminalExecution<'_> {
         self.local_structural_identities
             .commit_cursor(identity_cursor);
         Ok(())
+    }
+}
+
+fn checked_provider_slice_range(
+    offset: u64,
+    length: u64,
+) -> Result<std::ops::Range<usize>, TerminalInterpretError> {
+    let start = usize::try_from(offset).map_err(|_| malformed())?;
+    let len = usize::try_from(length).map_err(|_| malformed())?;
+    let end = start.checked_add(len).ok_or(malformed())?;
+    Ok(start..end)
+}
+
+fn base_fits_element(base: u64, length: u64, element_size: u64, element_alignment: u64) -> bool {
+    let align = element_alignment.max(1);
+    length >= element_size && base.is_multiple_of(align)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{base_fits_element, checked_provider_slice_range};
+
+    #[test]
+    fn provider_slice_range_and_alignment_reject_overflow_and_misalignment() {
+        assert_eq!(checked_provider_slice_range(16, 32).unwrap(), 16..48);
+        assert!(checked_provider_slice_range(u64::MAX - 4, 8).is_err());
+        assert!(base_fits_element(24, 12, 12, 6));
+        assert!(!base_fits_element(25, 12, 12, 6));
+        assert!(base_fits_element(7, 4, 4, 0));
+        assert!(!base_fits_element(8, 3, 4, 4));
     }
 }
