@@ -1,0 +1,565 @@
+use codecs/machines/closed_callbacks.omg as callbacks;
+use codecs/machines/scalar_policies.omg as policies;
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as prelude;
+use codecs/machines/record_obligations.omg as obligations;
+use codecs/layout/record_write_frames.omg as frames;
+use codecs/layout/record_inputs.omg as inputs;
+use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/scalar_crash_routes.omg as crash_routes;
+use codecs/machines/scalar_intervals.omg as ranges;
+use codecs/machines/field_sources.omg;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_field_layout.omg as field_layout;
+use codecs/machines/scalar_value_checks.omg as value_checks;
+use codecs/machines/scalar_crash_guards.omg as crash_guards;
+use codecs/machines/scalar_range_evidence.omg as range_evidence;
+
+machine forwards_result(
+    block: |scalar|::ScalarBlock,
+    op: |scalar|::ScalarOperation,
+    index: u64
+) -> bool {
+    transition index >= block.first_op && block.op_count > 0 && index - block.first_op == block.op_count - 1 {
+        true ->
+            match block.exit {
+                |scalar|::ScalarExit::Return { edge, value } -> op.kind == |scalar|::SCALAR_CALL && value == op.result.id,
+                |scalar|::ScalarExit::ReturnUnit { edge } -> op.kind == |scalar|::UNIT_CALL,
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+// InvokeNoNormal has no output binder, even when the target declares a
+// scalar result. Keep its checked crash route and input obligations.
+machine call_result(
+    op: |scalar|::ScalarOperation,
+    callee: @|scalar|::ScalarBodyResult
+) -> bool {
+    transition {
+        op.invoke_no_normal ->
+            callee.declared_must_crash && callee.record_result.storage == 0 && op.kind == |scalar|::UNIT_CALL && op.result.id == 0 && |scalar|::same_qualified_type(
+                op.result.scalar_type,
+                |scalar|::unit_result_type()
+            ),
+        _ ->
+            |scalar|::direct_call(op.kind) && (op.kind == |scalar|::UNIT_CALL) == (callee.result.id == 0 && callee.record_result.storage == 0)
+                && |scalar|::same_qualified_type(op.result.scalar_type, callee.result.scalar_type)
+    }
+}
+
+// A projected loan names a field of the caller's storage, while the
+// callee describes the same value as a whole primitive parameter.
+machine projected_loans(
+    bytes: @[u8],
+    caller: @|scalar|::ScalarBodyResult,
+    callee: @|scalar|::ScalarBodyResult,
+    table: @|inputs|::Table,
+    actual: |inputs|::Span,
+    recursive: bool,
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    let index: u64 = (actual.first as u64) +| (remaining -| 1);
+    transition {
+        remaining == 0 -> true,
+        index >= table.count || index >= table.rows.length -> false,
+        _ -> {
+            let row: |inputs|::Input = table.rows[index];
+            let projection: |inputs|::Projection = row.projection;
+            transition {
+                projection.position == 0 -> projected_loans(bytes, caller, callee, table, actual, recursive, remaining - 1),
+                row.place == 0 || row.place > caller.layout.first.length || callee.record_result.reference -> false,
+                _ -> {
+                    let field: u64 = projection.position - 1;
+                    let element: |scalar|::ScalarType = caller.layout.array_elements[row.place - 1];
+                    let ty: |scalar|::ScalarType = match element.tag != 0 {
+                        true -> element,
+                        false -> |field_layout|::local_field_type(@caller.layout, row.place, field)
+                    };
+                    let check: |obligations|::Obligation = |obligations|::Obligation {
+                        clauses: projection.requirements,
+                        first: caller.layout.first[row.place - 1] as u64,
+                        count: projection.owner_width,
+                        ..
+                    };
+                    let subject: |conditions|::Term = |conditions|::Term::Field { place: remaining, slot: 0 };
+                    let output: |ranges|::ScalarInterval = match recursive {
+                        true -> |ranges|::full_range(ty),
+                        false ->
+                            |range_evidence|::narrow(
+                                @callee.result_bound.exit_conditions,
+                                subject,
+                                |ranges|::full_range(ty),
+                                callee.result_bound.exit_conditions.count
+                            )
+                    };
+                    transition {
+                        ty.tag == 0 || !|scalar|::same_qualified_type(ty, |field_layout|::local_field_type(@callee.layout, remaining, 0)) -> false,
+                        // Scalar elements occupy no flattened record slots. Their
+                        // qualified type was checked above and the owner has no clauses.
+                        element.tag != 0 && (row.place <= (caller.layout.parameters.span.count as u64) || projection.requirements.end != 0) -> false,
+                        element.tag == 0 && !|obligations|::restores(bytes, caller, check, field, output) -> false,
+                        _ -> projected_loans(bytes, caller, callee, table, actual, recursive, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine record_input(
+    records: @|inputs|::Table,
+    inputs: |inputs|::Span,
+    place: u64,
+    first: u64,
+    count: u64
+) -> |inputs|::Input {
+    let at: u64 = (inputs.first as u64) +| (place -| 1);
+    transition {
+        place == 0 || place >(inputs.count as u64) || at >= records.count || at >= records.rows.length -> |inputs|::Input { .. },
+        first == 0 && count != 0 && count == records.rows[at].array_extent && records.rows[at].count == 0 -> records.rows[at],
+        first >= records.rows[at].count || count > records.rows[at].count - first -> |inputs|::Input { .. },
+        _ -> records.rows[at]
+    }
+}
+
+// Check the published predicate after substituting the formal.
+// The caller must cover this cause or prove the actual excludes it.
+machine call_route(
+    route: |crash_routes|::RoutePredicate,
+    actual: |crash_routes|::RoutePredicate,
+    cause: u8,
+    table: @|scalar|::ScalarBlocks,
+    caller: @|scalar|::ScalarBodyResult,
+    callee: @|scalar|::ScalarBodyResult,
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    inputs: |inputs|::Span,
+    expected: @[|scalar|::ScalarValue],
+    arguments: @[u64],
+    first: u64,
+    block: u64
+) -> bool {
+    let permission: |crash_routes|::RoutePredicate = match cause == 1 {
+        true -> caller.routes.trap,
+        false -> caller.routes.abort
+    };
+    let covered: bool = |crash_guards|::declared_crash(callee.crash_mask, cause) && block < table.rows.length && |crash_guards|::route_permits(
+        table,
+        caller,
+        prior,
+        table.rows[block].id,
+        cause
+    );
+    transition {
+        !|crash_guards|::declared_crash(callee.crash_mask, cause) -> actual.subject in |conditions|::Term::Invalid,
+        route.subject in |conditions|::Term::Invalid -> actual.subject in |conditions|::Term::Invalid && covered,
+        _ -> {
+            let at: u64 = first +| |scalar|::parameter_position(expected, callee.parameter_count, |conditions|::formal_id(route.subject));
+            transition {
+                at >= arguments.length || at -| first >= callee.parameter_count || arguments[at] == 0 -> false,
+                _ -> {
+                    mutable substituted: |crash_routes|::RoutePredicate = route;
+                    substituted.subject = match route.subject {
+                        |conditions|::Term::Indexed { place, first as offset, count, width,.. } -> {
+                            let input: |inputs|::Input = record_input(@table.records, inputs, place, offset, count);
+                            match input.place != 0 && input.array_extent == count && input.projection.position == 0 {
+                                true -> |conditions|::Term::Indexed {
+                                        place: input.place,
+                                        first: offset,
+                                        count: count,
+                                        id: arguments[at],
+                                        width: width
+                                    },
+                                false -> |conditions|::Term::Invalid
+                            }
+                        },
+                        _ -> |conditions|::Term::Value { id: arguments[at] }
+                    };
+                    transition {
+                        substituted.subject in |conditions|::Term::Invalid || !|crash_routes|::same(actual, substituted) -> false,
+                        covered || |crash_routes|::same(permission, actual) -> true,
+                        _ -> {
+                            let value: |ranges|::ScalarInterval = |range_evidence|::term_range(
+                                actual.subject,
+                                |crash_routes|::carrier(route),
+                                table,
+                                caller,
+                                arguments,
+                                params,
+                                prior
+                            );
+                            let range: |ranges|::ScalarInterval = |range_evidence|::guarded_range(
+                                table,
+                                caller,
+                                prior,
+                                arguments,
+                                block,
+                                |conditions|::value_id(actual.subject),
+                                value
+                            );
+                            let allowed: |ranges|::ScalarInterval = |ranges|::constrain(
+                                range,
+                                route.relation,
+                                route.upper,
+                                |range_evidence|::integer_literal(route.bits, route.signed)
+                            );
+                            range.valid && range.lo <= range.hi && |scalar|::same_type(range.ty, |crash_routes|::carrier(route)) && allowed.valid
+                                && allowed.lo > allowed.hi
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolve the call and all its continuations with the same actuals.
+public machine call_at(
+    bytes: @[u8],
+    caller: |scalar|::ScalarBodyResult,
+    callee: |scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    expected: @[|scalar|::ScalarValue],
+    arguments: @[u64],
+    op_index: u64,
+    recursive: bool
+) -> bool {
+    mutable none: [|prelude|::Coercion; 0];
+    let block: u64 = |scalar|::operation_block(table, @caller, op_index, caller.block_count);
+    transition {
+        !caller.ok || !callee.ok || block >= |scalar|::MAX_BLOCKS -> false,
+        op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
+            false,
+        recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
+        !call_result(ops[op_index], @callee) -> false,
+        ops[op_index].has_binding && !|callbacks|::matches(@ops[op_index].selection, @callee) -> false,
+        ops[op_index].constant != (callee.crash_mask as u64) -> false,
+        !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
+        !projected_loans(bytes, @caller, @callee, @table.records, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) ->
+            false,
+        !|frames|::covers_call(@table.records, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
+            false,
+        !matching_record_results(@caller.layout, ops[op_index].record_result, @callee.layout, callee.record_result) -> false,
+        ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
+            false,
+        ops[op_index].requirements.count != callee.requirements.count -> false,
+        (ops[op_index].has_binding || ops[op_index].invoke_no_normal) && !|crash_routes|::unconditional(callee.routes) -> false,
+        !call_route(callee.routes.trap, ops[op_index].routes.trap, 1, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+            false,
+        !call_route(callee.routes.abort, ops[op_index].routes.abort, 2, table, @caller, @callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+            false,
+        _ ->
+            argument_types(
+                @mutable none[..],
+                0,
+                table,
+                block,
+                params,
+                @caller,
+                ops,
+                op_index,
+                expected,
+                @arguments[ops[op_index].argument_start..arguments.length],
+                callee.parameter_count,
+                0
+            ) && proves_call(
+                table,
+                @caller,
+                block,
+                arguments,
+                @params[..caller.parameter_count],
+                @callee.requirements,
+                callee.requirements.count,
+                @expected[..callee.parameter_count],
+                @arguments[ops[op_index].argument_start..],
+                ops,
+                op_index
+            )
+    }
+}
+
+// The field ranges are machine-local. Compare the actual declarations
+// in order, including signedness, without comparing their offsets.
+machine matching_record_results(
+    caller: @|scalar|::FieldLayout,
+    actual: |inputs|::RecordResult,
+    callee: @|scalar|::FieldLayout,
+    expected: |inputs|::RecordResult
+) -> bool {
+    transition {
+        actual.storage != expected.storage || actual.count != expected.count || actual.reference != expected.reference -> false,
+        actual.storage == 0 -> actual.count == 0 && actual.place == 0 && expected.place == 0,
+        actual.place == 0 || expected.place == 0 || actual.count == 0 -> false,
+        actual.first > caller.fields.length || actual.count > caller.fields.length - actual.first -> false,
+        expected.first > callee.fields.length || expected.count > callee.fields.length - expected.first -> false,
+        _ -> matches(@caller.fields[actual.first..actual.first + actual.count], @callee.fields[expected.first..expected.first + expected.count], actual.count)
+    }
+
+    machine matches(
+        actual: @[|scalar|::ScalarType],
+        expected: @[|scalar|::ScalarType],
+        count: u64
+    ) -> bool
+        terminates by count {
+        transition {
+            count == 0 -> true,
+            count > actual.length || count > expected.length || !|scalar|::same_qualified_type(actual[count - 1], expected[count - 1]) -> false,
+            _ -> matches(actual, expected, count - 1)
+        }
+    }
+}
+
+public machine argument_types(
+    changes: @mutable [|prelude|::Coercion],
+    edge: u64,
+    table: @|scalar|::ScalarBlocks,
+    block_slot: u64,
+    params: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    at: u64,
+    expected: @[|scalar|::ScalarValue],
+    arguments: @[u64],
+    count: u64,
+    arg_index: u64
+) -> bool
+    requires arg_index <= count
+    terminates by count - arg_index {
+    transition {
+        arg_index == count -> true,
+        arg_index >= expected.length || arg_index >= arguments.length -> false,
+        _ -> {
+            let source: u64 = arguments[arg_index];
+            let actual: |scalar|::ScalarType = |value_checks|::visible_type(table, block_slot, params, body, ops, at, source);
+            let dest: |scalar|::ScalarValue = expected[arg_index];
+            transition |scalar|::same_type(actual, dest.scalar_type) && |policies|::transfer(
+                    changes,
+                    edge,
+                    arg_index,
+                    source,
+                    dest.id,
+                    actual.qualifications,
+                    dest.scalar_type.qualifications
+                ) {
+                true -> argument_types(changes, edge, table, block_slot, params, body, ops, at, expected, arguments, count, arg_index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine satisfies_range(
+    table: @|scalar|::ScalarBlocks,
+    caller: @|scalar|::ScalarBodyResult,
+    block: u64,
+    arguments: @[u64],
+    params: @[|scalar|::ScalarValue],
+    prior: @[|scalar|::ScalarOperation],
+    goal: |conditions|::Comparison
+) -> bool {
+    let ty: |scalar|::ScalarType = goal.ty;
+    let left: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.left, ty, table, caller, arguments, params, prior);
+    let right: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.right, ty, table, caller, arguments, params, prior);
+    let same: bool = |conditions|::same(goal.left, goal.right);
+    transition {
+        !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> false,
+        |ranges|::satisfy(left, right, same, goal.relation) -> true,
+        _ ->
+            |ranges|::satisfy(
+                |range_evidence|::guarded_range(table, caller, prior, arguments, block, |conditions|::value_id(goal.left), left),
+                |range_evidence|::guarded_range(table, caller, prior, arguments, block, |conditions|::value_id(goal.right), right),
+                same,
+                goal.relation
+            )
+    }
+}
+
+// Requirements and result equations use the same formal-to-actual binding.
+public machine substitute(
+    term: |conditions|::Term,
+    params: @[|scalar|::ScalarValue],
+    args: @[u64],
+    table: @|scalar|::ScalarBlocks,
+    caller: @|scalar|::ScalarBodyResult,
+    arguments: @[u64],
+    inputs: |inputs|::Span,
+    prior: @[|scalar|::ScalarOperation]
+) -> |conditions|::Term {
+    match term {
+        |conditions|::Term::Value { id } ->
+            match bind(|conditions|::Operand::Value { id: id }, params, args, table, caller, arguments, inputs, prior) {
+                |conditions|::Operand::Value { id as actual } -> |conditions|::Term::Value { id: actual },
+                _ -> |conditions|::Term::Invalid
+            },
+        |conditions|::Term::Affine { id, width, scale, offset } ->
+            match bind(|conditions|::Operand::Value { id: id }, params, args, table, caller, arguments, inputs, prior) {
+                |conditions|::Operand::Value { id as actual } -> |conditions|::Term::Affine { id: actual, width: width, scale: scale, offset: offset },
+                _ -> |conditions|::Term::Invalid
+            },
+        |conditions|::Term::Additive { left, right, subtract } -> {
+            let a: |conditions|::Operand = bind(left, params, args, table, caller, arguments, inputs, prior);
+            let b: |conditions|::Operand = bind(right, params, args, table, caller, arguments, inputs, prior);
+            transition a in |conditions|::Operand::Invalid || b in |conditions|::Operand::Invalid {
+                true -> |conditions|::Term::Invalid,
+                false -> |conditions|::Term::Additive { left: a, right: b, subtract: subtract }
+            }
+        },
+        _ -> |conditions|::Term::Invalid
+    }
+
+    machine bind(
+        operand: |conditions|::Operand,
+        params: @[|scalar|::ScalarValue],
+        args: @[u64],
+        table: @|scalar|::ScalarBlocks,
+        caller: @|scalar|::ScalarBodyResult,
+        arguments: @[u64],
+        inputs: |inputs|::Span,
+        prior: @[|scalar|::ScalarOperation]
+    ) -> |conditions|::Operand {
+        match operand {
+            |conditions|::Operand::Value { id } -> {
+                let at: u64 = |scalar|::parameter_position(params, params.length, id);
+                transition at < params.length && at < args.length && args[at] != 0 {
+                    true -> |conditions|::Operand::Value { id: args[at] },
+                    false -> |conditions|::Operand::Invalid
+                }
+            },
+            |conditions|::Operand::Field { place, slot, width } -> {
+                let block: u64 = |scalar|::operation_block(table, caller, prior.length, caller.block_count);
+                let original: |conditions|::Term = actual_field(table, caller, block, arguments, inputs, prior, place, slot);
+                match original {
+                    |conditions|::Term::Value { id } -> |conditions|::Operand::Widened { id: id, width: width },
+                    |conditions|::Term::Field { place as p, slot as field } -> |conditions|::Operand::Field { place: p, slot: field, width: width },
+                    |conditions|::Term::Constant { bits } -> |conditions|::Operand::Constant { bits: bits },
+                    _ -> |conditions|::Operand::Invalid
+                }
+            },
+            |conditions|::Operand::Constant { .. } -> operand,
+            _ -> |conditions|::Operand::Invalid
+        }
+    }
+}
+
+machine actual_field(
+    table: @|scalar|::ScalarBlocks,
+    caller: @|scalar|::ScalarBodyResult,
+    block: u64,
+    arguments: @[u64],
+    inputs: |inputs|::Span,
+    prior: @[|scalar|::ScalarOperation],
+    place: u64,
+    slot: u64
+) -> |conditions|::Term {
+    let input: |inputs|::Input = record_input(@table.records, inputs, place, slot, 1);
+    |field_sources|::source(table, caller, arguments, prior, input.place, slot +| (input.projection.position -| 1), block)
+}
+
+// A call argument and a jump argument substitute the same SSA value.
+public machine scalar_actual(
+    prior: @[|scalar|::ScalarOperation],
+    source: u64,
+    value: u64
+) -> |conditions|::Term {
+    match source < prior.length && (prior[source].kind == |scalar|::INTEGER_CONSTANT || prior[source].kind == |scalar|::BOOLEAN_CONSTANT) {
+        true -> |conditions|::Term::Constant { bits: prior[source].constant },
+        false -> |conditions|::Term::Value { id: value }
+    }
+}
+
+machine proves_call(
+    table: @|scalar|::ScalarBlocks,
+    caller: @|scalar|::ScalarBodyResult,
+    block: u64,
+    arguments: @[u64],
+    caller_params: @[|scalar|::ScalarValue],
+    callee: @|conditions|::Conditions,
+    count: u64,
+    params: @[|scalar|::ScalarValue],
+    args: @[u64],
+    ops: @[|scalar|::ScalarOperation],
+    at: u64
+) -> bool
+    terminates by count {
+    transition {
+        count == 0 -> true,
+        count > callee.rows.length || at >= ops.length -> false,
+        _ -> {
+            mutable goal: |conditions|::Comparison = callee.rows[count - 1];
+            let prior: @[|scalar|::ScalarOperation] = @ops[..at];
+            let span: |inputs|::Span = ops[at].record_arguments;
+            goal.left = actual(goal.left, table, caller, block, arguments, span, params, args, prior);
+            goal.right = actual(goal.right, table, caller, block, arguments, span, params, args, prior);
+            // A syntactically identical expression can still overflow.
+            let arithmetic: bool = goal.left in |conditions|::Term::Additive || goal.right in |conditions|::Term::Additive;
+            transition (!arithmetic && |conditions|::proved(@caller.requirements, goal)) || satisfies_range(
+                    table,
+                    caller,
+                    block,
+                    arguments,
+                    caller_params,
+                    prior,
+                    goal
+                ) {
+                false -> false,
+                true -> proves_call(table, caller, block, arguments, caller_params, callee, count - 1, params, args, ops, at)
+            }
+        }
+    }
+
+    machine actual(
+        term: |conditions|::Term,
+        table: @|scalar|::ScalarBlocks,
+        caller: @|scalar|::ScalarBodyResult,
+        block: u64,
+        arguments: @[u64],
+        inputs: |inputs|::Span,
+        params: @[|scalar|::ScalarValue],
+        args: @[u64],
+        prior: @[|scalar|::ScalarOperation]
+    ) -> |conditions|::Term {
+        transition term {
+            |conditions|::Term::Invalid -> |conditions|::Term::Invalid,
+            |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
+            |conditions|::Term::Constant { .. } -> term,
+            |conditions|::Term::Affine { .. } -> |conditions|::Term::Invalid,
+            |conditions|::Term::Additive { .. } -> substitute(term, params, args, table, caller, arguments, inputs, prior),
+            |conditions|::Term::Field { place, slot } -> {
+                actual_field(table, caller, block, arguments, inputs, prior, place, slot)
+            },
+            _ -> {
+                let index: u64 = |scalar|::parameter_position(params, params.length, |conditions|::formal_id(term));
+                transition {
+                    index >= params.length || index >= args.length || args[index] == 0 -> |conditions|::Term::Invalid,
+                    _ -> {
+                        let value: u64 = args[index];
+                        let source: u64 = |crash_guards|::producer(prior, prior.length, value);
+                        transition term {
+                            |conditions|::Term::Indexed { place, first, count, width,.. } -> {
+                                let input: |inputs|::Input = record_input(@table.records, inputs, place, first, count);
+                                let start: u64 = first +| (input.projection.position -| 1);
+                                transition {
+                                    input.place == 0 -> |conditions|::Term::Invalid,
+                                    source < prior.length && prior[source].kind == |scalar|::INTEGER_CONSTANT ->
+                                        match prior[source].constant < count {
+                                            true ->
+                                                |field_sources|::source(table, caller, arguments, prior, input.place, start +| prior[source].constant, block),
+                                            false -> |conditions|::Term::Invalid
+                                        },
+                                    _ -> |field_sources|::indexed(table, caller, arguments, prior, input.place, start, count, block, value, width)
+                                }
+                            },
+                            |conditions|::Term::Widened { width,.. } -> |conditions|::Term::Widened { id: value, width: width },
+                            |conditions|::Term::Remainder { divisor,.. } -> |conditions|::Term::Remainder { id: value, divisor: divisor },
+                            _ -> scalar_actual(prior, source, value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,248 @@
+use codecs/layout/place_set.omg as sets;
+use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
+use codecs/layout/native_record_places.omg as local_records;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as err;
+use codecs/machines/scalar_machine_body.omg as scalar;
+
+public machine view_scalar_type(
+    home: |local_records|::Place
+) -> |scalar|::ScalarType {
+    match home.view_element.tag != 0 {
+        true -> |scalar|::admitted_type(home.view_element),
+        false -> |scalar|::unsigned_type(8)
+    }
+}
+
+public machine view_stride(
+    scalar: |scalar|::ScalarType
+) -> u64 {
+    transition {
+        |scalar|::is_boolean(scalar) -> 1,
+        !|scalar|::fixed_integer(scalar) -> 0,
+        scalar.width <= 8 -> 1,
+        scalar.width <= 16 -> 2,
+        scalar.width <= 32 -> 4,
+        scalar.width <= 64 -> 8,
+        _ -> 0
+    }
+}
+
+// Keep the array source for dominance checking even at zero extent.
+// A borrowed byte count is the second native input of its descriptor.
+// Only this operation can select it, never a user field projection.
+public machine read_collection(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    locals: @|local_records|::Locals
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    let projected_view_read: bool = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED;
+    let element_view_read: bool = op.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || projected_view_read;
+    mutable source: |operands|::StructuralArgument;
+    let source_ok: bool = match element_view_read {
+        false ->
+            |local_records|::read_argument(locals, @mutable reader, bytes, @mutable source) == |err|::CODEC_OK && (source.access == |tags|::ACCESS_SHARED_BORROW
+                || source.access == |tags|::ACCESS_MUTABLE_BORROW) && source.path.len == 0,
+        true -> {
+            let first_word: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
+            source.place = |local_records|::local_id(locals, first_word.value);
+            first_word.status == |err|::CODEC_OK && first_word.value != 0u64
+        }
+    };
+    let place: u64 = source.place;
+    transition {
+        !source_ok || place == 0 || place > locals.count || place > locals.slots.length -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[place - 1];
+            transition {
+                !home.live -> false,
+                home.byte_literal && locals.closed && !|sets|::contains (locals.copies, place) -> false,
+                !element_view_read && source.access == |tags|::ACCESS_MUTABLE_BORROW && !(home.byte_view && home.view_mutable) -> false,
+                projected_view_read -> {
+                    let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    mutable element_path: |places|::StructuralPathList;
+                    let path_ok: bool = index.status == |err|::CODEC_OK && length.status == |err|::CODEC_OK && obligation.status == |err|::CODEC_OK
+                        && |places|::decode_structural_path(@mutable reader, bytes, @mutable element_path) == |err|::CODEC_OK;
+                    transition {
+                        !home.byte_view || home.count != 2 || home.view_field_count == 0 || home.view_stride == 0 || home.view_stride > 512 -> false,
+                        !path_ok || length.value == index.value -> false,
+                        element_path.len == 0 || element_path.len > |local_records|::VIEW_FIELD_MAX_DEPTH -> false,
+                        _ -> {
+                            let field_slot: u64 = |local_records|::find_view_field_path(locals, home, @element_path);
+                            transition field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
+                                false -> false,
+                                true -> {
+                                    let field: |local_records|::ViewField = locals.view_fields[field_slot];
+                                    let expected: |scalar|::ScalarType = |scalar|::admitted_type(field.scalar);
+                                    transition {
+                                        field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > home.view_stride -| field.byte_size -> false,
+                                        !|scalar|::same_type(op.result.scalar_type, expected) -> false,
+                                        _ -> {
+                                            pos.offset = reader.offset;
+                                            op.kind = |structural|::OP_BYTE_SEQUENCE_READ;
+                                            op.left = place;
+                                            op.constant = home.view_stride;
+                                            op.constant_high = field.byte_offset;
+                                            op.runtime_index = |scalar|::RuntimeIndex {
+                                                value: index.value,
+                                                measurement: length.value,
+                                                obligation: obligation.value,
+                                                ..
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                op.kind == |structural|::OP_BYTE_SEQUENCE_READ || element_view_read -> {
+                    let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+                    let expected: |scalar|::ScalarType = match element_view_read {
+                        true -> view_scalar_type(home),
+                        false -> |scalar|::unsigned_type(8)
+                    };
+                    transition {
+                        !home.byte_view || home.count != 2 || home.view_field_count != 0 || view_stride(expected) == 0 || !|scalar|::same_type(op.result.scalar_type, expected) ->
+                            false,
+                        !element_view_read && !|scalar|::same_type(view_scalar_type(home), |scalar|::unsigned_type(8)) -> false,
+                        index.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
+                            false,
+                        _ -> {
+                            pos.offset = reader.offset;
+                            op.kind = |structural|::OP_BYTE_SEQUENCE_READ;
+                            op.left = place;
+                            op.runtime_index = |scalar|::RuntimeIndex {
+                                value: index.value,
+                                measurement: length.value,
+                                obligation: obligation.value,
+                                ..
+                            };
+                            true
+                        }
+                    }
+                },
+                !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(64)) -> false,
+                (op.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || op.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) && home.byte_view && home.count == 2 -> {
+                    pos.offset = reader.offset;
+                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+                    op.left = place;
+                    op.constant = 1;
+                    true
+                },
+                op.kind != |structural|::OP_FIXED_ARRAY_LENGTH || home.byte_view || (home.record_element == 0 && !|local_records|::live_array(locals, place)) ->
+                    false,
+                _ -> {
+                    pos.offset = reader.offset;
+                    op.kind = |scalar|::INTEGER_CONSTANT;
+                    op.left = match home.element.tag != 0 {
+                        true -> place,
+                        false -> 0
+                    };
+                    op.constant = home.extent;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine write_element_view(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable |scalar|::ScalarOperation,
+    locals: @|local_records|::Locals
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable destination: |operands|::StructuralArgument;
+    let dest_status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable destination);
+    mutable element_path: |places|::StructuralPathList;
+    let path_status: u8 = match dest_status == |err|::CODEC_OK {
+        true -> |places|::decode_structural_path(@mutable reader, bytes, @mutable element_path),
+        false -> dest_status
+    };
+    let place: u64 = destination.place;
+    transition {
+        op.kind != |structural|::OP_ELEMENT_VIEW_WRITE || op.result.id != 0 || !|scalar|::same_type(op.result.scalar_type, |scalar|::unit_result_type()) ->
+            false,
+        path_status != |err|::CODEC_OK || destination.access != |tags|::ACCESS_MUTABLE_BORROW || destination.path.len != 0 -> false,
+        place == 0 || place > locals.count || place > locals.slots.length -> false,
+        _ -> {
+            let home: |local_records|::Place = locals.slots[place - 1];
+            let index: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            transition {
+                !home.live || !home.byte_view || !home.view_mutable || home.count != 2 -> false,
+                index.status != |err|::CODEC_OK || value.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
+                    false,
+                home.view_field_count > 0 -> {
+                    transition {
+                        element_path.len == 0 || element_path.len > |local_records|::VIEW_FIELD_MAX_DEPTH -> false,
+                        home.view_stride == 0 || home.view_stride > 512 -> false,
+                        _ -> {
+                            let field_slot: u64 = |local_records|::find_view_field_path(locals, home, @element_path);
+                            transition field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
+                                false -> false,
+                                true -> {
+                                    let field: |local_records|::ViewField = locals.view_fields[field_slot];
+                                    transition field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > home.view_stride -| field.byte_size {
+                                        true -> false,
+                                        false -> {
+                                            pos.offset = reader.offset;
+                                            op.left = place;
+                                            op.right = value.value;
+                                            op.constant = home.view_stride;
+                                            op.constant_high = field.byte_offset;
+                                            op.runtime_index = |scalar|::RuntimeIndex {
+                                                value: index.value,
+                                                measurement: length.value,
+                                                obligation: obligation.value,
+                                                field: field_slot +| 1,
+                                                projected_bytes: field.byte_size,
+                                                ..
+                                            };
+                                            true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    let stride: u64 = view_stride(view_scalar_type(home));
+                    transition element_path.len != 0 || stride == 0 {
+                        true -> false,
+                        false -> {
+                            pos.offset = reader.offset;
+                            op.left = place;
+                            op.right = value.value;
+                            op.constant = stride;
+                            op.runtime_index = |scalar|::RuntimeIndex {
+                                value: index.value,
+                                measurement: length.value,
+                                obligation: obligation.value,
+                                ..
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

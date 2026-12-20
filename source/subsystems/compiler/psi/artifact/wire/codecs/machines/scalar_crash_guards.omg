@@ -1,0 +1,624 @@
+use codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
+use codecs/machines/edge_predicates.omg as guarantees;
+use codecs/machines/scalar_requirements.omg as conditions;
+use codecs/machines/scalar_crash_routes.omg as crash_routes;
+use codecs/machines/structural_cases.omg as cases;
+use codecs/proofs/proposition_table.omg as proposition;
+use codecs/structural/structural_operation_encode.omg as structural;
+use codecs/layout/native_record_places.omg as local_records;
+use {wire}/cursor.omg;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_row_fields.omg as row_fields;
+use codecs/machines/scalar_leaf_checks.omg as leaf_checks;
+use codecs/machines/scalar_block_rows.omg as block_rows;
+use codecs/machines/scalar_value_checks.omg as value_checks;
+use codecs/machines/scalar_formations.omg as formations;
+use codecs/machines/scalar_call_linking.omg as call_linking;
+use codecs/machines/scalar_range_evidence.omg as range_evidence;
+
+// CrashCoverage requires the site's predicates *and* route coverage.
+// Derive a fact from control flow independently of the wire assertions.
+// A merge, the entry block or a branch with both arms targeting this block
+// gives us no fact. Unconditional jump edges preserve the incoming fact.
+// An empty request takes the nearest decision. A site predicate can
+// also follow from an enclosing decision on the same unique path.
+public machine branch_fact(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    target: u64,
+    remaining: u64,
+    wanted: |scalar|::BooleanGuard
+) -> |scalar|::BooleanGuard
+    terminates by remaining {
+    let unknown: |scalar|::BooleanGuard = |scalar|::BooleanGuard { .. };
+    let source: u64 = unique_predecessor(table, body, target);
+    transition {
+        remaining == 0 || target == body.entry_block || source >= |scalar|::MAX_BLOCKS -> unknown,
+        _ -> {
+            let row: |scalar|::ScalarBlock = table.rows[source];
+            transition row.exit {
+                |scalar|::ScalarExit::Jump { .. } -> branch_fact(table, body, ops, row.id, remaining - 1, wanted),
+                |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                    let branch: |scalar|::BooleanGuard = |scalar|::BooleanGuard { value: condition, expected: when_true.target == target };
+                    transition {
+                        when_true.target == when_false.target -> unknown,
+                        wanted.value == 0 -> branch,
+                        _ -> {
+                            let fact: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, branch);
+                            transition fact.value == wanted.value && fact.expected == wanted.expected {
+                                true -> branch,
+                                false -> branch_fact(table, body, ops, row.id, remaining - 1, wanted)
+                            }
+                        }
+                    }
+                },
+                _ -> unknown
+            }
+        }
+    }
+}
+
+// Enumerate incoming blocks backwards. A structural proof needs a
+// unique predecessor in the graph. A value proof may exclude dead arms.
+public machine predecessor(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    target: u64,
+    count: u64
+) -> u64
+    terminates by count {
+    transition {
+        count == 0 -> |scalar|::MAX_BLOCKS,
+        body.first_block >= |scalar|::MAX_BLOCKS || count > |scalar|::MAX_BLOCKS - body.first_block -> |scalar|::MAX_BLOCKS,
+        _ -> {
+            let index: u64 = body.first_block + count - 1;
+            let row: |scalar|::ScalarBlock = table.rows[index];
+            let incoming: bool = match row.exit {
+                |scalar|::ScalarExit::StructuralCase { dispatch } -> |cases|::has_target(@table.cases, dispatch, target),
+                |scalar|::ScalarExit::Jump { successor } -> successor.target == target,
+                |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
+                _ -> false
+            };
+            transition {
+                incoming -> index,
+                _ -> predecessor(table, body, target, count - 1)
+            }
+        }
+    }
+}
+
+public machine unique_predecessor(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    target: u64
+) -> u64 {
+    let last: u64 = predecessor(table, body, target, body.block_count);
+    transition {
+        last >= |scalar|::MAX_BLOCKS || predecessor(table, body, target, last -| body.first_block) != |scalar|::MAX_BLOCKS -> |scalar|::MAX_BLOCKS,
+        _ -> last
+    }
+}
+
+// A crash guard may compare a branch condition with false even when the
+// branch is itself a Boolean comparison. Follow only earlier definitions
+// and preserve the polarity at each literal. Both uses must dominate.
+public machine normalize_guard(
+    ops: @[|scalar|::ScalarOperation],
+    count: u64,
+    fact: |scalar|::BooleanGuard
+) -> |scalar|::BooleanGuard
+    terminates by count {
+    let index: u64 = producer(ops, count, fact.value);
+    transition {
+        index >= count || index >= ops.length -> fact,
+        ops[index].kind == |scalar|::BOOLEAN_NOT -> normalize_guard(ops, index, |scalar|::BooleanGuard { value: ops[index].left, expected: !fact.expected }),
+        ops[index].kind != |scalar|::BOOLEAN_EQUAL -> fact,
+        _ -> {
+            let op: |scalar|::ScalarOperation = ops[index];
+            let right: u64 = producer(ops, index, op.right);
+            let left: u64 = producer(ops, index, op.left);
+            transition {
+                right < ops.length && ops[right].kind == |scalar|::BOOLEAN_CONSTANT ->
+                    normalize_guard(ops, index, |scalar|::BooleanGuard { value: op.left, expected: fact.expected == (ops[right].constant == 1) }),
+                left < ops.length && ops[left].kind == |scalar|::BOOLEAN_CONSTANT ->
+                    normalize_guard(ops, index, |scalar|::BooleanGuard { value: op.right, expected: fact.expected == (ops[left].constant == 1) }),
+                _ -> fact
+            }
+        }
+    }
+}
+
+public machine producer(
+    ops: @[|scalar|::ScalarOperation],
+    count: u64,
+    id: u64
+) -> u64
+    terminates by count {
+    transition {
+        id == 0 || count == 0 || count > ops.length -> ops.length,
+        ops[count - 1].result.id == id -> count - 1,
+        _ -> producer(ops, count - 1, id)
+    }
+}
+
+// An undeclared crash can be published only with its actual branch fact,
+// independently proved impossible. Restrict the proof to equality of
+// two same-carrier constants defined in this machine's entry block.
+public machine impossible_crash_guard(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    target: u64
+) -> |scalar|::BooleanGuard {
+    let unknown: |scalar|::BooleanGuard = |scalar|::BooleanGuard { .. };
+    let first: u64 = body.first_block;
+    transition {
+        body.block_count == 0 || first >= |scalar|::MAX_BLOCKS || body.block_count > |scalar|::MAX_BLOCKS - first -> unknown,
+        table.rows[first].id != body.entry_block -> unknown,
+        _ -> {
+            let start: u64 = table.rows[first].first_op;
+            let count: u64 = table.rows[first].op_count;
+            let end: u64 = start +| count;
+            let fact: |scalar|::BooleanGuard = branch_fact(table, body, ops, target, body.block_count, |scalar|::BooleanGuard { .. });
+            transition {
+                fact.value == 0 || start > end || end > ops.length || end - start != count -> unknown,
+                _ -> {
+                    let definitions: @[|scalar|::ScalarOperation] = @ops[start..end];
+                    let test: u64 = producer(definitions, definitions.length, fact.value);
+                    transition {
+                        test >= definitions.length || definitions[test].kind != |scalar|::INTEGER_EQUAL || !|scalar|::is_boolean(definitions[test].result.scalar_type) ->
+                            unknown,
+                        _ -> {
+                            let left: u64 = producer(definitions, test, definitions[test].left);
+                            let right: u64 = producer(definitions, test, definitions[test].right);
+                            transition {
+                                left >= definitions.length || right >= definitions.length -> unknown,
+                                definitions[left].kind != |scalar|::INTEGER_CONSTANT || definitions[right].kind != |scalar|::INTEGER_CONSTANT -> unknown,
+                                !|scalar|::same_type(definitions[left].result.scalar_type, |scalar|::unsigned_type(64)) || !|scalar|::same_type(definitions[right].result.scalar_type, |scalar|::unsigned_type(64)) ->
+                                    unknown,
+                                (definitions[left].constant == definitions[right].constant) == fact.expected -> unknown,
+                                _ -> fact
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A route restricts which entries may reach this crash. Verify the
+// branch using the dominating comparison, not the asserted exit guard.
+public machine route_permits(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    target: u64,
+    cause: u8
+) -> bool {
+    let route: |crash_routes|::RoutePredicate = match cause == 1 {
+        true -> body.routes.trap,
+        false -> body.routes.abort
+    };
+    transition {
+        !declared_crash(body.crash_mask, cause) -> false,
+        route.subject in |conditions|::Term::Invalid -> true,
+        _ -> {
+            let edge: |scalar|::BooleanGuard = branch_fact(table, body, ops, target, body.block_count, |scalar|::BooleanGuard { .. });
+            let visible: u64 = match body.operation_count < ops.length {
+                true -> body.operation_count,
+                false -> ops.length
+            };
+            let fact: |scalar|::BooleanGuard = normalize_guard(ops, visible, edge);
+            let index: u64 = producer(ops, visible, fact.value);
+            transition {
+                fact.value == 0 || index >= ops.length -> false,
+                _ -> {
+                    let test: |scalar|::ScalarOperation = ops[index];
+                    let left: bool = observes(ops, index, test.left, route.subject);
+                    let other: u64 = match left {
+                        true -> test.right,
+                        false -> test.left
+                    };
+                    let literal: u64 = producer(ops, index, other);
+                    let relation: u8 = |range_evidence|::edge_relation(test.kind, fact.expected);
+                    (left || observes(ops, index, test.right, route.subject)) && literal < index && ops[literal].kind == |scalar|::INTEGER_CONSTANT
+                        && ops[literal].constant == route.bits && |scalar|::same_type(ops[literal].result.scalar_type, |crash_routes|::carrier(route))
+                        && relation == route.relation && (relation == |proposition|::EQUAL || route.upper == (left == fact.expected))
+                }
+            }
+        }
+    }
+
+    machine observes(
+        ops: @[|scalar|::ScalarOperation],
+        end: u64,
+        value: u64,
+        term: |conditions|::Term
+    ) -> bool {
+        transition term {
+            |conditions|::Term::Value { id } -> id == value,
+            |conditions|::Term::Indexed { place, first, count, id, width } -> {
+                let index: u64 = producer(ops, end, value);
+                transition index < end && index < ops.length {
+                    false -> false,
+                    true -> {
+                        let read: |scalar|::ScalarOperation = ops[index];
+                        let subscript: |scalar|::RuntimeIndex = read.runtime_index;
+                        first == 0 && read.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && read.left == place && subscript.field == 0
+                            && subscript.value == id && subscript.extent == count && |scalar|::same_type(subscript.carrier, |scalar|::unsigned_type(width))
+                    }
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+public machine declared_crash(
+    mask: u8,
+    cause: u8
+) -> bool {
+    (cause == 1 && (mask & |scalar|::CRASH_MASK_TRAP) != 0) || (cause == 2 && (mask & |scalar|::CRASH_MASK_ABORT) != 0)
+}
+
+// The catalog groups arrivals by owner, then by header. Check each
+// predicate against the actual transferred on its unique incoming jump.
+// Operation seals have already been bound to their checked sites.
+public machine proves_dispatch_arrival(
+    bytes: @[u8],
+    spans: @[|proof_crash|::InvariantSpan],
+    owner: u64,
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64]
+) -> bool {
+    transition {
+        owner == 0 || owner > spans.length || !body.ok || body.cyclic || body.tail_count != 0 || body.operation_count > ops.length -> false,
+        !simple_frame(body) -> false,
+        _ -> {
+            let span: |proof_crash|::InvariantSpan = spans[owner - 1];
+            let prior: u64 = body.call_obligation_count +| body.reference_obligation_count +| body.crash_exit_count;
+            let checked: u64 = checked_sites(@ops[..body.operation_count], prior, 0, 0, 0);
+            mutable empty: |local_records|::Locals;
+            span.start != 0 && span.start < span.end && span.end <= bytes.length && body.last_call_obligation <= prior +| checked && checked <= body.operation_count
+                && body.has_safety_obligations == (checked != 0) && headers(
+                @bytes[span.start..span.end],
+                owner,
+                table,
+                body,
+                @ops[..body.operation_count],
+                arguments,
+                @empty,
+                prior +| checked,
+                0,
+                0,
+                body.block_count
+            )
+        }
+    }
+
+    // Checked arithmetic owns one obligation per operation. Walk in
+    // execution-table order so duplicate IDs never inflate the count.
+    machine checked_sites(
+        ops: @[|scalar|::ScalarOperation],
+        prior: u64,
+        i: u64,
+        last: u64,
+        count: u64
+    ) -> u64
+        requires i <= ops.length
+        terminates by ops.length - i {
+        transition {
+            i == ops.length ->
+                match last <= prior +| count {
+                    true -> count,
+                    false -> ops.length +| 1
+                },
+            ops[i].runtime_index.obligation != 0 -> ops.length +| 1,
+            ops[i].obligation == 0 -> checked_sites(ops, prior, i + 1, last, count),
+            ops[i].obligation <= last || !|leaf_checks|::native_checked_integer(ops[i].kind) -> ops.length +| 1,
+            _ -> checked_sites(ops, prior, i + 1, ops[i].obligation, count +| 1)
+        }
+    }
+
+    machine headers(
+        bytes: @[u8],
+        owner: u64,
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        empty: @|local_records|::Locals,
+        prior: u64,
+        offset: u64,
+        previous: u64,
+        left: u64
+    ) -> bool
+        terminates by left {
+        mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
+        let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+        let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
+        transition {
+            left == 0 || !machine_id.ok || machine_id.value != owner || !header.ok || header.value <= previous || header.value == body.entry_block -> false,
+            !arrival(bytes, @mutable pos, empty, table, body, ops, arguments, prior, header.value) -> false,
+            pos.offset == bytes.length -> true,
+            _ -> headers(bytes, owner, table, body, ops, arguments, empty, prior, pos.offset, header.value, left - 1)
+        }
+    }
+
+    machine arrival(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        empty: @|local_records|::Locals,
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        arguments: @[u64],
+        prior: u64,
+        header: u64
+    ) -> bool {
+        let source: u64 = unique_predecessor(table, body, header);
+        let slot: u64 = |scalar|::block_index(table, body, header, body.block_count);
+        transition {
+            source >= |scalar|::MAX_BLOCKS || slot >= table.count || slot >= table.rows.length -> false,
+            _ -> {
+                let row: |scalar|::ScalarBlock = table.rows[source];
+                let target: |scalar|::ScalarBlock = table.rows[slot];
+                let jump: |scalar|::ScalarSuccessor = match row.exit {
+                    |scalar|::ScalarExit::Jump { successor } -> successor,
+                    _ -> |scalar|::ScalarSuccessor { .. }
+                };
+                let argument: u64 = jump.argument_start;
+                let formal: u64 = target.first_param;
+                transition {
+                    jump.target != header || jump.argument_count != 1 || argument >= arguments.length || argument >= body.argument_end -> false,
+                    target.param_count != 1 || formal >= table.param_count || formal >= table.params.length -> false,
+                    _ -> {
+                        let edge: |guarantees|::Witness = binding(table, body, ops, row.id, table.params[formal], arguments[argument]);
+                        edge.parameter != 0 && |guarantees|::predicate(bytes, empty, pos, edge) && |row_fields|::count_is(bytes, pos, 1) && arrival_id(
+                            bytes,
+                            pos,
+                            table,
+                            body,
+                            source,
+                            jump.edge,
+                            prior
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine arrival_id(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        source: u64,
+        edge: u64,
+        prior: u64
+    ) -> bool {
+        let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+        let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+        // Joins without predicates still consume arrival IDs.
+        let before: u64 = earlier_arrivals(table, body.first_block, body.block_count, edge, 0);
+        id.ok && id.value != 0 && id.value == edge && |formations|::unique_edge_source(table, body, edge, 0, |scalar|::MAX_BLOCKS) == source && obligation.ok
+            && obligation.value == prior +| before +| 1
+    }
+
+    machine earlier_arrivals(
+        table: @|scalar|::ScalarBlocks,
+        first: u64,
+        remaining: u64,
+        edge: u64,
+        count: u64
+    ) -> u64
+        terminates by remaining {
+        transition {
+            remaining == 0 || first >= table.rows.length || remaining > table.rows.length - first -> count,
+            _ -> {
+                let exit: |scalar|::ScalarExit = table.rows[first + remaining - 1].exit;
+                let add: u64 = match exit {
+                    |scalar|::ScalarExit::Jump { successor } -> earlier(successor, edge),
+                    |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> earlier(when_true, edge) +| earlier(when_false, edge),
+                    _ -> 0
+                };
+                earlier_arrivals(table, first, remaining - 1, edge, count +| add)
+            }
+        }
+    }
+
+    machine earlier(
+        successor: |scalar|::ScalarSuccessor,
+        edge: u64
+    ) -> u64 {
+        match successor.argument_count != 0 && successor.edge < edge {
+            true -> 1,
+            false -> 0
+        }
+    }
+
+    machine binding(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        block: u64,
+        formal: |scalar|::ScalarValue,
+        value: u64
+    ) -> |guarantees|::Witness {
+        let source: u64 = producer(ops, ops.length, value);
+        let actual: |conditions|::Term = |call_linking|::scalar_actual(ops, source, value);
+        let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
+        transition {
+            value == 0 || (source < ops.length && !|scalar|::same_type(ops[source].result.scalar_type, formal.scalar_type)) -> invalid,
+            actual in |conditions|::Term::Constant -> |guarantees|::Witness {
+                    parameter: formal.id,
+                    carrier: formal.scalar_type,
+                    actual: actual,
+                    ..
+                },
+            !|scalar|::is_boolean(formal.scalar_type) -> invalid,
+            _ -> {
+                let branch: |scalar|::BooleanGuard = branch_fact(table, body, ops, block, body.block_count, |scalar|::BooleanGuard { .. });
+                let fact: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, branch);
+                let claim: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, |scalar|::BooleanGuard { value: value, expected: true });
+                transition fact.value != 0 && claim.value != 0 && (fact.value == claim.value || repeated_literal(
+                        ops,
+                        body.operation_count,
+                        fact.value,
+                        claim.value
+                    )) {
+                    true -> |guarantees|::Witness {
+                            parameter: formal.id,
+                            expected: fact.expected == claim.expected,
+                            ..
+                        },
+                    false -> invalid
+                }
+            }
+        }
+    }
+
+    // Rust can emit the selecting Boolean literal again on the fallback
+    // edge. Both IDs have already passed the SSA and type checks. Only an
+    // exact pair of Boolean literals can stand in for one another here.
+    machine repeated_literal(
+        ops: @[|scalar|::ScalarOperation],
+        count: u64,
+        first: u64,
+        second: u64
+    ) -> bool {
+        let a: u64 = producer(ops, count, first);
+        let b: u64 = producer(ops, count, second);
+        a < ops.length && b < ops.length && ops[a].kind == |scalar|::BOOLEAN_CONSTANT && ops[b].kind == |scalar|::BOOLEAN_CONSTANT && |scalar|::is_boolean(ops[a].result.scalar_type)
+            && |scalar|::is_boolean(ops[b].result.scalar_type) && ops[a].constant <= 1 && ops[a].constant == ops[b].constant
+    }
+}
+
+// A short-circuit expression can send several branches to one crash
+// block. Its Boolean parameter is known only if every incoming arm
+// passes the condition of that branch with the claimed polarity.
+machine guard_from_transfers(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    arguments: @[u64],
+    row: |scalar|::ScalarBlock,
+    guard: |scalar|::BooleanGuard
+) -> bool {
+    let slot: u64 = row.first_param;
+    row.id != body.entry_block && row.param_count == 1 && slot < table.param_count && slot < table.params.length && table.params[slot].id == guard.value
+        && |scalar|::is_boolean(table.params[slot].scalar_type) && incoming(table, body, arguments, row.id, guard.expected, body.block_count, false)
+
+    machine incoming(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        args: @[u64],
+        target: u64,
+        expected: bool,
+        remaining: u64,
+        found: bool
+    ) -> bool
+        terminates by remaining {
+        transition {
+            remaining == 0 -> found,
+            body.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - body.first_block -> false,
+            _ -> {
+                let source: |scalar|::ScalarBlock = table.rows[body.first_block + remaining - 1];
+                transition source.exit {
+                    |scalar|::ScalarExit::Jump { successor } ->
+                        match successor.target == target {
+                            true -> false,
+                            false -> incoming(table, body, args, target, expected, remaining - 1, found)
+                        },
+                    |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                        let arm: |scalar|::ScalarSuccessor = match expected {
+                            true -> when_true,
+                            false -> when_false
+                        };
+                        transition {
+                            when_true.target != target && when_false.target != target -> incoming(table, body, args, target, expected, remaining - 1, found),
+                            when_true.target == when_false.target || arm.target != target || arm.argument_count != 1 -> false,
+                            arm.argument_start >= body.argument_end || arm.argument_start >= args.length || args[arm.argument_start] != condition -> false,
+                            _ -> incoming(table, body, args, target, expected, remaining - 1, true)
+                        }
+                    },
+                    |scalar|::ScalarExit::StructuralCase { dispatch } ->
+                        match |cases|::has_target(@table.cases, dispatch, target) {
+                            true -> false,
+                            false -> incoming(table, body, args, target, expected, remaining - 1, found)
+                        },
+                    _ -> incoming(table, body, args, target, expected, remaining - 1, found)
+                }
+            }
+        }
+    }
+}
+
+public machine valid_guards(
+    bytes: @[u8],
+    table: @|scalar|::ScalarBlocks,
+    block_slot: u64,
+    params: @[|scalar|::ScalarValue],
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    at: u64,
+    arguments: @[u64],
+    guards: |scalar|::CrashGuards
+) -> bool
+    requires block_slot < |scalar|::MAX_BLOCKS {
+    let row: |scalar|::ScalarBlock = table.rows[block_slot];
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: guards.offset };
+    (guards.count == 1 && guard_from_transfers(table, body, arguments, row, guards.first)) || all(
+        bytes,
+        @mutable pos,
+        table,
+        block_slot,
+        params,
+        body,
+        ops,
+        at,
+        guards.count
+    )
+
+    machine all(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        table: @|scalar|::ScalarBlocks,
+        block_slot: u64,
+        params: @[|scalar|::ScalarValue],
+        body: @|scalar|::ScalarBodyResult,
+        ops: @[|scalar|::ScalarOperation],
+        at: u64,
+        remaining: u64
+    ) -> bool
+        requires block_slot < |scalar|::MAX_BLOCKS
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let claim: |scalar|::BooleanGuard = |block_rows|::read_boolean_guard(bytes, pos);
+                transition {
+                    claim.value == 0 || !|scalar|::is_boolean(|value_checks|::visible_type(table, block_slot, params, body, ops, at, claim.value)) -> false,
+                    _ -> {
+                        let wanted: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, claim);
+                        let fact: |scalar|::BooleanGuard = branch_fact(table, body, ops, table.rows[block_slot].id, body.block_count, wanted);
+                        transition wanted.value != 0 && fact.value != 0 {
+                            true -> all(bytes, pos, table, block_slot, params, body, ops, at, remaining - 1),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine simple_frame(
+    body: @|scalar|::ScalarBodyResult
+) -> bool {
+    !body.has_guarded_call && |crash_routes|::unconditional(body.routes) && body.has_empty_write_frame && !body.has_trapping_integer
+}

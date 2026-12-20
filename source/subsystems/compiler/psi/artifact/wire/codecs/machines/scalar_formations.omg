@@ -1,0 +1,368 @@
+use foundation_validation/foundation_validation.omg as foundation;
+use codecs/machines/structural_cases.omg as cases;
+use {wire}/cursor.omg;
+use {psi_wire_machine_wire}/machine_wire.omg as formation;
+use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_flow_analysis.omg as flow_analysis;
+
+public data RuntimeSites {
+    count: u64;
+    ids: [u64; |scalar|::MAX_CALL_SITES];
+}
+
+public data TailSites {
+    count: u64;
+    owner_edge: u64;
+    edges: [u64; 512];
+    callees: [u64; 512];
+}
+
+// Rust sorts formations by (kind, identity). The edge suffix interleaves
+// proof calls on InvokeNoNormal with Jump sites carrying folded tail callees.
+public machine read_formations(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    sites: @[|scalar|::CallSite],
+    owner: u64,
+    tails: @mutable TailSites,
+    runtime: @mutable RuntimeSites,
+    native_admission: bool
+) -> bool {
+    mutable ids: [u64; |scalar|::MAX_CALL_SITES];
+    mutable blocking: [bool; |scalar|::MAX_CALL_SITES];
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let total: u64 = count.value as u64;
+    let operations: u64 = order_call_sites(sites, @mutable ids[..], 0, 0);
+    transition {
+        !count.ok || total < sites.length || sites.length > ids.length || operations > sites.length -> false,
+        !native_admission && operations != sites.length -> false,
+        !mark_blocking(sites, @ids[..sites.length], operations, @mutable blocking[..sites.length], 0) -> false,
+        !formations(bytes, pos, @ids[..operations], @blocking[..operations], runtime, total, 0, 0) -> false,
+        runtime.count > total - operations || (!native_admission && runtime.count != 0) || total - operations - runtime.count > |scalar|::MAX_BLOCKS -> false,
+        _ -> {
+            tails.count = 0;
+            tails.owner_edge = 0;
+            edges(bytes, pos, owner, tails, @ids[operations..sites.length], @blocking[operations..sites.length], total - operations - runtime.count, 0, 0)
+        }
+    }
+
+    machine edges(
+        bytes: @[u8],
+        pos: @mutable |cursor|::Cursor,
+        owner: u64,
+        tails: @mutable TailSites,
+        calls: @[u64],
+        blocking: @[bool],
+        remaining: u64,
+        index: u64,
+        previous: u64
+    ) -> bool
+        terminates by remaining {
+        transition {
+            remaining == 0 -> index == calls.length,
+            _ -> {
+                let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, pos.offset);
+                let row: |formation|::CallFormationRecord = decoded.value;
+                pos.offset = decoded.offset;
+                let at: u64 = tails.count;
+                transition {
+                    decoded.code != |formation|::OK || !local_formation(row) || row.site.tag != |formation|::TAG_CALL_SITE_EDGE || row.site.id <= previous ->
+                        false,
+                    !row.has_tail_callee -> {
+                        transition index < calls.length && calls[index] == row.site.id && index < blocking.length && permits_blocking(row, blocking[index]) {
+                            true -> edges(bytes, pos, owner, tails, calls, blocking, remaining - 1, index + 1, row.site.id),
+                            false -> false
+                        }
+                    },
+                    // A folded jump has no direct proof call to discharge an effect.
+                    row.acknowledgement.block_modality != |formation|::TAG_MODALITY_NEVER || row.tail_callee == 0 || at >= tails.edges.length -> false,
+                    _ -> {
+                        tails.edges[at] = row.site.id;
+                        tails.callees[at] = row.tail_callee;
+                        tails.count = at + 1;
+                        match row.tail_callee == owner {
+                            true -> {
+                                tails.owner_edge = row.site.id;
+                            },
+                            _ -> {}
+                        };
+                        edges(bytes, pos, owner, tails, calls, blocking, remaining - 1, index, row.site.id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The owner head dominates every folded jump. A different member can
+// have a forward jump to its own head. check_values already checked
+// the incoming arguments against the destination block parameters.
+public machine validate_tails(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    params: @[|scalar|::ScalarValue],
+    tails: @TailSites,
+    owner: u64,
+    heads: @mutable [u64]
+) -> bool {
+    transition {
+        tails.count == 0 -> true,
+        !body.cyclic || body.termination_guaranteed || tails.owner_edge == 0 -> false,
+        _ -> {
+            let source: u64 = unique_edge_source(table, body, tails.owner_edge, 0, |scalar|::MAX_BLOCKS);
+            let root: u64 = destination(table, body, source);
+            transition {
+                root >= |scalar|::MAX_BLOCKS || !signature_matches(table, table.rows[root], params, body.parameter_count, 0) -> false,
+                _ -> bind(table, body, tails, owner, heads, root, 0)
+            }
+        }
+    }
+
+    machine destination(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        source: u64
+    ) -> u64 {
+        transition source < |scalar|::MAX_BLOCKS {
+            false -> |scalar|::MAX_BLOCKS,
+            _ ->
+                match table.rows[source].exit {
+                    |scalar|::ScalarExit::Jump { successor } -> |scalar|::block_index(table, body, successor.target, body.block_count),
+                    _ -> |scalar|::MAX_BLOCKS
+                }
+        }
+    }
+
+    machine bind(
+        table: @|scalar|::ScalarBlocks,
+        body: @|scalar|::ScalarBodyResult,
+        tails: @TailSites,
+        owner: u64,
+        heads: @mutable [u64],
+        root: u64,
+        index: u64
+    ) -> bool
+        requires index <= |scalar|::MAX_BLOCKS
+        terminates by |scalar|::MAX_BLOCKS - index {
+        transition {
+            index == tails.count -> true,
+            index >= |scalar|::MAX_BLOCKS -> false,
+            _ -> {
+                let source: u64 = unique_edge_source(table, body, tails.edges[index], 0, |scalar|::MAX_BLOCKS);
+                let target: u64 = destination(table, body, source);
+                let callee: u64 = tails.callees[index];
+                transition {
+                    target >= |scalar|::MAX_BLOCKS || !|flow_analysis|::dominates(table, root, source, body.block_count) -> false,
+                    callee == owner && target == root -> bind(table, body, tails, owner, heads, root, index + 1),
+                    callee == owner || target == root || target >= heads.length || !|flow_analysis|::dominates(table, root, target, body.block_count) -> false,
+                    heads[target] != 0 && heads[target] != callee -> false,
+                    _ -> {
+                        heads[target] = callee;
+                        bind(table, body, tails, owner, heads, root, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine unique_edge_source(
+    table: @|scalar|::ScalarBlocks,
+    body: @|scalar|::ScalarBodyResult,
+    edge: u64,
+    i: u64,
+    found: u64
+) -> u64
+    requires i <= |scalar|::MAX_BLOCKS
+    terminates by |scalar|::MAX_BLOCKS - i {
+    transition {
+        i == body.block_count -> found,
+        i >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - i -> |scalar|::MAX_BLOCKS,
+        _ -> {
+            let slot: u64 = body.first_block + i;
+            let exit: |scalar|::ScalarExit = table.rows[slot].exit;
+            let matches: bool = match exit {
+                |scalar|::ScalarExit::Jump { successor } -> successor.edge == edge,
+                |scalar|::ScalarExit::Return { edge as id, value as _ } -> id == edge,
+                |scalar|::ScalarExit::ReturnUnit { edge as id } -> id == edge,
+                |scalar|::ScalarExit::ReturnStructural { edge as id,.. } -> id == edge,
+                |scalar|::ScalarExit::Conditional { condition as _, when_true, when_false } -> when_true.edge == edge || when_false.edge == edge,
+                |scalar|::ScalarExit::StructuralCase { dispatch } -> !|cases|::fresh_edge(@table.cases, dispatch.first, dispatch.count, edge),
+                |scalar|::ScalarExit::Crash { edge as id, cause as _ } -> id == edge
+            };
+            transition {
+                !matches -> unique_edge_source(table, body, edge, i + 1, found),
+                found != |scalar|::MAX_BLOCKS -> |scalar|::MAX_BLOCKS,
+                _ -> unique_edge_source(table, body, edge, i + 1, slot)
+            }
+        }
+    }
+}
+
+public machine signature_matches(
+    table: @|scalar|::ScalarBlocks,
+    row: |scalar|::ScalarBlock,
+    params: @[|scalar|::ScalarValue],
+    count: u64,
+    i: u64
+) -> bool
+    requires i <= count
+    terminates by count - i {
+    transition {
+        count != row.param_count -> false,
+        i == count -> true,
+        i >= params.length || i >= |scalar|::MAX_BLOCK_PARAMS || row.first_param >= |scalar|::MAX_BLOCK_PARAMS - i -> false,
+        !|scalar|::same_qualified_type(table.params[row.first_param + i].scalar_type, params[i].scalar_type) -> false,
+        _ -> signature_matches(table, row, params, count, i + 1)
+    }
+}
+
+machine local_formation(
+    row: |formation|::CallFormationRecord
+) -> bool {
+    let acknowledgement: |formation|::CallAcknowledgementRecord = row.acknowledgement;
+    acknowledgement.origin == |formation|::TAG_CALL_ORIGIN_AUTHORED && acknowledgement.suspend_modality == |formation|::TAG_MODALITY_NEVER && acknowledgement.block_modality <= |formation|::TAG_MODALITY_MAY
+}
+
+// Proof calls follow block order. Rust lower.rs orders formations by
+// site instead. Keep the proof and body coordinates intact and sort
+// only the IDs, independently for each namespace.
+public machine distinct_call_sites(
+    sites: @[|scalar|::CallSite]
+) -> bool {
+    mutable ids: [u64; |scalar|::MAX_CALL_SITES];
+    order_call_sites(sites, @mutable ids[..], 0, 0) <= sites.length
+}
+
+// Return the split between operation IDs and edge IDs, or an out-of-range
+// split if the sites do not form two disjointly indexed sets.
+machine order_call_sites(
+    sites: @[|scalar|::CallSite],
+    ids: @mutable [u64],
+    index: u64,
+    operations: u64
+) -> u64
+    requires index <= sites.length, operations <= index
+    terminates by sites.length - index {
+    transition {
+        sites.length > ids.length -> sites.length +| 1,
+        index == sites.length ->
+            match |foundation|::order_unique_identities(@mutable ids[..operations]) == |foundation|::ERR_OK && |foundation|::order_unique_identities(@mutable ids[operations..sites.length]) == |foundation|::ERR_OK {
+                true -> operations,
+                false -> sites.length +| 1
+            },
+        _ -> {
+            let location: |formation|::CallSiteRecord = sites[index].location;
+            let edges: u64 = index - operations;
+            transition {
+                location.tag == |formation|::TAG_CALL_SITE_OPERATION && operations < ids.length -> {
+                    ids[operations] = location.id;
+                    order_call_sites(sites, ids, index + 1, operations + 1)
+                },
+                location.tag == |formation|::TAG_CALL_SITE_EDGE && edges < sites.length -> {
+                    ids[sites.length - edges - 1] = location.id;
+                    order_call_sites(sites, ids, index + 1, operations)
+                },
+                _ -> sites.length +| 1
+            }
+        }
+    }
+}
+
+// The proof summary is in block order. Match the callee effect to the
+// same namespace and ID as its acknowledgement in the sorted formation table.
+machine mark_blocking(
+    sites: @[|scalar|::CallSite],
+    ids: @[u64],
+    split: u64,
+    blocking: @mutable [bool],
+    index: u64
+) -> bool
+    requires index <= sites.length
+    terminates by sites.length - index {
+    transition {
+        index == sites.length -> true,
+        !sites[index].may_block -> mark_blocking(sites, ids, split, blocking, index + 1),
+        split > ids.length -> false,
+        _ -> {
+            let location: |formation|::CallSiteRecord = sites[index].location;
+            let slot: u64 = match location.tag == |formation|::TAG_CALL_SITE_OPERATION {
+                true -> |foundation|::bsearch_u64(ids, location.id, 0, split),
+                false -> |foundation|::bsearch_u64(ids, location.id, split, ids.length)
+            };
+            transition slot < blocking.length {
+                false -> false,
+                true -> {
+                    blocking[slot] = true;
+                    mark_blocking(sites, ids, split, blocking, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine permits_blocking(
+    row: |formation|::CallFormationRecord,
+    possible: bool
+) -> bool {
+    !possible || row.acknowledgement.block_modality == |formation|::TAG_MODALITY_MAY
+}
+
+// Proof sites cover named callees. Merge them with the operation
+// prefix of the formation table, retaining the other IDs for CallMachine.
+machine formations(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    sites: @[u64],
+    blocking: @[bool],
+    runtime: @mutable RuntimeSites,
+    remaining: u64,
+    index: u64,
+    previous: u64
+) -> bool
+    terminates by remaining {
+    transition {
+        remaining == 0 || pos.offset >= bytes.length || bytes[pos.offset] != |formation|::TAG_CALL_SITE_OPERATION -> index == sites.length,
+        _ -> {
+            let decoded: |formation|::DecodeCallFormation = |formation|::decode_call_formation(bytes, pos.offset);
+            let row: |formation|::CallFormationRecord = decoded.value;
+            let id: u64 = row.site.id;
+            pos.offset = decoded.offset;
+            transition {
+                decoded.code != |formation|::OK || !local_formation(row) || row.has_tail_callee || id <= previous -> false,
+                index < sites.length && id == sites[index] -> {
+                    transition index < blocking.length && permits_blocking(row, blocking[index]) {
+                        true -> formations(bytes, pos, sites, blocking, runtime, remaining - 1, index + 1, id),
+                        false -> false
+                    }
+                },
+                (index < sites.length && id > sites[index]) || runtime.count >= runtime.ids.length -> false,
+                _ -> {
+                    runtime.ids[runtime.count] = id;
+                    runtime.count = runtime.count + 1;
+                    formations(bytes, pos, sites, blocking, runtime, remaining - 1, index, id)
+                }
+            }
+        }
+    }
+}
+
+// valid_ops independently enforces unique operation IDs. The equal count
+// and membership check therefore cover the entire runtime inventory.
+public machine matches_runtime_sites(
+    ops: @[|scalar|::ScalarOperation],
+    ids: @[u64],
+    index: u64,
+    matched: u64,
+    native_admission: bool
+) -> bool
+    requires index <= ops.length
+    terminates by ops.length - index {
+    transition {
+        index >= ops.length -> matched == ids.length,
+        !native_admission && ops[index].kind == |scalar|::SELECT_MACHINE -> false,
+        ops[index].kind != |scalar|::CALL_MACHINE -> matches_runtime_sites(ops, ids, index + 1, matched, native_admission),
+        matched >= ids.length || |foundation|::bsearch_u64(ids, ops[index].id, 0, ids.length) >= ids.length -> false,
+        _ -> matches_runtime_sites(ops, ids, index + 1, matched + 1, native_admission)
+    }
+}
