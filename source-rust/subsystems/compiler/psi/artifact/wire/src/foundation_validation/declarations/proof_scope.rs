@@ -266,10 +266,35 @@ pub(crate) fn validate(
         if !all_distinct_by(binders, |binder| *binder) {
             return malformed("proof scope repeats a static binder");
         }
+        plan.symbols.span(row.dynamic_realizations).ok_or(
+            CodecError::MalformedStructuralFoundation(
+                "proof scope lost its dynamic realization span",
+            ),
+        )?;
     }
     for (_, row) in plan.declaration_dependencies.iter() {
         declaration(row.declaration)?;
+        plan.symbols
+            .span(row.dependencies)
+            .ok_or(CodecError::MalformedStructuralFoundation(
+                "proof scope lost its dependency span",
+            ))?;
+        plan.symbols
+            .span(row.signatures)
+            .ok_or(CodecError::MalformedStructuralFoundation(
+                "proof scope lost its signature span",
+            ))?;
     }
+    plan.symbols
+        .span(plan.declarations)
+        .ok_or(CodecError::MalformedStructuralFoundation(
+            "proof scope lost its declaration span",
+        ))?;
+    plan.symbols
+        .span(plan.obligation_owners)
+        .ok_or(CodecError::MalformedStructuralFoundation(
+            "proof scope lost its obligation owner span",
+        ))?;
     for (_, (requirement, realization)) in plan.provider_candidates.iter() {
         declaration(*requirement)?;
         declaration(*realization)?;
@@ -283,6 +308,18 @@ pub(crate) fn validate(
             return malformed("proof scope has an unknown or repeated call summary");
         }
         decl_flags[slot] |= FLAG_SUMMARY;
+        graph
+            .calls
+            .span(row.calls)
+            .ok_or(CodecError::MalformedStructuralFoundation(
+                "proof scope lost its call span",
+            ))?;
+        graph
+            .cleanup
+            .span(row.cleanup)
+            .ok_or(CodecError::MalformedStructuralFoundation(
+                "proof scope lost its cleanup span",
+            ))?;
     }
     for (_, call) in graph.calls.iter() {
         for identity in [call.binder, call.callee, call.state, call.operator] {
@@ -311,6 +348,51 @@ pub(crate) fn validate(
     for (_, binding) in graph.bindings.iter() {
         declaration(binding.parameter)?;
         declaration(binding.selected)?;
+    }
+    let binding_slots = graph.bindings.storage_slice().len();
+    if binding_slots > 0 {
+        // 0 = unseen, 1 = active on DFS stack, 2 = finished (acyclic).
+        let mut binding_state = vec![0u8; binding_slots];
+        let mut stack: Vec<(usize, u32, u32)> = Vec::new();
+        for (handle, _) in graph.bindings.iter() {
+            let root_slot = handle.arena_index() as usize - 1;
+            if binding_state[root_slot] != 0 {
+                continue;
+            }
+            let root_args = graph.bindings.get(handle).arguments;
+            let start = if root_args.is_empty() {
+                0
+            } else {
+                root_args.start().arena_index()
+            };
+            binding_state[root_slot] = 1;
+            stack.push((root_slot, start, root_args.count()));
+            while let Some((slot, next_index, remaining)) = stack.last_mut() {
+                if *remaining == 0 {
+                    binding_state[*slot] = 2;
+                    stack.pop();
+                    continue;
+                }
+                let child_index = *next_index;
+                *next_index += 1;
+                *remaining -= 1;
+                let child_slot = child_index as usize - 1;
+                match binding_state[child_slot] {
+                    1 => return malformed("proof scope static binding arguments form a cycle"),
+                    2 => continue,
+                    _ => {
+                        let child_args = graph.bindings.storage_slice()[child_slot].arguments;
+                        let child_start = if child_args.is_empty() {
+                            0
+                        } else {
+                            child_args.start().arena_index()
+                        };
+                        binding_state[child_slot] = 1;
+                        stack.push((child_slot, child_start, child_args.count()));
+                    }
+                }
+            }
+        }
     }
     for (_, cleanup) in graph.cleanup.iter() {
         declaration(*cleanup)?;
@@ -413,5 +495,56 @@ mod tests {
                 ))
             ));
         }
+    }
+
+    #[test]
+    fn proof_scope_rejects_cyclic_static_bindings_and_dangling_plan_spans() {
+        let (mut base, identities) = scope();
+
+        // Positive case: nested acyclic static bindings pass validation.
+        let inner = base.calls.bindings.insert_many([ProofStaticBinding {
+            parameter: ProofDeclarationId(3),
+            selected: ProofDeclarationId(1),
+            arguments: HandleSpan::default(),
+        }]);
+        let outer = base.calls.bindings.insert_many([ProofStaticBinding {
+            parameter: ProofDeclarationId(4),
+            selected: ProofDeclarationId(2),
+            arguments: inner,
+        }]);
+        let calls = base.calls.calls.insert_many([ProofApplicationCall {
+            arguments: outer,
+            ..Default::default()
+        }]);
+        base.calls
+            .insert_machine(proof_applications::ProofCallMachine {
+                machine: ProofDeclarationId(1),
+                calls,
+                cleanup: HandleSpan::default(),
+            });
+        validate(&base, &identities).expect("acyclic nested static bindings should pass");
+
+        // Negative case 1: self-referential binding arguments cycle must fail closed.
+        let mut cyclic = base.clone();
+        let first_handle = cyclic.calls.bindings.iter().next().unwrap().0;
+        cyclic.calls.bindings.get_mut(first_handle).arguments =
+            HandleSpan::from_parts(first_handle, 1);
+        assert!(matches!(
+            validate(&cyclic, &identities),
+            Err(CodecError::MalformedStructuralFoundation(
+                "proof scope static binding arguments form a cycle"
+            ))
+        ));
+
+        // Negative case 2: dangling plan declaration span must fail closed.
+        let mut dangling = base;
+        let bogus_handle = arena::Handle::from_parts(99, 1);
+        dangling.plan.declarations = HandleSpan::from_parts(bogus_handle, 1);
+        assert!(matches!(
+            validate(&dangling, &identities),
+            Err(CodecError::MalformedStructuralFoundation(
+                "proof scope lost its declaration span"
+            ))
+        ));
     }
 }

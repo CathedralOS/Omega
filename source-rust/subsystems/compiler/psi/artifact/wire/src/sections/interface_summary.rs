@@ -7,7 +7,7 @@ use terminal_psi::{
 
 use crate::loading::{LoadAccount, PsiLoadLimits};
 use crate::sections::semantic_module::wire::{Reader, Writer, bounded_count, strictly_increasing};
-use crate::{CodecError, encode_module, semantic_fingerprint, terminal_psi_identity};
+use crate::{CodecError, encode_module, terminal_psi_identity};
 
 // @Volatile: magic headers, format markers, and digest domains are part of the
 // Section 6 (`PSISUM\0\0`), modular (`PSIMOD\0\0`), and aligned (`PSIALN\0\0`) wire formats.
@@ -1012,14 +1012,22 @@ pub fn encode_modular_psi(
     module: &TerminalModule,
     summary: &InterfaceSummarySection,
 ) -> Result<Vec<u8>, InterfaceSummaryError> {
-    if summary.semantic.program_fingerprint != semantic_fingerprint(module)?
+    let module_bytes = encode_module(module)?;
+    if summary.semantic.program_fingerprint != crate::encoded_fingerprint(module, &module_bytes)
         || summary.semantic.vocabulary_marker != module.vocabulary_marker
     {
         return Err(InterfaceSummaryError::UntrustedArtifact(summary.semantic));
     }
+    let expected_content = hash_content(CONTENT_DIGEST_DOMAIN, &module_bytes);
+    if summary.content_sha256 != expected_content {
+        return Err(InterfaceSummaryError::ContentDigestMismatch {
+            expected: expected_content,
+            actual: summary.content_sha256,
+        });
+    }
     Ok(pack_modular_psi_bytes(
         &encode_interface_summary(summary)?,
-        &encode_module(module)?,
+        &module_bytes,
     ))
 }
 
@@ -1734,7 +1742,14 @@ fn ensure_identity(identities: &mut Vec<String>, candidate: u32) -> u32 {
     if candidate != 0 && (candidate as usize) < identities.len() {
         return candidate;
     }
-    let fallback = format!("__anon_{}", identities.len());
+    let mut suffix = identities.len();
+    let fallback = loop {
+        let name = format!("__anon_{suffix}");
+        if !identities.iter().any(|existing| existing == &name) {
+            break name;
+        }
+        suffix += 1;
+    };
     let index = u32::try_from(identities.len()).unwrap_or(u32::MAX);
     identities.push(fallback);
     index
@@ -2168,6 +2183,27 @@ mod tests {
             full_elapsed.as_secs_f64() / sum_elapsed.as_secs_f64().max(1e-9),
         );
         assert!(summary_bytes.len() * 10 < module_bytes.len());
+    }
+
+    #[test]
+    fn encode_modular_psi_rejects_mismatched_content_digest_and_ensure_identity_avoids_collisions()
+    {
+        let module = build_module_with_machines(2, 2);
+        let summary = derive_interface_summary(&module).expect("derive summary");
+        assert!(encode_modular_psi(&module, &summary).is_ok());
+
+        let mut tampered_content = summary;
+        tampered_content.content_sha256 = InterfaceContentDigest::from_bytes([0x5A; 32]);
+        assert!(matches!(
+            encode_modular_psi(&module, &tampered_content),
+            Err(InterfaceSummaryError::ContentDigestMismatch { .. })
+        ));
+
+        let mut identities = vec![String::new(), "__anon_2".to_owned()];
+        let generated = ensure_identity(&mut identities, 0);
+        assert_eq!(generated, 2);
+        assert_eq!(identities[2], "__anon_3");
+        validate_identities(&identities).expect("generated fallback identity must stay unique");
     }
 
     #[test]
