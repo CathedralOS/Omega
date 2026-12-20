@@ -154,6 +154,26 @@ fn bounded_copy_rejects_executable_mode_changes_and_preserves_stable_modes() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn bounded_copy_rejects_named_pipe_without_blocking() {
+    let root = temp_root("bounded-fifo-read");
+    std::fs::create_dir(&root).expect("create fifo fixture");
+    let fifo_path = root.join("pipe");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo_path)
+        .status()
+        .expect("invoke mkfifo");
+    assert!(status.success(), "mkfifo failed with {status}");
+    let directory = Dir::open_ambient_dir(&root, ambient_authority()).expect("retain fifo root");
+    let result = read_capability_file_bounded(&directory, OsStr::new("pipe"), &fifo_path, 100, 100);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(matches!(
+        result,
+        Err(SourceResolveError::UnsupportedFileType { path }) if path == fifo_path
+    ));
+}
+
 #[cfg(not(unix))]
 #[test]
 fn unix_mutable_copy_drift_legs_recorded_as_unavailable_on_this_host() {
