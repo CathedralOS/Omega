@@ -2,6 +2,7 @@
 
 use super::super::tests::{TestLoopKind, build_loop_fixture};
 use super::*;
+use crate::simd_cost::{OpCost, SimdProfile};
 use selected_instructions::{
     SelectedInvariantScratch, verify_selected_function_invariants_with_scratch,
 };
@@ -34,7 +35,7 @@ fn compare_equal_work_before_charging_spills_and_breaking_ties() {
         (4, false, 12),
         (4, true, 12),
     ] {
-        let layout = Layout { vectors, paired };
+        let layout = Layout::unroll(vectors, paired);
         let score = demand.cost(layout);
         eprintln!("{layout:?} -> {score:?}");
         assert_eq!(score.cycles_q4, cycles_q4);
@@ -55,19 +56,13 @@ fn compare_equal_work_before_charging_spills_and_breaking_ties() {
             available,
             pairs,
         );
-        assert_eq!(
-            choice,
-            Layout {
-                vectors: expected,
-                paired: pairs && expected > 1
-            }
-        );
+        assert_eq!(choice, Layout::unroll(expected, pairs && expected > 1));
     }
     let high_gpr_demand = Demand {
         live_gprs: 24,
         ..demand
     };
-    assert_eq!(select(high_gpr_demand, 64, true).vectors, 1);
+    assert_eq!(select(high_gpr_demand, 64, true).vectors(), 1);
 }
 
 #[test]
@@ -97,10 +92,10 @@ fn reductions_price_independent_chains_at_equal_work() {
         for (vectors, expected) in [1, 2, 4].into_iter().zip(costs) {
             let choice = select(demand, vectors, true);
             let score = demand.cost(choice);
-            let equal_work = score.cycles_q4 * (4 / choice.vectors);
+            let equal_work = score.cycles_q4 * (4 / choice.vectors());
             eprintln!("{name} {choice:?} {score:?}, four vectors = {equal_work} quarter cycles");
-            assert_eq!(u64::from(choice.vectors), vectors);
-            assert_eq!(choice.paired, vectors > 1);
+            assert_eq!(u64::from(choice.vectors()), vectors);
+            assert_eq!(choice.paired_transfers, vectors > 1);
             assert_eq!(equal_work, expected);
         }
         // The extra accumulator per copy pushes the wider schedules
@@ -115,13 +110,7 @@ fn reductions_price_independent_chains_at_equal_work() {
                 64,
                 false,
             );
-            assert_eq!(
-                choice,
-                Layout {
-                    vectors: expected,
-                    paired: false
-                }
-            );
+            assert_eq!(choice, Layout::unroll(expected, false));
         }
     }
 }
@@ -156,7 +145,7 @@ fn neoverse_dot_products_forward_only_the_accumulator() {
         // store in the loop. N2 is limited by its single MLA pipeline.
         for (vectors, quarters) in [1, 2, 4].into_iter().zip(expected) {
             let choice = select(demand, vectors, true);
-            assert_eq!(u64::from(choice.vectors), vectors);
+            assert_eq!(u64::from(choice.vectors()), vectors);
             assert_eq!(demand.cost(choice).cycles_q4, quarters);
         }
     }
@@ -388,19 +377,19 @@ fn each_profile_backs_off_at_the_first_vector_spill() {
             ..demand
         };
         let full = select(demand, 4, false);
-        assert_eq!(full.vectors, 4, "{profile:?}");
+        assert_eq!(full.vectors(), 4, "{profile:?}");
         assert_eq!(
             extra.cost(full).cycles_q4 - demand.cost(full).cycles_q4,
             4 * penalty
         );
-        assert_eq!(select(extra, 4, false).vectors, 2);
+        assert_eq!(select(extra, 4, false).vectors(), 2);
         if demand.x86 {
             let wide = Demand {
                 wide: true,
                 ..extra
             };
             assert_eq!(wide.cost(full).cycles_q4 - extra.cost(full).cycles_q4, 4);
-            assert_eq!(select(wide, 4, false).vectors, 2);
+            assert_eq!(select(wide, 4, false).vectors(), 2);
         }
     }
 }

@@ -1,0 +1,31 @@
+// Shared target-adaptive loop optimization analyses over `SelectedInstructionPlan`.
+//
+// This module extracts the reusable cost model, Stage-03 dependence proofs, and
+// dry-run decision diagnostics out of `auto_vectorize` so scalar vectorization
+// and future `SelectedLoopOptimization` passes share one cost and legality
+// authority. `cost` prices candidate `LoopShape` expansions in quarter cycles
+// against `SimdProfile` port and register-file budgets; `dependence` proves
+// Stage-03 non-aliasing between an exclusive destination and source places;
+// `diagnostic` formats deterministic candidate comparison tables for dry-run
+// inspection.
+//
+// Scope boundary: this module computes loop-optimization analyses and
+// diagnostic summaries only. It does not mutate `SelectedFunction` CFGs,
+// probe host CPUs, or emit target instructions.
+
+pub mod cost;
+pub mod dependence;
+pub mod diagnostic;
+
+#[cfg(test)]
+mod tests;
+
+pub use cost::{LoopCandidateEvaluation, LoopDemand, LoopScore, LoopShape};
+pub use dependence::{
+    DependenceRefusalReason, LoopDependenceVerdict, classify_stage03_disjointness,
+    has_exclusive_structural_parameter, parameter_is_exclusive, proves_stage03_disjointness,
+};
+pub use diagnostic::{
+    CandidateDiagnosticRow, FeatureRequirementStatus, LoopIndependenceSummary, LoopIterationKind,
+    LoopMemoryTopology, LoopOptimizationDecision, SelectedCandidateSummary,
+};
