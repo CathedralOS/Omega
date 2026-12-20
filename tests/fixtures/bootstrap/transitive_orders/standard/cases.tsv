@@ -742,6 +742,9 @@ word-exit-ceiling-looser-callee-refused	refuse	2	0	ensures result <= U32_MAX_U64
 value-order-inclusive-guard-plus-one-refused	refuse	2	0	need_le(idx + 1u64, n)
 value-order-mutable-bound-refused	refuse	2	0	need_le(idx + 1u64, n)
 variable-sum-mutable-record-field-refused	refuse	2	0	+ e.live, exp)
+nested-field-distance	exit	42
+nested-field-distance-sibling	refuse	1	0	machine visit(declaration: Declaration, offset: u32)
+nested-field-distance-stalled	refuse	2	0	visit(declaration, offset),
 record-field-rank-missing-entry-bound-refused	refuse	1	0	machine bad(s: S, i: u32) terminates by s.count - i {
 record-field-rank-non-decreasing-step-refused	refuse	2	0	bad(s, i), _ -> {} }
 record-field-rank-different-record-arg-refused	refuse	2	0	bad(other, s, i + 1u32), _ -> {} }

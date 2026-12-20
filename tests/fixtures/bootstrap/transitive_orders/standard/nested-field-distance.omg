@@ -1,0 +1,28 @@
+data Range [copy] {
+    prefix: u32;
+    count: u32;
+}
+
+data Declaration [copy] {
+    header: u64;
+    members: Range;
+    defaults: Range;
+}
+
+machine visit(declaration: Declaration, offset: u32) -> u8
+    requires offset <= declaration.members.count
+    terminates by declaration.members.count - offset {
+    transition offset < declaration.members.count {
+        true -> visit(declaration, offset + 1u32),
+        false -> match offset == 3u32 { true -> 42, false -> 1 }
+    }
+}
+
+machine main() -> u8 {
+    let declaration: Declaration = Declaration {
+        header: 5u64,
+        members: Range { prefix: 0u32, count: 3u32 },
+        defaults: Range { prefix: 1u32, count: 0u32 }
+    };
+    visit(declaration, 0u32)
+}
