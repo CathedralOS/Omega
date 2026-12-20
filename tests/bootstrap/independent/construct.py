@@ -2872,7 +2872,10 @@ CLI_DEPENDENCIES = {
         'target_vocabulary',
         'preservation_compute',
     ),
+    'entry_planning_entry_dispatch': ('backend_target', 'native_stack_demand'),
     'emit_native_pipeline': (
+        'encoding_and_layout_entry_encoders',
+        'native_stack_demand',
         'function_identity',
         'backend_isa_alpha',
         'backend_target_x86_64',
@@ -2892,7 +2895,13 @@ CLI_DEPENDENCIES = {
         'compiler_foundation',
     ),
     'native_image': ('backend_target', 'wire', 'text_placement_validation'),
-    'native_image_elf': ('backend_target', 'native_image', 'wire',),
+    'native_image_elf': (
+        'backend_target',
+        'native_image',
+        'wire',
+        'native_stack_demand',
+        'encoding_and_layout_entry_encoders',
+    ),
     'omega_record_storage': ('omega_source_text', 'wire',),
     'package_manager_lockfile_primitives': (
         'package_manager_subject_text_framing',
