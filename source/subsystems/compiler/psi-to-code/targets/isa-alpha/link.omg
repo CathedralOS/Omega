@@ -1,0 +1,128 @@
+// Link a sequence of bound batches in one caller-owned tape. Only Ready
+// exposes an executable prefix. All symbols and patches refer to that tape.
+use encoding.omg as alpha;
+use tape.omg;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+
+public data Progress [copy] {
+    length: u64;
+    encoded: u64;
+    patches: u64;
+}
+
+public data Outcome [copy] {
+    case Pending(next: u64, progress: Progress);
+    case Ready(progress: Progress);
+    case EmptyProgram;
+    case BufferTooSmall(site: u64);
+    case InvalidSpan(site: u64);
+    case Unsupported(site: u64);
+    case EncodingFailure(site: u64);
+}
+
+public machine append(
+    bound: @|bound_ir|::BoundFramedMachineProgram,
+    first: u64,
+    total: u64,
+    prior: Progress,
+    output: @mutable [u8],
+    symbols: @mutable [|alpha|::AlphaPackageSymbol],
+    patches: @mutable [|alpha|::AlphaCallPatch]
+) -> Outcome {
+    let cursor: Progress = match first == 0 {
+        true -> Progress { length: |tape|::ENTRY_STUB_BYTES, .. },
+        false -> prior
+    };
+    let base: u64 = cursor.length;
+    let patch_base: u64 = cursor.patches;
+    transition {
+        total == 0 || total > symbols.length || first > total || bound.function_count == 0 || bound.function_count > total - first || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count == 0 || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS ->
+            Outcome::EmptyProgram,
+        base < |tape|::ENTRY_STUB_BYTES || base > output.length -> Outcome::BufferTooSmall { site: base },
+        patch_base > patches.length -> Outcome::EncodingFailure { site: patch_base },
+        _ -> {
+            let end: u64 = first + bound.function_count;
+            let empty: [|alpha|::AlphaPackageSymbol; 0] = [];
+            let encoded: |alpha|::RelocatablePackageOutcome = |alpha|::encode_package_relocatable(
+                bound,
+                base,
+                @empty[..],
+                @mutable output[base..],
+                @mutable symbols[first..end],
+                @mutable patches[patch_base..]
+            );
+            transition encoded {
+                |alpha|::RelocatablePackageOutcome::BufferTooSmall -> Outcome::BufferTooSmall { site: base },
+                |alpha|::RelocatablePackageOutcome::Unsupported -> Outcome::Unsupported { site: first },
+                |alpha|::RelocatablePackageOutcome::SymbolBufferTooSmall -> Outcome::InvalidSpan { site: first },
+                |alpha|::RelocatablePackageOutcome::PatchBufferTooSmall -> Outcome::EncodingFailure { site: patch_base },
+                |alpha|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
+                    transition symbol_count != bound.function_count || length > output.length - base || patch_count > patches.length - patch_base {
+                        true -> Outcome::EncodingFailure { site: first },
+                        false -> {
+                            let progress: Progress = Progress {
+                                length: base + length,
+                                encoded: cursor.encoded +% bound.instruction_count,
+                                patches: patch_base + patch_count
+                            };
+                            match {
+                                end < total -> Outcome::Pending { next: end, progress: progress },
+                                _ ->
+                                    finish(
+                                        @mutable output[..base + length],
+                                        @symbols[..total],
+                                        @patches[..patch_base + patch_count],
+                                        bound.entry_machine_id,
+                                        progress
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish(
+    output: @mutable [u8],
+    symbols: @[|alpha|::AlphaPackageSymbol],
+    patches: @[|alpha|::AlphaCallPatch],
+    entry_machine_id: u64,
+    progress: Progress
+) -> Outcome {
+    let entry: u64 = entry_address(symbols, entry_machine_id, 0);
+    transition {
+        entry < |tape|::ENTRY_STUB_BYTES || entry >= output.length || !|alpha|::patch_package_calls(output, 0, patches, symbols) ->
+            Outcome::InvalidSpan { site: patches.length },
+        _ ->
+            match |alpha|::encode_entry_stub(entry, @mutable output[..|tape|::ENTRY_STUB_BYTES]) {
+                |alpha|::Outcome::BufferTooSmall -> Outcome::BufferTooSmall { site: 0 },
+                |alpha|::Outcome::Unsupported -> Outcome::Unsupported { site: 0 },
+                |alpha|::Outcome::Ready { length } ->
+                    match length == |tape|::ENTRY_STUB_BYTES {
+                        true -> Outcome::Ready { progress: progress },
+                        false -> Outcome::EncodingFailure { site: length }
+                    }
+            }
+    }
+}
+
+machine entry_address(
+    symbols: @[|alpha|::AlphaPackageSymbol],
+    entry_machine_id: u64,
+    index: u64
+) -> u64
+    requires index <= symbols.length
+    terminates by symbols.length - index {
+    transition index >= symbols.length {
+        true -> 0u64,
+        false -> {
+            let sym: |alpha|::AlphaPackageSymbol = symbols[index];
+            transition sym.machine_id == entry_machine_id && sym.parameter_count == 0u64 && !sym.indirect_result {
+                true -> sym.address,
+                false -> entry_address(symbols, entry_machine_id, index + 1u64)
+            }
+        }
+    }
+}

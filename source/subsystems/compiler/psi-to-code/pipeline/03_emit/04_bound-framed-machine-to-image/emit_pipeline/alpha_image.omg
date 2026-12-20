@@ -1,27 +1,8 @@
 use emit_pipeline.omg as pipeline;
 use {backend_isa_alpha}/encoding.omg as alpha;
-use {backend_isa_alpha}/tape.omg as alpha_tape;
+use {backend_isa_alpha}/link.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
-
-machine find_alpha_entry_address(
-    symbols: @[|alpha|::AlphaPackageSymbol],
-    entry_machine_id: u64,
-    index: u64
-) -> u64
-    requires index <= symbols.length
-    terminates by symbols.length - index {
-    transition index >= symbols.length {
-        true -> 0u64,
-        false -> {
-            let sym: |alpha|::AlphaPackageSymbol = symbols[index];
-            transition sym.machine_id == entry_machine_id && sym.parameter_count == 0u64 && !sym.indirect_result {
-                true -> sym.address,
-                false -> find_alpha_entry_address(symbols, entry_machine_id, index + 1u64)
-            }
-        }
-    }
-}
 
 machine copy_alpha_tape_bytes(
     dst: @mutable [u8],
@@ -39,40 +20,6 @@ machine copy_alpha_tape_bytes(
     }
 }
 
-machine finalize_alpha_batched_image(
-    text_store: @mutable [u8],
-    image_output: @mutable [u8],
-    selected_profile: u8,
-    next_len: u64,
-    next_encoded: u64,
-    entry_addr: u64
-) -> |pipeline|::EmittedNativeImage
-    requires |alpha_tape|::ENTRY_STUB_BYTES <= next_len && next_len <= text_store.length && next_len <= image_output.length {
-    match |alpha|::encode_entry_stub(entry_addr, @mutable text_store[..|alpha_tape|::ENTRY_STUB_BYTES]) {
-        |alpha|::Outcome::Ready { length } -> {
-            transition length == |alpha_tape|::ENTRY_STUB_BYTES {
-                false -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, length, selected_profile),
-                true -> {
-                    copy_alpha_tape_bytes(@mutable image_output[..next_len], @text_store[..next_len], 0u64);
-                    |pipeline|::EmittedNativeImage {
-                        admitted: true,
-                        status: |pipeline|::EMIT_OK,
-                        target_profile: selected_profile,
-                        object_format: |target_profile_mod|::FMT_ALPHA_TAPE,
-                        architecture: |target_profile_mod|::ARCH_ALPHA,
-                        encoded_instruction_count: next_encoded,
-                        text_byte_length: next_len,
-                        image_byte_length: next_len,
-                        ..
-                    }
-                }
-            }
-        },
-        |alpha|::Outcome::BufferTooSmall -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
-        |alpha|::Outcome::Unsupported -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, 0u64, selected_profile)
-    }
-}
-
 machine emit_alpha_batched_image(
     text_store: @mutable [u8],
     bound: @|bound_ir|::BoundFramedMachineProgram,
@@ -84,97 +31,51 @@ machine emit_alpha_batched_image(
     first: u64,
     total: u64
 ) -> |pipeline|::EmittedNativeImage {
-    transition total == 0u64 || total > alpha_symbols.length || first > total || bound.function_count == 0u64 || bound.function_count > total - first
-            || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || bound.block_count == 0u64 || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
-            || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
-        false -> {
-            match first == 0u64 {
-                true -> {
-                    workspace.pending_length = |alpha_tape|::ENTRY_STUB_BYTES;
-                    workspace.pending_encoded = 0u64;
-                    workspace.call_patch_count = 0u64;
-                },
-                false -> {}
-            };
-            let base: u64 = workspace.pending_length;
-            let patch_base: u64 = workspace.call_patch_count;
-            let sym_end: u64 = first + bound.function_count;
-            transition {
-                base < |alpha_tape|::ENTRY_STUB_BYTES || base > text_store.length ->
-                    |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, base, selected_profile),
-                patch_base > alpha_patches.length -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, patch_base, selected_profile),
-                _ -> {
-                    let empty_imports: [|alpha|::AlphaPackageSymbol; 0] = [];
-                    match |alpha|::encode_package_relocatable(
-                            bound,
-                            base,
-                            @empty_imports[..],
-                            @mutable text_store[base..],
-                            @mutable alpha_symbols[first..sym_end],
-                            @mutable alpha_patches[patch_base..]
-                        ) {
-                        |alpha|::RelocatablePackageOutcome::BufferTooSmall ->
-                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, base, selected_profile),
-                        |alpha|::RelocatablePackageOutcome::Unsupported ->
-                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, first, selected_profile),
-                        |alpha|::RelocatablePackageOutcome::SymbolBufferTooSmall ->
-                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
-                        |alpha|::RelocatablePackageOutcome::PatchBufferTooSmall ->
-                            |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, patch_base, selected_profile),
-                        |alpha|::RelocatablePackageOutcome::Ready { length, symbol_count, patch_count } -> {
-                            transition symbol_count != bound.function_count || length > text_store.length - base || patch_count > alpha_patches.length - patch_base {
-                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, first, selected_profile),
-                                false -> {
-                                    let next_len: u64 = base + length;
-                                    let next_encoded: u64 = workspace.pending_encoded +% bound.instruction_count;
-                                    let next_patches: u64 = patch_base + patch_count;
-                                    transition bound.function_count < total - first {
-                                        true -> {
-                                            workspace.pending_functions = sym_end;
-                                            workspace.pending_total = total;
-                                            workspace.pending_profile = selected_profile;
-                                            workspace.pending_entry = bound.entry_machine_id;
-                                            workspace.pending_facts = bound.entry;
-                                            workspace.pending_length = next_len;
-                                            workspace.pending_encoded = next_encoded;
-                                            workspace.call_patch_count = next_patches;
-                                            |pipeline|::failed_emit(|pipeline|::EMIT_BATCH_PENDING, first, selected_profile)
-                                        },
-                                        false -> {
-                                            workspace.call_patch_count = next_patches;
-                                            transition next_len > image_output.length {
-                                                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, next_len, selected_profile),
-                                                false -> {
-                                                    let patched: bool = |alpha|::patch_package_calls(
-                                                        @mutable text_store[..next_len],
-                                                        0u64,
-                                                        @alpha_patches[..next_patches],
-                                                        @alpha_symbols[..total]
-                                                    );
-                                                    let entry_addr: u64 = find_alpha_entry_address(@alpha_symbols[..total], bound.entry_machine_id, 0u64);
-                                                    transition !patched || entry_addr < |alpha_tape|::ENTRY_STUB_BYTES || entry_addr >= next_len {
-                                                        true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, next_patches, selected_profile),
-                                                        false ->
-                                                            finalize_alpha_batched_image(
-                                                                text_store,
-                                                                image_output,
-                                                                selected_profile,
-                                                                next_len,
-                                                                next_encoded,
-                                                                entry_addr
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    // A hosted batch may be resumed with a different output buffer.
+    // Keep the unfinished tape in the caller's persistent text store.
+    let prior: |link|::Progress = |link|::Progress {
+        length: workspace.pending_length,
+        encoded: workspace.pending_encoded,
+        patches: workspace.call_patch_count
+    };
+    let outcome: |link|::Outcome = |link|::append(bound, first, total, prior, text_store, alpha_symbols, alpha_patches);
+    transition outcome {
+        |link|::Outcome::Pending { next, progress } -> {
+            workspace.pending_functions = next;
+            workspace.pending_total = total;
+            workspace.pending_profile = selected_profile;
+            workspace.pending_entry = bound.entry_machine_id;
+            workspace.pending_facts = bound.entry;
+            workspace.pending_length = progress.length;
+            workspace.pending_encoded = progress.encoded;
+            workspace.call_patch_count = progress.patches;
+            |pipeline|::failed_emit(|pipeline|::EMIT_BATCH_PENDING, first, selected_profile)
+        },
+        |link|::Outcome::Ready { progress } -> {
+            let length: u64 = progress.length;
+            workspace.call_patch_count = progress.patches;
+            transition length > text_store.length || length > image_output.length {
+                true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, length, selected_profile),
+                false -> {
+                    copy_alpha_tape_bytes(@mutable image_output[..length], @text_store[..length], 0);
+                    |pipeline|::EmittedNativeImage {
+                        admitted: true,
+                        status: |pipeline|::EMIT_OK,
+                        target_profile: selected_profile,
+                        object_format: |target_profile_mod|::FMT_ALPHA_TAPE,
+                        architecture: |target_profile_mod|::ARCH_ALPHA,
+                        encoded_instruction_count: progress.encoded,
+                        text_byte_length: length,
+                        image_byte_length: length,
+                        ..
                     }
                 }
             }
-        }
+        },
+        |link|::Outcome::EmptyProgram -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_EMPTY_PROGRAM, 0, selected_profile),
+        |link|::Outcome::InvalidSpan { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_INVALID_SPAN, site, selected_profile),
+        |link|::Outcome::BufferTooSmall { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL, site, selected_profile),
+        |link|::Outcome::Unsupported { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP, site, selected_profile),
+        |link|::Outcome::EncodingFailure { site } -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_CODE_ENCODING, site, selected_profile)
     }
 }

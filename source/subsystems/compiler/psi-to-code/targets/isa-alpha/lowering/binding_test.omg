@@ -8,6 +8,8 @@ use encoding.omg as enc;
 use isa_alpha.omg as iae;
 use selection/operands.omg as opd;
 use tape.omg;
+use link.omg;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
 
 public trait AlphaBindingTests {
     machine run()
@@ -290,6 +292,41 @@ public machine test_wired_all_isa_alpha_entrypoints()
     require_true(t2.length == 1u64 && byte_out[0u64] == 0xABu8);
 }
 
+// A new tape starts at the entry stub even if the previous emission failed.
+machine test_alpha_link_bounds()
+    crashes? Trap {
+    mutable program: |bound|::BoundFramedMachineProgram;
+    program.admitted = true;
+    program.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    program.abi = |bound|::BOUND_ABI_ALPHA;
+    program.frame_protocol_codec = |bound|::BOUND_CODEC_ALPHA;
+    program.entry_machine_id = 7;
+    program.function_count = 1;
+    program.block_count = 1;
+    program.functions[0] = |bound|::BoundFunctionEntry { machine_id: 7, entry_block_id: 1, blocks_len: 1, .. };
+    program.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, .. };
+    program.terminators[0].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+    mutable output: [u8; 512];
+    mutable symbols: [|enc|::AlphaPackageSymbol; 1];
+    mutable patches: [|enc|::AlphaCallPatch; 0];
+    let prior: |link|::Progress = |link|::Progress { length: 800, encoded: 12, patches: 7 };
+    let short: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..|tape|::ENTRY_STUB_BYTES], @mutable symbols[..], @mutable patches[..]);
+    require_true(short in |link|::Outcome::BufferTooSmall);
+    let full: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]);
+    match full {
+        |link|::Outcome::Ready { progress } -> {
+            require_true(progress.length > |tape|::ENTRY_STUB_BYTES && progress.encoded == 0 && progress.patches == 0);
+            require_true(symbols[0].address == |tape|::ENTRY_STUB_BYTES && output[0] == 1 && output[1] == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    program.entry_machine_id = 8;
+    let absent: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]);
+    require_true(absent in |link|::Outcome::InvalidSpan);
+}
+
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_alpha_binding_cases()
     satisfies AlphaBindingTests::run
@@ -297,4 +334,5 @@ public machine test_alpha_binding_cases()
     test_alpha_binding_frame_spills_arithmetic_and_guards();
     test_alpha_operand_description_and_staging_elision();
     test_wired_all_isa_alpha_entrypoints();
+    test_alpha_link_bounds();
 }
