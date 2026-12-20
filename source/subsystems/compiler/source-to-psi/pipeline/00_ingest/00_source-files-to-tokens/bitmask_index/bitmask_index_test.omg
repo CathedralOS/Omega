@@ -89,9 +89,30 @@ public machine test_compute_byte_balanced_ranges_partitions_skewed_workloads()
     let three_range_count: u64 = |bmi|::compute_byte_balanced_ranges(@lengths[0u64..5u64], 3u64, @mutable ranges[0u64..4u64]);
     assert_true(three_range_count == 3u64);
     assert_true(ranges[0u64].first_source_index == 0u64);
-    assert_true(ranges[0u64].end_source_index > ranges[0u64].first_source_index);
+    assert_true(ranges[0u64].end_source_index == 1u64);
     assert_true(ranges[1u64].first_source_index == ranges[0u64].end_source_index);
-    assert_true(ranges[1u64].end_source_index > ranges[1u64].first_source_index);
+    assert_true(ranges[1u64].end_source_index == 4u64);
     assert_true(ranges[2u64].first_source_index == ranges[1u64].end_source_index);
     assert_true(ranges[2u64].end_source_index == 5u64);
+}
+
+public machine test_ranges_include_ties_and_reserve_work_for_later_workers()
+    satisfies Stage00BitmaskIndexTests::run
+    crashes? Trap
+{
+    mutable ranges: [|bmi|::SourceRange; 3];
+    let tie: [u64; 3] = [2, 4, 2];
+    let overshoot: [u64; 3] = [2, 4, 1];
+    let empty_files: [u64; 4] = [0, 0, 0, 0];
+    let skewed: [u64; 3] = [0, 4, 0];
+    assert_true(|bmi|::compute_byte_balanced_ranges(@tie[..], 2, @mutable ranges[..]) == 2);
+    assert_true(ranges[0].end_source_index == 2 && ranges[1].first_source_index == 2);
+    assert_true(|bmi|::compute_byte_balanced_ranges(@overshoot[..], 2, @mutable ranges[..]) == 2);
+    assert_true(ranges[0].end_source_index == 1 && ranges[1].first_source_index == 1);
+    assert_true(|bmi|::compute_byte_balanced_ranges(@empty_files[..], 2, @mutable ranges[..]) == 2);
+    assert_true(ranges[0].end_source_index == 2 && ranges[1].first_source_index == 2);
+    assert_true(|bmi|::compute_byte_balanced_ranges(@skewed[..], 8, @mutable ranges[..]) == 3);
+    assert_true(ranges[0].first_source_index == 0 && ranges[0].end_source_index == 1);
+    assert_true(ranges[1].first_source_index == 1 && ranges[1].end_source_index == 2);
+    assert_true(ranges[2].first_source_index == 2 && ranges[2].end_source_index == 3);
 }

@@ -666,52 +666,44 @@ pub fn index_units_bitmask_parallel_reusing<'source>(
         .collect())
 }
 
-/// Splits `0..sources.len()` into up to `worker_count` non-empty contiguous ranges with balanced
-/// total byte volume, avoiding mutexes and scatter/gather on multi-core runs.
-pub(crate) fn byte_balanced_ranges(sources: &[&str], worker_count: usize) -> Vec<(usize, usize)> {
-    let source_count = sources.len();
-    if source_count == 0 {
-        return Vec::new();
-    }
-    let workers = worker_count.max(1).min(source_count);
-    if workers == 1 {
-        return vec![(0, source_count)];
-    }
-    let total_bytes: usize = sources.iter().map(|s| s.len().max(1)).sum();
-    let mut ranges = Vec::with_capacity(workers);
-    let mut first_source_index = 0usize;
-    let mut remaining_bytes = total_bytes;
-
-    for worker_index in 0..workers {
+/// Emit one contiguous range per worker without storing a second work list.
+/// Empty sources still cost one byte. Reserve one source for each later worker.
+pub(crate) fn byte_balanced_ranges<'batch>(
+    sources: &'batch [&str],
+    worker_count: usize,
+) -> impl ExactSizeIterator<Item = std::ops::Range<usize>> + 'batch {
+    let workers = worker_count.max(1).min(sources.len());
+    let mut remaining_bytes = sources.iter().fold(0usize, |total, source| {
+        total.saturating_add(source.len().max(1))
+    });
+    let mut next_source = 0;
+    (0..workers).map(move |worker_index| {
         let remaining_workers = workers - worker_index;
+        let first = next_source;
         if remaining_workers == 1 {
-            ranges.push((first_source_index, source_count));
-            break;
+            return first..sources.len();
         }
-        let target_byte_count = remaining_bytes / remaining_workers;
-        let max_end_source_index = source_count - (remaining_workers - 1);
-        let mut end_source_index = first_source_index;
-        let mut batch_byte_count = 0usize;
-        while end_source_index < max_end_source_index {
-            let source_byte_count = sources[end_source_index].len().max(1);
-            if end_source_index > first_source_index
-                && batch_byte_count + source_byte_count > target_byte_count
-                && (batch_byte_count + source_byte_count - target_byte_count)
-                    > target_byte_count.saturating_sub(batch_byte_count)
+
+        let target = remaining_bytes / remaining_workers;
+        let end_limit = sources.len() - (remaining_workers - 1);
+        let mut batch_bytes = 0usize;
+        while next_source < end_limit {
+            let combined_bytes = batch_bytes.saturating_add(sources[next_source].len().max(1));
+            // Include the next source on a tie. Always take at least one.
+            if next_source > first
+                && combined_bytes.saturating_sub(target) > target.saturating_sub(batch_bytes)
             {
                 break;
             }
-            batch_byte_count += source_byte_count;
-            end_source_index += 1;
-            if batch_byte_count >= target_byte_count {
+            batch_bytes = combined_bytes;
+            next_source += 1;
+            if batch_bytes >= target {
                 break;
             }
         }
-        ranges.push((first_source_index, end_source_index));
-        remaining_bytes = remaining_bytes.saturating_sub(batch_byte_count);
-        first_source_index = end_source_index;
-    }
-    ranges
+        remaining_bytes = remaining_bytes.saturating_sub(batch_bytes);
+        first..next_source
+    })
 }
 
 /// Core aligned 64-byte Stage-1-only scanner shared by Mode A (`BitmaskTokenIndex`) and
@@ -1519,7 +1511,7 @@ mod tests {
 
     #[test]
     fn byte_balanced_ranges_handles_empty_single_worker_and_skewed_workloads() {
-        assert!(byte_balanced_ranges(&[], 4).is_empty());
+        assert_eq!(byte_balanced_ranges(&[], 4).len(), 0);
         let skewed = [
             "a".repeat(100),
             "b".repeat(10),
@@ -1527,19 +1519,18 @@ mod tests {
             "d".repeat(40),
             "e".repeat(40),
         ];
-        let slices: Vec<&str> = skewed.iter().map(String::as_str).collect();
-        assert_eq!(byte_balanced_ranges(&slices, 1), vec![(0, 5)]);
-        assert_eq!(byte_balanced_ranges(&slices, 2), vec![(0, 1), (1, 5)]);
+        let slices = skewed.each_ref().map(String::as_str);
+        assert!(byte_balanced_ranges(&slices, 1).eq(std::iter::once(0..5)));
+        assert!(byte_balanced_ranges(&slices, 2).eq([0..1, 1..5]));
+        assert!(byte_balanced_ranges(&slices, 3).eq([0..1, 1..4, 4..5]));
+    }
 
-        let three = byte_balanced_ranges(&slices, 3);
-        assert_eq!(three.len(), 3);
-        assert_eq!(three[0].0, 0);
-        assert_eq!(three[2].1, 5);
-        for window in three.windows(2) {
-            assert!(window[0].0 < window[0].1);
-            assert_eq!(window[0].1, window[1].0);
-            assert!(window[1].0 < window[1].1);
-        }
+    #[test]
+    fn ranges_include_ties_and_reserve_work_for_later_workers() {
+        assert!(byte_balanced_ranges(&["ab", "cdef", "gh"], 2).eq([0..2, 2..3]));
+        assert!(byte_balanced_ranges(&["ab", "cdef", "g"], 2).eq([0..1, 1..3]));
+        assert!(byte_balanced_ranges(&["", "", "", ""], 2).eq([0..2, 2..4]));
+        assert!(byte_balanced_ranges(&["", "long", ""], 8).eq([0..1, 1..2, 2..3]));
     }
 
     #[test]

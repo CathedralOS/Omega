@@ -1,5 +1,6 @@
-// Compacts Stage-1 64-byte token-start bitmasks directly into a flat 4-byte/token
-// `SimdCompactOffsets` array with deferred on-demand kind and literal decoding.
+// Stage 00 compact offsets. Each source owns one scratch slot while scanning.
+// Publish the ordered streams only after every range succeeds. The parser can
+// resolve token kinds and decode literals from the original source on demand.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -20,9 +21,9 @@ pub struct SimdCompactOffsetsScratch {
 
 /// Flat SIMD-compacted token-start offset stream (`4 bytes/token`, deferred keyword resolution).
 ///
-/// `starts` has length `N + 1` (terminated by `source.len() as u32`), so token `i` has span
-/// `starts[i] .. starts[i + 1]`. Token kinds and decoded string bytes are resolved on demand in
-/// O(1) via [`Self::kind`] and [`Self::decode_literal_bytes`].
+/// The final offset is the source length. Adjacent offsets give the byte
+/// span in constant time. [`Self::kind`] and [`Self::decode_literal_bytes`]
+/// read the source spelling only when requested.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimdCompactOffsets<'source> {
     source: &'source str,
@@ -70,7 +71,7 @@ impl<'source> SimdCompactOffsets<'source> {
         &self.source[span.start..span.end]
     }
 
-    /// Resolves the exact [`TokenKind`] of token `token_index` on demand in O(1).
+    /// Resolves the exact [`TokenKind`] from the source spelling.
     #[inline(always)]
     pub fn kind(&self, token_index: usize) -> TokenKind {
         classify_token_span(self.source, self.span(token_index))
@@ -127,76 +128,64 @@ pub fn lex_unit_simd_compact_offsets_reusing<'source>(
     source: &'source str,
     scratch: &mut SimdCompactOffsetsScratch,
 ) -> Result<SimdCompactOffsets<'source>, LexError> {
-    if source.len() > u32::MAX as usize {
-        return Err(LexError::outside_lexical_profile(Span::new(0, 0)));
-    }
-    let mut starts = std::mem::take(&mut scratch.starts);
-    starts.clear();
-    if source.is_empty() {
-        starts.push(0);
-        return Ok(SimdCompactOffsets { source, starts });
-    }
-    let capacity = crate::token_capacity(source.len()) + 16;
-    starts.reserve(capacity);
+    scratch.scan(source)?;
+    Ok(scratch.take_stream(source))
+}
 
-    let fast_scan_result = scan_bitmask_chunks(source, |chunk_index, mask| {
-        simd::compact_mask64_into(mask, (chunk_index * 64) as u32, &mut starts);
-    });
-    let scan_result = match fast_scan_result {
-        Ok(None) => {
-            starts.clear();
-            scan_split_radix_chunks(source, |chunk_index, mask| {
-                simd::compact_mask64_into(mask, (chunk_index * 64) as u32, &mut starts);
-            })
+impl SimdCompactOffsetsScratch {
+    fn scan(&mut self, source: &str) -> Result<(), LexError> {
+        let starts = &mut self.starts;
+        starts.clear();
+        if source.len() > u32::MAX as usize {
+            return Err(LexError::outside_lexical_profile(Span::new(0, 0)));
         }
-        Ok(Some(count)) => Ok(count),
-        Err(error) => Err(error),
-    };
+        if source.is_empty() {
+            starts.push(0);
+            return Ok(());
+        }
+        starts.reserve(crate::token_capacity(source.len()) + 16);
+        let fast_count = scan_bitmask_chunks(source, |chunk_index, mask| {
+            simd::compact_mask64_into(mask, (chunk_index * 64) as u32, starts);
+        })?;
+        let token_count = match fast_count {
+            Some(count) => count,
+            None => {
+                starts.clear();
+                scan_split_radix_chunks(source, |chunk_index, mask| {
+                    simd::compact_mask64_into(mask, (chunk_index * 64) as u32, starts);
+                })?
+            }
+        };
+        debug_assert_eq!(starts.len(), token_count);
+        starts.push(source.len() as u32);
+        Ok(())
+    }
 
-    match scan_result {
-        Ok(token_count) => {
-            debug_assert_eq!(starts.len(), token_count);
-            starts.push(source.len() as u32);
-            Ok(SimdCompactOffsets { source, starts })
-        }
-        Err(err) => {
-            starts.clear();
-            scratch.starts = starts;
-            Err(err)
+    fn take_stream<'source>(&mut self, source: &'source str) -> SimdCompactOffsets<'source> {
+        SimdCompactOffsets {
+            source,
+            starts: std::mem::take(&mut self.starts),
         }
     }
 }
 
-fn lex_compact_batch<'source>(
+fn lex_compact_batch(
     first_source_index: usize,
-    worker_sources: &[&'source str],
-    worker_slots: &mut [SimdCompactOffsetsScratch],
-    earliest_error_source_index: &AtomicUsize,
-) -> Result<Vec<SimdCompactOffsets<'source>>, (usize, LexError)> {
-    let mut worker_streams = Vec::with_capacity(worker_sources.len());
-    for (batch_source_offset, (&source, slot)) in worker_sources
-        .iter()
-        .zip(worker_slots.iter_mut())
-        .enumerate()
-    {
-        let source_index = first_source_index + batch_source_offset;
-        if source_index >= earliest_error_source_index.load(Ordering::Relaxed) {
+    sources: &[&str],
+    slots: &mut [SimdCompactOffsetsScratch],
+    earliest_error: &AtomicUsize,
+) -> Result<(), (usize, LexError)> {
+    for (offset, (source, slot)) in sources.iter().zip(slots).enumerate() {
+        let source_index = first_source_index + offset;
+        if source_index >= earliest_error.load(Ordering::Relaxed) {
             break;
         }
-        match lex_unit_simd_compact_offsets_reusing(source, slot) {
-            Ok(stream) => worker_streams.push(stream),
-            Err(lex_error) => {
-                earliest_error_source_index.fetch_min(source_index, Ordering::Relaxed);
-                for (stream_to_recycle, recycled_scratch_slot) in
-                    worker_streams.into_iter().zip(worker_slots.iter_mut())
-                {
-                    stream_to_recycle.recycle(recycled_scratch_slot);
-                }
-                return Err((source_index, lex_error));
-            }
+        if let Err(error) = slot.scan(source) {
+            earliest_error.fetch_min(source_index, Ordering::Relaxed);
+            return Err((source_index, error));
         }
     }
-    Ok(worker_streams)
+    Ok(())
 }
 
 /// Lexes a batch of sources into [`SimdCompactOffsets`] in parallel using `std::thread::scope`
@@ -233,93 +222,82 @@ pub fn lex_units_simd_compact_offsets_parallel_reusing<'source>(
             .resize_with(source_count, SimdCompactOffsetsScratch::default);
     }
 
-    if worker_count <= 1 {
-        let mut token_streams = Vec::with_capacity(source_count);
-        for (source_index, &source) in sources.iter().enumerate() {
-            match lex_unit_simd_compact_offsets_reusing(source, &mut scratch.slots[source_index]) {
-                Ok(stream) => token_streams.push(stream),
-                Err(lex_error) => {
-                    scratch.recycle(token_streams);
-                    return Err((source_index, lex_error));
-                }
-            }
-        }
-        return Ok(token_streams);
-    }
-
-    let ranges = byte_balanced_ranges(sources, worker_count);
-    let earliest_error_source_index = AtomicUsize::new(usize::MAX);
-
-    let results_by_worker: Vec<Result<Vec<SimdCompactOffsets<'source>>, (usize, LexError)>> =
+    let slots = &mut scratch.slots[..source_count];
+    let earliest_error = AtomicUsize::new(source_count);
+    if worker_count == 1 {
+        lex_compact_batch(0, sources, slots, &earliest_error)?;
+    } else {
         std::thread::scope(|scope| {
-            let (&(first_start, first_end), spawned_ranges) = ranges
-                .split_first()
-                .expect("non-empty sources yield at least one range");
-            let (first_slots, mut remaining_slots) =
-                scratch.slots[..source_count].split_at_mut(first_end - first_start);
-            let mut worker_handles = Vec::with_capacity(spawned_ranges.len());
-            for &(first_source_index, end_source_index) in spawned_ranges {
-                let batch_source_count = end_source_index - first_source_index;
-                let (worker_slots, unassigned_slots) =
-                    remaining_slots.split_at_mut(batch_source_count);
-                remaining_slots = unassigned_slots;
-                let worker_sources = &sources[first_source_index..end_source_index];
-                let earliest_error_source_index = &earliest_error_source_index;
-                worker_handles.push(scope.spawn(move || {
-                    lex_compact_batch(
-                        first_source_index,
-                        worker_sources,
-                        worker_slots,
-                        earliest_error_source_index,
-                    )
+            let mut ranges = byte_balanced_ranges(sources, worker_count);
+            let first = ranges.next().expect("nonempty batch");
+            let (first_slots, mut remaining_slots) = slots.split_at_mut(first.len());
+            let mut workers = Vec::with_capacity(ranges.len());
+            for range in ranges {
+                let (worker_slots, unassigned) = remaining_slots.split_at_mut(range.len());
+                remaining_slots = unassigned;
+                let earliest_error = &earliest_error;
+                workers.push(scope.spawn(move || {
+                    lex_compact_batch(range.start, &sources[range], worker_slots, earliest_error)
                 }));
             }
-            let first_result = lex_compact_batch(
-                first_start,
-                &sources[first_start..first_end],
-                first_slots,
-                &earliest_error_source_index,
+            // Ranges are contiguous. Joining in source order selects the
+            // earliest error regardless of the order in which workers finish.
+            let mut result =
+                lex_compact_batch(first.start, &sources[first], first_slots, &earliest_error);
+            for worker in workers {
+                result = result.and(worker.join().expect("compact lexer worker panicked"));
+            }
+            result
+        })?;
+    }
+
+    Ok(sources
+        .iter()
+        .zip(slots)
+        .map(|(source, slot)| slot.take_stream(source))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_batch_keeps_every_scratch_slot_after_a_refusal() {
+        let valid = ["machine begin() {}", "0x2a", "", "/* end */"];
+        let invalid = [valid[0], "\0", valid[2], "`"];
+        for workers in [1, 2, 4] {
+            let mut scratch = ParallelSimdCompactOffsetsScratch::default();
+            let streams =
+                lex_units_simd_compact_offsets_parallel_reusing(&valid, workers, &mut scratch)
+                    .unwrap();
+            let allocations: [_; 4] = std::array::from_fn(|index| streams[index].starts().as_ptr());
+            scratch.recycle(streams);
+
+            let (source_index, error) =
+                lex_units_simd_compact_offsets_parallel_reusing(&invalid, workers, &mut scratch)
+                    .unwrap_err();
+            assert_eq!(source_index, 1);
+            assert_eq!(
+                error,
+                crate::lex_unit_scalar_oracle(invalid[1], &mut tokens::TokenScratch::default())
+                    .unwrap_err()
             );
-            let mut results = Vec::with_capacity(ranges.len());
-            results.push(first_result);
-            for worker_handle in worker_handles {
-                results.push(
-                    worker_handle
-                        .join()
-                        .expect("simd compact offsets worker panicked"),
-                );
-            }
-            results
-        });
+            assert_eq!(scratch.len(), valid.len());
 
-    let mut earliest_source_error: Option<(usize, LexError)> = None;
-    for worker_result in &results_by_worker {
-        if let Err((source_index, err)) = worker_result
-            && earliest_source_error
-                .as_ref()
-                .is_none_or(|(previous_error_source_index, _)| {
-                    source_index < previous_error_source_index
-                })
-        {
-            earliest_source_error = Some((*source_index, err.clone()));
-        }
-    }
-    if let Some(err) = earliest_source_error {
-        for (worker_result, &(first_source_index, _end_source_index)) in
-            results_by_worker.into_iter().zip(&ranges)
-        {
-            if let Ok(batch) = worker_result {
-                for (batch_source_offset, stream) in batch.into_iter().enumerate() {
-                    stream.recycle(&mut scratch.slots[first_source_index + batch_source_offset]);
-                }
+            let retried =
+                lex_units_simd_compact_offsets_parallel_reusing(&valid, workers, &mut scratch)
+                    .unwrap();
+            for (index, stream) in retried.iter().enumerate() {
+                assert_eq!(stream.source(), valid[index]);
+                assert_eq!(stream.starts().as_ptr(), allocations[index]);
+                let expected = lex_unit_simd_compact_offsets_reusing(
+                    valid[index],
+                    &mut SimdCompactOffsetsScratch::default(),
+                )
+                .unwrap();
+                assert_eq!(*stream, expected);
             }
         }
-        return Err(err);
     }
-
-    let mut token_streams = Vec::with_capacity(source_count);
-    for worker_result in results_by_worker {
-        token_streams.extend(worker_result.expect("checked no worker errors"));
-    }
-    Ok(token_streams)
 }
