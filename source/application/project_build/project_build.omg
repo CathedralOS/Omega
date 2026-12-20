@@ -657,7 +657,17 @@ machine resolve_product<'stage, 'library>(
                     transition {
                         !|child_selections|::collect_missing_providers(retained_children, inputs, slabs, resolved, extras) ->
                             ProductResolution::MissingProviders,
-                        extras.count == previous -> ProductResolution::Resolved { resolved: result },
+                        extras.count == previous -> {
+                            let final_result: |resolver|::ModuleResult = match |child_selections|::request_providers(retained_children, inputs, slabs, resolved) {
+                                false -> |resolver|::ModuleResult::Capacity,
+                                true ->
+                                    match resolved.outstanding_bodies > 0u64 {
+                                        true -> |build_sources|::complete_deferred_bodies(inputs, slabs, resolved),
+                                        false -> result
+                                    }
+                            };
+                            ProductResolution::Resolved { resolved: final_result }
+                        },
                         remaining == 0 -> ProductResolution::Resolved { resolved: |resolver|::ModuleResult::Capacity },
                         _ ->
                             blocks? resolve_product(

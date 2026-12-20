@@ -857,6 +857,92 @@ public machine collect_missing_providers(
 public const BIND_OK: u8 = 0u8;
 public const BIND_ERR_PRECONDITION: u8 = 1u8;
 public const BIND_ERR_PROVIDER_SUBJECT: u8 = 2u8;
+
+// Request the bodies of every target-selected child provider conformance whose
+// subject and provider pages are loaded, so deferred dependency packages only
+// resolve, type, prepare, and lower the providers selected for this target.
+public machine request_providers(
+    retained: @Retained,
+    pages: @|sources|::Workspace,
+    page_slabs: @|page_slabs|::PageSlabs,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> bool {
+    transition {
+        retained.provider_count == 0u64 -> true,
+        pages.retained == 0u64 || pages.retained > pages.files.length -> false,
+        !|symbols|::is_ok(resolved) || retained.provider_count > retained.providers.length -> false,
+        _ -> visit(retained, pages, page_slabs, resolved, 0u64)
+    }
+
+    machine visit(
+        retained: @Retained,
+        pages: @|sources|::Workspace,
+        page_slabs: @|page_slabs|::PageSlabs,
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        row_index: u64
+    ) -> bool
+        requires row_index <= retained.provider_count
+        terminates by retained.provider_count - row_index {
+        transition {
+            row_index == retained.provider_count -> true,
+            row_index >= retained.providers.length -> false,
+            _ -> {
+                let limit: u64 = total_pages(pages);
+                let row: ChildProvider = retained.providers[row_index];
+                let subject_page: u64 = operand_page(pages, limit, retained, row.package_key, row.subject.file);
+                let provider_page: u64 = operand_page(pages, limit, retained, row.package_key, row.provider.file);
+                match subject_page < limit && provider_page < limit {
+                    true -> {
+                        let provider: u32 = lookup_root_symbol(
+                            pages,
+                            page_slabs,
+                            limit,
+                            provider_page,
+                            resolved,
+                            span_bytes(retained, row.provider.member),
+                            |symbols|::KIND_CONFORMANCE
+                        );
+                        match provider != 0u32 {
+                            true -> request_members(resolved, |symbols|::first_child_symbol(resolved, provider), resolved.symbol_count),
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                visit(retained, pages, page_slabs, resolved, row_index + 1u64)
+            }
+        }
+    }
+
+    machine request_members(
+        resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+        member: u32,
+        remaining: u32
+    )
+        terminates by remaining {
+        let slot: u64 = (member as u64) -| 1u64;
+        transition {
+            member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.machine_bodies.length -> {},
+            _ -> {
+                match resolved.symbol_kind[slot] == |symbols|::KIND_MACHINE {
+                    true -> {
+                        resolved.call_demanded[slot] = false;
+                        match resolved.machine_bodies[slot] in |symbols|::MachineBody::Deferred {
+                            true -> {
+                                resolved.machine_bodies[slot] = |symbols|::MachineBody::Requested;
+                                resolved.outstanding_bodies = resolved.outstanding_bodies +| 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                request_members(resolved, |symbols|::next_sibling_symbol(resolved, member), remaining - 1u32)
+            }
+        }
+    }
+}
+
 public const BIND_ERR_PROVIDER_CONFORMANCE: u8 = 3u8;
 public const BIND_ERR_PROVIDER_MEMBERS: u8 = 4u8;
 public const BIND_ERR_NATIVE_SYMBOL: u8 = 5u8;
