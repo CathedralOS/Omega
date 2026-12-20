@@ -1443,8 +1443,9 @@ machine OmegaScalarCompiler::guard_read(@mutable self, value: i32, root: i32) ->
         }
     }
     machine scalar_snapshot(origin: i32) {
-        transition self.value_kinds[origin] {
-            OmegaCheckedValueKind::Place -> scalar_identity(origin)
+        let unwrapped: i32 = self.unwrap_unsigned_widening(origin);
+        transition self.value_kinds[unwrapped] {
+            OmegaCheckedValueKind::Place -> scalar_identity(unwrapped)
             _ -> -1
         }
     }

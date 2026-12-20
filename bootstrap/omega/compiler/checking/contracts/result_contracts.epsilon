@@ -17162,18 +17162,37 @@ machine OmegaScalarCompiler::exit_predicate_matches_callee(
         transition (self.span_equals(source, ch.start, ch.end, "result") == 1) &&
             (self.span_equals(source, th.start, th.end, "result") == 1) {
             true -> 1
-            _ -> check_params(cn, self.pre_find_param(source, state_index, ch),
+            _ -> check_params(cn, ch, th, self.pre_find_param(source, state_index, ch),
                 self.pre_find_param_in(source, callee, th, syntax))
         }
     }
-    machine check_params(cn: OmegaExpressionSyntax, c_slot: i32, t_slot: i32) {
+    machine check_params(cn: OmegaExpressionSyntax, ch: OmegaRelativeSpan, th: OmegaRelativeSpan,
+        c_slot: i32, t_slot: i32) {
         let t_idx: i32 = t_slot - self.state_first_parameter(callee);
         transition (c_slot >= 0) && (t_slot >= 0) && (t_idx >= 0) && (t_idx < arg_count) &&
             (self.parameter_types[c_slot] == self.parameter_types[t_slot]) {
             true -> check_arg_fwd(cn, c_slot, self.parser.call_arguments[first_arg + t_idx],
                 self.parameter_types[c_slot])
+            _ -> check_const(ch, th, c_slot, t_slot)
+        }
+    }
+    machine check_const(ch: OmegaRelativeSpan, th: OmegaRelativeSpan, c_slot: i32, t_slot: i32) {
+        transition (c_slot < 0) && (t_slot < 0) &&
+            (self.span_equals(source, ch.start, ch.end, source[th.start..th.end]) == 1) &&
+            (((self.construction.active == 0) &&
+              ((self.parser.sources.unit_count <= 1) ||
+               (self.parser.sources.unit_at(ch.start) == self.parser.sources.unit_at(th.start)))) ||
+             ((self.construction.active == 1) &&
+              (self.state_owners[callee] >= 0) && (self.state_owners[callee] < 16384) &&
+              (self.construction.machines[self.state_owners[callee]].unit == self.parser.unit_index))) {
+            true -> check_const_decl(ch, th)
             _ -> 0
         }
+    }
+    machine check_const_decl(ch: OmegaRelativeSpan, th: OmegaRelativeSpan) {
+        let c_id: i32 = self.resolve_declaration(source, ch.start, ch.end, OmegaDeclarationKind::Const);
+        return (c_id >= 0) &&
+            (c_id == self.resolve_declaration(source, th.start, th.end, OmegaDeclarationKind::Const));
     }
     machine check_arg_fwd(cn: OmegaExpressionSyntax, c_slot: i32, arg: i32, ptype: i32) {
         transition ptype >= 400000 {
