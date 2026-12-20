@@ -1,11 +1,4 @@
-// Durable selected-instruction analysis plans (`SelectedSelectionConstraints`,
-// `LivenessPlan`, `LiveRangePlan`), ported 1:1 from
-// `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/analysis/{constraints.rs,liveness.rs,live_ranges.rs}`.
-
-public const PLAN_MAX_FUNCS: u64 = 16u64;
-public const PLAN_MAX_BLOCKS: u64 = 16u64;
-public const PLAN_MAX_FRAGMENTS: u64 = 16u64;
-public const PLAN_MAX_FIXED_INPUTS: u64 = 16u64;
+// Caller-owned rows for fixed inputs, liveness and live ranges.
 
 public const ACCESS_USE: u8 = 0u8;
 public const ACCESS_DEF: u8 = 1u8;
@@ -25,36 +18,6 @@ public data SelectedFixedInputConstraint [copy] {
     fixed_view: u32;
 }
 
-public data SelectedSelectionConstraints {
-    invoke_no_normal_count: u64;
-    fixed_input_len: u64;
-    fixed_inputs: [SelectedFixedInputConstraint; 16];
-}
-
-public machine constraints_init(
-    constraints: @mutable SelectedSelectionConstraints
-) {
-    constraints.invoke_no_normal_count = 0u64;
-    constraints.fixed_input_len = 0u64;
-}
-
-public machine constraints_push_fixed_input(
-    constraints: @mutable SelectedSelectionConstraints,
-    row: SelectedFixedInputConstraint
-) -> bool {
-    let fixed_input_index: u64 = constraints.fixed_input_len;
-    match fixed_input_index < PLAN_MAX_FIXED_INPUTS {
-        true -> {
-            constraints.fixed_inputs[fixed_input_index] = row;
-            constraints.fixed_input_len = fixed_input_index + 1u64;
-            true
-        },
-        _ -> false
-    }
-}
-
-// --- liveness.rs ---
-
 public data EntryDefinition [copy] {
     virtual_register: u32;
     class_id: u32;
@@ -70,86 +33,6 @@ public data BlockLivenessSummary [copy] {
     virtual_live_out_count: u64;
 }
 
-public data FunctionLivenessSummary [copy] {
-    storage_id: u64;
-    machine_id: u64;
-    entry_def_count: u64;
-    block_len: u64;
-    blocks: [BlockLivenessSummary; 16];
-}
-
-public data LivenessPlanSummary [copy] {
-    selected_storage_id: u64;
-    optimization_unit: u64;
-    work_schedule: u64;
-    target_id: u8;
-    func_len: u64;
-    functions: [FunctionLivenessSummary; 16];
-}
-
-public machine liveness_plan_init(
-    plan: @mutable LivenessPlanSummary,
-    selected_storage_id: u64,
-    optimization_unit: u64,
-    work_schedule: u64,
-    target_id: u8
-) {
-    plan.selected_storage_id = selected_storage_id;
-    plan.optimization_unit = optimization_unit;
-    plan.work_schedule = work_schedule;
-    plan.target_id = target_id;
-    plan.func_len = 0u64;
-}
-
-public machine liveness_plan_push_function(
-    plan: @mutable LivenessPlanSummary,
-    function_summary: FunctionLivenessSummary
-) -> bool {
-    let function_index: u64 = plan.func_len;
-    match function_index < PLAN_MAX_FUNCS {
-        true -> {
-            plan.functions[function_index] = function_summary;
-            plan.func_len = function_index + 1u64;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine liveness_plan_total_blocks(
-    plan: @LivenessPlanSummary
-) -> u64 {
-    let limit: u64 = match plan.func_len <= PLAN_MAX_FUNCS {
-        true -> plan.func_len,
-        _ -> PLAN_MAX_FUNCS
-    };
-    sum_blocks(plan, 0u64, limit, 0u64)
-
-    machine sum_blocks(
-        plan: @LivenessPlanSummary,
-        function_index: u64,
-        limit: u64,
-        total_blocks: u64
-    ) -> u64
-        requires function_index <= limit && limit <= PLAN_MAX_FUNCS && total_blocks <= 1024u64
-        terminates by limit - function_index {
-        transition function_index < limit {
-            true -> {
-                let block_count: u64 = match plan.functions[function_index].block_len <= PLAN_MAX_BLOCKS {
-                    true -> plan.functions[function_index].block_len,
-                    _ -> PLAN_MAX_BLOCKS
-                };
-                let next_total: u64 = match block_count <= 1024u64 - total_blocks {
-                    true -> total_blocks + block_count,
-                    _ -> 1024u64
-                };
-                sum_blocks(plan, function_index + 1u64, limit, next_total)
-            },
-            _ -> total_blocks
-        }
-    }
-}
-
 machine block_liveness_eq(
     left: BlockLivenessSummary,
     right: BlockLivenessSummary
@@ -157,81 +40,6 @@ machine block_liveness_eq(
     left.block_id == right.block_id && left.source_block == right.source_block && left.instruction_count == right.instruction_count && left.virtual_live_in_count == right.virtual_live_in_count
         && left.virtual_live_out_count == right.virtual_live_out_count
 }
-
-machine function_liveness_eq(
-    left: @FunctionLivenessSummary,
-    right: @FunctionLivenessSummary
-) -> bool {
-    transition left.block_len > PLAN_MAX_BLOCKS || right.block_len > PLAN_MAX_BLOCKS {
-        true -> false,
-        _ -> {
-            transition left.storage_id == right.storage_id && left.storage_id != 0u64 {
-                true -> true,
-                _ -> {
-                    let header_matches: bool = left.machine_id == right.machine_id && left.entry_def_count == right.entry_def_count && left.block_len == right.block_len;
-                    transition header_matches {
-                        false -> false,
-                        _ -> compare_blocks(left, right, 0u64, left.block_len)
-                    }
-                }
-            }
-        }
-    }
-
-    machine compare_blocks(
-        left: @FunctionLivenessSummary,
-        right: @FunctionLivenessSummary,
-        block_index: u64,
-        limit: u64
-    ) -> bool
-        requires block_index <= limit && limit <= PLAN_MAX_BLOCKS
-        terminates by limit - block_index {
-        transition block_index < limit {
-            true -> {
-                transition block_liveness_eq(left.blocks[block_index], right.blocks[block_index]) {
-                    true -> compare_blocks(left, right, block_index + 1u64, limit),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
-// Short-circuits on cheap metadata and shared storage identities before comparing
-// detached `FunctionLivenessSummary` entries.
-public machine liveness_plan_eq(
-    left: @LivenessPlanSummary,
-    right: @LivenessPlanSummary
-) -> bool {
-    let metadata_matches: bool = left.func_len <= PLAN_MAX_FUNCS && right.func_len <= PLAN_MAX_FUNCS && left.target_id == right.target_id && left.optimization_unit == right.optimization_unit
-        && left.work_schedule == right.work_schedule && left.selected_storage_id == right.selected_storage_id && left.func_len == right.func_len;
-    transition metadata_matches {
-        false -> false,
-        _ -> compare_functions(left, right, 0u64, left.func_len)
-    }
-
-    machine compare_functions(
-        left: @LivenessPlanSummary,
-        right: @LivenessPlanSummary,
-        function_index: u64,
-        limit: u64
-    ) -> bool
-        requires function_index <= limit && limit <= PLAN_MAX_FUNCS
-        terminates by limit - function_index {
-        transition function_index < limit {
-            true -> {
-                transition function_liveness_eq(@left.functions[function_index], @right.functions[function_index]) {
-                    true -> compare_functions(left, right, function_index + 1u64, limit),
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
-// --- live_ranges.rs ---
 
 public data LiveRangeFragment [copy] {
     block_id: u32;
@@ -242,38 +50,6 @@ public data LiveRangeFragment [copy] {
 public data ConsecutiveRegisterTuple [copy] {
     count: u8;
     registers: [u32; 4];
-}
-
-public data VirtualLiveRangeSummary {
-    virtual_register: u32;
-    class_id: u32;
-    fragment_len: u64;
-    fragments: [LiveRangeFragment; 16];
-}
-
-public machine live_range_init(
-    live_range: @mutable VirtualLiveRangeSummary,
-    virtual_register: u32,
-    class_id: u32
-) {
-    live_range.virtual_register = virtual_register;
-    live_range.class_id = class_id;
-    live_range.fragment_len = 0u64;
-}
-
-public machine live_range_push_fragment(
-    live_range: @mutable VirtualLiveRangeSummary,
-    fragment: LiveRangeFragment
-) -> bool {
-    let fragment_index: u64 = live_range.fragment_len;
-    match fragment_index < PLAN_MAX_FRAGMENTS && fragment.start_point <= fragment.end_point {
-        true -> {
-            live_range.fragments[fragment_index] = fragment;
-            live_range.fragment_len = fragment_index + 1u64;
-            true
-        },
-        _ -> false
-    }
 }
 
 public machine fragments_overlap(
@@ -289,9 +65,12 @@ public machine live_ranges_overlap_from(
     left_count: u64,
     right_fragments: @[LiveRangeFragment],
     right_count: u64
-) -> bool
-    requires left_count <= left_fragments.length && right_count <= right_fragments.length {
-    check_left_fragments(left_fragments, right_fragments, 0u64, left_count, right_count)
+) -> bool {
+    // An invalid span cannot establish disjointness.
+    match left_count <= left_fragments.length && right_count <= right_fragments.length {
+        true -> check_left_fragments(left_fragments, right_fragments, 0u64, left_count, right_count),
+        false -> true
+    }
 
     machine check_left_fragments(
         left_fragments: @[LiveRangeFragment],
@@ -333,21 +112,6 @@ public machine live_ranges_overlap_from(
     }
 }
 
-public machine live_ranges_overlap(
-    left: @VirtualLiveRangeSummary,
-    right: @VirtualLiveRangeSummary
-) -> bool {
-    match left.fragment_len <= PLAN_MAX_FRAGMENTS && right.fragment_len <= PLAN_MAX_FRAGMENTS {
-        true -> live_ranges_overlap_from(@left.fragments[..], left.fragment_len, @right.fragments[..], right.fragment_len),
-        _ -> true
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Unbounded caller-slice analysis plans (lifts PLAN_MAX_FIXED_INPUTS=16,
-// PLAN_MAX_FUNCS=16, PLAN_MAX_BLOCKS=16, and PLAN_MAX_FRAGMENTS=16).
-// ---------------------------------------------------------------------------
-
 public data FixedInputCursor [copy] {
     invoke_no_normal_count: u64;
     fixed_input_len: u64;
@@ -378,7 +142,6 @@ public machine constraints_push_fixed_input_into(
 }
 
 public data FlatFunctionLiveness [copy] {
-    storage_id: u64;
     machine_id: u64;
     entry_def_count: u64;
     block_start: u64;
@@ -467,15 +230,11 @@ machine flat_function_liveness_eq(
     transition !left_valid || !right_valid {
         true -> false,
         _ -> {
-            transition left.storage_id == right.storage_id && left.storage_id != 0u64 {
-                true -> true,
-                _ -> {
-                    let header_matches: bool = left.machine_id == right.machine_id && left.entry_def_count == right.entry_def_count && left.block_len == right.block_len;
-                    transition header_matches {
-                        false -> false,
-                        _ -> compare_blocks(left_blocks, left.block_start, right_blocks, right.block_start, 0u64, left.block_len)
-                    }
-                }
+            // Separate slices carry no proof of shared storage.
+            let header_matches: bool = left.machine_id == right.machine_id && left.entry_def_count == right.entry_def_count && left.block_len == right.block_len;
+            transition header_matches {
+                false -> false,
+                true -> compare_blocks(left_blocks, left.block_start, right_blocks, right.block_start, 0u64, left.block_len)
             }
         }
     }
@@ -513,11 +272,10 @@ public machine liveness_plan_eq_from(
     right_header: FlatLivenessPlanHeader,
     right_functions: @[FlatFunctionLiveness],
     right_blocks: @[BlockLivenessSummary]
-) -> bool
-    requires left_header.func_len <= left_functions.length && right_header.func_len <= right_functions.length {
+) -> bool {
     let metadata_matches: bool = left_header.target_id == right_header.target_id && left_header.optimization_unit == right_header.optimization_unit
         && left_header.work_schedule == right_header.work_schedule && left_header.selected_storage_id == right_header.selected_storage_id && left_header.func_len == right_header.func_len;
-    transition metadata_matches {
+    transition metadata_matches && left_header.func_len <= left_functions.length && right_header.func_len <= right_functions.length {
         false -> false,
         _ -> compare_functions(left_functions, left_blocks, right_functions, right_blocks, 0u64, left_header.func_len)
     }
