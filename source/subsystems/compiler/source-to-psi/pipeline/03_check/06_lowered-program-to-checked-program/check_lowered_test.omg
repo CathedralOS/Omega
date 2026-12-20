@@ -9210,3 +9210,73 @@ public machine test_literal_window_qualification_twins()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[3] == 0u32);
 }
+
+public trait PolicyFieldProjectionTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_policy_integer_field_projection_twins()
+    satisfies PolicyFieldProjectionTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let wrap_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I32, 77u32, 0u32);
+    let sat_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_I32, 88u32, 0u32);
+    let data_sym: u32 = 2u32;
+    let field_sym: u32 = 3u32;
+    let data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, data_sym, 0u32, 0u32);
+    let mut_ref: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, data_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    typed.sym_types[data_sym - 1] = data_ty;
+    typed.sym_types[field_sym - 1] = wrap_i32;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    program.records[data_sym - 1] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    program.fields[0] = |lpir|::SourceField {
+        symbol: field_sym,
+        type_id: wrap_i32,
+        erased: false,
+        explicit_identity: false,
+        identity: 0u64
+    };
+    program.field_count = 1u64;
+    let p_state: u32 = |lpir|::append_local(@mutable program, 10u32, mut_ref, true, false);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, block);
+    let recv: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, mut_ref, p_state, 0u32, 0u64);
+    let read_val: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_READ, |tside|::TYPE_I32, recv, 0u32, 0u64);
+    let write_val: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 1u64);
+    let _write: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_I32, recv, write_val, 0u64);
+    require_ok(p_state == 1u32 && recv == 1u32 && read_val == 2u32 && write_val == 3u32 && _write == 4u32);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, read_val, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: block,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    program.machine_count = 1u32;
+
+    // Positive twin: unwrapped carrier TYPE_I32 matches policy-integer field `i32 in Wrapping`.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: wrong carrier width (i64 vs i32) on OP_FIELD_READ fails closed.
+    program.insts[1].type_id = |tside|::TYPE_I64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Negative twin 2: mismatched policy tag (Saturating vs Wrapping) on OP_FIELD_WRITE fails closed.
+    program.insts[1].type_id = |tside|::TYPE_I32;
+    program.insts[3].type_id = sat_i32;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}
