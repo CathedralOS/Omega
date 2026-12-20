@@ -505,3 +505,122 @@ public machine test_applied_provider_choice_const_types_and_qualified_slots()
     require_true(!|choices_mod|::qualified_provider_slot_domains_match(3u64, @domains_a[..], 2u64, 3u64, @domains_b[..], 2u64));
     require_true(!|choices_mod|::qualified_provider_slot_domains_match(3u64, @domains_a[..], 2u64, 4u64, @domains_a[..], 2u64));
 }
+
+// #24199: Provider constants, resident NativeAccess argument validation,
+// competing inherited boundary receivers, and overloaded operator families.
+public machine test_provider_constants_native_access_and_overloaded_families()
+    satisfies CompilerDriverProviderChoicesTests::run
+    crashes? Trap {
+    // 1. Provider constant selection and scalar settlement skip.
+    let valid_const: |choices_mod|::ProviderConstantCheck = |choices_mod|::ProviderConstantCheck {
+        provider_item_kind: |choices_mod|::PROVIDER_ITEM_CONST,
+        has_static_arguments: false,
+        expected_trait_schema_id: 10u64,
+        const_schema_id: 10u64,
+        forwards_to_conformance: true,
+        forwarded_schema_id: 10u64,
+        all_fields_resolve_to_machines: true
+    };
+    require_true(|choices_mod|::validate_provider_constant_selection(valid_const) == |choices_mod|::CONST_PROVIDER_OK);
+
+    mutable bad_static_const: |choices_mod|::ProviderConstantCheck = valid_const;
+    bad_static_const.has_static_arguments = true;
+    require_true(|choices_mod|::validate_provider_constant_selection(bad_static_const) == |choices_mod|::CONST_PROVIDER_REJECT_STATIC_ARGS);
+
+    mutable bad_chain_schema: |choices_mod|::ProviderConstantCheck = valid_const;
+    bad_chain_schema.forwarded_schema_id = 11u64;
+    require_true(|choices_mod|::validate_provider_constant_selection(bad_chain_schema) == |choices_mod|::CONST_PROVIDER_REJECT_SCHEMA_MISMATCH);
+
+    mutable bad_field_const: |choices_mod|::ProviderConstantCheck = valid_const;
+    bad_field_const.all_fields_resolve_to_machines = false;
+    require_true(|choices_mod|::validate_provider_constant_selection(bad_field_const) == |choices_mod|::CONST_PROVIDER_REJECT_UNRESOLVED_MEMBER);
+
+    mutable bad_item_kind: |choices_mod|::ProviderConstantCheck = valid_const;
+    bad_item_kind.provider_item_kind = 99u8;
+    require_true(|choices_mod|::validate_provider_constant_selection(bad_item_kind) == |choices_mod|::CONST_PROVIDER_REJECT_NOT_PROVIDER_ITEM);
+
+    require_true(|choices_mod|::should_skip_scalar_const_settlement(true));
+    require_true(!|choices_mod|::should_skip_scalar_const_settlement(false));
+
+    // 2. Resident NativeAccess<P, T, S, M> validation.
+    let valid_access: |choices_mod|::NativeAccessArgumentCheck = |choices_mod|::NativeAccessArgumentCheck {
+        storage_is_layout_or_clayout: true,
+        storage_semantic_type_id: 42u64,
+        expected_semantic_type_id: 42u64,
+        placement_has_access_policy: true,
+        placement_carrier_type_id: 42u64
+    };
+    require_true(|choices_mod|::validate_native_access_provider_arguments(valid_access) == |choices_mod|::NATIVE_ACCESS_OK);
+
+    mutable ordinary_storage: |choices_mod|::NativeAccessArgumentCheck = valid_access;
+    ordinary_storage.storage_is_layout_or_clayout = false;
+    require_true(|choices_mod|::validate_native_access_provider_arguments(ordinary_storage) == |choices_mod|::NATIVE_ACCESS_ORDINARY_VALUE_STORAGE);
+
+    mutable wrong_storage_type: |choices_mod|::NativeAccessArgumentCheck = valid_access;
+    wrong_storage_type.storage_semantic_type_id = 43u64;
+    require_true(|choices_mod|::validate_native_access_provider_arguments(wrong_storage_type) == |choices_mod|::NATIVE_ACCESS_STORAGE_TYPE_MISMATCH);
+
+    mutable no_access_policy: |choices_mod|::NativeAccessArgumentCheck = valid_access;
+    no_access_policy.placement_has_access_policy = false;
+    require_true(|choices_mod|::validate_native_access_provider_arguments(no_access_policy) == |choices_mod|::NATIVE_ACCESS_MISSING_ACCESS_POLICY);
+
+    mutable wrong_placement_carrier: |choices_mod|::NativeAccessArgumentCheck = valid_access;
+    wrong_placement_carrier.placement_carrier_type_id = 44u64;
+    require_true(|choices_mod|::validate_native_access_provider_arguments(wrong_placement_carrier) == |choices_mod|::NATIVE_ACCESS_PLACEMENT_CARRIER_MISMATCH);
+
+    // 3. Competing inherited boundary receivers.
+    let competing_pair: |choices_mod|::InheritedReceiverPair = |choices_mod|::InheritedReceiverPair {
+        both_selected: true,
+        first_target_id: 1u64,
+        second_target_id: 1u64,
+        first_conformance_id: 100u64,
+        second_conformance_id: 200u64,
+        first_trait_id: 10u64,
+        second_trait_id: 20u64,
+        receiver_owner_trait_id: 5u64,
+        shares_receiver_member: true
+    };
+    require_true(|choices_mod|::has_competing_inherited_boundary_receiver(competing_pair));
+
+    mutable same_conformance: |choices_mod|::InheritedReceiverPair = competing_pair;
+    same_conformance.second_conformance_id = 100u64;
+    require_true(!|choices_mod|::has_competing_inherited_boundary_receiver(same_conformance));
+
+    // 4. Overloaded boundary operator families and partial service selection.
+    require_true(|choices_mod|::boundary_requirement_uses_parameter_identity(2u64));
+    require_true(!|choices_mod|::boundary_requirement_uses_parameter_identity(1u64));
+
+    let unique_operator: [|choices_mod|::BoundaryOperatorCandidate; 2] = [
+        |choices_mod|::BoundaryOperatorCandidate {
+            member_name_matches: true,
+            has_operator_spelling: false,
+            signature_matches_modulo_generics: true
+        },
+        |choices_mod|::BoundaryOperatorCandidate {
+            member_name_matches: true,
+            has_operator_spelling: true,
+            signature_matches_modulo_generics: true
+        }
+    ];
+    require_true(|choices_mod|::select_boundary_operator_family_member(@unique_operator[..]) == |choices_mod|::OPERATOR_MEMBER_OK);
+
+    let unspelled_only: [|choices_mod|::BoundaryOperatorCandidate; 1] = [|choices_mod|::BoundaryOperatorCandidate { member_name_matches: true, has_operator_spelling: false, signature_matches_modulo_generics: true }];
+    require_true(|choices_mod|::select_boundary_operator_family_member(@unspelled_only[..]) == |choices_mod|::OPERATOR_MEMBER_NO_SPELLING);
+
+    let ambiguous_operators: [|choices_mod|::BoundaryOperatorCandidate; 2] = [
+        |choices_mod|::BoundaryOperatorCandidate {
+            member_name_matches: true,
+            has_operator_spelling: true,
+            signature_matches_modulo_generics: true
+        },
+        |choices_mod|::BoundaryOperatorCandidate {
+            member_name_matches: true,
+            has_operator_spelling: true,
+            signature_matches_modulo_generics: true
+        }
+    ];
+    require_true(|choices_mod|::select_boundary_operator_family_member(@ambiguous_operators[..]) == |choices_mod|::OPERATOR_MEMBER_AMBIGUOUS_OVERLOAD);
+
+    require_true(|choices_mod|::classify_partial_service_selection(1u64, 3u64) == |choices_mod|::PARTIAL_SELECTION_OMITTED_SIBLINGS);
+    require_true(|choices_mod|::classify_partial_service_selection(3u64, 3u64) == |choices_mod|::PARTIAL_SELECTION_COMPLETE);
+}
