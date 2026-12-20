@@ -2327,6 +2327,23 @@ public machine test_post_alloc_decode_and_liveness_fail_closed()
     let d_xor_rax: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@xor_rax_66[..]);
     require_true(!d_xor_rax.is_barrier && d_xor_rax.reads_gpr == 0u16 && d_xor_rax.writes_gpr == 1u16);
 
+    // 1b. Memory-operand `imul` (`0x0f 0xaf`, `0x6b`, `0x69`) decodes 4-byte access without REX.W and 8-byte with REX.W.
+    let imul32_rm: [u8; 5] = [0x0fu8, 0xafu8, 0x44u8, 0x24u8, 0x08u8];
+    let d_imul32_rm: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@imul32_rm[..]);
+    require_true(!d_imul32_rm.is_barrier && d_imul32_rm.mem_access == |pdl|::MEM_ACCESS_LOAD && d_imul32_rm.mem_size == 4u8);
+
+    let imul64_rm: [u8; 6] = [0x48u8, 0x0fu8, 0xafu8, 0x44u8, 0x24u8, 0x08u8];
+    let d_imul64_rm: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@imul64_rm[..]);
+    require_true(!d_imul64_rm.is_barrier && d_imul64_rm.mem_access == |pdl|::MEM_ACCESS_LOAD && d_imul64_rm.mem_size == 8u8);
+
+    let imul32_imm8: [u8; 5] = [0x6bu8, 0x44u8, 0x24u8, 0x08u8, 0x03u8];
+    let d_imul32_imm8: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@imul32_imm8[..]);
+    require_true(!d_imul32_imm8.is_barrier && d_imul32_imm8.mem_access == |pdl|::MEM_ACCESS_LOAD && d_imul32_imm8.mem_size == 4u8);
+
+    let imul64_imm8: [u8; 6] = [0x48u8, 0x6bu8, 0x44u8, 0x24u8, 0x08u8, 0x03u8];
+    let d_imul64_imm8: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@imul64_imm8[..]);
+    require_true(!d_imul64_imm8.is_barrier && d_imul64_imm8.mem_access == |pdl|::MEM_ACCESS_LOAD && d_imul64_imm8.mem_size == 8u8);
+
     // 2. Fixpoint liveness fails closed with LIVE_ALL_MASK on OOB target, OOB edge span, and budget exhaustion.
     let oob_target_rows: [|pdl|::BlockLivenessRow; 1] = [|pdl|::BlockLivenessRow { edge_start: 0u64, edge_count: 1u64, exit_live: 0u32, pass_mask: |pdl|::LIVE_ALL_MASK, gen_mask: 0u32 }];
     let oob_targets: [u64; 1] = [99u64];

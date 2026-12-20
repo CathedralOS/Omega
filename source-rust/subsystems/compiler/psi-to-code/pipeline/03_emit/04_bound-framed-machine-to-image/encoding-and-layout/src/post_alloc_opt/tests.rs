@@ -2644,6 +2644,31 @@ fn x86_decode_fails_closed_on_16bit_prefix_and_tracks_partial_movb_and_zero_shif
             "zero-count 0xc1 shift must not claim to overwrite RFLAGS"
         );
     }
+
+    // 4. Memory-operand `imul` (`0x0f 0xaf`, `0x6b`, `0x69`) reports 4-byte access without REX.W and 8-byte with REX.W.
+    use super::aarch64_decode::{MemAccess, MemLoc};
+    for (bytes, expected_size) in [
+        (&[0x0f, 0xaf, 0x44, 0x24, 0x08][..], 4u8), // imul eax, [rsp+8]
+        (&[0x48, 0x0f, 0xaf, 0x44, 0x24, 0x08][..], 8u8), // imul rax, [rsp+8]
+        (&[0x6b, 0x44, 0x24, 0x08, 0x03][..], 4u8), // imul eax, [rsp+8], 3
+        (&[0x48, 0x6b, 0x44, 0x24, 0x08, 0x03][..], 8u8), // imul rax, [rsp+8], 3
+        (&[0x69, 0x44, 0x24, 0x08, 0x01, 0x00, 0x00, 0x00][..], 4u8), // imul eax, [rsp+8], 1
+        (
+            &[0x48, 0x69, 0x44, 0x24, 0x08, 0x01, 0x00, 0x00, 0x00][..],
+            8u8,
+        ), // imul rax, [rsp+8], 1
+    ] {
+        let d = decode_x86_64(bytes);
+        assert!(!d.is_barrier);
+        assert_eq!(
+            d.mem,
+            MemAccess::Load(MemLoc::BaseOffset {
+                base: 4,
+                offset: 8,
+                size: expected_size,
+            })
+        );
+    }
 }
 
 #[test]
