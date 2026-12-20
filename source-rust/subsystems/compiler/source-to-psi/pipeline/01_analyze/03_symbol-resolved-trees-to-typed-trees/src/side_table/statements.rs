@@ -258,10 +258,7 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    pub(super) fn member_field_type_ref(
-        &self,
-        value: ExpressionHandle,
-    ) -> Option<TypeReferenceHandle> {
+    fn member_field(&self, value: ExpressionHandle) -> Option<(TypeId, TypeReferenceHandle)> {
         let ExpressionNode::Member(member) = self.ast.expressions.expression(value) else {
             return None;
         };
@@ -275,21 +272,28 @@ impl<'input> SideTableTyper<'input> {
             _ => return None,
         };
         let field_name = member.member.as_str(self.ast);
-        self.data_fields
-            .iter()
-            .find(|entry| {
-                entry.owner_symbol == owner
-                    && ((!field_name.is_empty() && entry.field_name == field_name)
-                        || (field_name.is_empty() && member.position == Some(entry.field_index)))
-            })
-            .map(|entry| entry.field_type_ref)
+        let position = if field_name.is_empty() {
+            Some(member.position?)
+        } else {
+            None
+        };
+        let field = self.data_field(owner, field_name, position)?;
+        Some((field.field_type, field.field_type_ref))
+    }
+
+    // A concrete field without a domain is known to be plain. Substitution
+    // and compound constraints can still supply domains at specialization.
+    fn field_domain_unresolved(&self, ty: TypeId, reference: TypeReferenceHandle) -> bool {
+        let pool = &self.typed.type_pool;
+        pool.kind(pool.peel_references(ty)) == Some(TypeKind::GenericParam)
+            || self.has_compound_domain_constraint(reference)
     }
 
     pub(super) fn supplied_domain(&self, value: ExpressionHandle) -> Option<SymbolId> {
         if let Some(domain) = self.known_supplied_domain(value).flatten() {
             return Some(domain);
         }
-        let fref = self.member_field_type_ref(value)?;
+        let (_, fref) = self.member_field(value)?;
         let unwrapped = self.unwrap_transparent_alias_ref(fref);
         self.binding_domain(fref)
             .or_else(|| self.binding_domain(unwrapped))
@@ -1478,6 +1482,12 @@ impl<'input> SideTableTyper<'input> {
                     // Destructuring expands to unannotated locals initialized
                     // from field reads. Carry the selected field declaration
                     // through those bindings just as for a written annotation.
+                    let inferred_field =
+                        if !local.type_reference.is_valid() && local.initial_value.is_valid() {
+                            self.member_field(local.initial_value)
+                        } else {
+                            None
+                        };
                     let binding_reference = if local.type_reference.is_valid() {
                         local.type_reference
                     } else {
@@ -1487,6 +1497,7 @@ impl<'input> SideTableTyper<'input> {
                             .and_then(|slot| {
                                 self.dense_index.type_references.handle_at(slot as usize)
                             })
+                            .or_else(|| inferred_field.map(|(_, reference)| reference))
                             .unwrap_or_default()
                     };
                     let domain = if local.type_reference.is_valid() {
@@ -1532,7 +1543,7 @@ impl<'input> SideTableTyper<'input> {
                         );
                         self.reference_lifetime(local.type_reference)
                     } else if local.initial_value.is_valid() {
-                        if let Some(fref) = self.member_field_type_ref(local.initial_value)
+                        if let Some((_, fref)) = inferred_field
                             && fref.is_valid()
                         {
                             self.state_binding_type_refs.push((local_name, fref));
@@ -1555,8 +1566,13 @@ impl<'input> SideTableTyper<'input> {
                         && self.expression_borrows_local(local.initial_value);
                     let domain_unknown = !local.type_reference.is_valid()
                         && domain.is_none()
-                        && (!local.initial_value.is_valid()
-                            || self.known_supplied_domain(local.initial_value).is_none());
+                        && match inferred_field {
+                            Some((ty, reference)) => self.field_domain_unresolved(ty, reference),
+                            None => {
+                                !local.initial_value.is_valid()
+                                    || self.known_supplied_domain(local.initial_value).is_none()
+                            }
+                        };
                     self.local_bindings.push(LocalBindingEntry {
                         type_reference: binding_reference,
                         symbol_id: local_symbol,
@@ -2675,15 +2691,8 @@ impl<'input> SideTableTyper<'input> {
                 self.binding_domain(self.unwrap_transparent_alias_ref(field_reference))
             });
             let field_domain_unknown = field_domain.is_none()
-                && (raw_field_type.is_none()
-                    || raw_field_type.is_some_and(|ty| {
-                        self.typed
-                            .type_pool
-                            .kind(self.typed.type_pool.peel_references(ty))
-                            == Some(TypeKind::GenericParam)
-                    })
-                    || (field_reference.is_valid()
-                        && self.has_compound_domain_constraint(field_reference)));
+                && field_declaration
+                    .is_none_or(|(ty, reference)| self.field_domain_unresolved(ty, reference));
             let mut field_type =
                 raw_field_type.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
             let target_is_mutable_ref = self.typed.type_pool.row(target_type).is_some_and(|row| {
@@ -2702,28 +2711,12 @@ impl<'input> SideTableTyper<'input> {
                         .intern_reference(ft, REFERENCE_ACCESS_MUTABLE),
                 );
             }
-            let field_type_ref = if variant_name.is_none() {
-                owner_symbol.and_then(|owner| {
-                    self.data_fields
-                        .iter()
-                        .find(|entry| {
-                            entry.owner_symbol == owner
-                                && ((!field_name.is_empty() && entry.field_name == field_name)
-                                    || (field_name.is_empty()
-                                        && entry.field_index == position as u32))
-                        })
-                        .map(|entry| entry.field_type_ref)
-                })
-            } else {
-                None
-            };
             match &field.action {
                 MatchFieldAction::Bind(bound_ident) => {
                     let bound_name = bound_ident.as_str(self.ast);
-                    if let Some(type_ref) = field_type_ref
-                        && type_ref.is_valid()
-                    {
-                        self.state_binding_type_refs.push((bound_name, type_ref));
+                    if variant_name.is_none() && field_reference.is_valid() {
+                        self.state_binding_type_refs
+                            .push((bound_name, field_reference));
                     }
                     self.local_bindings.push(LocalBindingEntry {
                         type_reference: field_reference,
