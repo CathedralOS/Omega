@@ -44,7 +44,7 @@ pub(crate) use selection::{SelectedFunction, select_with_descriptors};
 const RESULT: Register = Fixed(0); // Scalar return value and incoming sret pointer.
 const FRAME: Register = Fixed(1); // Top of the upward-growing callee activation frame.
 const STRIDE: Register = Fixed(2); // Constant 8 (`WORD_BYTES`), kept live across all calls.
-const STACK_ORIGIN: u64 = 0x1000_0000; // Base of upward-growing frames, above the seed's descending return stack.
+const STACK_ORIGIN: u64 = allocation::ScalarFrame::ALPHA_STACK_ORIGIN; // Base of upward-growing frames, above the seed's descending return stack.
 const WORD_BYTES: u64 = 8;
 const FIRST_STAGING: u8 = 128; // First high register reserved for cycle-safe parallel copies (`R128..R255`).
 

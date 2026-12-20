@@ -12,12 +12,7 @@ fn machine() -> MachineId {
 }
 
 fn empty_frame() -> ScalarFrame {
-    ScalarFrame {
-        size_bytes: 0,
-        local_offsets: vec![],
-        spill_offsets: vec![],
-        saved_registers: vec![],
-    }
+    allocation::plan_scalar_frame(0, 0, &[]).unwrap()
 }
 
 fn register_home(number: u8) -> ScalarHome {
@@ -60,14 +55,42 @@ fn tape_patches_forward_and_backward_offsets_after_move_elision() {
 }
 
 #[test]
+fn large_alpha_locals_bind_from_both_ends_of_the_frame() {
+    use Instruction::*;
+    let words = (1usize << 28) + 2;
+    let size = 0x8000_0010u64;
+    let frame = allocation::plan_scalar_frame(words, 0, &[]).unwrap();
+    let code = bind(
+        &[
+            EnterFrame,
+            LocalAddress(0),
+            LocalAddress(words - 1),
+            LeaveFrame,
+        ],
+        &[],
+        &frame,
+    )
+    .unwrap();
+    assert_eq!(
+        code,
+        [
+            Imm(Fixed(8), size),
+            Add(Fixed(1), Fixed(8)),
+            Imm(Fixed(3), 0u64.wrapping_sub(size)),
+            Add(Fixed(3), Fixed(1)),
+            Imm(Fixed(3), 0u64.wrapping_sub(8)),
+            Add(Fixed(3), Fixed(1)),
+            Imm(Fixed(8), size),
+            Sub(Fixed(1), Fixed(8)),
+        ]
+    );
+    assert!(bind(&[LocalAddress(words)], &[], &frame).is_err());
+}
+
+#[test]
 fn callee_restores_saved_registers_after_staging_the_tail_arguments() {
     use Instruction::*;
-    let frame = ScalarFrame {
-        size_bytes: 32,
-        local_offsets: vec![0],
-        saved_registers: vec![(24, 8), (31, 16)],
-        ..empty_frame()
-    };
+    let frame = allocation::plan_scalar_frame(1, 0, &[24, 31]).unwrap();
     let outgoing = ValueId::new(1).unwrap();
     let target = super::Label::Function(machine());
     let bound = bind(
@@ -118,11 +141,7 @@ fn two_spilled_operands_are_loaded_separately_and_the_updated_word_is_written_ba
     use Instruction::*;
     let left = ValueId::new(1).unwrap();
     let right = ValueId::new(2).unwrap();
-    let frame = ScalarFrame {
-        size_bytes: 16,
-        spill_offsets: vec![0, 8],
-        ..empty_frame()
-    };
+    let frame = allocation::plan_scalar_frame(0, 2, &[]).unwrap();
     let bound = bind(
         &[
             EnterFrame,
@@ -241,11 +260,7 @@ fn load_byte_and_store_byte_bind_spills_and_encode_opcodes_08_09() {
     let addr = ValueId::new(1).unwrap();
     let val = ValueId::new(2).unwrap();
     let out = ValueId::new(3).unwrap();
-    let frame = ScalarFrame {
-        size_bytes: 16,
-        spill_offsets: vec![0, 8],
-        ..empty_frame()
-    };
+    let frame = allocation::plan_scalar_frame(0, 2, &[]).unwrap();
     let bound = bind(
         &[
             Instruction::StoreByte(Value(addr), Value(val)),
@@ -274,11 +289,7 @@ fn load_byte_and_store_byte_bind_spills_and_encode_opcodes_08_09() {
 #[test]
 fn write_binds_spills_and_encodes_opcode_12() {
     let val = ValueId::new(1).unwrap();
-    let frame = ScalarFrame {
-        size_bytes: 16,
-        spill_offsets: vec![0],
-        ..empty_frame()
-    };
+    let frame = allocation::plan_scalar_frame(0, 1, &[]).unwrap();
     let bound = bind(
         &[Instruction::Write(Value(val)), Instruction::Halt(Fixed(0))],
         &[(val, ScalarHome::Spill(0))],
@@ -295,11 +306,7 @@ fn write_binds_spills_and_encodes_opcode_12() {
 #[test]
 fn read_binds_spills_and_encodes_opcode_11() {
     let val = ValueId::new(1).unwrap();
-    let frame = ScalarFrame {
-        size_bytes: 16,
-        spill_offsets: vec![0],
-        ..empty_frame()
-    };
+    let frame = allocation::plan_scalar_frame(0, 1, &[]).unwrap();
     let bound = bind(
         &[Instruction::Read(Value(val)), Instruction::Halt(Fixed(0))],
         &[(val, ScalarHome::Spill(0))],

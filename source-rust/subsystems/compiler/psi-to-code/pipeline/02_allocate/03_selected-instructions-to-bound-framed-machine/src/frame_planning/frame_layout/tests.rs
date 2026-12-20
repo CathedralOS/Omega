@@ -1385,8 +1385,11 @@ fn spill(register: u32) -> selected_instructions::SelectedLocalStorageSlot {
 fn riscv_frame_keeps_the_link_chain_at_the_top_of_an_aligned_frame() {
     let frame = super::plan_riscv64_frame(2, 1, &[27, 9, 27]).unwrap();
     assert_eq!(frame.size_bytes, 64);
-    assert_eq!(frame.local_offsets, [0, 8]);
-    assert_eq!(frame.spill_offsets, [16]);
+    assert_eq!(frame.local_offset(0), Some(0));
+    assert_eq!(frame.local_offset(1), Some(8));
+    assert_eq!(frame.local_offset(2), None);
+    assert_eq!(frame.spill_offset(0), Some(16));
+    assert_eq!(frame.spill_offset(1), None);
     assert_eq!(frame.saved_registers, [(9, 24), (27, 32), (8, 48), (1, 56)]);
     let empty = super::plan_riscv64_frame(0, 0, &[]).unwrap();
     assert_eq!(empty.size_bytes, 16);
@@ -1433,8 +1436,11 @@ fn riscv_extended_frame_packs_aligned_locals_and_float_saves() {
 #[test]
 fn scalar_frame_packs_words_and_saves_each_modified_register_once() {
     let frame = super::plan_scalar_frame(2, 1, &[31, 24, 31]).unwrap();
-    assert_eq!(frame.local_offsets, [0, 8]);
-    assert_eq!(frame.spill_offsets, [16]);
+    assert_eq!(frame.local_offset(0), Some(0));
+    assert_eq!(frame.local_offset(1), Some(8));
+    assert_eq!(frame.local_offset(2), None);
+    assert_eq!(frame.spill_offset(0), Some(16));
+    assert_eq!(frame.spill_offset(1), None);
     assert_eq!(frame.saved_registers, [(24, 24), (31, 32)]);
     assert_eq!(frame.size_bytes, 48);
     assert_eq!(super::plan_scalar_frame(0, 0, &[]).unwrap().size_bytes, 0);
@@ -1446,13 +1452,27 @@ fn scalar_frame_rejects_invalid_saves_and_oversized_rosters_before_allocation() 
     for register in [0, 1, 2, 16, 23, 32, 255] {
         assert!(super::plan_scalar_frame(0, 0, &[register]).is_err());
     }
-    for (locals, spills) in [
-        (usize::MAX, 0),
-        (0, usize::MAX),
-        (0, MAX_FRAME_BYTES as usize / 8),
-    ] {
+    #[cfg(target_pointer_width = "64")]
+    for (locals, spills) in [(usize::MAX, 0), (0, usize::MAX), (usize::MAX, usize::MAX)] {
         assert!(super::plan_scalar_frame(locals, spills, &[]).is_err());
     }
+}
+
+#[test]
+#[cfg(target_pointer_width = "64")]
+fn alpha_word_slots_cover_the_upward_address_space_without_expanding_it() {
+    let top = (1u64 << 36) - super::ScalarFrame::ALPHA_STACK_ORIGIN;
+    let words = (top / 8) as usize;
+    let frame = super::plan_scalar_frame(words - 2, 1, &[24]).unwrap();
+    assert_eq!(frame.size_bytes, top);
+    assert_eq!(frame.local_offset(words - 3), Some(top - 24));
+    assert_eq!(frame.local_offset(words - 2), None);
+    assert_eq!(frame.spill_offset(0), Some(top - 16));
+    assert_eq!(frame.saved_registers, [(24, top - 8)]);
+    assert!(super::plan_scalar_frame(words + 1, 0, &[]).is_err());
+    assert!(super::plan_scalar_frame(words, 1, &[]).is_err());
+    assert!(super::plan_scalar_frame(words - 1, 1, &[24]).is_err());
+    assert!(super::plan_riscv64_frame(words, 0, &[]).is_err());
 }
 
 #[test]
@@ -1500,8 +1520,10 @@ fn scalar_frame_shares_word_placement_with_register_leaf_frames() {
             .iter()
             .map(|s| s.frame_offset_bytes)
             .collect();
-        assert_eq!(&offsets[..2], scalar.local_offsets);
-        assert_eq!(&offsets[2..], scalar.spill_offsets);
+        assert_eq!(offsets.len(), 3);
+        assert_eq!(scalar.local_offset(0), Some(offsets[0]));
+        assert_eq!(scalar.local_offset(1), Some(offsets[1]));
+        assert_eq!(scalar.spill_offset(0), Some(offsets[2]));
         assert_eq!(
             layout.callee_save_slots[0].frame_offset_bytes,
             scalar.saved_registers[0].1

@@ -47,7 +47,10 @@ registers it uses in R24 through R31. R0 carries scalar and direct (up to
 8-byte) structural results, and carries the caller-supplied sret pointer for
 indirect (greater than 8-byte) structural results. R1 points just past the
 frame and R2 holds the word stride. The frame grows up from the seed's initial
-stack pointer while return addresses grow down. Parallel copies use temporary
+stack pointer while return addresses grow down. Locals and spills use dense
+word ranges. Binding computes the addressed slot's displacement from R1 in
+64 bits. A single frame must fit between the stack origin and the 64 GiB
+heap boundary, including alignment and saved registers. Parallel copies use temporary
 registers starting at R128.
 
 ## Current coverage
