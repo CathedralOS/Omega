@@ -172,7 +172,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 10,438 | `406eb6c577aa96602397b831ca8d963a7211b36061e80a8de857ead990fd2ed6` |
+| `main_ocreq.epsilon` | 9,800 | `a66d3ea1371d511797bba6cac75d4bd5000389cbfe755c705edb4f0aedbfdaa1` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
@@ -281,6 +281,8 @@ or execute Builds. The optional Python `blake3` module speeds large commitments.
 [D](../../conformance/omega/main_ocreq.epsilon) and the
 [Alpha entry](../../../../source/application/execution/alpha_entry/alpha_entry.omg)
 allow a 192 MiB subject and 1 MiB invocation plus the 16-byte header.
+D checks the staging limit on the immutable console input view and keeps
+request offsets relative to the start of that view.
 Alpha indexes up to 8,192 files and 8,192 Product edges. These provisions
 cover framing only. The enclosing evaluator has its own input and heap
 limits. D still selects default Builds and `main`. The compiler requires

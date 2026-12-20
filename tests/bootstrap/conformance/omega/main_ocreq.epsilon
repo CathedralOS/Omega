@@ -29,42 +29,27 @@ boundary trait Console {
 data Main {
     console: Console;
     compiler: OmegaScalarCompiler;
-    // One contiguous view for package and source offsets: header + 192 MiB + 1 MiB.
-    request: [u8; 202375184];
-    length: i32;
     structure: OmegaRequestStructure;
     frame: OmegaOutcomeFrame;
 }
 
 machine Main::main(@mutable self) {
-    self.length = 0;
-    transition true { true -> read() }
+    self.run(self.console.remaining_input);
+}
 
-    machine read() {
-        let value: i32 = self.console.read_byte();
-        transition value == -1 {
-            true -> check_request()
-            _ -> append(value)
-        }
-    }
-
-    machine append(value: i32) {
-        transition self.length < omega_compiler_resource_limit(26) {
-            true -> retain(value)
-            _ -> incomplete(self.length)
-        }
-    }
-
-    machine retain(value: i32) {
-        self.request[self.length] = value;
-        self.length = self.length + 1;
-        transition true { true -> read() }
+// This view retains request-relative offsets without copying the input.
+// Match the streaming Alpha reader's first excess byte on overflow.
+machine Main::run(@mutable self, request: @[u8]) {
+    let limit: i32 = omega_compiler_resource_limit(26);
+    transition request.len > limit {
+        true -> incomplete(limit)
+        _ -> check_request()
     }
 
     // The envelope and field/tag shape passes are D's own; a refusal already
     // carries the canonical malformed_request tuple.
     machine check_request() {
-        self.structure.check(self.request.as_slice[0..self.length]);
+        self.structure.check(request);
         transition self.structure.complete {
             1 -> extract()
             _ -> refuse(self.structure.outcome_coordinate)
@@ -92,10 +77,10 @@ machine Main::main(@mutable self) {
 
     machine load_package_snapshot(pkg: i32) {
         let name_start: i32 = self.structure.package_name_start(pkg);
-        let name_end: i32 = self.structure.package_name_end(self.request.as_slice[0..self.length], pkg);
+        let name_end: i32 = self.structure.package_name_end(request, pkg);
         self.compiler.set_ocreq_package(pkg, name_start, name_end);
         let ok: i32 = self.compiler.load_ocreq_snapshot(
-            self.request.as_slice[0..self.length],
+            request,
             pkg,
             self.structure.owners[pkg].role_offset,
             pkg == self.structure.root_package);
@@ -107,7 +92,7 @@ machine Main::main(@mutable self) {
 
     machine load_package_edges(pkg: i32) {
         let ok: i32 = self.compiler.load_ocreq_edges(
-            self.request.as_slice[0..self.length],
+            request,
             self.structure.owners[pkg].first_edge,
             self.structure.owners[pkg].edge_end);
         transition ok {
@@ -118,7 +103,7 @@ machine Main::main(@mutable self) {
 
     machine finish_sources() {
         let ok: i32 = self.compiler.finish_ocreq_sources(
-            self.request.as_slice[0..self.length],
+            request,
             self.structure.envelope.subject_start);
         transition ok {
             1 -> invocation_product()
@@ -129,7 +114,7 @@ machine Main::main(@mutable self) {
     machine invocation_product() {
         self.structure.cursor = self.structure.envelope.invocation_start;
         self.structure.section_end = self.structure.envelope.invocation_end;
-        let product: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
+        let product: i32 = self.structure.take_u32(request);
         transition product == 4 {
             true -> invocation_target()
             _ -> refuse(self.structure.cursor - 4)
@@ -137,9 +122,9 @@ machine Main::main(@mutable self) {
     }
 
     machine invocation_target() {
-        let start: i32 = self.structure.take_bytes(self.request.as_slice[0..self.length]);
+        let start: i32 = self.structure.take_bytes(request);
         let matches: i32 = self.compiler.span_equals(
-            self.request.as_slice[0..self.length],
+            request,
             start, self.structure.cursor, "alpha_bootstrap");
         transition (start >= 0) && (matches == 1) {
             true -> invocation_admissions()
@@ -150,7 +135,7 @@ machine Main::main(@mutable self) {
     // The contract assigns no admission kinds, so the shape pass already
     // refused any present row; the count is walked for completeness.
     machine invocation_admissions() {
-        let count: i32 = self.structure.take_u32(self.request.as_slice[0..self.length]);
+        let count: i32 = self.structure.take_u32(request);
         transition count == 0 {
             true -> invocation_commitment()
             _ -> refuse(self.structure.cursor - 4)
@@ -167,7 +152,7 @@ machine Main::main(@mutable self) {
 
     machine compile() {
         self.compiler.compile_set(
-            self.request.as_slice[0..self.length],
+            request,
             self.compiler.entry_unit,
             "main");
         transition self.compiler.status {
