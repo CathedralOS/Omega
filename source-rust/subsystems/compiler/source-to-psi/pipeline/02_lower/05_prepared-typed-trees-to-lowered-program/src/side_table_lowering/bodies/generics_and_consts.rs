@@ -1614,7 +1614,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             {
                 val
             } else {
-                u64::from(raw_arg)
+                // Never reinterpret an unresolved TypeId or unknown tag as an integer literal.
+                continue;
             };
             let Some(int_ty) = (match result_type.and_then(ValueType::scalar) {
                 Some(ScalarType::Integer(ty)) => Some(ty),

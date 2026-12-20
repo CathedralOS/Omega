@@ -58,10 +58,7 @@ pub(super) fn build_spec_const_env(
             env.push((parameter, const_id));
             continue;
         }
-        if (raw_arg & 0xc000_0000) == 0 && raw_arg != 0 {
-            let const_id = prepared.push_const_value(PreparedConstValue::Uint(u64::from(raw_arg)));
-            env.push((parameter, const_id));
-        }
+        // Do not fall back to treating an untagged raw TypeId as a small integer literal.
     }
 }
 
