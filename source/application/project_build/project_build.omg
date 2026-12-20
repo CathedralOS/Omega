@@ -10,12 +10,11 @@ use {build_entry}/host/dependency_ceilings.omg as ceilings;
 use {application_test_groups}/entries.omg as test_entries;
 use {application_test_groups}/comparison_diagnostic.omg;
 use project_build/build_tests.omg;
+use project_build/psi_tests.omg;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
 use {build_entry}/product/group_imports.omg;
 use {build_entry}/product/product_imports.omg as deferred;
 use {build_registered_tests_observations}/execution_scheduling.omg as test_schedule;
-use {build_planning}/observations.omg as limits;
-use {omega}/language/core/memory/extent.omg;
 use {omega_package_manager}/driver/staged_entry.omg as paths;
 use {build_entry}/host/successor_supply.omg as supply;
 use {build_entry}/host/successor_return.omg as predecessor;
@@ -5274,7 +5273,7 @@ public machine run_registered_test_groups(
         TestStart::Complete { result } -> result,
         TestStart::Ready -> {
             mutable report: |outcomes|::Report;
-            let result_run: |test_entries|::GroupRunResult = run_psi_suite(
+            let result_run: |test_entries|::GroupRunResult = |psi_tests|::execute(
                 @mutable report,
                 @selected[..],
                 inputs,
@@ -5290,127 +5289,6 @@ public machine run_registered_test_groups(
             );
             report_registered_tests(@report, command, display_path, @execution.dependencies.groups, @product.checked, target, result_run)
         }
-    }
-}
-
-// Allocate once per suite. Each invocation observes only the written
-// prefix of each stream, even when the previous invocation wrote more.
-domain PsiStreams::Storage;
-
-data PsiStreams {
-    stdout: [u8; |limits|::INSTALLED_STDOUT_LIMIT_BYTES];
-    stderr: [u8; |limits|::INSTALLED_STDERR_LIMIT_BYTES];
-}
-
-machine run_psi_suite(
-    report: @mutable |outcomes|::Report,
-    selected: @[bool],
-    inputs: @|build_sources|::Workspace,
-    build_workspace: @|frontend|::Stage06Workspace,
-    pages: @|build_sources|::Workspace,
-    product: @|bound|::Workspace,
-    typed_pages: @[|typing|::TypedPage],
-    target: u8,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    artifact: @mutable [u8],
-    work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace
-) -> |test_entries|::GroupRunResult
-    reaches |vm|::OsPageMemory
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    let size: u64 = size_of::<PsiStreams>();
-    let capacity: u64 = |vm|::page_round_up_4k(size);
-    transition {
-        capacity < size || capacity == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        _ -> {
-            transition |vm|::VirtualMemoryHost::try_allocate(capacity) {
-                |vm|::VirtualMemoryResult::Failed { code as _ } -> |test_entries|::GroupRunResult::DiscoveryFailed,
-                |vm|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<PsiStreams in PsiStreams::Storage, PsiStreams> in |run|::Run::Live<PsiStreams in PsiStreams::Storage, PsiStreams> = |run|::Run::initialize_zeroed::<PsiStreams in PsiStreams::Storage, PsiStreams>(move extent);
-                    let slots: @mutable [PsiStreams] = |run|::Run::as_mut_slice::<PsiStreams in PsiStreams::Storage, PsiStreams>(@mutable storage);
-                    let result: |test_entries|::GroupRunResult = execute_page_groups_from_slabs(
-                        report,
-                        slots,
-                        selected,
-                        @inputs.pool[..],
-                        @inputs.files[0],
-                        @build_workspace.parsed.roots,
-                        @build_workspace.resolved,
-                        @build_workspace.typed,
-                        @pages.pool[..],
-                        @pages.files[0],
-                        @product.checked,
-                        @pages.entry_binding,
-                        typed_pages,
-                        target,
-                        publication,
-                        artifact,
-                        work_budget,
-                        execution
-                    );
-                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<PsiStreams in PsiStreams::Storage, PsiStreams>(move storage);
-                    |vm|::VirtualMemoryHost::deallocate(move retired);
-                    result
-                }
-            }
-        }
-    }
-}
-
-// Project both slabs only after receiving their original borrows.
-machine execute_page_groups_from_slabs(
-    report: @mutable |outcomes|::Report,
-    slots: @mutable [PsiStreams],
-    selected: @[bool],
-    build_pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    product_pool: @[u8],
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolver|::ResolvedPage,
-    typed_pages: @[|typing|::TypedPage],
-    target: u8,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    artifact: @mutable [u8],
-    work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace
-) -> |test_entries|::GroupRunResult
-    terminates?
-    crashes? Trap {
-    transition {
-        slots.length == 0 || typed_pages.length == 0 -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        _ ->
-            |test_entries|::execute_page_groups(
-                report,
-                @execution.dependencies,
-                selected,
-                build_pool,
-                build,
-                roots,
-                resolved,
-                typed,
-                product_pool,
-                file,
-                product,
-                binding,
-                @typed_pages[0],
-                target,
-                publication,
-                artifact,
-                work_budget,
-                @mutable execution.identities[..],
-                @mutable execution.dec_scratch[..],
-                @mutable execution.metadata,
-                @mutable execution.tables,
-                @mutable slots[0].stdout[..],
-                @mutable slots[0].stderr[..],
-                @mutable execution.vm
-            )
     }
 }
 
@@ -5459,19 +5337,14 @@ machine build_registered_test_groups(
         TestStart::Complete { result } -> result,
         TestStart::Ready -> {
             mutable report: |outcomes|::Report;
-            let suite: |test_entries|::GroupRunResult = blocks? build_page_groups_from_slabs(
+            let suite: |test_entries|::GroupRunResult = blocks? |build_tests|::execute(
                 @mutable report,
                 compare,
                 @selected[..],
-                @inputs.pool[..],
-                @inputs.files[0],
-                @build_workspace.parsed.roots,
-                @build_workspace.resolved,
-                @build_workspace.typed,
-                @pages.pool[..],
-                @pages.files[0],
-                @product.checked,
-                @pages.entry_binding,
+                inputs,
+                build_workspace,
+                pages,
+                product,
                 |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@page_slabs.typed_pages),
                 directory,
                 target,
@@ -5481,62 +5354,6 @@ machine build_registered_test_groups(
             );
             report_registered_tests(@report, command, display_path, @execution.dependencies.groups, @product.checked, target, suite)
         }
-    }
-}
-
-machine build_page_groups_from_slabs(
-    report: @mutable |outcomes|::Report,
-    compare: bool,
-    selected: @[bool],
-    build_pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    product_pool: @[u8],
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolver|::ResolvedPage,
-    typed_pages: @[|typing|::TypedPage],
-    directory: @|output|::Directory,
-    target: u8,
-    emission: @mutable |executable|::Workspace,
-    work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace
-) -> |test_entries|::GroupRunResult
-    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-    blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
-    transition typed_pages.length == 0 {
-        true -> |test_entries|::GroupRunResult::DiscoveryFailed,
-        false ->
-            blocks? |build_tests|::run_page_groups(
-                report,
-                compare,
-                @execution.dependencies,
-                selected,
-                build_pool,
-                build,
-                roots,
-                resolved,
-                typed,
-                product_pool,
-                file,
-                product,
-                binding,
-                @typed_pages[0],
-                directory,
-                target,
-                emission,
-                work_budget,
-                @mutable execution.identities[..],
-                @mutable execution.dec_scratch[..],
-                @mutable execution.metadata,
-                @mutable execution.tables,
-                @mutable execution.vm
-            )
     }
 }
 
