@@ -206,6 +206,22 @@ public machine test_host_cpu_observations_require_an_exact_uncontained_target()
     assert_true(!|host_cpu|::admits_host_observations(|targets|::PROFILE_NONE, |targets|::PROFILE_NONE, false));
 }
 
+public machine test_only_native_hosts_supply_cpu_observations()
+    satisfies RunAndSavedProgramTests::run
+    crashes? Trap {
+    assert_true(|host_cpu|::admits_host_observations(|targets|::PROFILE_LINUX_X64, |targets|::PROFILE_LINUX_X64, false));
+    assert_true(|host_cpu|::admits_host_observations(|targets|::PROFILE_LINUX_ARM64, |targets|::PROFILE_LINUX_ARM64, false));
+    assert_true(|host_cpu|::admits_host_observations(|targets|::PROFILE_MACOS_X64, |targets|::PROFILE_MACOS_X64, false));
+    assert_true(|host_cpu|::admits_host_observations(|targets|::PROFILE_MACOS_ARM64, |targets|::PROFILE_MACOS_ARM64, false));
+    assert_true(|host_cpu|::admits_host_observations(|targets|::PROFILE_WINDOWS_X64, |targets|::PROFILE_WINDOWS_X64, false));
+    assert_true(|host_cpu|::admits_host_observations(|targets|::PROFILE_WINDOWS_ARM64, |targets|::PROFILE_WINDOWS_ARM64, false));
+    assert_true(!|host_cpu|::admits_host_observations(|targets|::PROFILE_UEFI_X64, |targets|::PROFILE_UEFI_X64, false));
+    assert_true(!|host_cpu|::admits_host_observations(|targets|::PROFILE_LINUX_RISCV64, |targets|::PROFILE_LINUX_RISCV64, false));
+    assert_true(!|host_cpu|::admits_host_observations(|targets|::PROFILE_WASM32_WASI, |targets|::PROFILE_WASM32_WASI, false));
+    assert_true(!|host_cpu|::admits_host_observations(|targets|::PROFILE_WASM64_FREESTANDING, |targets|::PROFILE_WASM64_FREESTANDING, false));
+    assert_true(!|host_cpu|::admits_host_observations(255u8, 255u8, false));
+}
+
 public machine test_host_cpu_capture_includes_the_architecture_baseline()
     satisfies RunAndSavedProgramTests::run
     crashes? Trap {

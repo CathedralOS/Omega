@@ -1,73 +1,17 @@
-// CPU feature observations for Psi executions hosted on the native test target.
-// 1:1 Omega port of `source-rust/subsystems/compiler/psi-to-code/targets/runtime-abi/src/host_cpu_features.rs`.
+// Validate the native provider's observation for Psi execution. Target policy
+// owns the profile baseline. Language core owns the set of observable bits.
+use {backend_target}/target_profile.omg as targets;
+use {backend_target}/features/simd_features.omg as features;
+use {compiler_foundation}/language-core/machine/cpu_features.omg as catalog;
 
-use runtime_abi.omg as ra;
-
-public const PROFILE_UEFI_X64: u8 = 5u8;
-
-public const CPU_FEATURE_ISA_NONE: u8 = 0u8;
-public const CPU_FEATURE_ISA_X86_64: u8 = 1u8;
-public const CPU_FEATURE_ISA_AARCH64: u8 = 2u8;
-
-// Canonical x86-64 feature tag IDs matching `targets/target/features/x86_features.omg`.
-public const X86_FEAT_AVX: u8 = 1u8;
-public const X86_FEAT_FMA3: u8 = 2u8;
-public const X86_FEAT_SSE2: u8 = 3u8;
-public const X86_FEAT_SSE3: u8 = 4u8;
-public const X86_FEAT_SSSE3: u8 = 5u8;
-public const X86_FEAT_SSE4_1: u8 = 6u8;
-public const X86_FEAT_SSE4_2: u8 = 7u8;
-public const X86_FEAT_AVX2: u8 = 8u8;
-public const X86_FEAT_PCLMULQDQ: u8 = 9u8;
-public const X86_FEAT_AVX512F: u8 = 10u8;
-public const X86_FEAT_AVX512BW: u8 = 11u8;
-public const X86_FEAT_AVX512DQ: u8 = 12u8;
-public const X86_FEAT_AVX512VL: u8 = 13u8;
-public const X86_FEAT_F16C: u8 = 14u8;
-public const X86_FEAT_AVX_VNNI: u8 = 15u8;
-public const X86_FEAT_AES_NI: u8 = 16u8;
-public const X86_FEAT_SHA_NI: u8 = 17u8;
-public const X86_FEAT_COMPARE_EXCHANGE_16_BYTES: u8 = 18u8;
-public const X86_FEAT_AVX512_VNNI: u8 = 19u8;
-
-public const X86_SET_EMPTY_BITS: u32 = 0u32;
-public const X86_SET_BASELINE_BITS: u32 = 4u32; // 1 << (SSE2 - 1)
-public const X86_SET_ALL_BITS: u32 = 524287u32; // (1 << 19) - 1
-
-// Canonical AArch64 feature tag IDs matching `targets/target/features/aarch64_features.omg`.
-public const AARCH64_FEAT_NEON: u8 = 1u8;
-public const AARCH64_FEAT_DOT_PROD: u8 = 2u8;
-public const AARCH64_FEAT_PMULL: u8 = 3u8;
-public const AARCH64_FEAT_SHA3: u8 = 4u8;
-public const AARCH64_FEAT_SVE: u8 = 5u8;
-
-public const AARCH64_SET_EMPTY_BITS: u32 = 0u32;
-public const AARCH64_SET_BASELINE_BITS: u32 = 1u32; // NEON
-public const AARCH64_SET_BASELINE_MACOS_ARM64_BITS: u32 = 15u32; // NEON | DOT_PROD | PMULL | SHA3
-public const AARCH64_SET_ALL_BITS: u32 = 31u32; // (1 << 5) - 1
+public const CPU_FEATURE_ISA_NONE: u8 = |features|::BASELINE_KIND_NONE;
+public const CPU_FEATURE_ISA_X86_64: u8 = |features|::BASELINE_KIND_X86_64;
+public const CPU_FEATURE_ISA_AARCH64: u8 = |features|::BASELINE_KIND_AARCH64;
 
 public data CpuFeatureObservation [copy] {
     available: bool;
     isa: u8;
     bits: u32;
-}
-
-public machine x86_feature_bit(
-    feature_tag: u8
-) -> u32 {
-    match feature_tag >= 1u8 && feature_tag <= 19u8 {
-        true -> 1u32 << ((feature_tag - 1u8) as u32),
-        false -> 0u32
-    }
-}
-
-public machine aarch64_feature_bit(
-    feature_tag: u8
-) -> u32 {
-    match feature_tag >= 1u8 && feature_tag <= 5u8 {
-        true -> 1u32 << ((feature_tag - 1u8) as u32),
-        false -> 0u32
-    }
 }
 
 public machine feature_bits_satisfy(
@@ -77,70 +21,47 @@ public machine feature_bits_satisfy(
     (actual_bits & required_bits) == required_bits
 }
 
-public machine is_supported_host_profile(
-    profile: u8
-) -> bool {
-    profile == |ra|::PROFILE_LINUX_X64 || profile == |ra|::PROFILE_LINUX_ARM64 || profile == |ra|::PROFILE_MACOS_X64 || profile == |ra|::PROFILE_MACOS_ARM64
-        || profile == |ra|::PROFILE_WINDOWS_X64 || profile == |ra|::PROFILE_WINDOWS_ARM64
-}
-
-// Mirrors `target::target_profile_baseline_features`.
 public machine target_profile_baseline_features(
     profile: u8
 ) -> CpuFeatureObservation {
-    match profile == |ra|::PROFILE_LINUX_X64 || profile == |ra|::PROFILE_MACOS_X64 || profile == |ra|::PROFILE_WINDOWS_X64 || profile == PROFILE_UEFI_X64 {
-        true -> CpuFeatureObservation {
+    let baseline: |features|::TargetBaselineFeatures = |features|::target_profile_baseline_features(profile);
+    transition {
+        baseline.kind == CPU_FEATURE_ISA_X86_64 -> CpuFeatureObservation {
                 available: true,
-                isa: CPU_FEATURE_ISA_X86_64,
-                bits: X86_SET_BASELINE_BITS
+                isa: baseline.kind,
+                bits: baseline.x86_64.bits
             },
-        false ->
-            match profile == |ra|::PROFILE_LINUX_ARM64 || profile == |ra|::PROFILE_WINDOWS_ARM64 {
-                true -> CpuFeatureObservation {
-                        available: true,
-                        isa: CPU_FEATURE_ISA_AARCH64,
-                        bits: AARCH64_SET_BASELINE_BITS
-                    },
-                false ->
-                    match profile == |ra|::PROFILE_MACOS_ARM64 {
-                        true -> CpuFeatureObservation {
-                                available: true,
-                                isa: CPU_FEATURE_ISA_AARCH64,
-                                bits: AARCH64_SET_BASELINE_MACOS_ARM64_BITS
-                            },
-                        false -> CpuFeatureObservation { available: false, isa: CPU_FEATURE_ISA_NONE, bits: 0u32 }
-                    }
-            }
+        baseline.kind == CPU_FEATURE_ISA_AARCH64 -> CpuFeatureObservation {
+                available: true,
+                isa: baseline.kind,
+                bits: baseline.aarch64.bits
+            },
+        _ -> CpuFeatureObservation { .. }
     }
 }
 
-// Mirrors `host_cpu_features.rs::capture_host_cpu_features`:
-// Only the exact supported host target observes host CPU features, the observed
-// ISA must match the profile's ISA, and baseline features must be satisfied.
 public machine capture_host_cpu_features(
     host_profile: u8,
     requested_profile: u8,
     observed_isa: u8,
     observed_bits: u32
 ) -> CpuFeatureObservation {
-    match !is_supported_host_profile(host_profile) || requested_profile != host_profile {
-        true -> CpuFeatureObservation { available: false, isa: CPU_FEATURE_ISA_NONE, bits: 0u32 },
-        false -> {
-            let baseline: CpuFeatureObservation = target_profile_baseline_features(requested_profile);
-            match !baseline.available || observed_isa != baseline.isa {
-                true -> CpuFeatureObservation { available: false, isa: CPU_FEATURE_ISA_NONE, bits: 0u32 },
-                false -> {
-                    let valid_mask: u32 = match observed_isa == CPU_FEATURE_ISA_X86_64 {
-                        true -> X86_SET_ALL_BITS,
-                        false -> AARCH64_SET_ALL_BITS
-                    };
-                    let masked_bits: u32 = observed_bits & valid_mask;
-                    match feature_bits_satisfy(masked_bits, baseline.bits) {
-                        true -> CpuFeatureObservation { available: true, isa: observed_isa, bits: masked_bits },
-                        false -> CpuFeatureObservation { available: false, isa: CPU_FEATURE_ISA_NONE, bits: 0u32 }
-                    }
-                }
-            }
-        }
+    let baseline: CpuFeatureObservation = target_profile_baseline_features(requested_profile);
+    transition {
+        requested_profile != host_profile || !|targets|::profile_supports_host_cpu_observations(host_profile) -> CpuFeatureObservation { .. },
+        !baseline.available || observed_isa != baseline.isa -> CpuFeatureObservation { .. },
+        !feature_bits_satisfy(observed_bits, baseline.bits) -> CpuFeatureObservation { .. },
+        observed_isa == CPU_FEATURE_ISA_X86_64 -> CpuFeatureObservation {
+                available: true,
+                isa: observed_isa,
+                bits: observed_bits & |catalog|::X86_ALL_BITS
+            },
+        observed_isa == CPU_FEATURE_ISA_AARCH64 ->
+            CpuFeatureObservation {
+                available: true,
+                isa: observed_isa,
+                bits: observed_bits & |catalog|::AARCH64_ALL_BITS
+            },
+        _ -> CpuFeatureObservation { .. }
     }
 }

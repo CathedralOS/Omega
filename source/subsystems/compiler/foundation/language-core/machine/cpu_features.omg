@@ -45,6 +45,7 @@ public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = |feature_tags|::X86_FEA
 // --- Aarch64TargetFeature (exact `Aarch64TargetFeature::ALL` order, 0..=4) --
 
 public const AARCH64_FEATURE_COUNT: u64 = |feature_tags|::AARCH64_FEATURE_COUNT;
+public const AARCH64_ALL_BITS: u32 = (1u32 << (AARCH64_FEATURE_COUNT as u32)) - 1u32;
 
 public const AARCH64_FEATURE_NEON: u8 = 0u8;
 public const AARCH64_FEATURE_DOT_PROD: u8 = 1u8;

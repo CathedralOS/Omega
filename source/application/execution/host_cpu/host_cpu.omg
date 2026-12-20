@@ -44,6 +44,8 @@ public X86HostCpu satisfies HostCpu {
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::ShaNi), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SHA_NI));
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::CompareExchange16Bytes), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_CMPXCHG16B));
         bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Avx512Vnni), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX512_VNNI));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Bmi2), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_BMI2));
+        bits = bits | observed(|x86|::cpu_supports(|x86|::Feature::Bmi1), |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_BMI1));
         capture_x86(|x86|::cpu_supports(|x86|::Feature::Sse2), bits)
     }
 }
@@ -69,7 +71,8 @@ public machine capture_x86(
 ) -> |cpu|::CpuFeatureSet
     reaches none {
     let baseline: u32 = |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_SSE2);
-    |cpu|::cpu_feature_set_x86_64(|cpu|::X86FeatureSet { bits: optional_bits | observed(sse2, baseline) })
+    let optional: u32 = optional_bits & |cpu|::X86_ALL_BITS & (~baseline);
+    |cpu|::cpu_feature_set_x86_64(|cpu|::X86FeatureSet { bits: optional | observed(sse2, baseline) })
 }
 
 public machine capture_aarch64(
@@ -78,7 +81,8 @@ public machine capture_aarch64(
 ) -> |cpu|::CpuFeatureSet
     reaches none {
     let baseline: u32 = |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_NEON);
-    |cpu|::cpu_feature_set_aarch64(|cpu|::Aarch64FeatureSet { bits: optional_bits | observed(neon, baseline) })
+    let optional: u32 = optional_bits & |cpu|::AARCH64_ALL_BITS & (~baseline);
+    |cpu|::cpu_feature_set_aarch64(|cpu|::Aarch64FeatureSet { bits: optional | observed(neon, baseline) })
 }
 
 public trait HostCpuTests {
@@ -89,9 +93,20 @@ public trait HostCpuTests {
 public machine test_optional_features_do_not_supply_a_missing_baseline()
     satisfies HostCpuTests::run
     crashes? Trap {
-    let avx2: u32 = |cpu|::x86_feature_bit(|cpu|::X86_FEATURE_AVX2);
-    let sve: u32 = |cpu|::aarch64_feature_bit(|cpu|::AARCH64_FEATURE_SVE);
-    match capture_x86(false, avx2).bits == avx2 && capture_aarch64(false, sve).bits == sve {
+    let sse2: u32 = |cpu|::x86_feature_set_baseline_x86_64().bits;
+    let neon: u32 = |cpu|::aarch64_feature_set_baseline_aarch64().bits;
+    match capture_x86(false, ~0u32).bits == (|cpu|::X86_ALL_BITS & (~sse2)) && capture_aarch64(false, ~0u32).bits == (|cpu|::AARCH64_ALL_BITS & (~neon)) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_capture_discards_reserved_bits()
+    satisfies HostCpuTests::run
+    crashes? Trap {
+    match capture_x86(true, ~0u32).bits == |cpu|::X86_ALL_BITS && capture_aarch64(true, ~0u32).bits == |cpu|::AARCH64_ALL_BITS {
         true -> {},
         false -> {
             crash Trap;

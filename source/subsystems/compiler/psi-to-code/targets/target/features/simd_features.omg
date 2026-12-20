@@ -1,3 +1,5 @@
+use target_profile.omg as targets;
+use {compiler_foundation}/language-core/machine/cpu_features.omg as catalog;
 use features/x86_features.omg as xf;
 use features/aarch64_features.omg as af;
 
@@ -384,49 +386,26 @@ public data Aarch64PackedPrimitiveCheckResult [copy] {
 public machine target_profile_baseline_features(
     profile: u8
 ) -> TargetBaselineFeatures {
-    let empty_x86: |xf|::X86FeatureSet = |xf|::x86_set_empty();
-    let empty_arm: |af|::Aarch64FeatureSet = |af|::aarch64_set_empty();
-    match profile {
-        2u8 -> TargetBaselineFeatures {
+    transition {
+        profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_UEFI_X64 ->
+            TargetBaselineFeatures {
                 kind: BASELINE_KIND_X86_64,
                 x86_64: |xf|::x86_set_baseline(),
-                aarch64: empty_arm
+                ..
             },
-        9u8 -> TargetBaselineFeatures {
-                kind: BASELINE_KIND_X86_64,
-                x86_64: |xf|::x86_set_baseline(),
-                aarch64: empty_arm
-            },
-        4u8 -> TargetBaselineFeatures {
-                kind: BASELINE_KIND_X86_64,
-                x86_64: |xf|::x86_set_baseline(),
-                aarch64: empty_arm
-            },
-        5u8 -> TargetBaselineFeatures {
-                kind: BASELINE_KIND_X86_64,
-                x86_64: |xf|::x86_set_baseline(),
-                aarch64: empty_arm
-            },
-        3u8 -> TargetBaselineFeatures {
+        profile == |targets|::PROFILE_MACOS_ARM64 ->
+            TargetBaselineFeatures {
                 kind: BASELINE_KIND_AARCH64,
-                x86_64: empty_x86,
-                aarch64: |af|::aarch64_set_baseline_macos_arm64()
+                aarch64: |af|::aarch64_set_baseline_macos_arm64(),
+                ..
             },
-        1u8 -> TargetBaselineFeatures {
+        profile == |targets|::PROFILE_LINUX_ARM64 || profile == |targets|::PROFILE_WINDOWS_ARM64 ->
+            TargetBaselineFeatures {
                 kind: BASELINE_KIND_AARCH64,
-                x86_64: empty_x86,
-                aarch64: |af|::aarch64_set_baseline()
+                aarch64: |af|::aarch64_set_baseline(),
+                ..
             },
-        10u8 -> TargetBaselineFeatures {
-                kind: BASELINE_KIND_AARCH64,
-                x86_64: empty_x86,
-                aarch64: |af|::aarch64_set_baseline()
-            },
-        _ -> TargetBaselineFeatures {
-                kind: BASELINE_KIND_NONE,
-                x86_64: empty_x86,
-                aarch64: empty_arm
-            }
+        _ -> TargetBaselineFeatures { .. }
     }
 }
 
@@ -468,7 +447,7 @@ public machine check_packed_primitive_missing_aarch64(
     let req: SimdTargetFeatureRequirement = packed_primitive_features(prim_index);
     transition req.valid {
         true -> |af|::aarch64_set_missing_for(available, req.aarch64),
-        _ -> |af|::Aarch64FeatureSet { bits: 31u32 }
+        _ -> |af|::Aarch64FeatureSet { bits: |catalog|::AARCH64_ALL_BITS }
     }
 }
 
