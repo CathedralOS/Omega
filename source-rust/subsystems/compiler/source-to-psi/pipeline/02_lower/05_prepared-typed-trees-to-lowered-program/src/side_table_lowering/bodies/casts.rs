@@ -1000,12 +1000,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .map(|decl| decl.type_parameters);
                     let clauses = match (entry.kind, carrier) {
                         (CastEntryKind::Add, _) if let Some(child) = refinement => {
+                            let predicate_carrier = if matches!(carrier, ValueType::Record(..)) {
+                                effective_result
+                            } else {
+                                result
+                            };
                             let predicate =
                                 super::super::contracts::domain_predicate_with_arguments(
                                     self.context,
                                     self.machine_id,
                                     child,
-                                    result,
+                                    predicate_carrier,
                                     cast.semantic_domain_arguments,
                                     self.spec_type_args,
                                     enclosing_type_params,
@@ -1030,7 +1035,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             self.context,
                                             self.machine_id,
                                             definition,
-                                            carrier.erased(),
+                                            effective_result.erased(),
                                             cast.semantic_domain_arguments,
                                             self.spec_type_args,
                                             enclosing_type_params,
