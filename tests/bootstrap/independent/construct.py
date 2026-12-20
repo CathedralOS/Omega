@@ -1703,7 +1703,7 @@ CLI_DEPENDENCIES = {
     'package_manager_workspace_path_and_acceptance': (),
     'compiler_facade': (
         'backend_target', 'build_inputs', 'compiler_build_manifest_planner', 'canonical_native_pipeline',
-        'psi_artifact_codec', 'psi_artifact_wire', 'psi_publication_records', 'wire',
+        'psi_artifact_codec', 'psi_artifact_wire', 'wire',
     ),
     'omega_arena': ('wire',),
     'bounded_process': (
