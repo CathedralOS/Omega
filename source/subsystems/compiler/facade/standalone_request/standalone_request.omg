@@ -71,7 +71,13 @@ public data RequestStructureResult [copy] {
     complete: bool;
     has_malformed_offset: bool;
     malformed_offset: u64;
+    // Half-open row ranges exclude both table counts. The edge end is
+    // also the coordinate of the selected root package.
+    packages_start: u64;
+    packages_end: u64;
     package_count: u32;
+    edges_start: u64;
+    edges_end: u64;
     edge_count: u32;
     root_package: u32;
     root_role: u32;
@@ -1075,7 +1081,11 @@ machine structure_malformed(
         complete: false,
         has_malformed_offset: true,
         malformed_offset: offset,
+        packages_start: 0u64,
+        packages_end: 0u64,
         package_count: 0u32,
+        edges_start: 0u64,
+        edges_end: 0u64,
         edge_count: 0u32,
         root_package: 0u32,
         root_role: 0u32,
@@ -1103,7 +1113,11 @@ machine structure_capacity_refusal(
         complete: false,
         has_malformed_offset: false,
         malformed_offset: 0u64,
+        packages_start: 0u64,
+        packages_end: 0u64,
         package_count: 0u32,
+        edges_start: 0u64,
+        edges_end: 0u64,
         edge_count: 0u32,
         root_package: 0u32,
         root_role: 0u32,
@@ -1201,7 +1215,11 @@ public machine check_ocreq_structure(
                                                         complete: true,
                                                         has_malformed_offset: false,
                                                         malformed_offset: 0u64,
+                                                        packages_start: after_package_count.cursor,
+                                                        packages_end: after_packages.cursor,
                                                         package_count: package_count,
+                                                        edges_start: after_edge_count.cursor,
+                                                        edges_end: after_edges.cursor,
                                                         edge_count: edge_count,
                                                         root_package: root_package,
                                                         root_role: root_role,
