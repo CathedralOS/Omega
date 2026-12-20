@@ -32,6 +32,14 @@ public data CallingConvBufs {
     out_case_ranges: [|geom|::U64SliceRange; 8];
     out_common_fields: [|agg|::PackedFieldLayout; 8];
     out_case_fields: [|agg|::PackedFieldLayout; 16];
+    common_shapes: [|voc|::ValueShape; 8];
+    case_shapes: [|voc|::ValueShape; 16];
+    case_ranges: [|geom|::U64SliceRange; 8];
+    frames: [|bs|::DfsFrame; 24];
+    path_stack: [|bs|::StoragePathSegment; 8];
+    rep_stack: [|bs|::StorageRepetition; 4];
+    packed_pool: [|agg|::PackedFieldLayout; 24];
+    range_pool: [|geom|::U64SliceRange; 8];
     params_out: [|pi|::PlacementRef; 16];
     locs_out: [|voc|::ValueLocation; 32];
     scratch_ranges: [|cpe|::ByteInterval; 16];
@@ -1375,6 +1383,101 @@ public machine test_direct_only_system_v_and_aapcs64_plans(
     assert_true(|cpe|::plan_uses_direct_only_inputs(arm_direct.policy, @bufs.params_out[0u64..10u64], @bufs.locs_out[0u64..11u64]));
 }
 
+// A flat record only needs a traversal frame and its exit continuation.
+// Its width is independent of that stack.
+public machine test_borrowed_record_width(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap {
+    mutable records: [|tl|::StructuralDecl; 1] = [|tl|::empty_decl(7, |tl|::SHAPE_RECORD)];
+    mutable fields: [|tl|::StructuralFieldDecl; 8200];
+    records[0].field_len = fields.length;
+    fill(@mutable fields[..], 0);
+    let cases: [|tl|::StructuralCaseDecl; 0] = [];
+    let bounds: [|tl|::OwnedSeqBound; 0] = [];
+    let owners: [|tl|::ExecutionOwnerHome; 0] = [];
+    let witnesses: [u64; 0] = [];
+    mutable states: [u8; 1];
+    mutable shapes: [|tl|::ShapeResult; 1];
+    |tl|::resolve_all_structural_shapes(
+        @records[..],
+        @fields[..],
+        @cases[..],
+        @bounds[..],
+        @owners[..],
+        @witnesses[..],
+        @mutable states[..],
+        @mutable shapes[..],
+        @mutable bufs.common_shapes[..],
+        @mutable bufs.case_shapes[..],
+        @mutable bufs.case_ranges[..],
+        @mutable bufs.scratch_common_geom[..],
+        @mutable bufs.scratch_case_geom[..],
+        @mutable bufs.scratch_common_offs[..],
+        @mutable bufs.scratch_case_offs[..],
+        @mutable bufs.out_common_fields[..],
+        @mutable bufs.out_case_fields[..],
+        @mutable bufs.out_case_ranges[..]
+    );
+    assert_true(shapes[0].error == |tl|::LAYOUT_OK && shapes[0].shape.byte_size == 8200);
+    mutable active: [bool; 1];
+    mutable recipes: [|bs|::BorrowedFieldRecipe; 8200];
+    mutable paths: [|bs|::StoragePathSegment; 8200];
+    mutable discs: [|bs|::BorrowedDiscriminatorRecipe; 0] = [];
+    mutable tags: [|bs|::BorrowedCaseTag; 0] = [];
+    mutable opaque: [|bs|::BorrowedOpaqueRecipe; 0] = [];
+    mutable reps: [|bs|::StorageRepetition; 0] = [];
+    let summary: |bs|::BorrowedStorageSummary = |bs|::collect_borrowed_storage(
+        @records[..],
+        @shapes[..],
+        @fields[..],
+        @cases[..],
+        0,
+        @mutable active[..],
+        @mutable recipes[..],
+        @mutable discs[..],
+        @mutable tags[..],
+        @mutable opaque[..],
+        @mutable paths[..],
+        @mutable reps[..],
+        @mutable bufs.frames[..2],
+        @mutable bufs.path_stack[..1],
+        @mutable bufs.rep_stack[..0],
+        @mutable bufs.packed_pool[..0],
+        @mutable bufs.range_pool[..0],
+        @mutable bufs.common_shapes[..0],
+        @mutable bufs.case_shapes[..0],
+        @mutable bufs.case_ranges[..0],
+        @mutable bufs.scratch_common_geom[..0],
+        @mutable bufs.scratch_case_geom[..0],
+        @mutable bufs.scratch_common_offs[..0],
+        @mutable bufs.scratch_case_offs[..0],
+        @mutable bufs.out_common_fields[..0],
+        @mutable bufs.out_case_fields[..0],
+        @mutable bufs.out_case_ranges[..0]
+    );
+    assert_true(summary.ok && summary.field_count == 8200 && summary.path_pool_used == 8200);
+    assert_true(recipes[8199].byte_offset == 8199 && recipes[8199].path_start == 8199 && !active[0]);
+
+    machine fill(
+        items: @mutable [|tl|::StructuralFieldDecl],
+        index: u64
+    )
+        requires index <= items.length
+        terminates by items.length - index {
+        match index < items.length {
+            true -> {
+                mutable field: |tl|::StructuralFieldDecl = |tl|::empty_field(index, |tl|::FIELD_KIND_SCALAR);
+                field.scalar = |tl|::scalar_spec_int(8, false);
+                items[index] = field;
+                fill(items, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_terminal_layout_and_borrowed_storage(
     bufs: @mutable CallingConvBufs
 )
@@ -1515,7 +1618,17 @@ public machine test_terminal_layout_and_borrowed_storage(
         @exec_owners[..],
         @no_witnesses[..],
         @mutable states[..],
-        @mutable shapes[..]
+        @mutable shapes[..],
+        @mutable bufs.common_shapes[..],
+        @mutable bufs.case_shapes[..],
+        @mutable bufs.case_ranges[..],
+        @mutable bufs.scratch_common_geom[..],
+        @mutable bufs.scratch_case_geom[..],
+        @mutable bufs.scratch_common_offs[..],
+        @mutable bufs.scratch_case_offs[..],
+        @mutable bufs.out_common_fields[..],
+        @mutable bufs.out_case_fields[..],
+        @mutable bufs.out_case_ranges[..]
     );
     assert_true(shapes[0u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[0u64].shape, |voc|::shape_integer(4u32, 4u16)));
     assert_true(shapes[1u64].error == |tl|::LAYOUT_OK && |voc|::shape_eq(shapes[1u64].shape, |voc|::shape_integer(16u32, 4u16)));
@@ -1571,7 +1684,22 @@ public machine test_terminal_layout_and_borrowed_storage(
         @mutable out_t[..],
         @mutable out_o[..],
         @mutable out_p[..],
-        @mutable out_r[..]
+        @mutable out_r[..],
+        @mutable bufs.frames[..],
+        @mutable bufs.path_stack[..],
+        @mutable bufs.rep_stack[..],
+        @mutable bufs.packed_pool[..],
+        @mutable bufs.range_pool[..],
+        @mutable bufs.common_shapes[..],
+        @mutable bufs.case_shapes[..],
+        @mutable bufs.case_ranges[..],
+        @mutable bufs.scratch_common_geom[..],
+        @mutable bufs.scratch_case_geom[..],
+        @mutable bufs.scratch_common_offs[..],
+        @mutable bufs.scratch_case_offs[..],
+        @mutable bufs.out_common_fields[..],
+        @mutable bufs.out_case_fields[..],
+        @mutable bufs.out_case_ranges[..]
     );
     assert_true(bs_res.ok && bs_res.root_type_id == 80u64 && bs_res.byte_size == 64u32 && bs_res.alignment == 8u16);
     assert_true(bs_res.field_count == 3u64 && bs_res.discriminator_count == 1u64 && bs_res.case_tag_count == 2u64 && bs_res.opaque_count == 1u64);
@@ -1601,7 +1729,22 @@ public machine test_terminal_layout_and_borrowed_storage(
         @mutable out_t[..],
         @mutable out_o[..],
         @mutable out_p[..],
-        @mutable out_r[..]
+        @mutable out_r[..],
+        @mutable bufs.frames[..],
+        @mutable bufs.path_stack[..],
+        @mutable bufs.rep_stack[..],
+        @mutable bufs.packed_pool[..],
+        @mutable bufs.range_pool[..],
+        @mutable bufs.common_shapes[..],
+        @mutable bufs.case_shapes[..],
+        @mutable bufs.case_ranges[..],
+        @mutable bufs.scratch_common_geom[..],
+        @mutable bufs.scratch_case_geom[..],
+        @mutable bufs.scratch_common_offs[..],
+        @mutable bufs.scratch_case_offs[..],
+        @mutable bufs.out_common_fields[..],
+        @mutable bufs.out_case_fields[..],
+        @mutable bufs.out_case_ranges[..]
     );
     assert_true(!zs_res.ok);
     assert_true(bufs.clobbers.length == |alpha|::CALLER_SAVED_COUNT);
@@ -2250,7 +2393,7 @@ public machine test_wired_all_calling_conventions_entrypoints(
     mutable out_o: [|bs|::BorrowedOpaqueRecipe; 0] = [];
     mutable out_p: [|bs|::StoragePathSegment; 0] = [];
     mutable out_r: [|bs|::StorageRepetition; 0] = [];
-    let bs_empty: |bs|::BorrowedStorageSummary = |cc_ep|::cc_collect_borrowed_storage(
+    let bs_empty: |bs|::BorrowedStorageSummary = |bs|::collect_borrowed_storage(
         @empty_decls[..],
         @empty_res[..],
         @empty_fields[..],
@@ -2262,7 +2405,22 @@ public machine test_wired_all_calling_conventions_entrypoints(
         @mutable out_t[..],
         @mutable out_o[..],
         @mutable out_p[..],
-        @mutable out_r[..]
+        @mutable out_r[..],
+        @mutable bufs.frames[..],
+        @mutable bufs.path_stack[..],
+        @mutable bufs.rep_stack[..],
+        @mutable bufs.packed_pool[..],
+        @mutable bufs.range_pool[..],
+        @mutable bufs.common_shapes[..],
+        @mutable bufs.case_shapes[..],
+        @mutable bufs.case_ranges[..],
+        @mutable bufs.scratch_common_geom[..],
+        @mutable bufs.scratch_case_geom[..],
+        @mutable bufs.scratch_common_offs[..],
+        @mutable bufs.scratch_case_offs[..],
+        @mutable bufs.out_common_fields[..],
+        @mutable bufs.out_case_fields[..],
+        @mutable bufs.out_case_ranges[..]
     );
     assert_true(!bs_empty.ok);
 
@@ -2411,13 +2569,13 @@ machine init_24_mixed_sum_cases(
     }
 }
 
-public machine test_unbounded_sum_layout_and_borrowed_storage_into(
+public machine test_sum_layout_and_borrowed_storage_capacity(
     _bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
     crashes? Trap {
-    // Mixed tagged sum with 20 common u64 fields (> legacy 16), 24 cases (> legacy 16),
-    // and 48 case payload u32 fields (> legacy 32; 68 total packed fields > legacy 64).
+    // Mixed tagged sum with 20 common u64 fields, 24 cases,
+    // and 48 payload fields for a total of 68 packed fields.
     mutable decls: [|tl|::StructuralDecl; 1] = [|tl|::empty_decl(500u64, |tl|::SHAPE_MIXED)];
     decls[0u64].field_start = 0u64;
     decls[0u64].field_len = 20u64;
@@ -2445,8 +2603,8 @@ public machine test_unbounded_sum_layout_and_borrowed_storage_into(
     mutable out_pf48: [|agg|::PackedFieldLayout; 48];
     mutable out_cr24: [|geom|::U64SliceRange; 24];
 
-    // 1. Positive: resolve_all_structural_shapes_into succeeds on 24 cases / 20 common / 48 payload.
-    |cc_ep|::cc_resolve_all_structural_shapes_into(
+    // 1. Positive: resolve_all_structural_shapes succeeds on 24 cases / 20 common / 48 payload.
+    |tl|::resolve_all_structural_shapes(
         @decls[..],
         @fields68[..],
         @cases24[..],
@@ -2468,10 +2626,10 @@ public machine test_unbounded_sum_layout_and_borrowed_storage_into(
     );
     assert_true(states1[0u64] == |tl|::STATE_RESOLVED && shapes1[0u64].error == |tl|::LAYOUT_OK && shapes1[0u64].shape.byte_size >= 168u32 && shapes1[0u64].shape.alignment == 8u16);
 
-    // 2. Negative twins on layout: undersized case_ranges scratch (16 < 24) and legacy facade fail closed.
+    // 2. Reject insufficient storage for the 24 case ranges.
     mutable states_bad: [u8; 1];
     mutable shapes_bad: [|tl|::ShapeResult; 1];
-    |cc_ep|::cc_resolve_all_structural_shapes_into(
+    |tl|::resolve_all_structural_shapes(
         @decls[..],
         @fields68[..],
         @cases24[..],
@@ -2493,19 +2651,7 @@ public machine test_unbounded_sum_layout_and_borrowed_storage_into(
     );
     assert_true(states_bad[0u64] == |tl|::STATE_ERROR && shapes_bad[0u64].error == |tl|::LAYOUT_ERR_UNSUPPORTED_SUM);
 
-    |tl|::resolve_all_structural_shapes(
-        @decls[..],
-        @fields68[..],
-        @cases24[..],
-        @empty_bounds[..],
-        @empty_owners[..],
-        @empty_wit[..],
-        @mutable states_bad[..],
-        @mutable shapes_bad[..]
-    );
-    assert_true(states_bad[0u64] == |tl|::STATE_ERROR && shapes_bad[0u64].error == |tl|::LAYOUT_ERR_UNSUPPORTED_SUM);
-
-    // 3. Positive: collect_borrowed_storage_into succeeds on the resolved 68-field / 24-case mixed sum.
+    // 3. Positive: collect_borrowed_storage succeeds on the resolved 68-field / 24-case mixed sum.
     mutable active1: [bool; 1];
     mutable out_fields68: [|bs|::BorrowedFieldRecipe; 68];
     mutable out_discs2: [|bs|::BorrowedDiscriminatorRecipe; 2];
@@ -2519,7 +2665,7 @@ public machine test_unbounded_sum_layout_and_borrowed_storage_into(
     mutable packed_pool72: [|agg|::PackedFieldLayout; 72];
     mutable range_pool24: [|geom|::U64SliceRange; 24];
 
-    let bs_ok: |bs|::BorrowedStorageSummary = |cc_ep|::cc_collect_borrowed_storage_into(
+    let bs_ok: |bs|::BorrowedStorageSummary = |bs|::collect_borrowed_storage(
         @decls[..],
         @shapes1[..],
         @fields68[..],
@@ -2550,8 +2696,8 @@ public machine test_unbounded_sum_layout_and_borrowed_storage_into(
     );
     assert_true(bs_ok.ok && bs_ok.field_count == 68u64 && bs_ok.discriminator_count == 1u64 && bs_ok.case_tag_count == 24u64 && out_tags24[23u64].case_id == 223u64);
 
-    // 4. Negative twins on borrowed_storage: undersized packed_pool (64 < 68) and legacy facade fail closed.
-    let bs_short_pool: |bs|::BorrowedStorageSummary = |cc_ep|::cc_collect_borrowed_storage_into(
+    // 4. Reject insufficient storage for the 68 packed fields.
+    let bs_short_pool: |bs|::BorrowedStorageSummary = |bs|::collect_borrowed_storage(
         @decls[..],
         @shapes1[..],
         @fields68[..],
@@ -2581,22 +2727,6 @@ public machine test_unbounded_sum_layout_and_borrowed_storage_into(
         @mutable out_cr24[..]
     );
     assert_true(!bs_short_pool.ok);
-
-    let bs_legacy: |bs|::BorrowedStorageSummary = |cc_ep|::cc_collect_borrowed_storage(
-        @decls[..],
-        @shapes1[..],
-        @fields68[..],
-        @cases24[..],
-        0u64,
-        @mutable active1[..],
-        @mutable out_fields68[..],
-        @mutable out_discs2[..],
-        @mutable out_tags24[..],
-        @mutable out_opaques2[..],
-        @mutable out_paths192[..],
-        @mutable out_reps4[..]
-    );
-    assert_true(!bs_legacy.ok);
 }
 
 public machine test_heapsort_canonicalization_and_large_telescopes(
