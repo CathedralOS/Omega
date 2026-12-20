@@ -5,7 +5,7 @@
 // that a later consumer has to reconcile.
 //
 // On wire (`PSIART\0\0`), an artifact packs the semantic module, optimization
-// execution record, optional debug map, and (in format marker 4) optional
+// execution record, optional debug map, and optional
 // publication section (entry metadata plus operation evidence seals). On
 // decode, we charge one `LoadAccount` for the whole envelope and every
 // section's parse + re-encode pass, then reject any section whose canonical
@@ -29,8 +29,7 @@ use crate::{
 // @Volatile: magic and format markers must match the envelope table in
 // `../wire/encoding.md` (enforced by `wire_guide_lists_both_artifact_envelopes`).
 const ARTIFACT_MAGIC: &[u8; 8] = b"PSIART\0\0";
-const ARTIFACT_FORMAT_MARKER: u16 = 3; // Bare artifact without publication section.
-const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = 4; // Artifact with trailing publication section.
+const ARTIFACT_FORMAT_MARKER: u16 = 4;
 
 /// Facts needed to reopen a published program after the producing process exits.
 #[derive(Debug, Clone)]
@@ -66,7 +65,7 @@ pub struct CanonicalTerminalArtifact {
     optimization: PsiOptimizationExecutionRecord,
     debug_bytes: Option<std::sync::Arc<[u8]>>, // Validated canonical debug-map bytes, if present.
     manifest: TerminalArtifactManifest, // Commits to semantic, optimization, debug, and publication bytes.
-    publication: Option<PublicationSection>, // Attached once via `with_publication`; switches wire marker to 4.
+    publication: Option<PublicationSection>,
     semantic_module: std::sync::Arc<ClosedTerminalModule>, // Always portable (`invocation_scope().is_none()`).
 }
 
@@ -244,21 +243,17 @@ impl CanonicalTerminalArtifact {
             .saturating_add(16)
             .saturating_add(debug_header_bytes)
             .saturating_add(
-                self.publication
+                8 + self
+                    .publication
                     .as_ref()
-                    .map_or(0, |section| 8 + section.bytes.len()),
+                    .map_or(0, |section| section.bytes.len()),
             )
             .saturating_add(self.semantic_bytes().len())
             .saturating_add(self.optimization_bytes.len())
             .saturating_add(self.debug_bytes.as_deref().map_or(0, <[u8]>::len));
         let mut bytes = Vec::with_capacity(capacity);
         bytes.extend_from_slice(ARTIFACT_MAGIC);
-        let marker = if self.publication.is_some() {
-            PUBLISHED_ARTIFACT_FORMAT_MARKER
-        } else {
-            ARTIFACT_FORMAT_MARKER
-        };
-        crate::codec_bytes::push_encoded(&mut bytes, marker.to_le_bytes());
+        crate::codec_bytes::push_encoded(&mut bytes, ARTIFACT_FORMAT_MARKER.to_le_bytes());
         encode_section_len(&mut bytes, self.semantic_bytes().len());
         encode_section_len(&mut bytes, self.optimization_bytes.len());
         match &self.debug_bytes {
@@ -268,9 +263,12 @@ impl CanonicalTerminalArtifact {
                 encode_section_len(&mut bytes, debug.len());
             }
         }
-        if let Some(section) = &self.publication {
-            encode_section_len(&mut bytes, section.bytes.len());
-        }
+        encode_section_len(
+            &mut bytes,
+            self.publication
+                .as_ref()
+                .map_or(0, |section| section.bytes.len()),
+        );
         bytes.extend_from_slice(self.semantic_bytes());
         bytes.extend_from_slice(&self.optimization_bytes);
         if let Some(debug) = &self.debug_bytes {
@@ -301,7 +299,7 @@ impl CanonicalTerminalArtifact {
             return Err(CanonicalTerminalArtifactEnvelopeError::InvalidMagic.into());
         }
         let marker = cursor.u16()?;
-        if ![ARTIFACT_FORMAT_MARKER, PUBLISHED_ARTIFACT_FORMAT_MARKER].contains(&marker) {
+        if marker != ARTIFACT_FORMAT_MARKER {
             return Err(
                 CanonicalTerminalArtifactEnvelopeError::UnsupportedFormatMarker(marker).into(),
             );
@@ -313,13 +311,13 @@ impl CanonicalTerminalArtifact {
             1 => Some(section_len(&mut cursor, "debug")?),
             tag => return Err(CanonicalTerminalArtifactEnvelopeError::InvalidDebugTag(tag).into()),
         };
-        let publication_len = (marker == PUBLISHED_ARTIFACT_FORMAT_MARKER)
-            .then(|| section_len(&mut cursor, "publication"))
-            .transpose()?;
+        let publication_len = section_len(&mut cursor, "publication")?;
         let semantic_bytes = cursor.take(semantic_len)?;
         let optimization_bytes = cursor.take(optimization_len)?;
         let debug_bytes = debug_len.map(|len| cursor.take(len)).transpose()?;
-        let publication = publication_len.map(|len| cursor.take(len)).transpose()?;
+        let publication = (publication_len != 0)
+            .then(|| cursor.take(publication_len))
+            .transpose()?;
         if cursor.remaining() != 0 {
             return Err(
                 CanonicalTerminalArtifactEnvelopeError::TrailingBytes(cursor.remaining()).into(),
@@ -328,9 +326,8 @@ impl CanonicalTerminalArtifact {
 
         // The companion sections are parsed once and re-encoded once to prove
         // their canonical form; pay for both before reading them.
-        let companion_bytes = optimization_bytes.len()
-            + debug_bytes.map_or(0, <[u8]>::len)
-            + publication.map_or(0, <[u8]>::len);
+        let companion_bytes =
+            optimization_bytes.len() + debug_bytes.map_or(0, <[u8]>::len) + publication_len;
         account
             .charge(
                 "parse and re-encode artifact sections",
@@ -761,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn wire_guide_lists_both_artifact_envelopes() {
+    fn artifact_envelope_requires_v4_with_or_without_publication() {
         let closed = closed_module(false);
         let record = optimization_record(&closed);
         let bare = CanonicalTerminalArtifact::from_closed_parts(closed, record, None).unwrap();
@@ -776,13 +773,10 @@ mod tests {
             .clone()
             .with_publication(metadata.into(), None)
             .unwrap();
-        for (name, artifact) in [
-            ("canonical artifact", bare),
-            ("published artifact", published),
-        ] {
+        for artifact in [bare, published] {
             let bytes = artifact.to_bytes();
-            let marker = u16::from_le_bytes([bytes[8], bytes[9]]);
-            let row = format!(r"| {name} | `PSIART\0\0` | {marker} | no |");
+            assert_eq!(&bytes[8..10], &4u16.to_le_bytes());
+            let row = r"| canonical artifact | `PSIART\0\0` | 4 | no |";
             assert!(
                 include_str!("../wire/encoding.md")
                     .lines()
@@ -792,6 +786,17 @@ mod tests {
                 CanonicalTerminalArtifact::from_bytes(&bytes).unwrap(),
                 artifact
             );
+            for marker in [0u16, 1, 2, 3, 5, u16::MAX] {
+                let mut header = bytes[..10].to_vec();
+                header[8..].copy_from_slice(&marker.to_le_bytes());
+                assert_eq!(
+                    CanonicalTerminalArtifact::from_bytes(&header),
+                    Err(
+                        CanonicalTerminalArtifactEnvelopeError::UnsupportedFormatMarker(marker)
+                            .into()
+                    )
+                );
+            }
         }
     }
 
@@ -1060,8 +1065,9 @@ mod tests {
     fn host_identity_commits_to_the_exact_publication_section() {
         let closed = closed_module(false);
         let record = optimization_record(&closed);
-        let legacy = CanonicalTerminalArtifact::from_closed_parts(closed, record, None).unwrap();
-        let base = legacy.manifest();
+        let unpublished =
+            CanonicalTerminalArtifact::from_closed_parts(closed, record, None).unwrap();
+        let base = unpublished.manifest();
         let published = base.with_publication(b"declared owners");
         assert_eq!(published.with_publication(b"declared owners"), published);
         assert_ne!(published.identity(), base.identity());
@@ -1072,8 +1078,8 @@ mod tests {
         ] {
             assert_eq!(
                 crate::validate_artifact_manifest_with_publication(
-                    legacy.semantic_module(),
-                    legacy.optimization(),
+                    unpublished.semantic_module(),
+                    unpublished.optimization(),
                     None,
                     None,
                     section,
@@ -1084,7 +1090,7 @@ mod tests {
             );
         }
         assert_eq!(
-            CanonicalTerminalArtifact::from_bytes(&legacy.to_bytes())
+            CanonicalTerminalArtifact::from_bytes(&unpublished.to_bytes())
                 .unwrap()
                 .manifest(),
             base

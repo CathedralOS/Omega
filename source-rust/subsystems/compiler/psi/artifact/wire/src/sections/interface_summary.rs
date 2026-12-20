@@ -110,7 +110,6 @@ const _: () = assert!(std::mem::size_of::<MachineSummary>() == 64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum InterfaceSummaryPresence {
-    Absent = 0,
     Present = 1,
 }
 
@@ -308,7 +307,6 @@ pub enum InterfaceSummaryError {
         summaries: usize,
         digests: usize,
     },
-    MissingInterfaceSummary,
     AbiHashMismatch {
         expected: InterfaceAbiDigest,
         actual: InterfaceAbiDigest,
@@ -1007,49 +1005,34 @@ pub fn admit_interface_summary(
     Err(InterfaceSummaryError::UntrustedArtifact(summary.semantic))
 }
 
-/// Encodes a modular `.psi` container (`PSIMOD\0\0`) carrying an optional Section 6 interface
-/// summary behind the compatibility presence flag byte (`0` absent, `1` present) followed by the
-/// canonical `PSITERM\0` module bytes.
+/// Encodes a modular container with its required Section 6 summary and semantic module.
 pub fn encode_modular_psi(
     module: &TerminalModule,
-    summary: Option<&InterfaceSummarySection>,
+    summary: &InterfaceSummarySection,
 ) -> Result<Vec<u8>, InterfaceSummaryError> {
-    let module_bytes = encode_module(module)?;
-    let summary_bytes = match summary {
-        Some(section) => {
-            let expected_fingerprint = semantic_fingerprint(module)?;
-            if section.semantic.program_fingerprint != expected_fingerprint
-                || section.semantic.vocabulary_marker != module.vocabulary_marker
-            {
-                return Err(InterfaceSummaryError::UntrustedArtifact(section.semantic));
-            }
-            Some(encode_interface_summary(section)?)
-        }
-        None => None,
-    };
+    if summary.semantic.program_fingerprint != semantic_fingerprint(module)?
+        || summary.semantic.vocabulary_marker != module.vocabulary_marker
+    {
+        return Err(InterfaceSummaryError::UntrustedArtifact(summary.semantic));
+    }
     Ok(pack_modular_psi_bytes(
-        summary_bytes.as_deref(),
-        &module_bytes,
+        &encode_interface_summary(summary)?,
+        &encode_module(module)?,
     ))
 }
 
 /// Packs pre-encoded Section 6 (`PSISUM\0\0`) bytes and `PSITERM\0` module bytes into a modular
 /// `.psi` container (`PSIMOD\0\0`).
-pub fn pack_modular_psi_bytes(summary_bytes: Option<&[u8]>, module_bytes: &[u8]) -> Vec<u8> {
-    let extra_summary = summary_bytes.map_or(0, |slice| 8 + slice.len());
+pub fn pack_modular_psi_bytes(summary_bytes: &[u8], module_bytes: &[u8]) -> Vec<u8> {
+    let extra_summary = 8 + summary_bytes.len();
     let mut out = Vec::with_capacity(
         MODULAR_PSI_MAGIC.len() + 2 + 1 + extra_summary + 8 + module_bytes.len(),
     );
     out.extend_from_slice(MODULAR_PSI_MAGIC);
     out.extend_from_slice(&MODULAR_PSI_FORMAT_MARKER.to_le_bytes());
-    match summary_bytes {
-        None => out.push(InterfaceSummaryPresence::Absent as u8),
-        Some(slice) => {
-            out.push(InterfaceSummaryPresence::Present as u8);
-            out.extend_from_slice(&(slice.len() as u64).to_le_bytes());
-            out.extend_from_slice(slice);
-        }
-    }
+    out.push(InterfaceSummaryPresence::Present as u8);
+    out.extend_from_slice(&(summary_bytes.len() as u64).to_le_bytes());
+    out.extend_from_slice(summary_bytes);
     out.extend_from_slice(&(module_bytes.len() as u64).to_le_bytes());
     out.extend_from_slice(module_bytes);
     out
@@ -1062,36 +1045,8 @@ pub fn slice_interface_summary_bytes(bytes: &[u8]) -> Result<&[u8], InterfaceSum
     if bytes.starts_with(INTERFACE_SUMMARY_MAGIC) {
         return Ok(bytes);
     }
-    if !bytes.starts_with(MODULAR_PSI_MAGIC) {
-        return Err(InterfaceSummaryError::InvalidMagic);
-    }
-    let mut reader = Reader::new(bytes);
-    let _ = reader.take(MODULAR_PSI_MAGIC.len())?;
-    let format_marker = reader.u16()?;
-    if format_marker != MODULAR_PSI_FORMAT_MARKER {
-        return Err(InterfaceSummaryError::UnsupportedFormatMarker(
-            format_marker,
-        ));
-    }
-    match decode_presence_flag(&mut reader)? {
-        InterfaceSummaryPresence::Absent => Err(InterfaceSummaryError::MissingInterfaceSummary),
-        InterfaceSummaryPresence::Present => {
-            let summary_len =
-                usize::try_from(reader.u64()?).map_err(|_| InterfaceSummaryError::UnexpectedEnd)?;
-            let summary_slice = reader.take(summary_len)?;
-            // Verify only the framed module length header exists; never scan or decode the body.
-            let module_len =
-                usize::try_from(reader.u64()?).map_err(|_| InterfaceSummaryError::UnexpectedEnd)?;
-            if reader.remaining() != module_len {
-                return Err(if reader.remaining() < module_len {
-                    InterfaceSummaryError::UnexpectedEnd
-                } else {
-                    InterfaceSummaryError::TrailingBytes(reader.remaining() - module_len)
-                });
-            }
-            Ok(summary_slice)
-        }
-    }
+    let (summary, _) = modular_sections(bytes)?;
+    Ok(summary)
 }
 
 /// Loads and admits Section 6 interface summaries in **O(summary size)** from either standalone
@@ -1107,12 +1062,13 @@ pub fn load_psi_interface_summary(
     admit_interface_summary(summary, policy)
 }
 
-/// Extracts the raw `PSITERM\0` semantic module bytes from either a raw `PSITERM\0` buffer
-/// (backward-compatible) or a modular `PSIMOD\0\0` container.
+/// Extracts the semantic module from a modular container without decoding either section.
 pub fn slice_semantic_module_bytes(bytes: &[u8]) -> Result<&[u8], InterfaceSummaryError> {
-    if bytes.starts_with(crate::semantic_module::MAGIC) {
-        return Ok(bytes);
-    }
+    let (_, module) = modular_sections(bytes)?;
+    Ok(module)
+}
+
+fn modular_sections(bytes: &[u8]) -> Result<(&[u8], &[u8]), InterfaceSummaryError> {
     if !bytes.starts_with(MODULAR_PSI_MAGIC) {
         return Err(InterfaceSummaryError::InvalidMagic);
     }
@@ -1124,13 +1080,12 @@ pub fn slice_semantic_module_bytes(bytes: &[u8]) -> Result<&[u8], InterfaceSumma
             format_marker,
         ));
     }
-    if matches!(
-        decode_presence_flag(&mut reader)?,
-        InterfaceSummaryPresence::Present
-    ) {
-        let summary_len =
-            usize::try_from(reader.u64()?).map_err(|_| InterfaceSummaryError::UnexpectedEnd)?;
-        let _ = reader.take(summary_len)?;
+    decode_presence_flag(&mut reader)?;
+    let summary_len =
+        usize::try_from(reader.u64()?).map_err(|_| InterfaceSummaryError::UnexpectedEnd)?;
+    let summary = reader.take(summary_len)?;
+    if !summary.starts_with(INTERFACE_SUMMARY_MAGIC) {
+        return Err(InterfaceSummaryError::InvalidMagic);
     }
     let module_len =
         usize::try_from(reader.u64()?).map_err(|_| InterfaceSummaryError::UnexpectedEnd)?;
@@ -1138,7 +1093,7 @@ pub fn slice_semantic_module_bytes(bytes: &[u8]) -> Result<&[u8], InterfaceSumma
     if reader.remaining() != 0 {
         return Err(InterfaceSummaryError::TrailingBytes(reader.remaining()));
     }
-    Ok(module_slice)
+    Ok((summary, module_slice))
 }
 
 /// 64-byte-aligned owned backing buffer for a canonical `PSIALN\0\0` machine-summary region.
@@ -1627,7 +1582,6 @@ pub(crate) fn decode_presence_flag(
     reader: &mut Reader<'_>,
 ) -> Result<InterfaceSummaryPresence, InterfaceSummaryError> {
     match reader.u8()? {
-        0 => Ok(InterfaceSummaryPresence::Absent),
         1 => Ok(InterfaceSummaryPresence::Present),
         tag => Err(InterfaceSummaryError::InvalidTag(
             "InterfaceSummaryPresence",
@@ -2039,9 +1993,9 @@ mod tests {
         let large_summary = derive_interface_summary(&large_bodies).expect("large summary");
 
         let small_container =
-            encode_modular_psi(&small_bodies, Some(&small_summary)).expect("small container");
+            encode_modular_psi(&small_bodies, &small_summary).expect("small container");
         let large_container =
-            encode_modular_psi(&large_bodies, Some(&large_summary)).expect("large container");
+            encode_modular_psi(&large_bodies, &large_summary).expect("large container");
 
         // Same interface -> identical summary byte length even though large_container is much bigger.
         let small_slice = slice_interface_summary_bytes(&small_container).expect("small slice");
@@ -2052,7 +2006,7 @@ mod tests {
         // Loading Section 6 must NOT read or decode the `PSITERM\0` body: even a container whose
         // body slot is 100 KiB of corrupt non-PSITERM bytes loads cleanly via Section 6.
         let corrupt_body = vec![0xFFu8; 100_000];
-        let container_with_corrupt_body = pack_modular_psi_bytes(Some(large_slice), &corrupt_body);
+        let container_with_corrupt_body = pack_modular_psi_bytes(large_slice, &corrupt_body);
         let policy = InterfaceSummaryTrustPolicy::authorize_summary(&large_summary);
         let admitted = load_psi_interface_summary(
             &container_with_corrupt_body,
@@ -2078,17 +2032,24 @@ mod tests {
             .expect("summary load respects O(summary size) input budget");
         assert_eq!(admitted_tight.section(), &large_summary);
 
-        // Legacy body-only modular container (flag = 0) rejects summary load with MissingInterfaceSummary,
-        // while `slice_semantic_module_bytes` still decodes the full `PSITERM\0` module cleanly.
-        let body_only = encode_modular_psi(&small_bodies, None).expect("body-only container");
+        let raw = encode_module(&small_bodies).unwrap();
         assert_eq!(
-            load_psi_interface_summary(&body_only, &policy, PsiLoadLimits::default()),
-            Err(InterfaceSummaryError::MissingInterfaceSummary)
+            slice_semantic_module_bytes(&raw),
+            Err(InterfaceSummaryError::InvalidMagic)
         );
-        let extracted_module =
-            decode_module(slice_semantic_module_bytes(&body_only).expect("slice module"))
-                .expect("decode module");
-        assert_eq!(extracted_module, small_bodies);
+        let mut body_only = small_container[..10].to_vec();
+        body_only.push(0);
+        body_only.extend_from_slice(&(raw.len() as u64).to_le_bytes());
+        body_only.extend_from_slice(&raw);
+        for slice in [slice_interface_summary_bytes, slice_semantic_module_bytes] {
+            assert_eq!(
+                slice(&body_only),
+                Err(InterfaceSummaryError::InvalidTag(
+                    "InterfaceSummaryPresence",
+                    0
+                ))
+            );
+        }
     }
 
     #[test]
@@ -2126,7 +2087,7 @@ mod tests {
     fn benchmark_section6_summary_vs_full_module_decode() {
         let module = build_module_with_machines(32, 300);
         let summary = derive_interface_summary(&module).expect("derive summary");
-        let container = encode_modular_psi(&module, Some(&summary)).expect("encode container");
+        let container = encode_modular_psi(&module, &summary).expect("encode container");
         let summary_bytes = slice_interface_summary_bytes(&container).expect("summary slice");
         let module_bytes = slice_semantic_module_bytes(&container).expect("module slice");
         let policy = InterfaceSummaryTrustPolicy::authorize_summary(&summary);

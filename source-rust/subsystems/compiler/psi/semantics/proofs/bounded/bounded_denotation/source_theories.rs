@@ -48,7 +48,7 @@ pub struct SourceIntegerVocabulary {
 /// The integer carrier and the nine arithmetic declarations that follow its definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceIntegerPositions {
-    pub vocabulary: SourceIntegerVocabulary, // Contiguous after `carrier` (offset 1 for legacy abstract carrier, 5 for inductive).
+    pub vocabulary: SourceIntegerVocabulary,
     pub numeral_zero: u32,
     pub numeral_double: u32,
     pub numeral_odd: u32,
@@ -84,16 +84,7 @@ impl SourceIntegerPositions {
         };
         let order = self.in_declaration_order();
         let carrier = order[0];
-        let actual = declarations.get(carrier as usize).ok_or_else(refused)?;
-        let count = match actual.kind {
-            // Older signatures declare the integer carrier as an abstract type.
-            mathematical_kernel::DeclarationKind::Ordinary => 1,
-            mathematical_kernel::DeclarationKind::Inductive { .. } => {
-                integer_model_length(arena, declarations, carrier).ok_or_else(refused)?
-            }
-            mathematical_kernel::DeclarationKind::Constructor { .. }
-            | mathematical_kernel::DeclarationKind::Recursor { .. } => return Err(refused()),
-        };
+        let count = integer_model_length(arena, declarations, carrier).ok_or_else(refused)?;
         if (count..)
             .zip(&order[1..])
             .any(|(offset, &position)| carrier.checked_add(offset) != Some(position))
@@ -121,12 +112,12 @@ impl SourceIntegerPositions {
             domain: int,
             codomain: ctor,
         });
-        let expected = [tz, rel, rel, op, op, op, int, ctor, ctor, ctor];
-        for (pos, ty) in order.into_iter().zip(expected) {
+        let expected = [rel, rel, op, op, op, int, ctor, ctor, ctor];
+        for (pos, ty) in order.into_iter().skip(1).zip(expected) {
             let Some(d) = declarations.get(pos as usize) else {
                 return Err(refused());
             };
-            if (pos != carrier && d.kind != mathematical_kernel::DeclarationKind::Ordinary)
+            if d.kind != mathematical_kernel::DeclarationKind::Ordinary
                 || d.body.is_some()
                 || d.level_arity != 0
                 || !arena.structurally_equal(d.ty, ty)
@@ -209,7 +200,7 @@ impl SourceIntegerTheory {
     /// Fold the concrete integer model into a natural number. Callers must
     /// establish nonnegativity before using this as an exact conversion.
     /// Both roots have depth zero. Only the zero root is reachable for an
-    /// unsigned argument. An abstract carrier has no such eliminator.
+    /// unsigned argument.
     pub fn natural_depth(
         arena: &mut TermArena,
         signature: &[Declaration],
@@ -236,7 +227,7 @@ impl SourceIntegerTheory {
     }
 
     /// Build a kernel term showing that two proofs of the same integer identity
-    /// agree. An abstract carrier in an older signature has no such eliminator.
+    /// agree.
     pub fn set_proof(
         arena: &mut TermArena,
         signature: &[Declaration],
