@@ -2,6 +2,7 @@
 use super::project;
 use std::process::Output;
 
+const BUILD: &str = include_str!("../../fixtures/build/run/registered_test_selection/build.omg");
 const PRODUCT: &str = include_str!("../../fixtures/build/run/registered_test_selection/main.omg");
 
 fn invoke(options: &[&str]) -> Output {
@@ -9,15 +10,13 @@ fn invoke(options: &[&str]) -> Output {
 }
 
 fn invoke_with_product(options: &[&str], product: &str) -> Output {
+    invoke_with_sources(options, BUILD, product)
+}
+
+fn invoke_with_sources(options: &[&str], build: &str, product: &str) -> Output {
     let scratch = project::stage(
         "registered-test-selection",
-        &[
-            (
-                "build.omg",
-                include_str!("../../fixtures/build/run/registered_test_selection/build.omg"),
-            ),
-            ("main.omg", product),
-        ],
+        &[("build.omg", build), ("main.omg", product)],
     );
     project::omega(
         scratch.path(),
@@ -135,6 +134,53 @@ fn unknown_selectors_list_registered_choices_before_any_test_is_planned() {
             "`slow`",
         ] {
             assert!(report.contains(diagnostic), "{diagnostic}: {report}");
+        }
+        assert!(!report.contains("test plan for"), "{report}");
+    }
+}
+
+#[test]
+fn disabled_suites_validate_selectors_without_scheduling_tests() {
+    let disabled = BUILD.replace(
+        "builder.product =",
+        "builder.tests.disabled = true; builder.product =",
+    );
+    for [command, mode] in [
+        ["build", "--tests"],
+        ["build", "--compare-tests"],
+        ["run", "--tests"],
+    ] {
+        let select = |group: &str, tag: &str, exclude: &str| {
+            let args = [
+                command,
+                mode,
+                "--group",
+                group,
+                "--tag",
+                tag,
+                "--exclude-tag",
+                exclude,
+            ];
+            project::status(&invoke_with_sources(&args, &disabled, PRODUCT))
+        };
+        let (success, report) = select("Suite::storage", "memory", "slow");
+        assert!(success, "{report}");
+        assert!(
+            report.contains("registered tests disabled by Build"),
+            "{report}"
+        );
+        assert!(!report.contains("test plan for"), "{report}");
+
+        let (success, report) = select("missing", "Unit", "absent");
+        assert!(!success, "{report}");
+        for message in [
+            "unknown test group `missing`",
+            "unknown test tag `Unit`",
+            "unknown test tag `absent`",
+            "`Suite::storage`",
+            "`memory`",
+        ] {
+            assert!(report.contains(message), "{message}: {report}");
         }
         assert!(!report.contains("test plan for"), "{report}");
     }
