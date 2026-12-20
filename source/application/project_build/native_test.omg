@@ -1,0 +1,188 @@
+// Emit one published test, run the staged executable, then remove it.
+use project_build/build_directory.omg as output;
+use project_build/native_capture.omg;
+use read_file.omg as input;
+use {application_source_to_native}/application_image.omg as executable;
+use {application_test_groups}/engine_results.omg as results;
+use {build_registered_tests_observations}/result_assessment.omg as assess;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {product_publication}/components_wasm.omg as names;
+use {system}/console_process/console_process.omg as cp;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const INITIAL_TEST_IMAGE_BYTES: u64 = 65536u64;
+
+machine u32_to_i32(
+    value: u32
+) -> i32 {
+    match value <= 2147483647u32 {
+        true -> value as i32,
+        false -> {
+            let distance: u32 = 4294967295u32 - value;
+            0i32 - (distance as i32) - 1i32
+        }
+    }
+}
+
+machine native_observation(
+    captured: |native_capture|::Result
+) -> |results|::Native {
+    match captured {
+        |native_capture|::Result::SpawnFailed -> |results|::Native::SpawnFailed,
+        |native_capture|::Result::Incomplete -> |results|::Native::Incomplete,
+        |native_capture|::Result::Observed { status, stdout_length, stderr_length } -> {
+            let exit_obs: |assess|::ProcessExitObservation = match status {
+                |cp|::ExitStatus::Exited { code } -> |assess|::ProcessExitObservation {
+                        kind: |assess|::EXIT_OBS_EXITED,
+                        code_or_signal: u32_to_i32(code)
+                    },
+                |cp|::ExitStatus::Signaled { signal } ->
+                    |assess|::ProcessExitObservation {
+                        kind: |assess|::EXIT_OBS_SIGNALED,
+                        code_or_signal: u32_to_i32(signal)
+                    },
+                |cp|::ExitStatus::Unknown -> |assess|::ProcessExitObservation { kind: |assess|::EXIT_OBS_TERMINATED, code_or_signal: 0i32 }
+            };
+            |results|::Native::Observed {
+                status: exit_obs,
+                stdout_length: stdout_length,
+                stderr_length: stderr_length
+            }
+        }
+    }
+}
+
+machine next_test_image_size(
+    outcome: |executable|::Outcome,
+    current_size: u64
+) -> u64 {
+    transition (outcome in |executable|::Outcome::ImageBufferTooSmall) && current_size > 0 && current_size <= 9223372036854775807u64 {
+        true -> current_size * 2,
+        false -> 0
+    }
+}
+
+public machine run(
+    directory: @|output|::Directory,
+    target: u8,
+    published: |frontend|::ApplicationPublication,
+    emission: @mutable |executable|::Workspace,
+    stdout: @mutable [u8],
+    stderr: @mutable [u8]
+) -> |results|::Native
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    blocks? emit_and_execute_native(
+        directory,
+        target,
+        published.written,
+        published.entry_machine_id,
+        published.fingerprint,
+        emission,
+        INITIAL_TEST_IMAGE_BYTES,
+        stdout,
+        stderr
+    )
+}
+
+machine emit_and_execute_native(
+    directory: @|output|::Directory,
+    target: u8,
+    artifact_length: u64,
+    entry_machine_id: u64,
+    fingerprint: [u8; 32],
+    emission: @mutable |executable|::Workspace,
+    image_size: u64,
+    native_stdout: @mutable [u8],
+    native_stderr: @mutable [u8]
+) -> |results|::Native
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition |input|::allocate(image_size) {
+        |input|::Allocation::Failed -> |results|::Native::EmissionFailed,
+        |input|::Allocation::Ready { buffer as owned } -> {
+            mutable buffer: |input|::Buffer = move owned;
+            let emitted: |executable|::Outcome = |executable|::emit_published_image(
+                artifact_length,
+                target,
+                entry_machine_id,
+                fingerprint,
+                emission,
+                |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable buffer.storage)
+            );
+            let retry_size: u64 = next_test_image_size(emitted, image_size);
+            transition retry_size != 0 {
+                true -> {
+                    |input|::release(move buffer);
+                    blocks? emit_and_execute_native(
+                        directory,
+                        target,
+                        artifact_length,
+                        entry_machine_id,
+                        fingerprint,
+                        emission,
+                        retry_size,
+                        native_stdout,
+                        native_stderr
+                    )
+                },
+                false -> {
+                    let result: |results|::Native = match emitted {
+                        |executable|::Outcome::Ready { length, wit_length as _ } -> {
+                            let bytes: @[u8] = |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage);
+                            match length > 0 && length <= bytes.length {
+                                false -> |results|::Native::EmissionFailed,
+                                true -> blocks? stage_and_run_native(directory, target, @bytes[..length], native_stdout, native_stderr)
+                            }
+                        },
+                        _ -> |results|::Native::EmissionFailed
+                    };
+                    |input|::release(move buffer);
+                    result
+                }
+            }
+        }
+    }
+}
+
+machine stage_and_run_native(
+    directory: @|output|::Directory,
+    target: u8,
+    image: @[u8],
+    native_stdout: @mutable [u8],
+    native_stderr: @mutable [u8]
+) -> |results|::Native
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates? {
+    mutable staged_storage: [u8; 16896];
+    let staged: |names|::WriteNameResult = blocks? |output|::stage_test_executable(directory, target, image, @mutable staged_storage[..]);
+    transition staged.ok && staged.len > 0 && staged.len <= staged_storage.length {
+        false -> |results|::Native::StageFailed,
+        true -> {
+            let executable_path: @[u8] = @staged_storage[..staged.len];
+            let dir_len: u64 = match directory.destination {
+                |output|::Destination::Native { file as _, directory_end, marker_end as _ } ->
+                    match directory_end <= directory.storage.length {
+                        true -> directory_end,
+                        false -> 0u64
+                    },
+                _ -> 0u64
+            };
+            let captured: |native_capture|::Result = blocks? |native_capture|::run(executable_path, @directory.storage[..dir_len], native_stdout, native_stderr);
+            let outcome: |results|::Native = native_observation(captured);
+            blocks? |output|::remove_test_executable(executable_path);
+            outcome
+        }
+    }
+}

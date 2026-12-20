@@ -1,3 +1,4 @@
+use native_admission.omg;
 use {build_evaluation_host_results}/group_streams.omg as streams;
 use comparison_diagnostic.omg as diagnostic;
 use admission.omg;
@@ -342,6 +343,30 @@ machine check_entries(
     mutable metadata: |inspection|::EntryMetadataBuffer;
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable vm: |storage|::InterpreterState;
+    match alpha.written <= bytes.length {
+        false -> check(false),
+        true -> {
+            let artifact: @[u8] = @bytes[..alpha.written];
+            check(|native_admission|::inspect(
+                artifact,
+                alpha,
+                @workspace,
+                @mutable identities[..],
+                @mutable declarations[..],
+                @mutable metadata,
+                @mutable tables
+            ) in |native_admission|::Result::Direct);
+            check(|native_admission|::inspect(
+                artifact,
+                beta,
+                @workspace,
+                @mutable identities[..],
+                @mutable declarations[..],
+                @mutable metadata,
+                @mutable tables
+            ) in |native_admission|::Result::Invalid);
+        }
+    };
     let outcome: |engine|::RunEvent = |entries|::interpret(
         session,
         pool,

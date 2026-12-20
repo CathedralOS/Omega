@@ -62,9 +62,18 @@ joins that request with the [registered names and tags](project_build/entry/acti
 [Selection](../subsystems/compiler/foundation/test-selection/selection.omg)
 validates every operand before writing one decision per registration.
 The [interpreter](project_build/test_groups/entries.omg) and
-[comparison runner](project_build/compare_tests.omg) skip unselected rows
+[Build runner](project_build/build_tests.omg) skip unselected rows
 without renumbering the remaining registrations. The hosted runner currently
 supports direct requirements on one Product page.
+
+For `build --tests`, [engine planning](project_build/test_groups/engine_plan.omg)
+translates Build policies to the scheduler and chooses engines for the target.
+[Native admission](project_build/test_groups/native_admission.omg) checks a direct
+entry without invoking Psi. The [native launcher](project_build/native_test.omg)
+emits, runs and removes one executable. [Result assessment](project_build/test_groups/engine_results.omg)
+requires every started engine to pass its own expectations. With
+`--compare-tests` both observations must also agree. Private filesystems,
+fixture adapters and Wasm launch remain unsupported here.
 
 ## Follow a rewrite request
 

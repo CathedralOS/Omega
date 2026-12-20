@@ -1,0 +1,57 @@
+// Ordinary builds may request native alone. Inspect the published entry
+// without evaluating any instructions on a disabled interpreter. The
+// hosted launcher cannot yet supply service bindings or private resources.
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+
+public data Result [copy] {
+    case Invalid;
+    case Unsupported;
+    case Direct;
+}
+
+public machine inspect(
+    bytes: @[u8],
+    published: |frontend|::ApplicationPublication,
+    workspace: @|frontend|::ApplicationPublicationWorkspace,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declarations: @mutable [u8],
+    metadata: @mutable |inspection|::EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables
+) -> Result {
+    match |inspection|::read_for_execution(bytes, |closed|::default_load_limits(), identities, declarations, metadata, tables) {
+        |inspection|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let length: u64 = summary.sections.semantic_len;
+            transition {
+                !published.ok || published.written != bytes.length || published.entry_machine_id == 0 -> Result::Invalid,
+                start > bytes.length || length > bytes.length - start || summary.matched_seal_count != summary.seal_count -> Result::Invalid,
+                summary.counts.program_entry_contract_count != 0 || !|closed|::digest32_eq(@summary.identity.program_fingerprint, @published.fingerprint) ->
+                    Result::Invalid,
+                _ ->
+                    match summary.entry {
+                        |prefix|::CallableEntry::Machine { id } -> {
+                            transition {
+                                id != published.entry_machine_id -> Result::Invalid,
+                                summary.counts.boundary_machine_count != 0 || |frontend|::published_native_binding_count(workspace) != 0 -> Result::Unsupported,
+                                _ -> {
+                                    let review: |report|::ExecutionReview = |report|::execution_review(@bytes[start..start + length], @summary, tables, 0);
+                                    transition {
+                                        review.can_exit -> Result::Unsupported,
+                                        review.dispatch in |report|::ExecutionCalls::Ready -> Result::Direct,
+                                        _ -> Result::Invalid
+                                    }
+                                }
+                            }
+                        },
+                        _ -> Result::Invalid
+                    }
+            }
+        },
+        _ -> Result::Invalid
+    }
+}
