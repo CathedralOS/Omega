@@ -450,3 +450,81 @@ public machine validate_same_family_record_transport(
     let affine_identical: bool = spec.source_coeff == spec.target_coeff && spec.source_offset == spec.target_offset;
     schema_matches && (affine_identical || spec.has_proved_index_equality)
 }
+
+// --- #24374 Open GenericInstance conformance argument rejection & #24362 open conformance member contracts ---
+
+public const CONF_PARAM_TYPE: u8 = 0u8;
+public const CONF_PARAM_CONST: u8 = 1u8;
+public const CONF_PARAM_VALUE: u8 = 2u8;
+public const CONF_PARAM_ALWAYS_CLOSED_ROLE: u8 = 3u8;
+
+public data PreappliedConformanceArg [copy] {
+    param_kind: u8;
+    is_closed_const_value: bool;
+    is_const_integer_type: bool;
+    is_generic_type_param: bool;
+}
+
+machine preapplied_args_closed_loop(
+    arguments: @[PreappliedConformanceArg],
+    argument_index: u64
+) -> bool
+    reaches none
+    requires argument_index <= arguments.length
+    terminates by arguments.length - argument_index {
+    match argument_index == arguments.length {
+        true -> true,
+        false -> {
+            let entry: PreappliedConformanceArg = arguments[argument_index];
+            let entry_closed: bool = match entry.param_kind {
+                0u8 -> !entry.is_generic_type_param,
+                1u8 -> entry.is_closed_const_value || entry.is_const_integer_type,
+                2u8 -> entry.is_closed_const_value || entry.is_const_integer_type,
+                3u8 -> true,
+                _ -> false
+            };
+            match entry_closed {
+                false -> false,
+                true -> preapplied_args_closed_loop(arguments, argument_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `#24374` `specialization.rs::close_specializations`:
+// accepts pre-applied `GenericInstance` conformance arguments only when every
+// parameter is already closed (rejecting raw open `TypeId` operands leaked into
+// `Const`/`Value` slots and unspecialized `GenericParam` types), failing closed
+// on unknown parameter kinds.
+public machine are_preapplied_conformance_args_closed(
+    arguments: @[PreappliedConformanceArg]
+) -> bool
+    reaches none {
+    preapplied_args_closed_loop(arguments, 0u64)
+}
+
+// Mirrors `#24362` `side_table_lowering.rs`:
+// synthetic open conformance check forms materialize static callback binders as
+// trailing parameters `[base_param_count..total_param_count]` and permit
+// invoking only those trailing callback parameters.
+public machine open_conformance_allows_callback_invocation(
+    parameter_index: u64,
+    base_param_count: u64,
+    total_param_count: u64
+) -> bool
+    reaches none {
+    base_param_count <= total_param_count && parameter_index >= base_param_count && parameter_index < total_param_count
+}
+
+// Mirrors `#24362` `side_table_lowering.rs`:
+// validates conformance member contract lowering with conformance type
+// parameters padded ahead of member `spec_args`.
+public machine open_conformance_member_contracts_admitted(
+    contract_lowering_ok: bool,
+    conformance_type_param_count: u64,
+    member_spec_arg_count: u64,
+    contract_spec_arg_count: u64
+) -> bool
+    reaches none {
+    contract_lowering_ok && contract_spec_arg_count >= conformance_type_param_count && (contract_spec_arg_count - conformance_type_param_count) == member_spec_arg_count
+}

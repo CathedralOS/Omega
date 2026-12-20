@@ -846,3 +846,83 @@ public machine validate_callback_service_ceiling(
         false -> VERDICT_OK
     }
 }
+
+// --- #24205 Static binder contract dependencies and callback result relations ---
+
+public const QUERY_CONTEXT_OK: u8 = 0u8;
+public const QUERY_CONTEXT_OUTSIDE_CONTRACT: u8 = 1u8;
+public const QUERY_CONTEXT_REQUIRES_ON_CONST_BINDER: u8 = 2u8;
+
+public const RESULT_REL_OK: u8 = 0u8;
+public const RESULT_REL_OUTSIDE_CONTRACT: u8 = 1u8;
+public const RESULT_REL_EXPIRED_BY_OVERWRITE: u8 = 2u8;
+public const RESULT_REL_OUT_OF_BOUNDS_BORROW: u8 = 3u8;
+
+// Mirrors `#24205` Stage 03 `calls.rs`:
+// rejects `F::ensures(...)` / `F::requires(...)` outside contract clauses and
+// rejects `F::requires(...)` on `const` generic binders.
+public machine validate_callback_contract_query_context(
+    in_contract_clause: bool,
+    is_requires_query: bool,
+    owner_is_const_generic_binder: bool
+) -> u8
+    reaches none {
+    match {
+        !in_contract_clause -> QUERY_CONTEXT_OUTSIDE_CONTRACT,
+        is_requires_query && owner_is_const_generic_binder -> QUERY_CONTEXT_REQUIRES_ON_CONST_BINDER,
+        _ -> QUERY_CONTEXT_OK
+    }
+}
+
+// Mirrors `#24205` Stage 05 `declarations/signatures.rs`:
+// unmet callback termination premises suppress `TERMINATION_UNCONDITIONAL`, and
+// private `terminates?` wrappers are never promoted to unconditional termination.
+public machine resolve_callback_termination_guarantee(
+    has_unmet_termination_premise: bool,
+    is_private_tentative_wrapper: bool,
+    published_termination: u8
+) -> u8
+    reaches none {
+    match has_unmet_termination_premise || is_private_tentative_wrapper {
+        true -> TERMINATION_NONE,
+        false -> published_termination
+    }
+}
+
+// Mirrors `#24205` Stage 05 `declarations/callback_dependencies.rs` & `boundary_specializations.rs`:
+// checks per-cause `Trap`/`Abort` crash bounds and `suspends?`/`blocks?` ceilings
+// across forwarding/composition/selection callback wrappers.
+public machine check_binder_crash_and_effect_dependencies(
+    binder_allows_trap: bool,
+    binder_allows_abort: bool,
+    callback_causes_trap: bool,
+    callback_causes_abort: bool,
+    binder_suspends: bool,
+    binder_blocks: bool,
+    callback_suspends: bool,
+    callback_blocks: bool
+) -> u8
+    reaches none {
+    match {
+        (callback_causes_trap && !binder_allows_trap) || (callback_causes_abort && !binder_allows_abort) -> VERDICT_REJECT_CRASHES_NONE,
+        (callback_suspends && !binder_suspends) || (callback_blocks && !binder_blocks) -> VERDICT_REJECT_EFFECTS,
+        _ -> VERDICT_OK
+    }
+}
+
+// Mirrors `#24205` Stage 05 opaque `F::ensures(...)` result relations and
+// `ProjectedClauseInput` checks: enforces contract context, entry overwrite
+// expiration, and indexed borrow bounds.
+public machine validate_callback_result_relation_access(
+    in_contract_clause: bool,
+    base_overwritten_on_entry: bool,
+    index_within_borrow_bounds: bool
+) -> u8
+    reaches none {
+    match {
+        !in_contract_clause -> RESULT_REL_OUTSIDE_CONTRACT,
+        base_overwritten_on_entry -> RESULT_REL_EXPIRED_BY_OVERWRITE,
+        !index_within_borrow_bounds -> RESULT_REL_OUT_OF_BOUNDS_BORROW,
+        _ -> RESULT_REL_OK
+    }
+}

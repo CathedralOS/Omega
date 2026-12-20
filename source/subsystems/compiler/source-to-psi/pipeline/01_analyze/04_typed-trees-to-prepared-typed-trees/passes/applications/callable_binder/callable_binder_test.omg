@@ -374,3 +374,28 @@ public machine test_requirement_bindings_spec_symbols_and_service_ceilings()
     assert_true(|cb|::validate_callback_service_ceiling(true, false) == |cb|::VERDICT_OK);
     assert_true(|cb|::validate_callback_service_ceiling(false, true) == |cb|::VERDICT_OK);
 }
+
+// #24205: static binder contract dependencies, per-cause crash/effect checks,
+// termination suppression, and callback result relation validity twins.
+public machine test_binder_contract_dependencies_and_result_relations()
+    satisfies Stage04CallableBinderTests::run
+    crashes? Trap {
+    assert_true(|cb|::validate_callback_contract_query_context(true, false, true) == |cb|::QUERY_CONTEXT_OK);
+    assert_true(|cb|::validate_callback_contract_query_context(false, false, false) == |cb|::QUERY_CONTEXT_OUTSIDE_CONTRACT);
+    assert_true(|cb|::validate_callback_contract_query_context(true, true, true) == |cb|::QUERY_CONTEXT_REQUIRES_ON_CONST_BINDER);
+
+    assert_true(|cb|::resolve_callback_termination_guarantee(false, false, |cb|::TERMINATION_UNCONDITIONAL) == |cb|::TERMINATION_UNCONDITIONAL);
+    assert_true(|cb|::resolve_callback_termination_guarantee(true, false, |cb|::TERMINATION_UNCONDITIONAL) == |cb|::TERMINATION_NONE);
+    assert_true(|cb|::resolve_callback_termination_guarantee(false, true, |cb|::TERMINATION_UNCONDITIONAL) == |cb|::TERMINATION_NONE);
+
+    // Per-cause Trap/Abort and suspends/blocks checks.
+    assert_true(|cb|::check_binder_crash_and_effect_dependencies(true, false, true, false, true, false, true, false) == |cb|::VERDICT_OK);
+    assert_true(|cb|::check_binder_crash_and_effect_dependencies(true, false, false, true, true, false, false, false) == |cb|::VERDICT_REJECT_CRASHES_NONE);
+    assert_true(|cb|::check_binder_crash_and_effect_dependencies(true, true, false, false, false, true, true, false) == |cb|::VERDICT_REJECT_EFFECTS);
+
+    // Callback result relation access checks.
+    assert_true(|cb|::validate_callback_result_relation_access(true, false, true) == |cb|::RESULT_REL_OK);
+    assert_true(|cb|::validate_callback_result_relation_access(false, false, true) == |cb|::RESULT_REL_OUTSIDE_CONTRACT);
+    assert_true(|cb|::validate_callback_result_relation_access(true, true, true) == |cb|::RESULT_REL_EXPIRED_BY_OVERWRITE);
+    assert_true(|cb|::validate_callback_result_relation_access(true, false, false) == |cb|::RESULT_REL_OUT_OF_BOUNDS_BORROW);
+}

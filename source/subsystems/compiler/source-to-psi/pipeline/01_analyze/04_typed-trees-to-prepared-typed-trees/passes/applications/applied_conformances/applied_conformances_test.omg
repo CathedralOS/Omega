@@ -379,3 +379,54 @@ public machine test_conformance_defaults_refinement_and_same_family_transport()
     mismatched_schema.target_schema_id = 51u64;
     assert_true(!|ac|::validate_same_family_record_transport(mismatched_schema));
 }
+
+// #24374 & #24362: open GenericInstance conformance argument rejection,
+// synthetic open-check callback invocation envelopes, and member contract alignment.
+public machine test_open_generic_args_and_open_conformance_contracts()
+    satisfies Stage04AppliedConformancesTests::run
+    crashes? Trap {
+    let closed_args: [|ac|::PreappliedConformanceArg; 3] = [
+        |ac|::PreappliedConformanceArg {
+            param_kind: |ac|::CONF_PARAM_TYPE,
+            is_closed_const_value: false,
+            is_const_integer_type: false,
+            is_generic_type_param: false
+        },
+        |ac|::PreappliedConformanceArg {
+            param_kind: |ac|::CONF_PARAM_CONST,
+            is_closed_const_value: true,
+            is_const_integer_type: false,
+            is_generic_type_param: false
+        },
+        |ac|::PreappliedConformanceArg {
+            param_kind: |ac|::CONF_PARAM_ALWAYS_CLOSED_ROLE,
+            is_closed_const_value: false,
+            is_const_integer_type: false,
+            is_generic_type_param: false
+        }
+    ];
+    assert_true(|ac|::are_preapplied_conformance_args_closed(@closed_args[..]));
+
+    // Open const operand (e.g., `Base + 4` raw TypeId leaked on GenericInstance) is rejected.
+    let open_const_arg: [|ac|::PreappliedConformanceArg; 1] = [|ac|::PreappliedConformanceArg { param_kind: |ac|::CONF_PARAM_CONST, is_closed_const_value: false, is_const_integer_type: false, is_generic_type_param: false }];
+    assert_true(!|ac|::are_preapplied_conformance_args_closed(@open_const_arg[..]));
+
+    // Open type parameter (`GenericParam`) is rejected.
+    let open_type_arg: [|ac|::PreappliedConformanceArg; 1] = [|ac|::PreappliedConformanceArg { param_kind: |ac|::CONF_PARAM_TYPE, is_closed_const_value: false, is_const_integer_type: false, is_generic_type_param: true }];
+    assert_true(!|ac|::are_preapplied_conformance_args_closed(@open_type_arg[..]));
+
+    // Unknown parameter kind fails closed.
+    let unknown_arg: [|ac|::PreappliedConformanceArg; 1] = [|ac|::PreappliedConformanceArg { param_kind: 99u8, is_closed_const_value: true, is_const_integer_type: true, is_generic_type_param: false }];
+    assert_true(!|ac|::are_preapplied_conformance_args_closed(@unknown_arg[..]));
+
+    // Synthetic open-check callback invocation allows only trailing [base..total) params.
+    assert_true(|ac|::open_conformance_allows_callback_invocation(2u64, 2u64, 4u64));
+    assert_true(|ac|::open_conformance_allows_callback_invocation(3u64, 2u64, 4u64));
+    assert_true(!|ac|::open_conformance_allows_callback_invocation(1u64, 2u64, 4u64));
+    assert_true(!|ac|::open_conformance_allows_callback_invocation(4u64, 2u64, 4u64));
+
+    // Member contract spec-arg alignment checks conformance padding + lowering success.
+    assert_true(|ac|::open_conformance_member_contracts_admitted(true, 2u64, 1u64, 3u64));
+    assert_true(!|ac|::open_conformance_member_contracts_admitted(false, 2u64, 1u64, 3u64));
+    assert_true(!|ac|::open_conformance_member_contracts_admitted(true, 2u64, 1u64, 2u64));
+}
