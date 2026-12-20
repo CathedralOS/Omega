@@ -1,5 +1,4 @@
 use packages.omg as pkg;
-use packages_entrypoints.omg as pe;
 
 public trait PackagesTests {
     machine run()
@@ -97,19 +96,20 @@ public machine test_catalog_order_and_witness_bindings()
     require_true(|pkg|::validate_package_catalog(@types[..], @schemas[..], @bad_openings[..], @sites[..], @witnesses[..]) == |pkg|::CAT_INVALID_OPENING);
 
     // Flat witness substitution consistency (`opened_callable_admits`).
+    mutable bindings: [|pkg|::TypePair; 1];
     let opened_w: [u64; 1] = [3u64];
     let consistent_pairs: [|pkg|::TypePair; 2] = [
         |pkg|::TypePair { formal: 3u64, actual: 5u64 },
         |pkg|::TypePair { formal: 3u64, actual: 5u64 }
     ];
-    require_true(|pkg|::bind_witness_substitution(@types[..], @opened_w[..], @consistent_pairs[..]));
+    require_true(|pkg|::bind_witness_substitution(@types[..], @opened_w[..], @consistent_pairs[..], @mutable bindings[..]));
 
     // Conflicting concrete bindings for the same witness (3 -> 5 and 3 -> 1) -> rejected.
     let conflicting_pairs: [|pkg|::TypePair; 2] = [
         |pkg|::TypePair { formal: 3u64, actual: 5u64 },
         |pkg|::TypePair { formal: 3u64, actual: 1u64 }
     ];
-    require_true(!|pkg|::bind_witness_substitution(@types[..], @opened_w[..], @conflicting_pairs[..]));
+    require_true(!|pkg|::bind_witness_substitution(@types[..], @opened_w[..], @conflicting_pairs[..], @mutable bindings[..]));
 }
 
 public machine test_site_ownership_and_event_requirements()
@@ -165,7 +165,8 @@ public machine test_site_ownership_and_event_requirements()
             terminator_enters_package: false
         }
     ];
-    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @ops_ok[..]) == |pkg|::SITE_OK);
+    mutable projected: [|pkg|::ProjectedOrigin; 3];
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @ops_ok[..], @mutable projected[..]) == |pkg|::SITE_OK);
 
     // Duplicate claim on projected descriptor 77 -> SITE_DUPLICATE_PROJECTED_CLAIM.
     let dup_sites: [|pkg|::PackageSiteRow; 2] = [
@@ -179,59 +180,24 @@ public machine test_site_ownership_and_event_requirements()
             projected_id: 77u64
         }
     ];
-    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @dup_sites[..], @ops_ok[..]) == |pkg|::SITE_DUPLICATE_PROJECTED_CLAIM);
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @dup_sites[..], @ops_ok[..], @mutable projected[..]) == |pkg|::SITE_DUPLICATE_PROJECTED_CLAIM);
 
     // Cross-machine opening use -> SITE_WRONG_OPENING_OWNER.
     let wrong_owner_sites: [|pkg|::PackageSiteRow; 1] = [|pkg|::PackageSiteRow { machine_id: 99u64, operation_id: 2u64, event_kind: |pkg|::EVENT_PROJECT, opening_index: 0u64, projected_kind: |pkg|::PROJ_DESCRIPTOR, projected_id: 77u64 }];
-    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @wrong_owner_sites[..], @ops_ok[..]) == |pkg|::SITE_WRONG_OPENING_OWNER);
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @wrong_owner_sites[..], @ops_ok[..], @mutable projected[..]) == |pkg|::SITE_WRONG_OPENING_OWNER);
 
     // EstablishRecord of package schema without Construct site -> SITE_CONSTRUCT_MISSING_SUBSTITUTION.
     let missing_construct: [|pkg|::OperationCheckRow; 1] = [|pkg|::OperationCheckRow { machine_id: 10u64, operation_id: 99u64, is_establish_record: true, result_type: 1u64, is_call_machine: false, callee_id: 0u64, callee_uses_abstract_witness: false, terminator_enters_package: false }];
-    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @missing_construct[..]) == |pkg|::SITE_CONSTRUCT_MISSING_SUBSTITUTION);
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @missing_construct[..], @mutable projected[..]) == |pkg|::SITE_CONSTRUCT_MISSING_SUBSTITUTION);
 
     // CallMachine on projected descriptor 77 without Invoke site -> SITE_INVOKE_MISSING_OPENING.
     let missing_invoke: [|pkg|::OperationCheckRow; 1] = [|pkg|::OperationCheckRow { machine_id: 10u64, operation_id: 88u64, is_establish_record: false, result_type: 0u64, is_call_machine: true, callee_id: 77u64, callee_uses_abstract_witness: false, terminator_enters_package: false }];
-    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @missing_invoke[..]) == |pkg|::SITE_INVOKE_MISSING_OPENING);
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites[..], @missing_invoke[..], @mutable projected[..]) == |pkg|::SITE_INVOKE_MISSING_OPENING);
 }
 
-public machine test_wired_supply_packages_subpackages()
+public machine test_empty_catalog_and_repeated_witness()
     satisfies PackagesTests::run
     crashes? Trap {
-    // 1. construction (`psi_semantics_package_construction`)
-    require_true(|pe|::pkg_validate_checked_store_basic(0u8, true, true, false, true, true) == 0u8);
-    require_true(|pe|::pkg_validate_checked_store_basic(0u8, false, true, false, true, true) == 1u8);
-
-    // 2. field-paths (`package_field_paths`)
-    require_true(|pe|::pkg_select_uniform_array_membership_ok(4u64, 1u64));
-    require_true(!|pe|::pkg_select_uniform_array_membership_ok(0u64, 1u64));
-
-    // 3. opening (`psi_semantics_package_opening`)
-    require_true(|pe|::pkg_primitive_output_storage_ok(0u8, 5u8));
-    require_true(!|pe|::pkg_primitive_output_storage_ok(4u8, 0u8));
-
-    // 4. restoration (`psi_semantics_package_restoration`)
-    require_true(|pe|::pkg_enters_package_fast_skip(false, true, false));
-    require_true(!|pe|::pkg_enters_package_fast_skip(false, false, false));
-
-    // 5. returned (`package_returned`)
-    require_true(|pe|::pkg_lookup_single_returned_referent(1u64, 2u64, 3u64, 42u64, 3u64) == 42u64);
-    require_true(|pe|::pkg_lookup_single_returned_referent(1u64, 2u64, 3u64, 42u64, 9u64) == 0u64);
-
-    // 6. subjects-and-owned (`psi_semantics_package_subjects_and_owned`)
-    require_true(|pe|::pkg_same_storage_at(1u64, false, false, 2u64, false, true, 7u64, true, 7u64));
-    require_true(!|pe|::pkg_same_storage_at(1u64, false, true, 2u64, false, true, 7u64, true, 7u64));
-
-    // 7. substitution (`package_substitution`)
-    let pub_w: [u64; 2] = [10u64, 20u64];
-    let act_w: [u64; 2] = [100u64, 200u64];
-    require_true(|pe|::pkg_lookup_witness_or_zero(@pub_w[..], @act_w[..], 20u64) == 200u64);
-    require_true(|pe|::pkg_lookup_witness_or_zero(@pub_w[..], @act_w[..], 99u64) == 0u64);
-
-    // 8. witnesses (`package_witnesses`)
-    require_true(|pe|::pkg_require_single_copy_evidence(true, true));
-    require_true(!|pe|::pkg_require_single_copy_evidence(true, false));
-
-    // 9. direct module `packages`
     let empty_schemas: [|pkg|::PackageSchemaRow; 0] = [];
     let empty_openings: [|pkg|::PackageOpeningRow; 0] = [];
     let empty_sites: [|pkg|::PackageSiteRow; 0] = [];
@@ -256,7 +222,8 @@ public machine test_wired_supply_packages_subpackages()
             has_requires: false
         }
     ];
-    require_true(|pe|::pkg_validate_package_catalog(@sample_types[..], @empty_schemas[..], @empty_openings[..], @empty_sites[..], @empty_wits[..]) == |pkg|::CAT_OK);
+    require_true(|pkg|::validate_package_catalog(@sample_types[..], @empty_schemas[..], @empty_openings[..], @empty_sites[..], @empty_wits[..]) == |pkg|::CAT_OK);
+    mutable bindings: [|pkg|::TypePair; 1];
     let opened_w: [u64; 1] = [3u64];
     let pairs_ok: [|pkg|::TypePair; 2] = [
         |pkg|::TypePair { formal: 3u64, actual: 5u64 },
@@ -266,8 +233,8 @@ public machine test_wired_supply_packages_subpackages()
         |pkg|::TypePair { formal: 3u64, actual: 5u64 },
         |pkg|::TypePair { formal: 3u64, actual: 1u64 }
     ];
-    require_true(|pe|::pkg_bind_witness_substitution(@sample_types[..], @opened_w[..], @pairs_ok[..]));
-    require_true(!|pe|::pkg_bind_witness_substitution(@sample_types[..], @opened_w[..], @pairs_bad[..]));
+    require_true(|pkg|::bind_witness_substitution(@sample_types[..], @opened_w[..], @pairs_ok[..], @mutable bindings[..]));
+    require_true(!|pkg|::bind_witness_substitution(@sample_types[..], @opened_w[..], @pairs_bad[..], @mutable bindings[..]));
 }
 
 machine fill_witness_types_and_pairs(
@@ -320,42 +287,28 @@ machine fill_projected_sites_40(
     }
 }
 
-public machine test_unbounded_packages_witnesses_and_sites_past_caps()
+public machine test_witness_bindings_and_projection_keys()
     satisfies PackagesTests::run
     crashes? Trap {
-    // 1. bind_witness_substitution_with_scratch scales past MAX_WITNESSES=16 (24 distinct witnesses).
+    // 1. bind_witness_substitution checks distinct bindings (24 distinct witnesses).
     mutable types24: [|pkg|::TypeMeta; 24];
     mutable opened24: [u64; 24];
     mutable pairs24: [|pkg|::TypePair; 24];
     fill_witness_types_and_pairs(@mutable types24[..], @mutable opened24[..], @mutable pairs24[..], 0u64, 24u64);
 
-    mutable bound_pub24: [u64; 24];
-    mutable bound_act24: [u64; 24];
-    require_true(|pe|::pkg_bind_witness_substitution_with_scratch(@types24[..], @opened24[..], @pairs24[..], @mutable bound_pub24[..], @mutable bound_act24[..]));
+    mutable bindings: [|pkg|::TypePair; 24];
+    require_true(|pkg|::bind_witness_substitution(@types24[..], @opened24[..], @pairs24[..], @mutable bindings[..]));
 
     // Negative twin: undersized scratch (23 < 24 witnesses) fails closed.
-    mutable bound_pub23: [u64; 23];
-    require_true(!|pe|::pkg_bind_witness_substitution_with_scratch(
-        @types24[..],
-        @opened24[..],
-        @pairs24[..],
-        @mutable bound_pub23[..],
-        @mutable bound_act24[..]
-    ));
+    require_true(!|pkg|::bind_witness_substitution(@types24[..], @opened24[..], @pairs24[..], @mutable bindings[..23]));
 
     // Negative twin: conflicting binding for witness 23 fails closed.
     mutable conflict_pairs: [|pkg|::TypePair; 25];
     copy_pairs24(@pairs24[..], @mutable conflict_pairs[..], 0u64);
     conflict_pairs[24] = |pkg|::TypePair { formal: 123u64, actual: 200u64 };
-    require_true(!|pe|::pkg_bind_witness_substitution_with_scratch(
-        @types24[..],
-        @opened24[..],
-        @conflict_pairs[..],
-        @mutable bound_pub24[..],
-        @mutable bound_act24[..]
-    ));
+    require_true(!|pkg|::bind_witness_substitution(@types24[..], @opened24[..], @conflict_pairs[..], @mutable bindings[..]));
 
-    // 2. validate_package_sites_with_scratch scales past MAX_ORIGINS=32 (40 projected sites + invoke site).
+    // 2. validate_package_sites checks projected descriptors (40 projected sites + invoke site).
     let schemas: [|pkg|::PackageSchemaRow; 1] = [|pkg|::PackageSchemaRow { record: 1u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
     let openings: [|pkg|::PackageOpeningRow; 1] = [|pkg|::PackageOpeningRow { machine_id: 10u64, record: 1u64, subject_type: 1u64, witnesses_start: 0u64, witnesses_len: 1u64 }];
     mutable sites41: [|pkg|::PackageSiteRow; 41];
@@ -370,45 +323,21 @@ public machine test_unbounded_packages_witnesses_and_sites_past_caps()
     };
     let invoke_last_ok: [|pkg|::OperationCheckRow; 1] = [|pkg|::OperationCheckRow { machine_id: 10u64, operation_id: 41u64, is_establish_record: false, result_type: 0u64, is_call_machine: true, callee_id: 539u64, callee_uses_abstract_witness: false, terminator_enters_package: false }];
 
-    mutable proj_m40: [u64; 40];
-    mutable proj_k40: [u8; 40];
-    mutable proj_i40: [u64; 40];
-    require_true(|pe|::pkg_validate_package_sites_with_scratch(
-        @schemas[..],
-        @openings[..],
-        @sites41[..],
-        @invoke_last_ok[..],
-        @mutable proj_m40[..],
-        @mutable proj_k40[..],
-        @mutable proj_i40[..]
-    ) == |pkg|::SITE_OK);
+    mutable projected: [|pkg|::ProjectedOrigin; 40];
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites41[..], @invoke_last_ok[..], @mutable projected[..]) == |pkg|::SITE_OK);
 
     // Negative twin: calling 40th projected descriptor (539) without Invoke site fails closed.
     let invoke_last_missing: [|pkg|::OperationCheckRow; 1] = [|pkg|::OperationCheckRow { machine_id: 10u64, operation_id: 99u64, is_establish_record: false, result_type: 0u64, is_call_machine: true, callee_id: 539u64, callee_uses_abstract_witness: false, terminator_enters_package: false }];
-    require_true(|pe|::pkg_validate_package_sites_with_scratch(
-        @schemas[..],
-        @openings[..],
-        @sites41[..],
-        @invoke_last_missing[..],
-        @mutable proj_m40[..],
-        @mutable proj_k40[..],
-        @mutable proj_i40[..]
-    ) == |pkg|::SITE_INVOKE_MISSING_OPENING);
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites41[..], @invoke_last_missing[..], @mutable projected[..]) == |pkg|::SITE_INVOKE_MISSING_OPENING);
 
     // Negative twin: undersized projected-origin scratch (39 < 40) fails closed.
-    mutable proj_m39: [u64; 39];
-    require_true(|pe|::pkg_validate_package_sites_with_scratch(
-        @schemas[..],
-        @openings[..],
-        @sites41[..],
-        @invoke_last_ok[..],
-        @mutable proj_m39[..],
-        @mutable proj_k40[..],
-        @mutable proj_i40[..]
-    ) == |pkg|::SITE_DUPLICATE_PROJECTED_CLAIM);
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites41[..], @invoke_last_ok[..], @mutable projected[..39]) == |pkg|::SITE_PROJECTION_SPACE_EXHAUSTED);
 
-    // Legacy facade wrapper still fails closed past MAX_ORIGINS=32.
-    require_true(|pe|::pkg_validate_package_sites(@schemas[..], @openings[..], @sites41[..], @invoke_last_ok[..]) == |pkg|::SITE_DUPLICATE_PROJECTED_CLAIM);
+    // Duplicate claims remain distinct from running out of output storage.
+    sites41[39].projected_id = sites41[0].projected_id;
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites41[..], @invoke_last_ok[..], @mutable projected[..39]) == |pkg|::SITE_DUPLICATE_PROJECTED_CLAIM);
+    sites41[39].projected_kind = |pkg|::PROJ_OWNER;
+    require_true(|pkg|::validate_package_sites(@schemas[..], @openings[..], @sites41[..], @invoke_last_ok[..], @mutable projected[..]) == |pkg|::SITE_OK);
 
     machine copy_pairs24(
         src: @[|pkg|::TypePair],
