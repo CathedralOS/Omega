@@ -109,6 +109,90 @@ impl<'input> SideTableTyper<'input> {
                 continue;
             };
             let Some(implemented) = self.resolved.conformance_trait(supplied) else {
+                // Forwarded `const O: Trait<...>` generic parameter from the enclosing machine.
+                let arg_span = argument
+                    .selected_members(self.ast)
+                    .last()
+                    .map(|ident| ident.source_span())
+                    .unwrap_or(span);
+                let supplied_leaf = argument
+                    .selected_members(self.ast)
+                    .last()
+                    .map(|ident| ident.as_str(self.ast))
+                    .unwrap_or("");
+                let forwarded_const_ty = self
+                    .active_generic_params
+                    .iter()
+                    .rev()
+                    .find(|param| {
+                        param.param_symbol == Some(supplied) || param.param_name == supplied_leaf
+                    })
+                    .and_then(|param| param.const_type);
+                if let Some(param_const_ty) = forwarded_const_ty
+                    && let Some(param_row) = self.typed.type_pool.row(param_const_ty)
+                    && matches!(param_row.kind, TypeKind::Data | TypeKind::GenericInstance)
+                    && let Some(supplied_trait) = SymbolId::new(param_row.data_first)
+                    && let Some(supplied_trait_name) = self
+                        .trait_schemas
+                        .iter()
+                        .find(|schema| schema.symbol_id == supplied_trait.raw())
+                        .map(|schema| schema.name.clone())
+                {
+                    if !self.trait_inherits_or_equals(supplied_trait, required_trait) {
+                        self.record_diagnostic(
+                            TypeRefusalKind::ContractMismatch,
+                            arg_span,
+                            None,
+                            None,
+                            format!(
+                                "`{supplied_leaf}` implements `{supplied_trait_name}`, which belongs to another declared schema than `{required_name}` (ConformanceMismatch)"
+                            ),
+                        );
+                    } else if trait_row.kind == TypeKind::GenericInstance
+                        && param_row.kind == TypeKind::GenericInstance
+                        && supplied_trait == required_trait
+                    {
+                        let required_args: Vec<TypeId> = self
+                            .typed
+                            .type_pool
+                            .arguments_slice(trait_row.data_second, trait_row.data_third)
+                            .to_vec()
+                            .into_iter()
+                            .filter_map(TypeId::new)
+                            .map(|arg| {
+                                substitute_type(
+                                    &mut self.typed.type_pool,
+                                    arg,
+                                    &effective_call_bindings,
+                                )
+                            })
+                            .collect();
+                        let supplied_args: Vec<TypeId> = self
+                            .typed
+                            .type_pool
+                            .arguments_slice(param_row.data_second, param_row.data_third)
+                            .to_vec()
+                            .into_iter()
+                            .filter_map(TypeId::new)
+                            .collect();
+                        let args_ok = required_args.len() == supplied_args.len()
+                            && required_args
+                                .iter()
+                                .zip(supplied_args.iter())
+                                .all(|(&req, &act)| self.const_arguments_compatible(req, act));
+                        if !args_ok {
+                            self.record_diagnostic(
+                                TypeRefusalKind::ContractMismatch,
+                                arg_span,
+                                None,
+                                None,
+                                format!(
+                                    "cannot prove same-family record indices are equal for `{supplied_leaf}` (ConformanceMismatch)"
+                                ),
+                            );
+                        }
+                    }
+                }
                 continue;
             };
             let arg_span = argument
@@ -649,7 +733,10 @@ impl<'input> SideTableTyper<'input> {
         if let [accessor_raw, value_raw] = explicit_args.as_slice()
             && let (Some(accessor_ty), Some(value_ty)) =
                 (TypeId::new(*accessor_raw), TypeId::new(*value_raw))
-            && matches!(callee_name.rsplit("::").next().unwrap_or(callee_name), "read" | "write" | "take" | "swap")
+            && matches!(
+                callee_name.rsplit("::").next().unwrap_or(callee_name),
+                "read" | "write" | "take" | "swap"
+            )
             && let Some(acc_row) = self.typed.type_pool.row(accessor_ty)
             && acc_row.kind == TypeKind::GenericInstance
             && acc_row.data_third == 1

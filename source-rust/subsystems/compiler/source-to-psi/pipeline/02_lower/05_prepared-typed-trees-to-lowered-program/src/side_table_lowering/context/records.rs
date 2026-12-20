@@ -706,10 +706,28 @@ impl<'a> SideTableContext<'a> {
         } else {
             let formatted_args: Vec<String> = type_args
                 .iter()
-                .map(|&raw_arg| format!("#{raw_arg}"))
+                .map(|&raw_arg| {
+                    let (canonical, _) = self.canonicalize_generic_arg(raw_arg, &[], 0);
+                    match canonical {
+                        super::CanonicalGenericArg::ConstU64(value) => value.to_string(),
+                        super::CanonicalGenericArg::ConstBool(flag) => flag.to_string(),
+                        super::CanonicalGenericArg::Raw(raw) => format!("#{raw}"),
+                        other => format!("{other:?}"),
+                    }
+                })
                 .collect();
             format!("{base_name}<{}>", formatted_args.join(", "))
         };
+        if let Some(&(existing_id, _)) = self
+            .trait_records
+            .iter()
+            .find(|(_, existing_name)| *existing_name == trait_name)
+        {
+            if let Some(type_id) = cache_type_id {
+                self.bind_type_record(type_id, existing_id);
+            }
+            return Ok(existing_id);
+        }
 
         // Collect all machine signatures declared on this trait and its parent traits,
         // carrying each trait's concrete type arguments along inheritance edges.
@@ -1041,14 +1059,18 @@ impl<'a> SideTableContext<'a> {
             let field_name = field.name.as_str(self.syntax).to_owned();
             if field.relevance == language_core::BindingRelevance::Erased {
                 let pos = fields.len() + erased_fields.len();
-                erased_fields.push(self.erased_scalar_field(
-                    machine_id,
-                    field_name,
-                    field.type_reference,
-                    &field_args,
-                    None,
-                    pos,
-                )?);
+                if field.mathematical_type.is_some() {
+                    erased_fields.push(self.erased_evidence_field(field_name, None, pos));
+                } else {
+                    erased_fields.push(self.erased_scalar_field(
+                        machine_id,
+                        field_name,
+                        field.type_reference,
+                        &field_args,
+                        None,
+                        pos,
+                    )?);
+                }
                 continue;
             }
             let field_type_id =
@@ -1226,6 +1248,24 @@ impl<'a> SideTableContext<'a> {
             let name = param.as_str(self.syntax);
             !used_lifetimes.iter().any(|used| used == name)
         })
+    }
+
+    pub(super) fn erased_evidence_field(
+        &mut self,
+        identity: String,
+        case: Option<usize>,
+        position: usize,
+    ) -> crate::body::ErasedField {
+        crate::body::ErasedField {
+            id: self.allocate_field_id(),
+            type_identity: format!("evidence:{identity}"),
+            identity,
+            value_type: ValueType::plain(ScalarType::Boolean),
+            evidence: true,
+            value_parameter: None,
+            case,
+            position,
+        }
     }
 
     pub(super) fn erased_scalar_field(
@@ -1474,14 +1514,20 @@ impl<'a> SideTableContext<'a> {
                     continue;
                 };
                 if field.relevance == language_core::BindingRelevance::Erased {
-                    erased.push(self.erased_scalar_field(
-                        machine_id,
-                        field.name.as_str(self.syntax).to_owned(),
-                        field.type_reference,
-                        type_args,
-                        None,
-                        fields.len() + erased.len(),
-                    )?);
+                    let field_name = field.name.as_str(self.syntax).to_owned();
+                    let pos = fields.len() + erased.len();
+                    if field.mathematical_type.is_some() {
+                        erased.push(self.erased_evidence_field(field_name, None, pos));
+                    } else {
+                        erased.push(self.erased_scalar_field(
+                            machine_id,
+                            field_name,
+                            field.type_reference,
+                            type_args,
+                            None,
+                            pos,
+                        )?);
+                    }
                     continue;
                 }
                 let field_type_id =

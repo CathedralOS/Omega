@@ -238,6 +238,38 @@ impl<'input> SideTableTyper<'input> {
         for (supplied, required, span) in pending {
             self.check_operational_refinements(supplied, required, span);
         }
+        let pending_selections = std::mem::take(&mut self.pending_selection_checks);
+        for (source_conf, required_trait, required_args, span) in pending_selections {
+            let source_key = self
+                .conformance_keys
+                .iter()
+                .find(|key| key.alias_symbol == Some(source_conf))
+                .cloned();
+            if let Some(source_key) = source_key {
+                let trait_ok = SymbolId::new(source_key.trait_symbol).is_some_and(|src_trait| {
+                    self.trait_inherits_or_equals(src_trait, required_trait)
+                });
+                let args_ok = if source_key.trait_symbol == required_trait.raw() {
+                    source_key.argument_types.len() == required_args.len()
+                        && required_args
+                            .iter()
+                            .zip(source_key.argument_types.iter())
+                            .all(|(&req, &src)| self.const_arguments_compatible(req, src))
+                } else {
+                    trait_ok
+                };
+                if !trait_ok || !args_ok {
+                    self.record_diagnostic(
+                        TypeRefusalKind::ContractMismatch,
+                        span,
+                        None,
+                        None,
+                        "selected conformance member does not satisfy this requirement application"
+                            .to_owned(),
+                    );
+                }
+            }
+        }
         self.check_boundary_retained_custody();
     }
 
@@ -1038,6 +1070,7 @@ impl<'input> SideTableTyper<'input> {
                             field_name,
                             field_type,
                             field_type_ref: field.type_reference,
+                            is_mathematical_evidence: field.mathematical_type.is_some(),
                         });
                     }
                     field_index = field_index.saturating_add(1);
@@ -1153,6 +1186,7 @@ impl<'input> SideTableTyper<'input> {
                     field_name: field.name.as_str(self.ast),
                     field_type,
                     field_type_ref: field.type_reference,
+                    is_mathematical_evidence: field.mathematical_type.is_some(),
                 });
             }
         }
@@ -1743,19 +1777,30 @@ impl<'input> SideTableTyper<'input> {
                             blocks: OperationalModality::Never,
                             suspends: OperationalModality::Never,
                         };
-                        if let Some(target) = self.resolved.selected_machine(member)
-                            && let Some(selected) =
+                        if let Some(target) = self.resolved.selected_machine(member) {
+                            if let Some(source_conf) =
+                                self.resolved.conformance_member_owner(target)
+                                && let Some(required_trait_sym) = SymbolId::new(trait_symbol)
+                            {
+                                self.pending_selection_checks.push((
+                                    source_conf,
+                                    required_trait_sym,
+                                    lowered_trait_args.clone(),
+                                    requirement.source_span(),
+                                ));
+                            } else if let Some(selected) =
                                 self.ast.root_item_handles().iter().copied().find(|&item| {
                                     self.resolved.item_symbol(self.dense_index, item)
                                         == Some(target)
                                 })
-                            && let Item::Machine(machine) = self.ast.items.item(selected)
-                        {
-                            self.check_termination_promise(signature_handle, machine);
-                            selected_effects = MethodEffects {
-                                blocks: machine.block_modality,
-                                suspends: machine.suspend_modality,
-                            };
+                                && let Item::Machine(machine) = self.ast.items.item(selected)
+                            {
+                                self.check_termination_promise(signature_handle, machine);
+                                selected_effects = MethodEffects {
+                                    blocks: machine.block_modality,
+                                    suspends: machine.suspend_modality,
+                                };
+                            }
                         }
                         let signature = substitute_type(
                             &mut self.typed.type_pool,

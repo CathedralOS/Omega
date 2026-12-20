@@ -320,6 +320,7 @@ fn new_typer<'input>(
         conformance_member_types: Vec::new(),
         conformance_identities: FlatFnvMap::new(),
         pending_operational_refinement_checks: Vec::new(),
+        pending_selection_checks: Vec::new(),
         domain_carrier_types: FlatFnvMap::new(),
         owner_lifetime_counts: FlatFnvMap::new(),
         active_lifetimes: Vec::new(),
@@ -334,6 +335,7 @@ fn new_typer<'input>(
         constant_depth: 0,
         case_type_equations: Vec::new(),
         active_type_equations: Vec::new(),
+        active_const_equations: Vec::new(),
         active_match_variants: Vec::new(),
         state_domain_constraints: Vec::new(),
         top_level_machines: Vec::new(),
@@ -385,6 +387,157 @@ struct DataFieldEntry<'input> {
     field_name: &'input str,
     field_type: TypeId,
     field_type_ref: TypeReferenceHandle,
+    is_mathematical_evidence: bool,
+}
+
+/// Canonical affine linear form `constant + sum(coeff * var)` over active `const` generic parameters
+/// (each keyed as `((owner_symbol as u64) << 32) | (param_index as u64)`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct AffineLinearExpr {
+    pub(super) constant: i128,
+    pub(super) terms: Vec<(u64, i128)>,
+}
+
+impl AffineLinearExpr {
+    pub(super) fn from_const(value: i128) -> Self {
+        Self {
+            constant: value,
+            terms: Vec::new(),
+        }
+    }
+
+    pub(super) fn from_var(owner_symbol: u32, param_index: u32) -> Self {
+        let key = ((owner_symbol as u64) << 32) | (param_index as u64);
+        Self {
+            constant: 0,
+            terms: vec![(key, 1)],
+        }
+    }
+
+    pub(super) fn is_zero(&self) -> bool {
+        self.constant == 0 && self.terms.is_empty()
+    }
+
+    pub(super) fn normalize(&mut self) {
+        self.terms.sort_unstable_by_key(|&(var, _)| var);
+        let mut merged: Vec<(u64, i128)> = Vec::with_capacity(self.terms.len());
+        for &(var, coeff) in &self.terms {
+            if let Some(last) = merged.last_mut()
+                && last.0 == var
+            {
+                last.1 = last.1.saturating_add(coeff);
+            } else {
+                merged.push((var, coeff));
+            }
+        }
+        merged.retain(|&(_, coeff)| coeff != 0);
+        self.terms = merged;
+        // Reduce by GCD to keep coefficients small under repeated elimination.
+        let mut divisor = self.constant.unsigned_abs();
+        for &(_, coeff) in &self.terms {
+            divisor = gcd_u128(divisor, coeff.unsigned_abs());
+        }
+        if divisor > 1 {
+            let signed_div = divisor as i128;
+            self.constant /= signed_div;
+            for (_, coeff) in &mut self.terms {
+                *coeff /= signed_div;
+            }
+        }
+    }
+
+    pub(super) fn add(&self, other: &Self) -> Option<Self> {
+        let mut result = Self {
+            constant: self.constant.checked_add(other.constant)?,
+            terms: Vec::with_capacity(self.terms.len() + other.terms.len()),
+        };
+        result.terms.extend_from_slice(&self.terms);
+        result.terms.extend_from_slice(&other.terms);
+        result.normalize();
+        Some(result)
+    }
+
+    pub(super) fn sub(&self, other: &Self) -> Option<Self> {
+        let mut result = Self {
+            constant: self.constant.checked_sub(other.constant)?,
+            terms: Vec::with_capacity(self.terms.len() + other.terms.len()),
+        };
+        result.terms.extend_from_slice(&self.terms);
+        for &(var, coeff) in &other.terms {
+            result.terms.push((var, coeff.checked_neg()?));
+        }
+        result.normalize();
+        Some(result)
+    }
+
+    pub(super) fn scale(&self, factor: i128) -> Option<Self> {
+        if factor == 0 {
+            return Some(Self::default());
+        }
+        let mut terms = Vec::with_capacity(self.terms.len());
+        for &(var, coeff) in &self.terms {
+            terms.push((var, coeff.checked_mul(factor)?));
+        }
+        let mut result = Self {
+            constant: self.constant.checked_mul(factor)?,
+            terms,
+        };
+        result.normalize();
+        Some(result)
+    }
+
+    fn eliminate_with(&mut self, pivot: &Self) {
+        let Some(&(pivot_var, pivot_coeff)) = pivot.terms.first() else {
+            return;
+        };
+        let Some(&(_, self_coeff)) = self.terms.iter().find(|&&(var, _)| var == pivot_var) else {
+            return;
+        };
+        let Some(scaled_self) = self.scale(pivot_coeff) else {
+            return;
+        };
+        let Some(scaled_pivot) = pivot.scale(self_coeff) else {
+            return;
+        };
+        if let Some(reduced) = scaled_self.sub(&scaled_pivot) {
+            *self = reduced;
+        }
+    }
+
+    pub(super) fn is_zero_modulo(&self, equations: &[Self]) -> bool {
+        let mut current = self.clone();
+        current.normalize();
+        if current.is_zero() {
+            return true;
+        }
+        if equations.is_empty() {
+            return false;
+        }
+        let mut basis: Vec<Self> = Vec::with_capacity(equations.len());
+        for eq in equations {
+            let mut row = eq.clone();
+            row.normalize();
+            for pivot in &basis {
+                row.eliminate_with(pivot);
+            }
+            if !row.is_zero() && !row.terms.is_empty() {
+                basis.push(row);
+            }
+        }
+        for pivot in &basis {
+            current.eliminate_with(pivot);
+        }
+        current.is_zero()
+    }
+}
+
+fn gcd_u128(mut first: u128, mut second: u128) -> u128 {
+    while second != 0 {
+        let rem = first % second;
+        first = second;
+        second = rem;
+    }
+    first
 }
 
 #[derive(Debug, Clone)]
@@ -652,6 +805,7 @@ struct SideTableTyper<'input> {
     conformance_member_types: Vec<ConformanceMethod>,
     conformance_identities: FlatFnvMap<u32, ConformanceValueIdentity>,
     pending_operational_refinement_checks: Vec<(SymbolId, SymbolId, SourceSpan)>,
+    pending_selection_checks: Vec<(SymbolId, SymbolId, Vec<TypeId>, SourceSpan)>,
     domain_carrier_types: FlatFnvMap<u32, TypeId>,
 
     // Active state lifetime and return-type tracking.
@@ -670,6 +824,7 @@ struct SideTableTyper<'input> {
     constant_depth: usize,
     case_type_equations: Vec<CaseTypeEquationEntry>,
     active_type_equations: Vec<(TypeId, TypeId)>,
+    active_const_equations: Vec<AffineLinearExpr>,
     active_match_variants: Vec<(u32, String)>,
     state_domain_constraints: Vec<(u32, u32, Vec<TypeId>)>,
 
