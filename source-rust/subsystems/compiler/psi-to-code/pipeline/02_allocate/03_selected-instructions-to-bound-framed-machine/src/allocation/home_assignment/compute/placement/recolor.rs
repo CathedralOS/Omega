@@ -74,16 +74,11 @@ impl<'errors> Unplaced<'errors> {
 fn candidates<'domain>(
     domain: &'domain AllocationDomain<'_>,
 ) -> impl Iterator<Item = RegisterViewId> + 'domain {
-    let mut mask = domain.candidates_mask;
-    std::iter::from_fn(move || {
-        if mask == 0 {
-            return None;
-        }
-        let view = RegisterViewId(mask.trailing_zeros() as u16);
-        mask &= mask - 1;
-        Some(view)
-    })
-    .chain(domain.candidates.iter().copied())
+    domain
+        .candidates_mask
+        .iter_ones()
+        .map(RegisterViewId)
+        .chain(domain.candidates.iter().copied())
 }
 
 fn assign(
@@ -115,7 +110,9 @@ impl Exchange<'_, '_> {
     ) -> Option<bool> {
         self.remaining = self.remaining.checked_sub(1)?;
         Some(if self.conflicts.uses_bitmasks() {
-            self.conflicts.conflict_mask(pair, other) & (1u128 << view.0) != 0
+            self.conflicts
+                .conflict_mask(pair, other)
+                .contains(usize::from(view.0))
         } else {
             self.conflicts.conflicts_with_pair(pair, view, other)
         })

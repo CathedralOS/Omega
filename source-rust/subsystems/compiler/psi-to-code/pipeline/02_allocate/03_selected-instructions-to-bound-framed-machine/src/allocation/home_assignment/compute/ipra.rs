@@ -33,105 +33,7 @@ use selected_instructions::{
 use semantic_vocabulary::MachineId;
 use target::Architecture;
 
-/// Compact dense bitset indexed by `RegisterUnitId(u16)`.
-///
-/// Covers units `0..128` inline on the stack with zero heap allocations
-/// (sufficient for all x86-64 and AArch64 register files), spilling into
-/// `overflow` only if a register model defines unit IDs `>= 128`.
-#[derive(Debug, Clone, Default)]
-struct UnitBitSet {
-    inline: [u64; 2],
-    overflow: Vec<u64>,
-}
-
-impl UnitBitSet {
-    #[inline]
-    fn insert(&mut self, unit: RegisterUnitId) {
-        let idx = usize::from(unit.0);
-        let word = idx >> 6;
-        let bit = 1u64 << (idx & 63);
-        if word < 2 {
-            self.inline[word] |= bit;
-        } else {
-            let overflow_idx = word - 2;
-            if self.overflow.len() <= overflow_idx {
-                self.overflow.resize(overflow_idx + 1, 0);
-            }
-            self.overflow[overflow_idx] |= bit;
-        }
-    }
-
-    #[inline]
-    fn contains(&self, unit: RegisterUnitId) -> bool {
-        let idx = usize::from(unit.0);
-        let word = idx >> 6;
-        let bit = 1u64 << (idx & 63);
-        if word < 2 {
-            (self.inline[word] & bit) != 0
-        } else {
-            self.overflow.get(word - 2).is_some_and(|&w| (w & bit) != 0)
-        }
-    }
-
-    #[inline]
-    fn extend_slice(&mut self, units: &[RegisterUnitId]) {
-        for &unit in units {
-            self.insert(unit);
-        }
-    }
-
-    #[inline]
-    fn union_with(&mut self, other: &Self) {
-        self.inline[0] |= other.inline[0];
-        self.inline[1] |= other.inline[1];
-        if other.overflow.len() > self.overflow.len() {
-            self.overflow.resize(other.overflow.len(), 0);
-        }
-        for (dst, &src) in self.overflow.iter_mut().zip(&other.overflow) {
-            *dst |= src;
-        }
-    }
-
-    #[inline]
-    fn subtract(&mut self, other: &Self) {
-        self.inline[0] &= !other.inline[0];
-        self.inline[1] &= !other.inline[1];
-        for (dst, &src) in self.overflow.iter_mut().zip(&other.overflow) {
-            *dst &= !src;
-        }
-    }
-
-    #[inline]
-    fn is_disjoint(&self, other: &Self) -> bool {
-        if ((self.inline[0] & other.inline[0]) | (self.inline[1] & other.inline[1])) != 0 {
-            return false;
-        }
-        for (&lhs, &rhs) in self.overflow.iter().zip(&other.overflow) {
-            if (lhs & rhs) != 0 {
-                return false;
-            }
-        }
-        true
-    }
-
-    fn to_sorted_vec(&self) -> Vec<RegisterUnitId> {
-        let mut count = self.inline[0].count_ones() + self.inline[1].count_ones();
-        for &w in &self.overflow {
-            count += w.count_ones();
-        }
-        let mut out = Vec::with_capacity(count as usize);
-        for (word_idx, &word_val) in self.inline.iter().chain(&self.overflow).enumerate() {
-            let mut bits = word_val;
-            let base = (word_idx * 64) as u16;
-            while bits != 0 {
-                let tz = bits.trailing_zeros() as u16;
-                out.push(RegisterUnitId(base + tz));
-                bits &= bits - 1;
-            }
-        }
-        out
-    }
-}
+use crate::register_mask::{RegisterMask, UnitBitSet};
 
 /// Bottom-up (callee-before-caller) allocation order over `SelectedInstructionPlan`.
 #[derive(Debug, Clone)]
@@ -390,20 +292,22 @@ pub(crate) struct IpraContext {
 
 #[derive(Debug, Clone)]
 struct ArgumentViews {
-    mask: u128,
+    mask: RegisterMask,
     views: Vec<bool>,
 }
 
 impl ArgumentViews {
     fn new(environment: &ValidatedTargetRegisterEnvironment, private_windows_x64: bool) -> Self {
         let model = environment.physical().model();
-        let mut mask = 0;
-        let mut views = vec![false; model.views.len()];
+        let mut mask = RegisterMask::EMPTY;
+        let mut views = Vec::new();
         for (index, view) in model.views.iter().enumerate() {
             if is_abi_argument_view_name(environment.target(), private_windows_x64, &view.name) {
-                views[index] = true;
-                if index < 128 {
-                    mask |= 1u128 << index;
+                if index < RegisterMask::CAPACITY {
+                    mask.set(index);
+                } else {
+                    views.resize(index + 1, false);
+                    views[index] = true;
                 }
             }
         }
@@ -560,7 +464,7 @@ impl IpraContext {
         &self,
         plan: &SelectedInstructionPlan,
         machine: MachineId,
-    ) -> (u128, &[bool]) {
+    ) -> (RegisterMask, &[bool]) {
         let arguments = self
             .private_windows_arguments
             .as_ref()
@@ -1914,11 +1818,11 @@ mod tests {
         let native = ArgumentViews::new(&windows, false);
         let system_v = ArgumentViews::new(&linux, false);
         assert_eq!(private.mask, system_v.mask);
-        assert_eq!(private.views, system_v.views);
+        assert!(private.views.is_empty() && system_v.views.is_empty());
         for name in ["rdi", "edi", "rsi", "esi", "xmm4", "xmm7"] {
             let index = usize::from(windows.physical().model().view_named(name).unwrap().id.0);
-            assert!(private.views[index], "{name}");
-            assert!(!native.views[index], "{name}");
+            assert!(private.mask.contains(index), "{name}");
+            assert!(!native.mask.contains(index), "{name}");
         }
     }
 

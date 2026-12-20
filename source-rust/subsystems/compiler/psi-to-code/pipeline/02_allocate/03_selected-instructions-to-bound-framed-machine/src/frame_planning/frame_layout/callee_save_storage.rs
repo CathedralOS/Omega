@@ -1,6 +1,7 @@
 // Derives abstract callee-save storage slots from allocated preservation requirements and the target storage catalog.
 
 use super::*;
+use crate::register_mask::RegisterMask;
 
 /// Derive callee-save storage. Only a body that retains its stage inputs
 /// (`audit`) replays the derivation through frame admission; every build keeps
@@ -50,16 +51,16 @@ fn derive_storage_function(
             slots: Vec::new(),
         });
     }
-    // Fast-path bitmask over unit ids < 128 so we skip untouched catalog groups
+    // Fast-path bitmask over unit ids < 256 so we skip untouched catalog groups
     // without scanning `modified_units` per group; wider unit ids fall back to
     // the linear containment check below.
-    let mut modified_mask = 0u128;
-    let mut all_below_128 = true;
+    let mut modified_mask = RegisterMask::EMPTY;
+    let mut all_inline = true;
     for requirement in &source.modified_units {
-        if usize::from(requirement.unit.0) < 128 {
-            modified_mask |= 1u128 << requirement.unit.0;
+        if usize::from(requirement.unit.0) < RegisterMask::CAPACITY {
+            modified_mask.set(usize::from(requirement.unit.0));
         } else {
-            all_below_128 = false;
+            all_inline = false;
             break;
         }
     }
@@ -67,11 +68,11 @@ fn derive_storage_function(
     let mut area = FrameArea::empty();
     let mut matched_count = 0_usize;
     for group in &catalog.catalog().groups {
-        if all_below_128
-            && !group
-                .preserved_units
-                .iter()
-                .any(|unit| usize::from(unit.0) < 128 && (modified_mask & (1u128 << unit.0)) != 0)
+        if all_inline
+            && !group.preserved_units.iter().any(|unit| {
+                usize::from(unit.0) < RegisterMask::CAPACITY
+                    && modified_mask.contains(usize::from(unit.0))
+            })
         {
             continue;
         }

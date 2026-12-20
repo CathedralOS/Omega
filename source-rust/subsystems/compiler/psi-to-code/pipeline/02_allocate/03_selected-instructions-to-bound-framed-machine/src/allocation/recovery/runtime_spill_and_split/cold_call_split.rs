@@ -23,48 +23,7 @@ use crate::allocation::ValidatedSelectedAnalysis;
 use crate::allocation::assignment::same_home::SameHomeComponents;
 use crate::allocation::rewrites::settlement_gaps;
 
-#[derive(Debug, Clone, Default)]
-struct UnitBitSet {
-    inline: [u64; 2], // Covers unit IDs 0..128 (all x86-64/AArch64 units) with zero heap allocation.
-    overflow: Vec<u64>, // Spill words for unit IDs >= 128.
-}
-
-impl UnitBitSet {
-    #[inline]
-    fn insert(&mut self, unit: RegisterUnitId) {
-        let idx = usize::from(unit.0);
-        let word = idx >> 6;
-        let bit = 1u64 << (idx & 63);
-        if word < 2 {
-            self.inline[word] |= bit;
-        } else {
-            let overflow_idx = word - 2;
-            if self.overflow.len() <= overflow_idx {
-                self.overflow.resize(overflow_idx + 1, 0);
-            }
-            self.overflow[overflow_idx] |= bit;
-        }
-    }
-
-    #[inline]
-    fn contains(&self, unit: RegisterUnitId) -> bool {
-        let idx = usize::from(unit.0);
-        let word = idx >> 6;
-        let bit = 1u64 << (idx & 63);
-        if word < 2 {
-            (self.inline[word] & bit) != 0
-        } else {
-            self.overflow.get(word - 2).is_some_and(|&w| (w & bit) != 0)
-        }
-    }
-
-    #[inline]
-    fn extend_slice(&mut self, units: &[RegisterUnitId]) {
-        for &unit in units {
-            self.insert(unit);
-        }
-    }
-}
+use crate::register_mask::UnitBitSet;
 
 fn is_body_call_with_clobbers(inst: &SelectedInstruction) -> bool {
     !inst.clobbers.is_empty()

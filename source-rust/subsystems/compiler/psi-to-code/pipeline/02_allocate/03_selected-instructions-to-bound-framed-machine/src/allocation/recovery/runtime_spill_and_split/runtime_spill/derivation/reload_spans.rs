@@ -4,6 +4,7 @@ use super::super::{RuntimeSpillSpanPolicy, surviving_home_exists};
 use super::SparseBlockLists;
 use super::constraints::SpillAccessConstraints;
 use super::uses::VictimUses;
+use crate::register_mask::RegisterMask;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterUnitId;
 use selected_instructions::SelectedFunction;
@@ -42,27 +43,27 @@ pub(super) fn plan_reload_spans(
     }
     let mut implicit_use_units: Vec<RegisterUnitId> = Vec::new();
     let mut pinned_units: Vec<RegisterUnitId> = Vec::new();
-    let mut base_excluded_mask = 0u128;
+    let mut base_excluded_mask = RegisterMask::EMPTY;
     let mut can_use_unit_mask = false;
     if any_flexible {
-        // When every physical register unit ID fits in 0..128 (all x86-64 and
-        // AArch64 targets), track excluded and class units in a single `u128`
+        // When every physical register unit ID fits in 0..256 (all x86-64 and
+        // AArch64 targets), track excluded and class units in a single inline
         // bitmask instead of sorting and binary-searching unit `Vec`s.
         let model = environment.physical().model();
-        can_use_unit_mask = model.views.iter().all(|v| {
-            v.units
+        can_use_unit_mask = model.views.iter().all(|view| {
+            view.units
                 .iter()
-                .chain(&v.write_units)
-                .all(|u| (u.0 as usize) < 128)
+                .chain(&view.write_units)
+                .all(|unit| (unit.0 as usize) < RegisterMask::CAPACITY)
         });
-        let mut units_mask = 0u128;
-        let mut views_mask = 0u128;
+        let mut units_mask = RegisterMask::EMPTY;
+        let mut views_mask = RegisterMask::EMPTY;
         let mut seen_units = Vec::new();
         let mut seen_views = Vec::new();
         let mut mark_unit = |unit: RegisterUnitId| {
             let idx = usize::from(unit.0);
-            if idx < 128 {
-                units_mask |= 1u128 << idx;
+            if idx < RegisterMask::CAPACITY {
+                units_mask.set(idx);
             } else {
                 if idx >= seen_units.len() {
                     seen_units.resize(idx + 1, false);
@@ -72,8 +73,8 @@ pub(super) fn plan_reload_spans(
         };
         let mut mark_view = |view: register_model::RegisterViewId| {
             let idx = usize::from(view.0);
-            if idx < 128 {
-                views_mask |= 1u128 << idx;
+            if idx < RegisterMask::CAPACITY {
+                views_mask.set(idx);
             } else {
                 if idx >= seen_views.len() {
                     seen_views.resize(idx + 1, false);
@@ -86,16 +87,16 @@ pub(super) fn plan_reload_spans(
                 mark_view(view);
             }
         }
-        let mut block_units_mask = 0u128;
-        let mut block_views_mask = 0u128;
+        let mut block_units_mask = RegisterMask::EMPTY;
+        let mut block_views_mask = RegisterMask::EMPTY;
         for block_index in 0..function.blocks.len() {
             if let Some((implicit_mask, _, _, fixed_mask, has_high_units, has_high_views)) =
                 function.blocks.block_unit_masks(block_index)
                 && !has_high_units
                 && !has_high_views
             {
-                block_units_mask |= implicit_mask;
-                block_views_mask |= fixed_mask;
+                block_units_mask |= RegisterMask::from_low(implicit_mask);
+                block_views_mask |= RegisterMask::from_low(fixed_mask);
             } else if let Some((units, views)) = function
                 .blocks
                 .block_implicit_units_and_fixed_views(block_index)
@@ -130,36 +131,30 @@ pub(super) fn plan_reload_spans(
         views_mask |= block_views_mask;
         can_use_unit_mask &= seen_units.is_empty();
         if can_use_unit_mask {
-            let mut pinned_mask = 0u128;
-            let mut vm = views_mask;
-            while vm != 0 {
-                let bit = vm.trailing_zeros() as usize;
-                vm &= vm - 1;
+            let mut pinned_mask = RegisterMask::EMPTY;
+            for bit in views_mask.iter_ones().map(usize::from) {
                 if let Some(view) = model.views.get(bit) {
-                    for &u in view.units.iter().chain(&view.write_units) {
-                        pinned_mask |= 1u128 << u.0;
+                    for &unit in view.units.iter().chain(&view.write_units) {
+                        pinned_mask.set(usize::from(unit.0));
                     }
                 }
             }
             for (idx, &seen) in seen_views.iter().enumerate() {
                 if seen && let Some(view) = model.views.get(idx) {
-                    for &u in view.units.iter().chain(&view.write_units) {
-                        pinned_mask |= 1u128 << u.0;
+                    for &unit in view.units.iter().chain(&view.write_units) {
+                        pinned_mask.set(usize::from(unit.0));
                     }
                 }
             }
-            let mut reserved_mask = 0u128;
-            for &u in environment.reservations().reserved_units() {
-                if (u.0 as usize) < 128 {
-                    reserved_mask |= 1u128 << u.0;
+            let mut reserved_mask = RegisterMask::EMPTY;
+            for &unit in environment.reservations().reserved_units() {
+                if (unit.0 as usize) < RegisterMask::CAPACITY {
+                    reserved_mask.set(usize::from(unit.0));
                 }
             }
             base_excluded_mask = units_mask | pinned_mask | reserved_mask;
         } else {
-            let mut um = units_mask;
-            while um != 0 {
-                let bit = um.trailing_zeros() as u16;
-                um &= um - 1;
+            for bit in units_mask.iter_ones() {
                 implicit_use_units.push(RegisterUnitId(bit));
             }
             for (idx, &seen) in seen_units.iter().enumerate() {
@@ -167,30 +162,25 @@ pub(super) fn plan_reload_spans(
                     implicit_use_units.push(RegisterUnitId(id));
                 }
             }
-            let mut pinned_mask = 0u128;
-            let mut vm = views_mask;
-            while vm != 0 {
-                let bit = vm.trailing_zeros() as usize;
-                vm &= vm - 1;
+            let mut pinned_mask = RegisterMask::EMPTY;
+            for bit in views_mask.iter_ones().map(usize::from) {
                 if let Some(view) = model.views.get(bit) {
-                    for &u in view.units.iter().chain(&view.write_units) {
-                        if (u.0 as usize) < 128 {
-                            pinned_mask |= 1u128 << u.0;
+                    for &unit in view.units.iter().chain(&view.write_units) {
+                        if (unit.0 as usize) < RegisterMask::CAPACITY {
+                            pinned_mask.set(usize::from(unit.0));
                         } else {
-                            pinned_units.push(u);
+                            pinned_units.push(unit);
                         }
                     }
                 }
             }
-            while pinned_mask != 0 {
-                let bit = pinned_mask.trailing_zeros() as u16;
-                pinned_mask &= pinned_mask - 1;
+            for bit in pinned_mask.iter_ones() {
                 pinned_units.push(RegisterUnitId(bit));
             }
             for (idx, &seen) in seen_views.iter().enumerate() {
                 if seen && let Some(view) = model.views.get(idx) {
-                    for &u in view.units.iter().chain(&view.write_units) {
-                        pinned_units.push(u);
+                    for &unit in view.units.iter().chain(&view.write_units) {
+                        pinned_units.push(unit);
                     }
                 }
             }
@@ -198,10 +188,10 @@ pub(super) fn plan_reload_spans(
             pinned_units.dedup();
         }
     }
-    let mut class_units_mask = 0u128;
+    let mut class_units_mask = RegisterMask::EMPTY;
     let mut class_units_high: Vec<RegisterUnitId> = Vec::new();
     let mut class_units_fit_mask = true;
-    let mut surviving_base_view_masks: Vec<u128> = Vec::new();
+    let mut surviving_base_view_masks: Vec<RegisterMask> = Vec::new();
     {
         let physical = environment.physical().model();
         if let Some(row) = physical.classes.iter().find(|row| row.id == victim.class) {
@@ -210,17 +200,20 @@ pub(super) fn plan_reload_spans(
                     && view.id == *view_id
                     && view.allocatable
                 {
-                    let mut view_mask = 0u128;
+                    let mut view_mask = RegisterMask::EMPTY;
                     for &unit in view.units.iter().chain(&view.write_units) {
-                        if (unit.0 as usize) < 128 {
-                            view_mask |= 1u128 << unit.0;
+                        if (unit.0 as usize) < RegisterMask::CAPACITY {
+                            view_mask.set(usize::from(unit.0));
                         } else {
                             class_units_fit_mask = false;
                             class_units_high.push(unit);
                         }
                     }
                     class_units_mask |= view_mask;
-                    if any_flexible && can_use_unit_mask && (view_mask & base_excluded_mask) == 0 {
+                    if any_flexible
+                        && can_use_unit_mask
+                        && !view_mask.intersects(base_excluded_mask)
+                    {
                         surviving_base_view_masks.push(view_mask);
                     }
                 }
@@ -254,8 +247,8 @@ pub(super) fn plan_reload_spans(
             .chain(&instruction.implicit_defs)
             .any(|unit| {
                 let idx = usize::from(unit.0);
-                if idx < 128 {
-                    (class_units_mask & (1u128 << idx)) != 0
+                if idx < RegisterMask::CAPACITY {
+                    class_units_mask.contains(idx)
                 } else {
                     !class_units_fit_mask && class_units_high.binary_search(unit).is_ok()
                 }
@@ -278,7 +271,7 @@ pub(super) fn plan_reload_spans(
             let first_unpinned = unpinned.first().copied();
             let last_unpinned = unpinned.last().copied();
             let mut open = false;
-            let mut written_mask = 0u128;
+            let mut written_mask = RegisterMask::EMPTY;
             written.clear();
             let mut unpinned_cursor = 0usize;
             let mut redef_cursor = 0usize;
@@ -294,7 +287,7 @@ pub(super) fn plan_reload_spans(
                     }
                     if advance_contains(block_redefs, &mut redef_cursor, index) {
                         open = false;
-                        written_mask = 0;
+                        written_mask = RegisterMask::EMPTY;
                         written.clear();
                         continue;
                     }
@@ -303,24 +296,24 @@ pub(super) fn plan_reload_spans(
                     }
                     if can_use_unit_mask {
                         let mut trial_mask = written_mask;
-                        for &u in instruction
+                        for &unit in instruction
                             .clobbers
                             .iter()
                             .chain(&instruction.implicit_defs)
                         {
-                            if (u.0 as usize) < 128 {
-                                trial_mask |= 1u128 << u.0;
+                            if (unit.0 as usize) < RegisterMask::CAPACITY {
+                                trial_mask.set(usize::from(unit.0));
                             }
                         }
                         if surviving_base_view_masks
                             .iter()
-                            .any(|&view_mask| (view_mask & trial_mask) == 0)
+                            .any(|&view_mask| !view_mask.intersects(trial_mask))
                         {
                             written_mask = trial_mask;
                             crossed_unit_writes.push_item(index);
                         } else {
                             open = false;
-                            written_mask = 0;
+                            written_mask = RegisterMask::EMPTY;
                         }
                     } else {
                         trial.clear();
@@ -470,13 +463,14 @@ mod cursor_tests {
             .iter()
             .copied()
             .filter(|&vid| {
-                model.views.get(usize::from(vid.0)).is_some_and(|v| {
-                    v.id == vid
-                        && v.allocatable
-                        && v.units
+                model.views.get(usize::from(vid.0)).is_some_and(|view| {
+                    view.id == vid
+                        && view.allocatable
+                        && view
+                            .units
                             .iter()
-                            .chain(&v.write_units)
-                            .all(|u| !reserved.contains(u))
+                            .chain(&view.write_units)
+                            .all(|unit| !reserved.contains(unit))
                 })
             })
             .collect();
@@ -549,11 +543,11 @@ mod cursor_tests {
             env.constraint(keys.copy_i64).unwrap(),
             &[VirtualRegisterId(0), VirtualRegisterId(300)],
         );
-        // Include a unit >= 128 alongside clobbering the sole unpinned view's unit so the
+        // Include a unit >= 256 alongside clobbering the sole unpinned view's unit so the
         // UnitWriteCrossing check must stay on the populated bitmask path rather than
         // falling back to empty Vecs.
         let last_view_unit = model.views[usize::from(last_view.0)].units[0];
-        clobber_inst.clobbers = vec![last_view_unit, register_model::RegisterUnitId(200)];
+        clobber_inst.clobbers = vec![last_view_unit, register_model::RegisterUnitId(300)];
 
         let make_fn = |virtual_registers: Vec<VirtualRegister>| SelectedFunction {
             contracts: Arc::new(SelectedFunctionContracts {
@@ -619,7 +613,7 @@ mod cursor_tests {
         assert!(!plan_all_pinned.shared_reload[0]);
 
         // Unpin `last_view`: now `last_view` is the sole surviving home, so `shared_reload[0]`
-        // becomes true, and clobbering `last_view_unit` + high unit `200` must NOT cross
+        // becomes true, and clobbering `last_view_unit` + high unit `300` must NOT cross
         // (must close the span instead of falling back to empty `pinned_units`).
         vregs.pop();
         let one_free = make_fn(vregs);

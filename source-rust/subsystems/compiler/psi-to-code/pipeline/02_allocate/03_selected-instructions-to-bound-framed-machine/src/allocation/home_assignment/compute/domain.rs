@@ -2,6 +2,7 @@
 // and block-edge transfers into `AllocationDomain` equivalence classes with
 // intersected candidate view sets.
 
+use crate::register_mask::RegisterMask;
 use register_model::RegisterViewId;
 use selected_instructions::VirtualRegisterId;
 
@@ -15,8 +16,8 @@ pub(crate) struct AllocationDomain<'a> {
     pub(crate) leader_member: &'a VirtualRegisterAllocationLegality, // Always the lowest VirtualRegisterId in the component.
     pub(crate) extra_members: Vec<&'a VirtualRegisterAllocationLegality>, // Remaining members sorted by VirtualRegisterId.
     pub(crate) first_point: LiveRangePoint, // Earliest live-range start point across all members.
-    pub(crate) candidates_mask: u128, // Bitset of common candidate views when every view ID is < 128; 0 when `candidates` is used.
-    pub(crate) candidates: Vec<RegisterViewId>, // Sorted overflow list used only when at least one candidate view ID is >= 128.
+    pub(crate) candidates_mask: RegisterMask, // Common candidates when all view IDs fit inline.
+    pub(crate) candidates: Vec<RegisterViewId>, // Complete sorted candidate set when any ID exceeds the inline range.
 }
 
 impl<'a> AllocationDomain<'a> {
@@ -30,24 +31,19 @@ impl<'a> AllocationDomain<'a> {
             out.extend_from_slice(&self.candidates);
             return;
         }
-        let mut mask = self.candidates_mask;
-        while mask != 0 {
-            let bit = mask.trailing_zeros() as u16;
-            mask &= mask - 1;
-            out.push(RegisterViewId(bit));
-        }
+        out.extend(self.candidates_mask.iter_ones().map(RegisterViewId));
     }
 }
 
 struct DomainCandidates {
-    mask: u128,
+    mask: RegisterMask,
     overflow: Vec<RegisterViewId>,
 }
 
 impl DomainCandidates {
     #[inline]
     fn is_empty(&self) -> bool {
-        self.mask == 0 && self.overflow.is_empty()
+        self.mask == RegisterMask::EMPTY && self.overflow.is_empty()
     }
 }
 
@@ -343,9 +339,12 @@ fn build_domain<'a>(
         }
     }
     let mut first_point = None;
-    let mut shared_mask = u128::MAX;
+    let mut shared_mask = RegisterMask::ALL;
     let mut shared_vec = None::<Vec<RegisterViewId>>;
-    for member in std::iter::once(*leader).chain(extra.iter().copied()) {
+    for (member_index, member) in std::iter::once(*leader)
+        .chain(extra.iter().copied())
+        .enumerate()
+    {
         if !member.entry_transitions.is_empty() {
             return Err(RegisterHomeError::UnresolvedEntryTransitions {
                 function,
@@ -366,7 +365,7 @@ fn build_domain<'a>(
             };
             if let Some(shared) = &mut shared_vec {
                 shared.retain(|candidate| member_vec.binary_search(candidate).is_ok());
-            } else if shared_mask == u128::MAX {
+            } else if member_index == 0 {
                 shared_vec = Some(member_vec);
             } else {
                 let mut vec = mask_to_vec(shared_mask);
@@ -376,18 +375,14 @@ fn build_domain<'a>(
         }
     }
     let cands = if let Some(vec) = shared_vec {
-        if vec.iter().all(|v| (v.0 as usize) < 128) {
-            let mut mask = 0u128;
-            for &v in &vec {
-                mask |= 1u128 << v.0;
-            }
+        if let Some(mask) = inline_candidates(&vec) {
             DomainCandidates {
                 mask,
                 overflow: Vec::new(),
             }
         } else {
             DomainCandidates {
-                mask: 0,
+                mask: RegisterMask::EMPTY,
                 overflow: vec,
             }
         }
@@ -413,14 +408,10 @@ fn build_domain<'a>(
     Ok((first_point.expect("allocation domain is nonempty"), cands))
 }
 
-fn mask_to_vec(mut mask: u128) -> Vec<RegisterViewId> {
-    let mut out = Vec::with_capacity(mask.count_ones() as usize);
-    while mask != 0 {
-        let bit = mask.trailing_zeros() as u16;
-        mask &= mask - 1;
-        out.push(RegisterViewId(bit));
-    }
-    out
+fn mask_to_vec(mask: RegisterMask) -> Vec<RegisterViewId> {
+    let mut views = Vec::with_capacity(mask.count_ones() as usize);
+    views.extend(mask.iter_ones().map(RegisterViewId));
+    views
 }
 
 fn first_span(
@@ -464,17 +455,7 @@ fn common_candidates_repr(
                 register: register.virtual_register.0,
             });
         }
-        let mut mask = 0u128;
-        let mut all_under_128 = true;
-        for &v in first.candidates.iter() {
-            if (v.0 as usize) < 128 {
-                mask |= 1u128 << v.0;
-            } else {
-                all_under_128 = false;
-                break;
-            }
-        }
-        if all_under_128 {
+        if let Some(mask) = inline_candidates(&first.candidates) {
             return Ok(DomainCandidates {
                 mask,
                 overflow: Vec::new(),
@@ -518,53 +499,40 @@ fn common_candidates_repr(
     Ok(common)
 }
 
+fn inline_candidates(views: &[RegisterViewId]) -> Option<RegisterMask> {
+    let mut mask = RegisterMask::EMPTY;
+    for view in views {
+        let index = usize::from(view.0);
+        if index >= RegisterMask::CAPACITY {
+            return None;
+        }
+        mask.set(index);
+    }
+    Some(mask)
+}
+
 fn intersect_candidates_repr<'a>(
     first: &[RegisterViewId],
     rest: impl Iterator<Item = &'a [RegisterViewId]>,
 ) -> DomainCandidates {
-    if first.iter().all(|v| (v.0 as usize) < 128) {
-        let mut mask = 0u128;
-        for &v in first {
-            mask |= 1u128 << v.0;
-        }
-        let mut fallback = false;
-        let mut rest_iter = rest.peekable();
-        while let Some(&candidates) = rest_iter.peek() {
-            if mask == 0 {
-                return DomainCandidates {
-                    mask: 0,
-                    overflow: Vec::new(),
-                };
-            }
-            if !candidates.iter().all(|v| (v.0 as usize) < 128) {
-                fallback = true;
+    if let Some(mut mask) = inline_candidates(first) {
+        for candidates in rest {
+            if mask == RegisterMask::EMPTY {
                 break;
             }
-            rest_iter.next();
-            let mut cm = 0u128;
-            for &v in candidates {
-                cm |= 1u128 << v.0;
+            // The intersection can only shrink, even if later spans have wide IDs.
+            let mut available = RegisterMask::EMPTY;
+            for view in candidates {
+                let index = usize::from(view.0);
+                if index < RegisterMask::CAPACITY {
+                    available.set(index);
+                }
             }
-            mask &= cm;
-        }
-        if !fallback {
-            return DomainCandidates {
-                mask,
-                overflow: Vec::new(),
-            };
-        }
-        let mut common = mask_to_vec(mask);
-        for candidates in rest_iter {
-            if common.is_empty() {
-                break;
-            }
-            if candidates != common.as_slice() {
-                common.retain(|candidate| candidates.binary_search(candidate).is_ok());
-            }
+            mask &= available;
         }
         return DomainCandidates {
-            mask: 0,
-            overflow: common,
+            mask,
+            overflow: Vec::new(),
         };
     }
     let mut common = first.to_vec();
@@ -581,7 +549,7 @@ fn intersect_candidates_repr<'a>(
         }
     }
     DomainCandidates {
-        mask: 0,
+        mask: RegisterMask::EMPTY,
         overflow: common,
     }
 }
@@ -650,6 +618,22 @@ mod fast_path_tests {
     }
 
     #[test]
+    fn full_inline_domain_intersects_wide_candidates_without_adding_views() {
+        let all_inline = (0..256).collect::<Vec<_>>();
+        let first = mk_legality(0, 1, &all_inline);
+        let second = mk_legality(1, 2, &[128, 255, 256]);
+        let mut leader = &first;
+        let (_, candidates) = build_domain(0, &mut leader, &mut vec![&second]).unwrap();
+        assert!(candidates.overflow.is_empty());
+        assert_eq!(
+            candidates.mask,
+            RegisterMask::bit(128) | RegisterMask::bit(255)
+        );
+        let wide = common_candidates_repr(0, &second).unwrap();
+        assert_eq!(wide.overflow, [128, 255, 256].map(RegisterViewId));
+    }
+
+    #[test]
     fn build_domain_normalizes_leader_and_sorted_extra_without_reordering() {
         // Two-member case where extra < leader (swap path).
         let r5 = mk_legality(5, 10, &[1, 2, 3]);
@@ -663,7 +647,7 @@ mod fast_path_tests {
             vec![VirtualRegisterId(5)]
         );
         assert_eq!(first, LiveRangePoint(4));
-        assert_eq!(cands.mask, (1u128 << 2) | (1u128 << 3));
+        assert_eq!(cands.mask, RegisterMask::bit(2) | RegisterMask::bit(3));
 
         // Four-member unsorted case where min is in the middle of extra.
         let r9 = mk_legality(9, 20, &[0, 1, 2]);
@@ -686,7 +670,7 @@ mod fast_path_tests {
             ]
         );
         assert_eq!(first4, LiveRangePoint(3));
-        assert_eq!(cands4.mask, (1u128 << 1) | (1u128 << 2));
+        assert_eq!(cands4.mask, RegisterMask::bit(1) | RegisterMask::bit(2));
 
         // Empty-interference tied component builds cleanly through build_domains.
         let legality = FunctionAllocationLegality {
@@ -736,7 +720,7 @@ mod fast_path_tests {
         let domains = build_domains(0, &legality, &ranges).unwrap();
         assert_eq!(domains.len(), 1);
         assert_eq!(domains[0].leader(), VirtualRegisterId(0));
-        assert_eq!(domains[0].candidates_mask, 1u128 << 1);
+        assert_eq!(domains[0].candidates_mask, RegisterMask::bit(1));
     }
 
     #[test]

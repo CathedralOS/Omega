@@ -4,6 +4,7 @@
 #[cfg(feature = "allocation-research")]
 use super::retention::Retention;
 use super::*;
+use crate::register_mask::RegisterMask;
 
 pub(crate) struct FailedDomain<'ranges> {
     function: usize,
@@ -14,7 +15,7 @@ pub(crate) struct FailedDomain<'ranges> {
     loop_uses: Option<Vec<u64>>, // Owned fallback loop-use counts indexed by VirtualRegisterId when `index` is None.
     pressure: Vec<(VirtualRegisterId, usize)>, // Sorted `(component_leader, overlapping_member_count)` pairs for component-level relief queries.
     pub(super) direct_pressure: Vec<(VirtualRegisterId, usize)>, // Sorted `(register, overlapping_member_count)` pairs including the failed members themselves.
-    failed_unit_mask: u128, // Physical register unit mask of the failed component (`u128::MAX` when unindexed).
+    failed_unit_mask: RegisterMask, // Physical register unit mask of the failed component (`RegisterMask::ALL` when unindexed).
     pub(super) intrinsic: bool, // True for NoCommonCandidate / UnresolvedEntryTransitions, where only the failing register itself can relieve the failure.
 }
 
@@ -249,7 +250,7 @@ impl<'ranges> FailedDomain<'ranges> {
 
     fn collect_multi_member_pressures(
         members: &[VirtualRegisterId],
-        failed_unit_mask: u128,
+        failed_unit_mask: RegisterMask,
         ranges: &FunctionLiveRanges,
         index: &BatchFunctionIndex,
     ) -> (
@@ -332,7 +333,7 @@ impl<'ranges> FailedDomain<'ranges> {
             loop_uses: Some(loop_uses),
             pressure,
             direct_pressure,
-            failed_unit_mask: u128::MAX,
+            failed_unit_mask: RegisterMask::ALL,
             intrinsic: false,
         }
     }
@@ -750,8 +751,9 @@ impl<'ranges> FailedDomain<'ranges> {
     #[inline]
     fn has_outside_views(&self, register: VirtualRegisterId) -> bool {
         self.index.is_some_and(|index| {
-            self.failed_unit_mask != u128::MAX
-                && (index.component_unit_mask(register) & !self.failed_unit_mask) != 0
+            self.failed_unit_mask != RegisterMask::ALL
+                && (index.component_unit_mask(register) & !self.failed_unit_mask)
+                    != RegisterMask::EMPTY
         })
     }
 

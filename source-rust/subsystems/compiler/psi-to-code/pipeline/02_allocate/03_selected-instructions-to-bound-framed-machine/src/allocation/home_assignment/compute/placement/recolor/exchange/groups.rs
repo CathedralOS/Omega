@@ -3,6 +3,7 @@
 // preserving a complete incumbent solution on rejection or budget exhaustion.
 
 use super::*;
+use crate::register_mask::RegisterMask;
 
 const MAX_GROUP: usize = 64;
 
@@ -15,7 +16,9 @@ pub(in crate::allocation::home_assignment::compute) fn refine(
     budget: usize,
 ) {
     if domains.len() > MAX_DOMAINS
-        || colors.iter().any(|view| view.0 >= 128)
+        || colors
+            .iter()
+            .any(|view| usize::from(view.0) >= RegisterMask::CAPACITY)
         || domains.iter().any(|domain| !domain.candidates.is_empty())
     {
         return;
@@ -176,20 +179,13 @@ impl Trial<'_, '_> {
                 }
                 let common =
                     self.domains[index].candidates_mask & self.domains[peer].candidates_mask;
-                let mut free = common & !used;
-                let fresh = std::iter::from_fn(|| {
-                    while free != 0 {
-                        let view = RegisterViewId(free.trailing_zeros() as u16);
-                        free &= free - 1;
-                        if preference.slice_cost(view, &[]) == 0 {
-                            return Some(view);
-                        }
-                    }
-                    None
-                });
+                let fresh = (common & !used)
+                    .iter_ones()
+                    .map(RegisterViewId)
+                    .filter(|&view| preference.slice_cost(view, &[]) == 0);
                 for target in [original, other].into_iter().chain(fresh.take(2)) {
                     self.charge()?;
-                    if common & (1 << target.0) == 0 {
+                    if !common.contains(usize::from(target.0)) {
                         continue;
                     }
                     if self.group([index, peer], target, preference)? {
@@ -203,19 +199,17 @@ impl Trial<'_, '_> {
         }
         // Moving every user of a preserved view cannot break a copy.
         // Check staged assignments against one another as well as outsiders.
-        while used != 0 {
-            let old = RegisterViewId(used.trailing_zeros() as u16);
-            used &= used - 1;
+        for old in used.iter_ones().map(RegisterViewId) {
             if preference.slice_cost(old, &[]) < 3 {
                 continue;
             }
             let mut members = [0; MAX_GROUP];
             let mut count = 0;
-            let mut common = u128::MAX;
+            let mut common = RegisterMask::ALL;
             for (index, &color) in self.colors.iter().enumerate() {
                 if color == old {
                     if count == MAX_GROUP {
-                        common = 0;
+                        common = RegisterMask::EMPTY;
                         break;
                     }
                     members[count] = index;
@@ -223,10 +217,8 @@ impl Trial<'_, '_> {
                     common &= self.domains[index].candidates_mask;
                 }
             }
-            'candidate: while common != 0 {
+            'candidate: for view in common.iter_ones().map(RegisterViewId) {
                 self.charge()?;
-                let view = RegisterViewId(common.trailing_zeros() as u16);
-                common &= common - 1;
                 if preference.slice_cost(view, &[]) != 0 {
                     continue;
                 }
@@ -245,9 +237,9 @@ impl Trial<'_, '_> {
         Some(())
     }
 
-    fn occupied(&self) -> u128 {
-        self.colors
-            .iter()
-            .fold(0, |mask, view| mask | (1 << view.0))
+    fn occupied(&self) -> RegisterMask {
+        self.colors.iter().fold(RegisterMask::EMPTY, |mask, view| {
+            mask | RegisterMask::bit(usize::from(view.0))
+        })
     }
 }

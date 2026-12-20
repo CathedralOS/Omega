@@ -2,6 +2,7 @@
 // register units (such as condition flags), optionally deferring spill stores
 // past a live-flag span.
 
+use crate::register_mask::UnitBitSet;
 use register_model::RegisterUnitId;
 use selected_instructions::{SelectedFunction, VirtualRegisterId};
 
@@ -89,37 +90,38 @@ fn preserve_live_units_inner(
     reload_clobbers: &[RegisterUnitId],
     store_clobbers: &[RegisterUnitId],
 ) -> Result<(), RuntimeSpillError> {
+    if reload_clobbers.is_empty() && store_clobbers.is_empty() {
+        return Ok(());
+    }
+    let mut clobbers = UnitBitSet::default();
+    clobbers.extend_slice(reload_clobbers);
+    clobbers.extend_slice(store_clobbers);
+    let any_clobber_used = (0..function.blocks.len()).any(|block_index| {
+        // Block summaries cache only the low word. Consult the full list for
+        // high IDs only when the clobber set could also reach them.
+        if let Some((implicit_mask, _, _, _, has_high_units, _)) =
+            function.blocks.block_unit_masks(block_index)
+        {
+            if clobbers.intersects_low(implicit_mask) {
+                return true;
+            }
+            if !has_high_units || !clobbers.has_high_units() {
+                return false;
+            }
+        }
+        function
+            .blocks
+            .block_implicit_units_and_fixed_views(block_index)
+            .is_some_and(|(units, _)| units.iter().any(|&unit| clobbers.contains(unit)))
+    });
+    if !any_clobber_used {
+        return Ok(());
+    }
     let all_clobbers: Vec<_> = reload_clobbers
         .iter()
         .chain(store_clobbers)
         .copied()
         .collect();
-    if all_clobbers.is_empty() {
-        return Ok(());
-    }
-    // Fast path: when all clobber units fit in a 128-bit mask and no block in
-    // the function implicitly touches any of them, skip full unit liveness.
-    let clobber_mask = all_clobbers.iter().all(|u| (u.0 as usize) < 128).then(|| {
-        all_clobbers
-            .iter()
-            .fold(0u128, |mask, &u| mask | (1u128 << u.0))
-    });
-    let any_clobber_used = (0..function.blocks.len()).any(|block_index| {
-        if let Some(mask) = clobber_mask
-            && let Some((implicit_mask, _, _, _, has_high_units, _)) =
-                function.blocks.block_unit_masks(block_index)
-            && !has_high_units
-        {
-            return (implicit_mask & mask) != 0;
-        }
-        function
-            .blocks
-            .block_implicit_units_and_fixed_views(block_index)
-            .is_some_and(|(units, _)| units.iter().any(|unit| all_clobbers.contains(unit)))
-    });
-    if !any_clobber_used {
-        return Ok(());
-    }
     let mut needed_blocks = vec![false; function.blocks.len()];
     for definition in definitions {
         if let Some(slot) = needed_blocks.get_mut(definition.block_index) {

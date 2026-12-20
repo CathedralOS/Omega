@@ -1,5 +1,6 @@
 // Support submodule for `post_allocation_manifest`: validates cross-stage root
 // alignment, rejects unresolved fixed-view transitions, and computes manifest statistics.
+use crate::register_mask::RegisterMask;
 use selected_instructions::{SelectedInstructionPlanHandle, StagedOptimizedCustodyCore};
 
 use crate::allocation::AssignedRegisterHomes;
@@ -37,15 +38,14 @@ pub(crate) fn expected_record(
     if transition_count != 0 {
         return Err(PostAllocationOptimizationManifestError::UnresolvedFixedViewTransitions);
     }
-    // Count distinct physical views with a single u128 bitmask for the common
-    // range (< 128), spilling only higher view IDs into a sorted-deduped Vec.
-    let mut views_mask = 0u128;
+    // Count inline views directly and deduplicate only overflow IDs.
+    let mut views_mask = RegisterMask::EMPTY;
     let mut high_views: Vec<register_model::RegisterViewId> = Vec::new();
     for function in &homes.plan().functions {
         for assignment in &function.assignments {
             let bit = usize::from(assignment.view.0);
-            if bit < 128 {
-                views_mask |= 1u128 << bit;
+            if bit < RegisterMask::CAPACITY {
+                views_mask.set(bit);
             } else {
                 high_views.push(assignment.view);
             }

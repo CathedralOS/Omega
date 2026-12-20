@@ -3,6 +3,7 @@
 // cold-call splitting, and batched runtime spills.
 
 use super::*;
+use crate::register_mask::RegisterMask;
 
 #[path = "frontier.rs"]
 mod frontier;
@@ -485,7 +486,7 @@ fn recover_single_function_pass(
                     ranges: &ranges,
                     selected: Some(function.as_ref()),
                     physical: environment.physical(),
-                    avoid_mask: 0,
+                    avoid_mask: RegisterMask::EMPTY,
                     avoid_views: &[],
                 },
                 None,

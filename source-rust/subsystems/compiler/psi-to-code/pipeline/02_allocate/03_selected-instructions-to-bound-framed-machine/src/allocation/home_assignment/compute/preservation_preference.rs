@@ -26,6 +26,7 @@
 // which views are legal, so allocation soundness does not depend on it. Ties at
 // equal cost still fall back to the lowest view.
 
+use crate::register_mask::RegisterMask;
 use std::cell::RefCell;
 
 use register_model::{
@@ -34,9 +35,9 @@ use register_model::{
 
 #[derive(Clone, Copy)]
 struct CachedPreservationBase {
-    preserved_somewhere_mask: u128,
-    preserved_everywhere_mask: u128,
-    preserved_aliases: [u128; 128],
+    preserved_somewhere_mask: RegisterMask,
+    preserved_everywhere_mask: RegisterMask,
+    preserved_aliases: [RegisterMask; RegisterMask::CAPACITY],
     alias_view_count: usize,
 }
 
@@ -49,11 +50,11 @@ thread_local! {
 /// the lowest view; unit tests of the affinity rules use it.
 #[cfg(test)]
 pub(crate) static NEUTRAL: PreservationPreference = PreservationPreference {
-    preserved_somewhere_mask: 0,
-    preserved_everywhere_mask: 0,
-    preserved_aliases: [0; 128],
+    preserved_somewhere_mask: RegisterMask::EMPTY,
+    preserved_everywhere_mask: RegisterMask::EMPTY,
+    preserved_aliases: [RegisterMask::EMPTY; RegisterMask::CAPACITY],
     alias_view_count: 0,
-    avoid_mask: 0,
+    avoid_mask: RegisterMask::EMPTY,
     static_cost: Vec::new(),
     write_unit_offsets: Vec::new(),
     write_units: Vec::new(),
@@ -66,7 +67,7 @@ pub(crate) static NEUTRAL: PreservationPreference = PreservationPreference {
 #[derive(Clone, Copy)]
 pub(crate) struct ViewChoice<'a> {
     pub preference: &'a PreservationPreference,
-    pub used_mask: u128,
+    pub used_mask: RegisterMask,
     pub used: &'a [bool],
 }
 
@@ -75,12 +76,12 @@ impl ViewChoice<'_> {
     pub(crate) fn neutral() -> ViewChoice<'static> {
         ViewChoice {
             preference: &NEUTRAL,
-            used_mask: 0,
+            used_mask: RegisterMask::EMPTY,
             used: &[],
         }
     }
 
-    pub(crate) fn pick(self, mask: u128) -> RegisterViewId {
+    pub(crate) fn pick(self, mask: RegisterMask) -> RegisterViewId {
         self.preference.pick(mask, self.used_mask)
     }
 
@@ -90,29 +91,29 @@ impl ViewChoice<'_> {
 }
 
 pub(crate) struct PreservationPreference {
-    /// Views (below 128) that are callee-saved under at least one convention.
-    preserved_somewhere_mask: u128,
-    /// Views (below 128) that are callee-saved under every convention.
-    preserved_everywhere_mask: u128,
-    /// For each view below `alias_view_count` (at most 128), the callee-saved
+    /// Views (below 256) that are callee-saved under at least one convention.
+    preserved_somewhere_mask: RegisterMask,
+    /// Views (below 256) that are callee-saved under every convention.
+    preserved_everywhere_mask: RegisterMask,
+    /// For each view below `alias_view_count` (at most 256), the callee-saved
     /// views whose written units overlap it, so assigning one marks every alias
     /// as already saved. Stored inline to avoid per-function heap allocation.
-    preserved_aliases: [u128; 128],
+    preserved_aliases: [RegisterMask; RegisterMask::CAPACITY],
     alias_view_count: usize,
-    /// Caller-saved views (below 128) to avoid clobbering when non-argument
+    /// Caller-saved views (below 256) to avoid clobbering when non-argument
     /// scratch registers are available (used for private internal callees so
     /// direct callers can keep arguments live across calls without shuffles).
-    avoid_mask: u128,
+    avoid_mask: RegisterMask,
     /// Per-view static cost (`0`, `1`, `3` or `4`) when the physical model has
-    /// more than 128 views; empty on the <=128-view bitmask path.
+    /// more than 256 views; empty on the <=256-view bitmask path.
     static_cost: Vec<u8>,
     /// Flat CSR offsets into `write_units`, populated only when the physical
-    /// model has more than 128 views.
+    /// model has more than 256 views.
     write_unit_offsets: Vec<usize>,
     /// Flat per-view sorted written units, populated only when the physical
-    /// model has more than 128 views.
+    /// model has more than 256 views.
     write_units: Vec<register_model::RegisterUnitId>,
-    /// View indices with `static_cost >= 3` on the >128-view path so `mark_used`
+    /// View indices with `static_cost >= 3` on the >256-view path so `mark_used`
     /// only checks callee-saved views.
     preserved_views: Vec<usize>,
 }
@@ -120,12 +121,12 @@ pub(crate) struct PreservationPreference {
 impl PreservationPreference {
     pub(crate) fn with_avoided_views(
         physical: &ValidatedPhysicalRegisterModel,
-        avoid_mask: u128,
+        avoid_mask: RegisterMask,
         avoid_views: &[bool],
     ) -> Self {
         let model = physical.model();
         let view_count = model.views.len();
-        if view_count <= 128 {
+        if view_count <= RegisterMask::CAPACITY {
             let identity = physical.identity();
             let base = PRESERVATION_BASE_CACHE.with(|cache| {
                 let mut slot = cache.borrow_mut();
@@ -159,16 +160,16 @@ impl PreservationPreference {
         let conventions = &model.conventions;
         let alias_view_count = model.views.len();
 
-        let mut conv_masks = [0u128; 16];
+        let mut conv_masks = [RegisterMask::EMPTY; 16];
         let mut conv_has_high = [false; 16];
         let use_inline_conv = conventions.len() <= conv_masks.len();
         if use_inline_conv {
             for (ci, convention) in conventions.iter().enumerate() {
-                let mut mask = 0u128;
+                let mut mask = RegisterMask::EMPTY;
                 let mut high = false;
                 for &unit in &convention.callee_saved {
-                    if unit.0 < 128 {
-                        mask |= 1u128 << unit.0;
+                    if usize::from(unit.0) < RegisterMask::CAPACITY {
+                        mask.set(usize::from(unit.0));
                     } else {
                         high = true;
                     }
@@ -178,33 +179,34 @@ impl PreservationPreference {
             }
         }
 
-        let mut view_unit_masks = [0u128; 128];
-        let mut view_has_high_unit = [false; 128];
-        let mut any_high_unit_below_128 = false;
-        let mut preserved_somewhere_mask = 0u128;
-        let mut preserved_everywhere_mask = 0u128;
+        let mut view_unit_masks = [RegisterMask::EMPTY; RegisterMask::CAPACITY];
+        let mut view_has_high_unit = [false; RegisterMask::CAPACITY];
+        let mut any_high_unit = false;
+        let mut preserved_somewhere_mask = RegisterMask::EMPTY;
+        let mut preserved_everywhere_mask = RegisterMask::EMPTY;
 
         for (index, view) in model.views.iter().enumerate() {
-            let mut unit_mask = 0u128;
+            let mut unit_mask = RegisterMask::EMPTY;
             let mut has_high = false;
             for &unit in &view.write_units {
-                if unit.0 < 128 {
-                    unit_mask |= 1u128 << unit.0;
+                if usize::from(unit.0) < RegisterMask::CAPACITY {
+                    unit_mask.set(usize::from(unit.0));
                 } else {
                     has_high = true;
                 }
             }
             view_unit_masks[index] = unit_mask;
             view_has_high_unit[index] = has_high;
-            any_high_unit_below_128 |= has_high;
+            any_high_unit |= has_high;
             let preserving = if use_inline_conv {
                 let mut count = 0usize;
                 for (ci, convention) in conventions.iter().enumerate() {
-                    let overlaps = (unit_mask & conv_masks[ci]) != 0
+                    let overlaps = unit_mask.intersects(conv_masks[ci])
                         || (has_high
                             && conv_has_high[ci]
                             && view.write_units.iter().any(|unit| {
-                                unit.0 >= 128 && convention.callee_saved.contains(unit)
+                                usize::from(unit.0) >= RegisterMask::CAPACITY
+                                    && convention.callee_saved.contains(unit)
                             }));
                     if overlaps {
                         count += 1;
@@ -222,32 +224,30 @@ impl PreservationPreference {
                     .count()
             };
             if preserving != 0 {
-                preserved_somewhere_mask |= 1u128 << index;
+                preserved_somewhere_mask.set(index);
                 if preserving == conventions.len() {
-                    preserved_everywhere_mask |= 1u128 << index;
+                    preserved_everywhere_mask.set(index);
                 }
             }
         }
 
-        let mut preserved_aliases = [0u128; 128];
-        if preserved_somewhere_mask != 0 {
+        let mut preserved_aliases = [RegisterMask::EMPTY; RegisterMask::CAPACITY];
+        if preserved_somewhere_mask != RegisterMask::EMPTY {
             for index in 0..alias_view_count {
                 let my_mask = view_unit_masks[index];
                 let my_high = view_has_high_unit[index];
-                let mut aliases = 0u128;
-                let mut remaining = preserved_somewhere_mask;
-                while remaining != 0 {
-                    let other = remaining.trailing_zeros() as usize;
-                    remaining &= remaining - 1;
-                    let overlaps = (my_mask & view_unit_masks[other]) != 0
-                        || (any_high_unit_below_128
+                let mut aliases = RegisterMask::EMPTY;
+                for other in preserved_somewhere_mask.iter_ones().map(usize::from) {
+                    let overlaps = my_mask.intersects(view_unit_masks[other])
+                        || (any_high_unit
                             && my_high
                             && view_has_high_unit[other]
                             && model.views[other].write_units.iter().any(|unit| {
-                                unit.0 >= 128 && model.views[index].write_units.contains(unit)
+                                usize::from(unit.0) >= RegisterMask::CAPACITY
+                                    && model.views[index].write_units.contains(unit)
                             }));
                     if overlaps {
-                        aliases |= 1u128 << other;
+                        aliases.set(other);
                     }
                 }
                 preserved_aliases[index] = aliases;
@@ -264,23 +264,23 @@ impl PreservationPreference {
 
     fn compute_wide(
         model: &register_model::PhysicalRegisterModel,
-        avoid_mask: u128,
+        avoid_mask: RegisterMask,
         avoid_views: &[bool],
     ) -> Self {
         let conventions = &model.conventions;
         let view_count = model.views.len();
-        let alias_view_count = view_count.min(128);
+        let alias_view_count = view_count.min(RegisterMask::CAPACITY);
 
-        let mut conv_masks = [0u128; 16];
+        let mut conv_masks = [RegisterMask::EMPTY; 16];
         let mut conv_has_high = [false; 16];
         let use_inline_conv = conventions.len() <= conv_masks.len();
         if use_inline_conv {
             for (ci, convention) in conventions.iter().enumerate() {
-                let mut mask = 0u128;
+                let mut mask = RegisterMask::EMPTY;
                 let mut high = false;
                 for &unit in &convention.callee_saved {
-                    if unit.0 < 128 {
-                        mask |= 1u128 << unit.0;
+                    if usize::from(unit.0) < RegisterMask::CAPACITY {
+                        mask.set(usize::from(unit.0));
                     } else {
                         high = true;
                     }
@@ -290,41 +290,42 @@ impl PreservationPreference {
             }
         }
 
-        let mut view_unit_masks = [0u128; 128];
-        let mut view_has_high_unit = [false; 128];
-        let mut any_high_unit_below_128 = false;
+        let mut view_unit_masks = [RegisterMask::EMPTY; RegisterMask::CAPACITY];
+        let mut view_has_high_unit = [false; RegisterMask::CAPACITY];
+        let mut any_high_unit = false;
         let total_write_units: usize = model.views.iter().map(|view| view.write_units.len()).sum();
         let mut static_cost = Vec::with_capacity(view_count);
         let mut write_unit_offsets = Vec::with_capacity(view_count + 1);
         let mut write_units = Vec::with_capacity(total_write_units);
         let mut preserved_views = Vec::new();
-        let mut preserved_somewhere_mask = 0u128;
-        let mut preserved_everywhere_mask = 0u128;
+        let mut preserved_somewhere_mask = RegisterMask::EMPTY;
+        let mut preserved_everywhere_mask = RegisterMask::EMPTY;
         write_unit_offsets.push(0);
 
         for (index, view) in model.views.iter().enumerate() {
-            let mut unit_mask = 0u128;
+            let mut unit_mask = RegisterMask::EMPTY;
             let mut has_high = false;
             for &unit in &view.write_units {
-                if unit.0 < 128 {
-                    unit_mask |= 1u128 << unit.0;
+                if usize::from(unit.0) < RegisterMask::CAPACITY {
+                    unit_mask.set(usize::from(unit.0));
                 } else {
                     has_high = true;
                 }
             }
-            if index < 128 {
+            if index < RegisterMask::CAPACITY {
                 view_unit_masks[index] = unit_mask;
                 view_has_high_unit[index] = has_high;
-                any_high_unit_below_128 |= has_high;
+                any_high_unit |= has_high;
             }
             let preserving = if use_inline_conv {
                 let mut count = 0usize;
                 for (ci, convention) in conventions.iter().enumerate() {
-                    let overlaps = (unit_mask & conv_masks[ci]) != 0
+                    let overlaps = unit_mask.intersects(conv_masks[ci])
                         || (has_high
                             && conv_has_high[ci]
                             && view.write_units.iter().any(|unit| {
-                                unit.0 >= 128 && convention.callee_saved.contains(unit)
+                                usize::from(unit.0) >= RegisterMask::CAPACITY
+                                    && convention.callee_saved.contains(unit)
                             }));
                     if overlaps {
                         count += 1;
@@ -341,14 +342,14 @@ impl PreservationPreference {
                     })
                     .count()
             };
-            if index < 128 && preserving != 0 {
-                preserved_somewhere_mask |= 1u128 << index;
+            if index < RegisterMask::CAPACITY && preserving != 0 {
+                preserved_somewhere_mask.set(index);
                 if preserving == conventions.len() {
-                    preserved_everywhere_mask |= 1u128 << index;
+                    preserved_everywhere_mask.set(index);
                 }
             }
-            let avoided = if index < 128 {
-                (avoid_mask & (1u128 << index)) != 0
+            let avoided = if index < RegisterMask::CAPACITY {
+                avoid_mask.contains(index)
             } else {
                 avoid_views.get(index).copied().unwrap_or(false)
             };
@@ -371,25 +372,23 @@ impl PreservationPreference {
             write_unit_offsets.push(write_units.len());
         }
 
-        let mut preserved_aliases = [0u128; 128];
-        if preserved_somewhere_mask != 0 {
+        let mut preserved_aliases = [RegisterMask::EMPTY; RegisterMask::CAPACITY];
+        if preserved_somewhere_mask != RegisterMask::EMPTY {
             for index in 0..alias_view_count {
                 let my_mask = view_unit_masks[index];
                 let my_high = view_has_high_unit[index];
-                let mut aliases = 0u128;
-                let mut remaining = preserved_somewhere_mask;
-                while remaining != 0 {
-                    let other = remaining.trailing_zeros() as usize;
-                    remaining &= remaining - 1;
-                    let overlaps = (my_mask & view_unit_masks[other]) != 0
-                        || (any_high_unit_below_128
+                let mut aliases = RegisterMask::EMPTY;
+                for other in preserved_somewhere_mask.iter_ones().map(usize::from) {
+                    let overlaps = my_mask.intersects(view_unit_masks[other])
+                        || (any_high_unit
                             && my_high
                             && view_has_high_unit[other]
                             && model.views[other].write_units.iter().any(|unit| {
-                                unit.0 >= 128 && model.views[index].write_units.contains(unit)
+                                usize::from(unit.0) >= RegisterMask::CAPACITY
+                                    && model.views[index].write_units.contains(unit)
                             }));
                     if overlaps {
-                        aliases |= 1u128 << other;
+                        aliases.set(other);
                     }
                 }
                 preserved_aliases[index] = aliases;
@@ -411,41 +410,45 @@ impl PreservationPreference {
 
     /// The preferred view of a non-empty `mask`, given the callee-saved views
     /// `used_mask` already marked saved by earlier assignments.
-    pub(crate) fn pick(&self, mask: u128, used_mask: u128) -> RegisterViewId {
-        debug_assert!(mask != 0);
-        if self.avoid_mask != 0 {
+    pub(crate) fn pick(&self, mask: RegisterMask, used_mask: RegisterMask) -> RegisterViewId {
+        debug_assert!(mask != RegisterMask::EMPTY);
+        if self.avoid_mask != RegisterMask::EMPTY {
             let unpreserved = mask & !self.preserved_somewhere_mask;
             let scratch = unpreserved & !self.avoid_mask;
-            if scratch != 0 {
+            if scratch != RegisterMask::EMPTY {
                 return RegisterViewId(scratch.trailing_zeros() as u16);
             }
-            if unpreserved != 0 {
+            if unpreserved != RegisterMask::EMPTY {
                 // When forced to spill into argument registers, consume higher
                 // argument slots first (e.g., x7..x0 / r9..rdi) so low argument
                 // registers stay un-clobbered for direct callers.
-                return RegisterViewId((127 - unpreserved.leading_zeros()) as u16);
+                return RegisterViewId(unpreserved.highest_index());
             }
         }
         let tier0 = mask & !self.preserved_somewhere_mask;
-        if tier0 != 0 {
+        if tier0 != RegisterMask::EMPTY {
             return RegisterViewId(tier0.trailing_zeros() as u16);
         }
         let tier1 = mask & used_mask;
-        if tier1 != 0 {
+        if tier1 != RegisterMask::EMPTY {
             return RegisterViewId(tier1.trailing_zeros() as u16);
         }
         let tier2 = mask & !self.preserved_everywhere_mask;
-        let chosen = if tier2 != 0 { tier2 } else { mask };
+        let chosen = if tier2 != RegisterMask::EMPTY {
+            tier2
+        } else {
+            mask
+        };
         RegisterViewId(chosen.trailing_zeros() as u16)
     }
 
     /// Callee-saved views marked saved once `view` holds a value.
-    pub(crate) fn aliases_of(&self, view: RegisterViewId) -> u128 {
+    pub(crate) fn aliases_of(&self, view: RegisterViewId) -> RegisterMask {
         let index = usize::from(view.0);
         if index < self.alias_view_count {
             self.preserved_aliases[index]
         } else {
-            0
+            RegisterMask::EMPTY
         }
     }
 
@@ -454,11 +457,11 @@ impl PreservationPreference {
         let index = usize::from(view.0);
         let cost = if !self.static_cost.is_empty() {
             self.static_cost.get(index).copied().unwrap_or(0)
-        } else if index < 128 {
-            let bit = 1u128 << index;
-            if (self.preserved_somewhere_mask & bit) == 0 {
-                u8::from((self.avoid_mask & bit) != 0)
-            } else if (self.preserved_everywhere_mask & bit) != 0 {
+        } else if index < RegisterMask::CAPACITY {
+            let bit = RegisterMask::bit(index);
+            if !self.preserved_somewhere_mask.intersects(bit) {
+                u8::from(self.avoid_mask.intersects(bit))
+            } else if self.preserved_everywhere_mask.intersects(bit) {
                 4
             } else {
                 3
@@ -478,10 +481,7 @@ impl PreservationPreference {
     pub(crate) fn mark_used(&self, view: RegisterViewId, used: &mut [bool]) {
         let index = usize::from(view.0);
         if self.write_unit_offsets.is_empty() {
-            let mut aliases = self.aliases_of(view);
-            while aliases != 0 {
-                let other = aliases.trailing_zeros() as usize;
-                aliases &= aliases - 1;
+            for other in (self.aliases_of(view)).iter_ones().map(usize::from) {
                 if let Some(slot) = used.get_mut(other) {
                     *slot = true;
                 }
@@ -528,21 +528,22 @@ fn sorted_units_overlap(
 #[cfg(test)]
 mod bitmask_preference_tests {
     use super::{NEUTRAL, PreservationPreference};
+    use crate::register_mask::RegisterMask;
     use register_model::RegisterViewId;
 
     #[test]
     fn neutral_and_inline_bitmask_slice_cost_and_mark_used_agree() {
         assert_eq!(NEUTRAL.slice_cost(RegisterViewId(0), &[]), 0);
-        assert_eq!(NEUTRAL.aliases_of(RegisterViewId(0)), 0);
+        assert_eq!(NEUTRAL.aliases_of(RegisterViewId(0)), RegisterMask::EMPTY);
 
-        let mut aliases = [0u128; 128];
-        aliases[2] = (1u128 << 2) | (1u128 << 3);
+        let mut aliases = [RegisterMask::EMPTY; RegisterMask::CAPACITY];
+        aliases[2] = RegisterMask::bit(2) | RegisterMask::bit(3);
         let pref = PreservationPreference {
-            preserved_somewhere_mask: (1u128 << 2) | (1u128 << 3),
-            preserved_everywhere_mask: 1u128 << 3,
+            preserved_somewhere_mask: RegisterMask::bit(2) | RegisterMask::bit(3),
+            preserved_everywhere_mask: RegisterMask::bit(3),
             preserved_aliases: aliases,
             alias_view_count: 8,
-            avoid_mask: 1u128 << 1,
+            avoid_mask: RegisterMask::bit(1),
             static_cost: Vec::new(),
             write_unit_offsets: Vec::new(),
             write_units: Vec::new(),
@@ -561,11 +562,11 @@ mod bitmask_preference_tests {
         // Wide CSR path: view 0 (cost 0, unit 1), view 1 (cost 3, units [1, 2]),
         // view 2 (cost 4, units [2, 3]), view 3 (cost 4, units [4]).
         let wide = PreservationPreference {
-            preserved_somewhere_mask: 0,
-            preserved_everywhere_mask: 0,
-            preserved_aliases: [0; 128],
+            preserved_somewhere_mask: RegisterMask::EMPTY,
+            preserved_everywhere_mask: RegisterMask::EMPTY,
+            preserved_aliases: [RegisterMask::EMPTY; RegisterMask::CAPACITY],
             alias_view_count: 0,
-            avoid_mask: 0,
+            avoid_mask: RegisterMask::EMPTY,
             static_cost: vec![0, 3, 4, 4],
             write_unit_offsets: vec![0, 1, 3, 5, 6],
             write_units: vec![
