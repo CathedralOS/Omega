@@ -1735,8 +1735,32 @@ machine OmegaScalarCompiler::prove_expr_field_order(
     machine kind() {
         transition self.value_kinds[expr] {
             OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::ExactSubtraction -> sub_start(self.parser.binary_expressions[self.value_payloads[expr]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_sub(self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_sub(self.parser.binary_expressions[self.parser.expressions[expr].payload0])
             OmegaCheckedValueKind::MatchExpr -> match_start(self.parser.expressions[expr])
             OmegaCheckedValueKind::JoinedMatchValue -> joined_start(self.value_payloads[expr])
+            _ -> literal_or_shifted()
+        }
+    }
+    machine word_sub(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Subtract -> sub_start(brow)
+            _ -> literal_or_shifted()
+        }
+    }
+    machine sub_start(brow: OmegaBinaryExpressionSyntax) {
+        transition (depth > 0) && (omega_unsigned_width(self.cell_types[98304 + expr]) > 0) {
+            true -> sub_check(brow, self.interval_literal(brow.right))
+            _ -> literal_or_shifted()
+        }
+    }
+    machine sub_check(brow: OmegaBinaryExpressionSyntax, rlit: i32) {
+        let drop_strict: i32 = (strict == 1) &&
+            ((rlit >= 1) || (self.prove_bound(source, state, before, brow.right, 1, -1, guard, truth) == 1));
+        transition self.prove_expr_field_order(source, state, before, brow.left,
+            root, offset, field, guard, truth, strict - drop_strict, depth - 1) {
+            1 -> 1
             _ -> literal_or_shifted()
         }
     }

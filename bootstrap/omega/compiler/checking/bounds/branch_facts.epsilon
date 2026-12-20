@@ -809,6 +809,73 @@ machine OmegaScalarCompiler::syntax_top_expr_no_mut(
     }
 }
 
+// Extract only the trailing pure conjunct evaluated AFTER all earlier side
+// effects in a short-circuiting And (truth == 1) or Or (truth == 0) condition.
+// Never extracts the left-hand side when the right-hand side is impure.
+machine OmegaScalarCompiler::collect_trailing_pure_outcome(
+    @mutable self, state: i32, condition: i32, truth: i32
+) {
+    transition (condition >= 0) && (self.operand_fact_count < 512) {
+        true -> check_pure()
+        _ -> {}
+    }
+    machine check_pure() {
+        transition self.pure_value(condition) == 1 {
+            true -> check_volatile()
+            _ -> inspect(self.parser.expressions[condition])
+        }
+    }
+    machine check_volatile() {
+        transition self.stable_predicate(state, condition) == 0 {
+            true -> push()
+            _ -> {}
+        }
+    }
+    machine push() {
+        let idx: i32 = self.operand_fact_count;
+        self.operand_facts[idx].condition = condition;
+        self.operand_facts[idx].truth = truth;
+        self.operand_fact_count = idx + 1;
+        return;
+    }
+    machine step(next_expr: i32, next_truth: i32) {
+        self.collect_trailing_pure_outcome(state, next_expr, next_truth);
+        return;
+    }
+    machine inspect(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Unary -> un(self.parser.unary_expressions[row.payload0])
+            OmegaExpressionKind::Binary -> bin(self.parser.binary_expressions[row.payload0])
+            _ -> {}
+        }
+    }
+    machine un(urow: OmegaUnaryExpressionSyntax) {
+        transition urow.operator {
+            OmegaUnaryOperatorKind::LogicalNot -> step(urow.operand, 1 - truth)
+            _ -> {}
+        }
+    }
+    machine bin(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::And -> bin_and(brow)
+            OmegaBinaryOperatorKind::Or -> bin_or(brow)
+            _ -> {}
+        }
+    }
+    machine bin_and(brow: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> step(brow.right, 1)
+            _ -> {}
+        }
+    }
+    machine bin_or(brow: OmegaBinaryExpressionSyntax) {
+        transition truth == 0 {
+            true -> step(brow.right, 0)
+            _ -> {}
+        }
+    }
+}
+
 machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, condition: i32, truth: i32, permits_volatile: i32) {
     let prev: OmegaBranchFact = self.value_guard;
     let prev_first: i32 = self.first_operand_fact;
@@ -884,6 +951,16 @@ machine OmegaScalarCompiler::enter_branch_outcome(@mutable self, state: i32, con
         self.collect_stable_outcome(state, prev.condition, prev.truth);
         self.collect_stable_range(state, prev_first, prev_count);
         self.collect_stable_outcome(state, condition, truth);
+        transition permits_volatile == 1 {
+            true -> collect_trailing(prev_count)
+            _ -> finish_collect(prev_count)
+        }
+    }
+    machine collect_trailing(prev_count: i32) {
+        self.collect_trailing_pure_outcome(state, condition, truth);
+        transition true { true -> finish_collect(prev_count) }
+    }
+    machine finish_collect(prev_count: i32) {
         transition self.operand_fact_count > prev_count {
             true -> selected(prev_count)
             _ -> cleared(prev_count)

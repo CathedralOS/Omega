@@ -128,6 +128,7 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         transition node.kind {
             OmegaExpressionKind::Binary -> binary(kind, self.parser.binary_expressions[node.payload0])
             OmegaExpressionKind::Unary -> unary_bool(kind, self.parser.unary_expressions[node.payload0])
+            OmegaExpressionKind::Path -> bare_bool(kind, expr, 1)
             OmegaExpressionKind::Projection -> bare_bool(kind, expr, 1)
             _ -> {}
         }
@@ -140,13 +141,36 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     }
     machine bare_bool(kind: i32, target: i32, val: i32) {
         transition (kind >= 100000) && (kind < 104096) && (self.result_field_bound_total < 16384) {
-            true -> bare_bool_field(self.is_result_field_binding(source, state_index, target), val)
+            true -> bare_bool_field(target, self.is_result_field_binding(source, state_index, target), val)
+            _ -> bare_bool_param_field(target, val)
+        }
+    }
+    machine bare_bool_field(target: i32, field: i32, val: i32) {
+        transition (field >= 0) && (self.field_types[field] == 1) {
+            true -> push_field_bound(field, val, 8, 0)
+            _ -> bare_bool_param_field(target, val)
+        }
+    }
+    machine bare_bool_param_field(target: i32, val: i32) {
+        transition (self.result_field_bound_total < 16384) &&
+            (self.is_result_headed_expr(source, target, 8) == 0) &&
+            (self.is_member_or_projection_expr(target) == 1) &&
+            (self.check_place(source, state_index, 0, target, 0) == 1) {
+            true -> bare_bool_param_check(target, self.place_roots[target], val)
             _ -> {}
         }
     }
-    machine bare_bool_field(field: i32, val: i32) {
-        transition (field >= 0) && (self.field_types[field] == 1) {
-            true -> push_field_bound(field, val, 8, 0)
+    machine bare_bool_param_check(target: i32, lroot: i32, val: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let end_slot: i32 = first + self.state_parameter_count(state_index);
+        transition (lroot >= first) && (lroot < end_slot) &&
+            (self.place_indirect[target] == 1) && (self.place_fields[target] >= 0) &&
+            (self.place_offsets[target] >= 0) &&
+            (self.parameter_types[lroot] >= 500000) && (self.parameter_types[lroot] < 504096) &&
+            (omega_slice_element(self.parameter_types[lroot]) == 0) &&
+            (self.place_types[target] == 1) {
+            true -> push_cond_field_bound(self.place_offsets[target], self.place_fields[target],
+                lroot - first, 14, val, val)
             _ -> {}
         }
     }
@@ -2064,7 +2088,36 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
     let node: OmegaExpressionSyntax = self.parser.expressions[expression];
     transition node.kind {
         OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[node.payload0])
+        OmegaExpressionKind::Unary -> transfer_unary_bool(self.parser.unary_expressions[node.payload0])
+        OmegaExpressionKind::Path -> transfer_param_bool_field(expression, 1)
+        OmegaExpressionKind::Projection -> transfer_param_bool_field(expression, 1)
         _ -> 0
+    }
+    machine transfer_unary_bool(urow: OmegaUnaryExpressionSyntax) {
+        transition urow.operator {
+            OmegaUnaryOperatorKind::LogicalNot -> transfer_param_bool_field(urow.operand, 0)
+            _ -> 0
+        }
+    }
+    machine transfer_param_bool_field(target_expr: i32, want: i32) {
+        transition (self.is_result_headed_expr(source, target_expr, 8) == 0) &&
+            (self.is_member_or_projection_expr(target_expr) == 1) &&
+            (self.check_place(source, state_index, before, target_expr, 0) == 1) {
+            true -> transfer_param_bool_check(target_expr, self.place_roots[target_expr],
+                self.place_offsets[target_expr], self.place_fields[target_expr], want)
+            _ -> 0
+        }
+    }
+    machine transfer_param_bool_check(target_expr: i32, root: i32, off: i32, fld: i32, want: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
+            (self.place_indirect[target_expr] == 1) && (fld >= 0) && (off >= 0) &&
+            (self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096) &&
+            (omega_slice_element(self.parameter_types[root]) == 0) &&
+            (self.place_types[target_expr] == 1) {
+            true -> param_field_const_scan(root, off, fld, want, want, 0)
+            _ -> 0
+        }
     }
     machine binary(row: OmegaBinaryExpressionSyntax) {
         transition row.operator {
@@ -3355,6 +3408,38 @@ machine OmegaScalarCompiler::prove_result_predicate(
         let field: i32 = self.is_result_field_binding(source, state_index, expr);
         transition (field >= 0) && (result_expression >= 0) && (self.field_types[field] == 1) {
             true -> field_result_exact_prove(field, want, 0)
+            _ -> bool_param_field_pred(expr, want)
+        }
+    }
+    machine bool_param_field_pred(expr: i32, want: i32) {
+        transition (result_expression < 0) || (self.pure_value(result_expression) == 1) {
+            true -> bool_param_field_place(expr, want)
+            _ -> bool_param_field_result_kind(expr, want)
+        }
+    }
+    machine bool_param_field_result_kind(expr: i32, want: i32) {
+        transition self.value_kinds[result_expression] {
+            OmegaCheckedValueKind::Call -> bool_param_field_place(expr, want)
+            _ -> unsupported()
+        }
+    }
+    machine bool_param_field_place(expr: i32, want: i32) {
+        transition (self.is_result_headed_expr(source, expr, 8) == 0) &&
+            (self.is_member_or_projection_expr(expr) == 1) &&
+            (self.check_place(source, state_index, before, expr, 0) == 1) {
+            true -> bool_param_field_check(expr, self.place_roots[expr], self.place_offsets[expr],
+                self.place_extent[expr], self.place_fields[expr], want)
+            _ -> unsupported()
+        }
+    }
+    machine bool_param_field_check(expr: i32, root: i32, off: i32, ext: i32, fld: i32, want: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
+            (self.place_indirect[expr] == 1) && (fld >= 0) && (off >= 0) && (ext == 8) &&
+            (self.parameter_types[root] >= 500000) && (self.parameter_types[root] < 504096) &&
+            (omega_slice_element(self.parameter_types[root]) == 0) &&
+            (self.place_types[expr] == 1) {
+            true -> prove_place_exit_dispatch(want, want, 1, root, off, 8, fld)
             _ -> unsupported()
         }
     }
@@ -8231,7 +8316,7 @@ machine OmegaScalarCompiler::prove_exit_place_bound(
     machine match_assignment(cursor: i32, target: i32, value: i32) {
         transition (self.place_roots[target] == root) && (self.place_offsets[target] == off) &&
             (self.place_extent[target] == ext) && (self.place_types[target] == kind) &&
-            ((self.call_effects.preserves_since(state_index, cursor + 1, before - 1, root, off) == 1) ||
+            ((self.call_effects.preserves_range_since(state_index, cursor + 1, before - 1, root, off, ext) == 1) ||
              (self.preserves_along_path(state_index, cursor + 1, before, root, off, ext) == 1)) {
             true -> prove_rhs(cursor, value)
             _ -> unsupported()
@@ -8290,7 +8375,7 @@ machine OmegaScalarCompiler::prove_exit_place_bound(
     machine call_effect_check(cursor: i32, callee: i32, first_arg: i32, arg_count: i32, effect: OmegaCallEffect) {
         transition (callee >= 0) && (effect.callee_param >= self.state_first_parameter(callee)) &&
             (off >= effect.arg_offset) &&
-            ((self.call_effects.preserves_since(state_index, effect.before + 1, before - 1, root, off) == 1) ||
+            ((self.call_effects.preserves_range_since(state_index, effect.before + 1, before - 1, root, off, ext) == 1) ||
              (self.preserves_along_path(state_index, effect.before + 1, before, root, off, ext) == 1)) {
             true -> call_bound_scan(cursor, callee, first_arg, arg_count,
                 effect.callee_param - self.state_first_parameter(callee),

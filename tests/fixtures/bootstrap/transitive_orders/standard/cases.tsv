@@ -1695,3 +1695,15 @@ pr214_match_expr_place_exit_wrong_slice_bad	refuse	2	0	ensures counts.int_count 
 pr214_match_expr_place_exit_const_clobber_call_bad	refuse	2	0	ensures out.place_count <= 64u64
 pr214_match_expr_place_exit_const_bad_bound_bad	refuse	2	0	ensures out.place_count <= 64u64
 pr214_match_expr_place_exit_const_mut_subarg_bad	refuse	2	0	ensures out.place_count <= 64u64
+pr215_preserve_entry_disjoint_array_field_ok	exit	42
+pr215_trailing_pure_conjunct_snapshot_slice_ok	exit	42
+pr215_mut_param_bool_field_ensures_ok	exit	42
+pr215_preserve_entry_disjoint_array_field_mutated_count_bad	refuse	2	0	sift(output, last_index)
+pr215_preserve_entry_disjoint_array_field_clobbered_call_bad	refuse	2	0	sift(output, last_index)
+pr215_preserve_entry_disjoint_array_field_wrong_len_bad	refuse	2	0	sift(output, heap_len + 1u64)
+pr215_trailing_pure_conjunct_lhs_order_bad	refuse	2	0	recurse(counts, folded)
+pr215_trailing_pure_conjunct_mutated_before_snap_bad	refuse	2	0	recurse(counts, folded)
+pr215_trailing_pure_conjunct_missing_eq_bad	refuse	2	0	recurse(counts, folded)
+pr215_mut_param_bool_field_ensures_wrong_bool_bad	refuse	1	0	ensures !mk.has_shared_body
+pr215_mut_param_bool_field_ensures_unassigned_bad	refuse	2	0	ensures !mk.has_shared_body
+pr215_mut_param_bool_field_ensures_wrapper_clobber_bad	refuse	2	0	ensures !mk.has_shared_body
