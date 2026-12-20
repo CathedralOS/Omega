@@ -884,6 +884,22 @@ pub(super) fn infer_operand_scalar_hint(
         }
     }
     match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Call(call) => {
+            let machine = resolved_inline_machine(
+                context,
+                scope.conformance,
+                scope.spec_type_args,
+                expr_handle,
+                call,
+            )?;
+            let [entry] = context.syntax.items.state_handles(machine.states) else {
+                return None;
+            };
+            let result = context.syntax.items.state(*entry).return_type;
+            let declared = context.type_reference_type(result)?;
+            let concrete = substitute_generic_param_type(context, declared, scope.spec_type_args);
+            scalar_type_from_type_id(context, concrete)
+        }
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1 {
