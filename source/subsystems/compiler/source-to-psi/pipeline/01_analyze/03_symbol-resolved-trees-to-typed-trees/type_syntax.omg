@@ -590,6 +590,30 @@ machine comparison_operator(
     spelling >= |semantics|::OP_EQUAL && spelling <= |semantics|::OP_GREATER_EQUAL
 }
 
+// Candidate matching only observes this property. The selected parameter
+// supplies the width later, when checking the argument destination.
+machine fresh_truth(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> bool {
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.call_targets.length ->
+            false,
+        _ ->
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Boolean { .. } -> true,
+                |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
+                |exprs|::ExpressionNode::Binary { expression } ->
+                    expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or || (comparison_operator(expression.operator)
+                        && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE && typed.call_targets[index - 1] == 0),
+                _ -> false
+            }
+    }
+}
+
 // construction_destinations::land_destination retains the receiving application
 // on the occurrence. An empty case needs no field substitution. Neither does
 // a lifetime-only constructor, whose fields have already been checked.
@@ -608,15 +632,7 @@ machine case_destination_type(
         // Stored values and selected operator calls keep their declared carrier.
         // Only built-in truth results can take a destination width.
         actual == |tside|::TYPE_BOOL && expected != actual && boolean_carrier(resolved, @typed.pool, expected) -> {
-            let fresh: bool = match tables.expressions.nodes[index - 1] {
-                |exprs|::ExpressionNode::Boolean { .. } -> true,
-                |exprs|::ExpressionNode::Unary { expression } -> expression.operator in |exprs|::UnaryOperator::LogicalNot,
-                |exprs|::ExpressionNode::Binary { expression } ->
-                    expression.operator in |exprs|::BinaryOperator::And || expression.operator in |exprs|::BinaryOperator::Or || (comparison_operator(expression.operator)
-                        && resolved.expr_syms[index - 1] == |rside|::SYMBOL_NONE && typed.call_targets[index - 1] == 0),
-                _ -> false
-            };
-            transition fresh {
+            transition fresh_truth(tables, resolved, handle, typed) {
                 true -> {
                     typed.expr_types[index - 1] = expected;
                     expected
@@ -2435,8 +2451,8 @@ machine select_direct_call(
                     |rside|::SYMBOL_NONE
                 },
                 false -> {
-                    fill_formals(@typed.pool, @mutable formals[..], 0, used);
-                    arguments(tables, typed, base, @mutable actuals[..], 0, count);
+                    fill_formals(resolved, @typed.pool, @mutable formals[..], 0, used);
+                    arguments(tables, resolved, typed, base, @mutable actuals[..], 0, count);
                     let selected: |call_select|::OverloadSelectionResult = |call_select|::select_call_overload(
                         @candidates[..members],
                         @formals[..used],
@@ -2446,9 +2462,21 @@ machine select_direct_call(
                         0,
                         false
                     );
-                    let structural: u32 = match selected.status == |call_select|::OVERLOAD_STATUS_SELECTED {
-                        true -> selected.selected_symbol,
-                        false -> select_structural_overload(tables, typed, @candidates[..members], base, count, 0u64, 0u32, 0u64)
+                    let structural: u32 = match selected.status {
+                        |call_select|::OVERLOAD_STATUS_SELECTED -> selected.selected_symbol,
+                        |call_select|::OVERLOAD_STATUS_AMBIGUOUS_ERROR -> |rside|::SYMBOL_NONE,
+                        _ ->
+                            select_structural_overload(
+                                tables,
+                                typed,
+                                @candidates[..members],
+                                @actuals[..count],
+                                @formals[..used],
+                                expected_domain,
+                                base,
+                                0u64,
+                                |rside|::SYMBOL_NONE
+                            )
                     };
                     transition structural != |rside|::SYMBOL_NONE {
                         false -> {
@@ -2577,6 +2605,7 @@ machine select_direct_call(
     }
 
     machine fill_formals(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
         pool: @|tside|::TypePool,
         out: @mutable [|call_select|::FormalParamRow],
         i: u64,
@@ -2591,15 +2620,17 @@ machine select_direct_call(
                 out[i] = |call_select|::FormalParamRow {
                     type_identity: ty,
                     fixed_nominal_head: nominal(pool, ty),
-                    is_numeric_scalar_destination: |tside|::is_numeric_type(pool, ty)
+                    is_numeric_scalar_destination: |tside|::is_numeric_type(pool, ty),
+                    is_boolean_destination: boolean_carrier(resolved, pool, ty)
                 };
-                fill_formals(pool, out, i + 1, limit)
+                fill_formals(resolved, pool, out, i + 1, limit)
             }
         }
     }
 
     machine arguments(
         tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
         base: u64,
         out: @mutable [|call_select|::CallArgumentRow],
@@ -2614,13 +2645,15 @@ machine select_direct_call(
         transition i < count {
             false -> {},
             true -> {
-                let ty: u32 = get_expr_type(typed, tables.expressions.expression_handles[base + i]);
+                let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + i];
+                let ty: u32 = get_expr_type(typed, handle);
                 out[i] = |call_select|::CallArgumentRow {
                     inferred_type_identity: ty,
                     fixed_nominal_head: nominal(@typed.pool, ty),
-                    has_anonymous_numeric_results: ty == |tside|::TYPE_UNTYPED_INT || ty == |tside|::TYPE_UNTYPED_FLOAT
+                    has_anonymous_numeric_results: ty == |tside|::TYPE_UNTYPED_INT || ty == |tside|::TYPE_UNTYPED_FLOAT,
+                    is_contextual_truth: ty == |tside|::TYPE_BOOL && fresh_truth(tables, resolved, handle, typed)
                 };
-                arguments(tables, typed, base, out, i + 1, count)
+                arguments(tables, resolved, typed, base, out, i + 1, count)
             }
         }
     }
@@ -2672,27 +2705,38 @@ machine select_direct_call(
     machine candidate_arguments_match(
         tables: @|trees|::SyntaxTreeTables,
         typed: @|tside|::TypedSyntaxSideTable,
+        actuals: @[|call_select|::CallArgumentRow],
+        formals: @[|call_select|::FormalParamRow],
         formal_start: u64,
         base: u64,
-        arg_index: u64,
-        count: u64
+        arg_index: u64
     ) -> bool
-        requires arg_index <= count
+        requires arg_index <= actuals.length
             && base <= tables.expressions.expression_handles.length
-            && count <= tables.expressions.expression_handles.length - base
-            && formal_start <= typed.pool.args.length
-            && count <= typed.pool.args.length - formal_start
-        terminates by count - arg_index {
-        transition arg_index < count {
+            && actuals.length <= tables.expressions.expression_handles.length - base
+            && formal_start <= formals.length
+            && actuals.length <= formals.length - formal_start
+        terminates by actuals.length - arg_index {
+        transition arg_index < actuals.length {
             false -> true,
             true -> {
                 let handle: |rel|::PageHandle = tables.expressions.expression_handles[base + arg_index];
-                let formal: u32 = typed.pool.args[formal_start + arg_index];
-                let actual: u32 = get_expr_type(typed, handle);
-                let empty_array: bool = is_empty_array_literal(tables, handle);
-                transition overload_argument_compatible(@typed.pool, formal, actual, empty_array, 8u64) {
+                let formal: |call_select|::FormalParamRow = formals[formal_start + arg_index];
+                let actual: |call_select|::CallArgumentRow = actuals[arg_index];
+                let compatible: bool = match actual.is_contextual_truth {
+                    true -> formal.is_boolean_destination || |tside|::type_kind(@typed.pool, formal.type_identity) == |tside|::TY_KIND_GENERIC_PARAM,
+                    false ->
+                        overload_argument_compatible(
+                            @typed.pool,
+                            formal.type_identity,
+                            actual.inferred_type_identity,
+                            is_empty_array_literal(tables, handle),
+                            8u64
+                        )
+                };
+                transition compatible {
                     false -> false,
-                    true -> candidate_arguments_match(tables, typed, formal_start, base, arg_index + 1u64, count)
+                    true -> candidate_arguments_match(tables, typed, actuals, formals, formal_start, base, arg_index + 1u64)
                 }
             }
         }
@@ -2702,34 +2746,41 @@ machine select_direct_call(
         tables: @|trees|::SyntaxTreeTables,
         typed: @|tside|::TypedSyntaxSideTable,
         candidates: @[|call_select|::OverloadCandidateRow],
+        actuals: @[|call_select|::CallArgumentRow],
+        formals: @[|call_select|::FormalParamRow],
+        expected_domain: u32,
         base: u64,
-        count: u64,
         candidate_index: u64,
-        matched_symbol: u32,
-        match_count: u64
+        matched_symbol: u32
     ) -> u32
         requires candidate_index <= candidates.length
             && base <= tables.expressions.expression_handles.length
-            && count <= tables.expressions.expression_handles.length - base
+            && actuals.length <= tables.expressions.expression_handles.length - base
         terminates by candidates.length - candidate_index {
         transition candidate_index < candidates.length {
-            false ->
-                match match_count == 1u64 {
-                    true -> matched_symbol,
-                    false -> |rside|::SYMBOL_NONE
-                },
+            false -> matched_symbol,
             true -> {
                 let row: |call_select|::OverloadCandidateRow = candidates[candidate_index];
                 let fstart: u64 = row.formal_start as u64;
-                let matches: bool = !row.has_invalid_owner && (row.formal_count as u64) == count && fstart <= typed.pool.args.length && count <= typed.pool.args.length - fstart
-                    && candidate_arguments_match(tables, typed, fstart, base, 0u64, count);
-                match matches {
-                    false -> select_structural_overload(tables, typed, candidates, base, count, candidate_index + 1u64, matched_symbol, match_count),
-                    true ->
-                        match match_count == 0u64 {
-                            true -> select_structural_overload(tables, typed, candidates, base, count, candidate_index + 1u64, row.target_symbol, 1u64),
-                            false -> |rside|::SYMBOL_NONE
-                        }
+                let matches: bool = !row.has_invalid_owner && row.result_dispatch_set == expected_domain && (row.formal_count as u64) == actuals.length
+                    && fstart <= formals.length && actuals.length <= formals.length - fstart && candidate_arguments_match(
+                    tables,
+                    typed,
+                    actuals,
+                    formals,
+                    fstart,
+                    base,
+                    0u64
+                );
+                transition matches && matched_symbol != |rside|::SYMBOL_NONE {
+                    true -> |rside|::SYMBOL_NONE,
+                    false -> {
+                        let next: u32 = match matches {
+                            true -> row.target_symbol,
+                            false -> matched_symbol
+                        };
+                        select_structural_overload(tables, typed, candidates, actuals, formals, expected_domain, base, candidate_index + 1u64, next)
+                    }
                 }
             }
         }
