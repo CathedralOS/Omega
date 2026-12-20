@@ -46414,6 +46414,503 @@ public machine main() -> u8 { 42u8 }
         ],
     )
 
+
+def slice_extent_slack_subrange_diff_result_cancel_reset_join_and_diff_term_pr200_cases():
+    programs: list[tuple[str, bytes, int]] = []
+    refusals: list[tuple[str, bytes, int]] = []
+
+    # 1. SliceExtent u64 slack in entry_word_upper enables OffsetOrder call-site step
+    pos_slack = b"""
+machine collect_step(
+    methods: @[u64],
+    method_index: u64,
+    out_r: @mutable [u64],
+    raw_end: u64
+) -> u64
+    requires out_r.length >= 1u64
+    requires methods.length <= out_r.length - 1u64
+    requires method_index <= methods.length
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+    terminates by methods.length - method_index {
+    transition method_index < methods.length {
+        false -> raw_end,
+        true -> {
+            let item: u64 = methods[method_index];
+            match item == 0u64 {
+                true -> collect_step(methods, method_index + 1u64, out_r, raw_end),
+                false -> {
+                    out_r[raw_end] = item;
+                    collect_step(methods, method_index + 1u64, out_r, raw_end + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let methods: [u64; 3] = [0u64, 10u64, 30u64];
+    mutable out_r: [u64; 4];
+    let end: u64 = collect_step(@methods[..], 0u64, @mutable out_r[..], 1u64);
+    transition end == 3u64 && out_r[1] == 10u64 && out_r[2] == 30u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+"""
+    programs.append(("pr200_slice_extent_u64_slack_offset_order", pos_slack, 42))
+
+    neg_slack = b"""
+machine collect_step_bad(
+    methods: @[u64],
+    method_index: u64,
+    out_r: @mutable [u64],
+    raw_end: u64
+) -> u64
+    requires out_r.length >= 1u64
+    requires method_index <= methods.length
+    requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
+    terminates by methods.length - method_index {
+    transition method_index < methods.length {
+        false -> raw_end,
+        true -> collect_step_bad(methods, method_index + 1u64, out_r, raw_end)
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}
+"""
+    refusals.append((
+        "pr200_slice_extent_u64_slack_missing",
+        neg_slack,
+        neg_slack.rindex(b"collect_step_bad(methods, method_index + 1u64"),
+    ))
+
+    # 2. SliceSubrange tail diff length matches SumCeilingAt guard (`@text[skip..]`)
+    pos_subrange = b"""
+machine copy_digits(
+    text: @[u8],
+    out: @mutable [u8; 32],
+    base: u64,
+    index: u64
+)
+    requires base <= out.length && text.length <= out.length - base && index <= text.length
+    terminates by text.length - index {
+    transition index < text.length {
+        true -> {
+            out[base + index] = text[index];
+            copy_digits(text, out, base, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine run_copy(text: @[u8], skip: u64, sign: u64) -> u8 {
+    mutable out: [u8; 32];
+    transition skip <= text.length && sign <= out.length && text.length - skip <= out.length - sign {
+        false -> 0u8,
+        true -> {
+            copy_digits(@text[skip..], @mutable out, sign, 0u64);
+            transition sign < 32u64 {
+                true -> out[sign],
+                false -> 0u8
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let raw: [u8; 3] = [9u8, 42u8, 7u8];
+    run_copy(@raw[..], 1u64, 1u64)
+}
+"""
+    programs.append(("pr200_subrange_tail_diff_sum_ceiling", pos_subrange, 42))
+
+    neg_subrange = b"""
+machine copy_digits(
+    text: @[u8],
+    out: @mutable [u8; 32],
+    base: u64,
+    index: u64
+)
+    requires base <= out.length && text.length <= out.length - base && index <= text.length {
+}
+
+machine run_copy_bad(text: @[u8], skip: u64, other_skip: u64, sign: u64) -> u8 {
+    mutable out: [u8; 32];
+    transition skip <= text.length && other_skip <= text.length && sign <= out.length && text.length - other_skip <= out.length - sign {
+        false -> 0u8,
+        true -> {
+            copy_digits(@text[skip..], @mutable out, sign, 0u64);
+            42u8
+        }
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}
+"""
+    refusals.append((
+        "pr200_subrange_tail_diff_wrong_skip",
+        neg_subrange,
+        neg_subrange.rindex(b"copy_digits(@text[skip..]"),
+    ))
+
+    # 3. Result param upper `base + call(..., count - base) <= count` cancellation
+    pos_cancel = b"""
+machine search_suffix(
+    sparse: @[u64],
+    limit: u64
+) -> u64
+    requires limit <= sparse.length
+    ensures result <= limit {
+    transition limit > 0u64 {
+        true -> limit - 1u64,
+        false -> 0u64
+    }
+}
+
+public machine find_idx(
+    sparse: @[u64],
+    count: u64,
+    dense_count: u64,
+    target_id: u64
+) -> u64
+    ensures result <= count {
+    transition {
+        dense_count > count || target_id == 0u64 -> count,
+        target_id <= dense_count -> { target_id - 1u64 },
+        dense_count == count || count - dense_count > sparse.length -> count,
+        _ -> {
+            let suffix_count: u64 = count - dense_count;
+            let position: u64 = search_suffix(sparse, suffix_count);
+            dense_count + position
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let sparse: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
+    let idx: u64 = find_idx(@sparse[..], 43u64, 40u64, 99u64);
+    transition idx == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+"""
+    programs.append(("pr200_result_add_call_diff_cancel", pos_cancel, 42))
+
+    neg_cancel_wrong_sub = b"""
+machine search_suffix(
+    sparse: @[u64],
+    limit: u64
+) -> u64
+    requires limit <= sparse.length
+    ensures result <= limit {
+    limit
+}
+
+public machine find_idx_bad(
+    sparse: @[u64],
+    count: u64,
+    dense_count: u64,
+    other: u64
+) -> u64
+    ensures result <= count {
+    transition other <= count && count - other <= sparse.length && dense_count <= count {
+        false -> count,
+        true -> {
+            let suffix_count: u64 = count - other;
+            let position: u64 = search_suffix(sparse, suffix_count);
+            transition position <= 18446744073709551615u64 - dense_count {
+                true -> dense_count + position,
+                false -> count
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}
+"""
+    refusals.append((
+        "pr200_result_add_call_diff_wrong_sub",
+        neg_cancel_wrong_sub,
+        neg_cancel_wrong_sub.index(b"ensures result <= count"),
+    ))
+
+    neg_cancel_strict = b"""
+machine search_suffix(
+    sparse: @[u64],
+    limit: u64
+) -> u64
+    requires limit <= sparse.length
+    ensures result <= limit {
+    limit
+}
+
+public machine find_idx_strict_bad(
+    sparse: @[u64],
+    count: u64,
+    dense_count: u64
+) -> u64
+    requires count > 0u64
+    ensures result < count {
+    transition dense_count <= count && count - dense_count <= sparse.length {
+        false -> 0u64,
+        true -> {
+            let suffix_count: u64 = count - dense_count;
+            let position: u64 = search_suffix(sparse, suffix_count);
+            dense_count + position
+        }
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}
+"""
+    refusals.append((
+        "pr200_result_add_call_diff_strict_needs_strict",
+        neg_cancel_strict,
+        neg_cancel_strict.index(b"ensures result < count"),
+    ))
+
+    # 4. Post-match join order across two local snapshots of reset mutable record fields
+    pos_reset_join = b"""
+data Cursor [copy] {
+    byte_offset: u64;
+    line: u32;
+    line_start_offset: u64;
+}
+
+machine scan_range(
+    source: @[u8],
+    byte_index: u64,
+    limit: u64,
+    line_start: u64
+) -> u64
+    requires byte_index <= limit && limit <= source.length && line_start <= byte_index {
+    limit - line_start
+}
+
+machine advance(cursor: @mutable Cursor, source: @[u8], target: u64) -> u64 {
+    let clamped: u64 = match target <= source.length {
+        true -> target,
+        false -> source.length
+    };
+    match clamped < cursor.byte_offset || cursor.line == 0u32 || cursor.line_start_offset > cursor.byte_offset {
+        true -> {
+            cursor.byte_offset = 0u64;
+            cursor.line = 1u32;
+            cursor.line_start_offset = 0u64;
+        },
+        false -> {}
+    };
+    let start_offset: u64 = cursor.byte_offset;
+    let start_line: u64 = cursor.line_start_offset;
+    scan_range(source, start_offset, clamped, start_line)
+}
+
+public machine main() -> u8 {
+    let text: [u8; 4] = [65u8, 66u8, 67u8, 68u8];
+    mutable cur: Cursor = Cursor { byte_offset: 3u64, line: 0u32, line_start_offset: 2u64 };
+    let span: u64 = advance(@mutable cur, @text[..], 4u64);
+    transition span == 4u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+"""
+    programs.append(("pr200_post_match_join_both_reset_fields", pos_reset_join, 42))
+
+    neg_reset_missing = b"""
+data Cursor [copy] {
+    byte_offset: u64;
+    line_start_offset: u64;
+}
+
+machine scan_range(
+    byte_index: u64,
+    line_start: u64
+) -> u64
+    requires line_start <= byte_index {
+    byte_index - line_start
+}
+
+machine advance_bad(cursor: @mutable Cursor) -> u64 {
+    match cursor.line_start_offset > cursor.byte_offset {
+        true -> {
+            cursor.byte_offset = 0u64;
+        },
+        false -> {}
+    };
+    let start_offset: u64 = cursor.byte_offset;
+    let start_line: u64 = cursor.line_start_offset;
+    scan_range(start_offset, start_line)
+}
+
+public machine main() -> u8 {
+    42u8
+}
+"""
+    refusals.append((
+        "pr200_post_match_join_only_resets_other",
+        neg_reset_missing,
+        neg_reset_missing.rindex(b"scan_range(start_offset, start_line)"),
+    ))
+
+    neg_reset_clobber = b"""
+data Cursor [copy] {
+    byte_offset: u64;
+    line_start_offset: u64;
+}
+
+machine scan_range(
+    byte_index: u64,
+    line_start: u64
+) -> u64
+    requires line_start <= byte_index {
+    byte_index - line_start
+}
+
+machine advance_clobber_bad(cursor: @mutable Cursor) -> u64 {
+    match cursor.line_start_offset > cursor.byte_offset {
+        true -> {
+            cursor.line_start_offset = cursor.byte_offset;
+            cursor.byte_offset = 0u64;
+        },
+        false -> {}
+    };
+    let start_offset: u64 = cursor.byte_offset;
+    let start_line: u64 = cursor.line_start_offset;
+    scan_range(start_offset, start_line)
+}
+
+public machine main() -> u8 {
+    42u8
+}
+"""
+    refusals.append((
+        "pr200_post_match_join_overwrites_b_after_copy",
+        neg_reset_clobber,
+        neg_reset_clobber.rindex(b"scan_range(start_offset, start_line)"),
+    ))
+
+    # 5. SliceExtent `(limit - k) + needle.length <= haystack.length` cancellation with `limit = haystack.length - needle.length + k`
+    pos_diff_term = b"""
+machine scan_sub(
+    haystack: @[u8],
+    needle: @[u8],
+    idx: u64,
+    limit: u64
+) -> u8
+    requires needle.length > 0u64
+    requires needle.length <= haystack.length
+    requires limit > 0u64
+    requires limit <= haystack.length
+    requires limit - 1u64 <= haystack.length - needle.length
+    requires idx <= limit {
+    transition limit == 3u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+
+machine bytes_contains(haystack: @[u8], needle: @[u8]) -> u8 {
+    match needle.length == 0u64 {
+        true -> 0u8,
+        false ->
+            match needle.length > haystack.length {
+                true -> 0u8,
+                false -> scan_sub(haystack, needle, 0u64, haystack.length - needle.length + 1u64)
+            }
+    }
+}
+
+public machine main() -> u8 {
+    let hay: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let ndl: [u8; 2] = [2u8, 3u8];
+    bytes_contains(@hay[..], @ndl[..])
+}
+"""
+    programs.append(("pr200_slice_term_diff_const_cancel", pos_diff_term, 42))
+
+    neg_diff_term_shift = b"""
+machine scan_sub(
+    haystack: @[u8],
+    needle: @[u8],
+    limit: u64
+) -> u8
+    requires needle.length >= 2u64
+    requires needle.length <= haystack.length
+    requires limit > 0u64
+    requires limit <= haystack.length
+    requires limit - 1u64 <= haystack.length - needle.length {
+    42u8
+}
+
+machine bad_shift(haystack: @[u8], needle: @[u8]) -> u8 {
+    match needle.length < 2u64 || needle.length > haystack.length {
+        true -> 0u8,
+        false -> scan_sub(haystack, needle, haystack.length - needle.length + 2u64)
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}
+"""
+    refusals.append((
+        "pr200_slice_term_diff_const_wrong_shift",
+        neg_diff_term_shift,
+        neg_diff_term_shift.rindex(b"scan_sub(haystack, needle"),
+    ))
+
+    neg_diff_term_slice = b"""
+machine scan_sub(
+    haystack: @[u8],
+    needle: @[u8],
+    limit: u64
+) -> u8
+    requires needle.length > 0u64
+    requires needle.length <= haystack.length
+    requires limit > 0u64
+    requires limit <= haystack.length
+    requires limit - 1u64 <= haystack.length - needle.length {
+    42u8
+}
+
+machine bad_slice(haystack: @[u8], needle: @[u8], other: @[u8]) -> u8 {
+    match needle.length == 0u64 || other.length == 0u64 || needle.length > haystack.length || other.length > haystack.length {
+        true -> 0u8,
+        false -> scan_sub(haystack, needle, haystack.length - other.length + 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}
+"""
+    refusals.append((
+        "pr200_slice_term_diff_const_wrong_slice",
+        neg_diff_term_slice,
+        neg_diff_term_slice.rindex(b"scan_sub(haystack, needle"),
+    ))
+
+    encoded_programs = []
+    for name, src, code in programs:
+        pkt, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        encoded_programs.append((name, pkt, code))
+    encoded_refusals = []
+    for name, src, rel_off in refusals:
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        encoded_refusals.append((name, pkt, (2, rows[0][1] + rel_off)))
+    return encoded_programs, encoded_refusals
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -47023,6 +47520,9 @@ if __name__ == "__main__":
     wi_pr199_pos, wi_pr199_neg = widened_indexed_guard_local_slice_ensures_indexed_rec_snapshot_and_dyn_diff_sum_pr199_cases()
     programs.extend(wi_pr199_pos)
     refusals.extend(wi_pr199_neg)
+    b7_pr200_pos, b7_pr200_neg = slice_extent_slack_subrange_diff_result_cancel_reset_join_and_diff_term_pr200_cases()
+    programs.extend(b7_pr200_pos)
+    refusals.extend(b7_pr200_neg)
     run_cases(__doc__, programs, refusals)
 
 

@@ -2821,9 +2821,52 @@ machine OmegaScalarCompiler::same_sum_place_at(@mutable self, expr: i32, expecte
         }
     }
     machine slice_subrange_len(len_expr: i32) {
-        return (len_expr >= 0) &&
+        transition (len_expr >= 0) &&
             ((self.same_scalar_place(expr, len_expr) == 1) ||
-             (self.same_unsigned_value(expr, len_expr) == 1));
+             (self.same_unsigned_value(expr, len_expr) == 1)) {
+            true -> 1
+            _ -> slice_subrange_diff(self.slice_subranges[expected], self.immutable_value_source(expr))
+        }
+    }
+    machine slice_subrange_diff(sub: OmegaSliceSubrange, esrc: i32) {
+        transition (sub.start >= 0) && (omega_unsigned_width(self.cell_types[98304 + esrc]) > 0) {
+            true -> slice_subrange_diff_kind(sub, esrc)
+            _ -> 0
+        }
+    }
+    machine slice_subrange_diff_kind(sub: OmegaSliceSubrange, esrc: i32) {
+        transition self.value_kinds[esrc] {
+            OmegaCheckedValueKind::ExactSubtraction -> slice_subrange_diff_row(sub, self.parser.binary_expressions[self.value_payloads[esrc]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> slice_subrange_diff_word(sub, self.parser.binary_expressions[self.parser.expressions[esrc].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> slice_subrange_diff_word(sub, self.parser.binary_expressions[self.parser.expressions[esrc].payload0])
+            _ -> 0
+        }
+    }
+    machine slice_subrange_diff_word(sub: OmegaSliceSubrange, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> slice_subrange_diff_row(sub, row)
+            _ -> 0
+        }
+    }
+    machine slice_subrange_diff_row(sub: OmegaSliceSubrange, row: OmegaBinaryExpressionSyntax) {
+        transition (self.same_unsigned_value(row.right, sub.start) == 1) ||
+            (self.same_scalar_place(row.right, sub.start) == 1) {
+            true -> slice_subrange_diff_end(sub, row.left)
+            _ -> 0
+        }
+    }
+    machine slice_subrange_diff_end(sub: OmegaSliceSubrange, lhs: i32) {
+        transition sub.end >= 0 {
+            true -> (self.same_unsigned_value(lhs, sub.end) == 1) || (self.same_scalar_place(lhs, sub.end) == 1)
+            _ -> slice_subrange_diff_backing(sub.backing, lhs)
+        }
+    }
+    machine slice_subrange_diff_backing(backing: OmegaSliceBacking, lhs: i32) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> self.slice_length_operand(lhs, slot)
+            OmegaSliceBacking::Array{place, extent} -> (extent >= 0) && (self.interval_literal(lhs) == extent)
+            OmegaSliceBacking::Constant{image, extent} -> (extent >= 0) && (self.interval_literal(lhs) == extent)
+        }
     }
     machine slice_fwd(slot: i32) {
         transition self.slice_length_operand(expr, slot) {

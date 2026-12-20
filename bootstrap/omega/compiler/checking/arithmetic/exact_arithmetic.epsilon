@@ -2018,6 +2018,69 @@ machine OmegaScalarCompiler::entry_word_upper(
             OmegaEntryBoundKind::Interval -> apply_small(index, row, best)
             OmegaEntryBoundKind::LiteralSet{lit_first, lit_count} -> apply_small(index, row, best)
             OmegaEntryBoundKind::StrictOrder -> apply_strict_order(index, row, best)
+            OmegaEntryBoundKind::SliceExtent{term, relation, width} -> apply_slice_extent(index, row, term, relation, width, best)
+            _ -> next(index + 1, best)
+        }
+    }
+    machine apply_slice_extent(index: i32, row: OmegaEntryBound, term: i32, relation: OmegaSumRelation, width: i32, best: OmegaWordUpper) {
+        transition (width == 64) && (row.root >= 0) && (row.root < 65536) &&
+            (self.entry_order_rhs_width(row.root, row.offset, -1) == 64) {
+            true -> slice_extent_rel(index, term, relation, best)
+            _ -> next(index + 1, best)
+        }
+    }
+    machine slice_extent_rel(index: i32, term: i32, relation: OmegaSumRelation, best: OmegaWordUpper) {
+        transition relation {
+            OmegaSumRelation::AtMost -> slice_extent_term(index, term, 0, best)
+            OmegaSumRelation::Equal -> slice_extent_term(index, term, 0, best)
+            OmegaSumRelation::Strict -> slice_extent_term(index, term, 1, best)
+        }
+    }
+    machine slice_extent_term(index: i32, term: i32, extra: i32, best: OmegaWordUpper) {
+        transition self.equation_terms[term] {
+            OmegaEquationTerm::Addition{left, right} -> slice_extent_add(index, left, right, extra, best, 1)
+            OmegaEquationTerm::SliceLength{slot} -> slice_extent_slack(index, slot, 8, extra, best)
+            OmegaEquationTerm::Parameter{slot} -> slice_extent_slack(index, slot, 0, extra, best)
+            _ -> next(index + 1, best)
+        }
+    }
+    machine slice_extent_add(index: i32, xterm: i32, cterm: i32, extra: i32, best: OmegaWordUpper, retry: i32) {
+        transition self.equation_terms[cterm] {
+            OmegaEquationTerm::Constant{value} -> slice_extent_add_const(index, xterm, cterm, value, extra, best, retry)
+            _ -> slice_extent_add_retry(index, xterm, cterm, extra, best, retry)
+        }
+    }
+    machine slice_extent_add_const(index: i32, xterm: i32, cterm: i32, value: i32, extra: i32, best: OmegaWordUpper, retry: i32) {
+        transition (value >= 0) && (value <= 1073741824) && (value + extra >= 1) {
+            true -> slice_extent_add_leaf(index, xterm, cterm, value + extra, extra, best, retry)
+            _ -> slice_extent_add_retry(index, xterm, cterm, extra, best, retry)
+        }
+    }
+    machine slice_extent_add_leaf(index: i32, xterm: i32, cterm: i32, slack: i32, extra: i32, best: OmegaWordUpper, retry: i32) {
+        transition self.equation_terms[xterm] {
+            OmegaEquationTerm::SliceLength{slot} -> slice_extent_slack_or_retry(index, slot, 8, slack, xterm, cterm, extra, best, retry)
+            OmegaEquationTerm::Parameter{slot} -> slice_extent_slack_or_retry(index, slot, 0, slack, xterm, cterm, extra, best, retry)
+            _ -> slice_extent_add_retry(index, xterm, cterm, extra, best, retry)
+        }
+    }
+    machine slice_extent_add_retry(index: i32, xterm: i32, cterm: i32, extra: i32, best: OmegaWordUpper, retry: i32) {
+        transition retry {
+            1 -> slice_extent_add(index, cterm, xterm, extra, best, 0)
+            _ -> next(index + 1, best)
+        }
+    }
+    machine slice_extent_slack_or_retry(index: i32, slot: i32, t_off: i32, slack: i32, xterm: i32, cterm: i32, extra: i32, best: OmegaWordUpper, retry: i32) {
+        transition ((slot == root) && (t_off == offset) && (field < 0)) ||
+            (self.entry_order_path(state_index, root, offset, slot, t_off, -1, 0) == 1) {
+            true -> next(index + 1, omega_word_upper_min(best, OmegaWordUpper::AtMost(-1 - slack, -1)))
+            _ -> slice_extent_add_retry(index, xterm, cterm, extra, best, retry)
+        }
+    }
+    machine slice_extent_slack(index: i32, slot: i32, t_off: i32, slack: i32, best: OmegaWordUpper) {
+        transition (slack >= 1) && (slack <= 1073741824) &&
+            (((slot == root) && (t_off == offset) && (field < 0)) ||
+             (self.entry_order_path(state_index, root, offset, slot, t_off, -1, 0) == 1)) {
+            true -> next(index + 1, omega_word_upper_min(best, OmegaWordUpper::AtMost(-1 - slack, -1)))
             _ -> next(index + 1, best)
         }
     }
