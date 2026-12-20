@@ -7,6 +7,7 @@ machine configure(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|desktop|::Desktop, |mac|::Provider>(builder, macos_x86_64);
+    Build::select_provider::<|desktop|::ClipboardRead, |mac|::Reader>(builder, macos_x86_64);
     Build::bind_native::<|mac|::Native::main_display>(
         builder,
         macos_x86_64,
@@ -158,6 +159,7 @@ machine configure(
         }
     );
     Build::select_provider::<|desktop|::Desktop, |mac|::Provider>(builder, macos_arm64);
+    Build::select_provider::<|desktop|::ClipboardRead, |mac|::Reader>(builder, macos_arm64);
     Build::bind_native::<|mac|::Native::main_display>(
         builder,
         macos_arm64,
@@ -309,6 +311,7 @@ machine configure(
         }
     );
     Build::select_provider::<|desktop|::Desktop, |win|::Provider>(builder, windows_x86_64);
+    Build::select_provider::<|desktop|::ClipboardRead, |win|::Reader>(builder, windows_x86_64);
     Build::bind_native::<|win|::Native::metric>(
         builder,
         windows_x86_64,
@@ -408,6 +411,7 @@ machine configure(
         }
     );
     Build::select_provider::<|desktop|::Desktop, |win|::Provider>(builder, windows_arm64);
+    Build::select_provider::<|desktop|::ClipboardRead, |win|::Reader>(builder, windows_arm64);
     Build::bind_native::<|win|::Native::metric>(
         builder,
         windows_arm64,

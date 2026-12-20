@@ -99,6 +99,16 @@ boundary trait Native {
         reaches |desktop|::ClipboardWrite;
 }
 
+Reader satisfies |desktop|::ClipboardRead {
+    machine try_read_text(
+        output: @mutable [u8]
+    ) -> |desktop|::TextRead
+        blocks?
+        reaches |desktop|::ClipboardRead {
+        blocks? read_clipboard(output)
+    }
+}
+
 Provider satisfies |desktop|::Desktop {
     machine primary_display(
     ) -> |desktop|::Size
@@ -118,14 +128,6 @@ Provider satisfies |desktop|::Desktop {
         reaches |desktop|::ClipboardRead {
         let result: |desktop|::TextRead = blocks? read_clipboard(output);
         |desktop|::byte_count(result)
-    }
-
-    machine try_read_text(
-        output: @mutable [u8]
-    ) -> |desktop|::TextRead
-        blocks?
-        reaches |desktop|::ClipboardRead {
-        blocks? read_clipboard(output)
     }
 
     machine write_text(

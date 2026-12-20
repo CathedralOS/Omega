@@ -47,7 +47,7 @@ primary display dimensions (not window bounds) under `WindowManagement`.
 Windows follows the process's DPI context. Zero means unavailable.
 
 `ClipboardRead` and `ClipboardWrite` are separate permissions. Pass a nonempty
-buffer to `Desktop::try_read_text`. `Copied` gives the UTF-8 byte count without
+buffer to `ClipboardRead::try_read_text`. `Copied` gives the UTF-8 byte count without
 a terminator. `NeedsSpace` gives the required capacity and leaves the buffer
 unchanged. A retry observes fresh clipboard contents, so check its result too.
 `NoText` means the host supplied no text in the requested format. Ignore the
