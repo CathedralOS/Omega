@@ -463,6 +463,13 @@ pub(super) fn collect_reachable_machine_sources(
         }
     }
 
+    // Prepared calls may reach a provider implementation directly. Its
+    // declared requirement still owns the contract and any issuer routes.
+    for (member, implementation) in default_methods {
+        if reachable.contains(&implementation) && !all_symbols.contains(&member) {
+            all_symbols.push(member);
+        }
+    }
     ReachableProgramInfo {
         inactive_specs,
         sources: reachable,
