@@ -1142,6 +1142,93 @@ impl<'a> SideTableContext<'a> {
                 candidates.push((scalar, arg_ref));
             }
         }
+        let mut mutable_refs = Vec::new();
+        for (_, node) in self.syntax.type_references.iter_type_references() {
+            if let syntax_trees::types::TypeReferenceNode::Reference {
+                access:
+                    language_core::ReferenceAccess::Mutable | language_core::ReferenceAccess::WriteOnly,
+                referee,
+                ..
+            } = node
+            {
+                mutable_refs.push(*referee);
+            }
+        }
+        let mut stmt_worklist: Vec<syntax_trees::statement::StatementHandle> = Vec::new();
+        for &item_handle in self.syntax.root_item_handles() {
+            if let Item::Machine(machine) = self.syntax.items.item(item_handle) {
+                for &state_handle in self.syntax.items.state_handles(machine.states) {
+                    let state = self.syntax.items.state(state_handle);
+                    stmt_worklist.extend_from_slice(self.syntax.items.statements(state.statements));
+                }
+            }
+        }
+        for (_, expr) in self.syntax.expressions.iter_expressions() {
+            if let syntax_trees::expression::ExpressionNode::Block(block) = expr {
+                stmt_worklist
+                    .extend_from_slice(self.syntax.statements.block_statements(block.statements));
+            }
+        }
+        for stmt_handle in stmt_worklist {
+            if let syntax_trees::statement::StatementNode::LocalData(local) =
+                self.syntax.statements.statement(stmt_handle)
+                && local.is_mutable
+                && local.type_reference.is_valid()
+            {
+                mutable_refs.push(local.type_reference);
+            }
+        }
+        for arg_ref in mutable_refs {
+            if !arg_ref.is_valid() {
+                continue;
+            }
+            let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } =
+                *self.syntax.type_references.type_reference(arg_ref)
+            else {
+                continue;
+            };
+            if constraints.is_empty() {
+                continue;
+            }
+            let Some(inner_ty) = self.type_reference_type(arg_ref) else {
+                continue;
+            };
+            let scalar = if inner_ty == TypeId::BOOL {
+                ScalarType::Boolean
+            } else if let Some(int_ty) = self.integer_type(inner_ty) {
+                ScalarType::Integer(int_ty)
+            } else {
+                continue;
+            };
+            let mut has_predicate = false;
+            let all_plain_scalar = (0..constraints.len()).all(|ordinal| {
+                self.constraint_definition(arg_ref, ordinal)
+                    .is_some_and(|definition| {
+                        let Some(symbol) = super::super::access::domain_symbol(self, definition)
+                        else {
+                            return false;
+                        };
+                        if !definition.facts.is_empty() {
+                            has_predicate = true;
+                        }
+                        definition.access_policy.is_none()
+                            && definition.alias.is_none()
+                            && definition.cleanup_selection.is_none()
+                            && self.domain_target_matches_scalar(definition, symbol, scalar)
+                            && self
+                                .syntax
+                                .type_references
+                                .constraints(constraints)
+                                .get(ordinal)
+                                .is_some_and(|constraint| {
+                                    self.literal_arguments(constraint.arguments).is_some()
+                                })
+                    })
+            });
+            if has_predicate && all_plain_scalar {
+                candidates.push((scalar, arg_ref));
+            }
+        }
         for (scalar, arg_ref) in candidates {
             let _ = self.resident_qualification(machine_id, scalar, arg_ref, &[]);
         }
@@ -1192,38 +1279,35 @@ impl<'a> SideTableContext<'a> {
             if definition.access_policy.is_some()
                 || definition.alias.is_some()
                 || definition.cleanup_selection.is_some()
-                || self
-                    .type_reference_type(definition.target_type)
-                    .and_then(|ty| {
-                        if ty == TypeId::BOOL {
-                            Some(ScalarType::Boolean)
-                        } else {
-                            self.integer_type(ty).map(ScalarType::Integer)
-                        }
-                    })
-                    != Some(scalar)
+                || !self.domain_target_matches_scalar(definition, symbol, scalar)
             {
                 return Err(unsupported());
             }
             let arguments = self
                 .literal_arguments(constraint.arguments)
                 .ok_or_else(unsupported)?;
-            // A predicate-free marker has identity but no entry clauses. Use the
-            // same checked declaration and carrier as an explicit scalar cast.
+            // A predicate-free marker (or refinement chain) has identity but no entry
+            // clauses. Use the same checked declarations and carrier as an explicit cast.
             if arguments.is_empty()
-                && definition.predicate_presence == language_core::DomainPredicatePresence::Absent
-                && let Some(instance) = self.scalar_nominal_instance(
+                && self.is_predicate_free_scalar_refinement(machine, definition)?
+            {
+                let instances = self.scalar_nominal_with_ancestors(
                     machine,
                     scalar,
                     SymbolId::new(symbol).ok_or_else(unsupported)?,
                     constraint.arguments,
-                )?
-            {
-                qualification.domains = qualification
-                    .domains
-                    .with(instance)
-                    .ok_or_else(unsupported)?;
-                continue;
+                )?;
+                if !instances.is_empty() {
+                    for instance in instances {
+                        if !qualification.domains.contains(instance) {
+                            qualification.domains = qualification
+                                .domains
+                                .with(instance)
+                                .ok_or_else(unsupported)?;
+                        }
+                    }
+                    continue;
+                }
             }
             let declaration = symbols::SymbolHandle::from_arena_index(symbol - 1);
             let instance = if let Some(application) =
@@ -2314,23 +2398,25 @@ impl<'a> SideTableContext<'a> {
                 if let Some(definition) = self.constraint_definition(type_reference, ordinal)
                     && let Some(domain) = super::super::access::domain_symbol(self, definition)
                         .and_then(SymbolId::new)
-                    && let Some(instance) = self.scalar_nominal_instance(
+                {
+                    for instance in self.scalar_nominal_with_ancestors(
                         machine_id,
                         scalar,
                         domain,
                         constraint.arguments,
-                    )?
-                    && !qualification.domains.contains(instance)
-                {
-                    qualification.domains =
-                        qualification.domains.with(instance).ok_or_else(|| {
-                            refuse(
-                                machine_id,
-                                Construct::Machine,
-                                Unserved::Type("invalid nominal domain set"),
-                            )
-                        })?;
-                    changed = true;
+                    )? {
+                        if !qualification.domains.contains(instance) {
+                            qualification.domains =
+                                qualification.domains.with(instance).ok_or_else(|| {
+                                    refuse(
+                                        machine_id,
+                                        Construct::Machine,
+                                        Unserved::Type("invalid nominal domain set"),
+                                    )
+                                })?;
+                            changed = true;
+                        }
+                    }
                 }
             }
             if changed {

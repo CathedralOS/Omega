@@ -10,6 +10,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         handle: ExpressionHandle,
         cast: syntax_trees::expression::TableCastExpression,
         result_type: Option<ValueType>,
+        expected: Option<ValueType>,
         source: SourceOrigin,
     ) -> Checked<Expression> {
         if !self.scope.markers.is_empty()
@@ -274,7 +275,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 ),
             ));
         }
-        let mut operand = self.lower_expression(cast.value)?;
+        let operand_expected = if matches!(cast.form, language_core::cast_form::CastForm::Entry(_))
+        {
+            expected.and_then(ValueType::scalar).map(ValueType::plain)
+        } else {
+            None
+        };
+        let mut operand = self.lower_expression_into(
+            cast.value,
+            syntax_trees::types::TypeReferenceHandle::default(),
+            operand_expected,
+            false,
+        )?;
         // Removing a policy from a call constrains the overload before
         // erasure. Rebind only within the same group and parameter signature.
         if cast
@@ -301,33 +313,62 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let language_core::cast_form::CastForm::Entry(entry) = cast.form
             && let Some(ValueType::Scalar(scalar, mut qualification)) = operand.result
             && let Some(domain) = domain_symbol
-            && let Some(instance) = self.context.scalar_nominal_instance(
+            && let instances = self.context.scalar_nominal_with_ancestors(
                 self.machine_id,
                 scalar,
                 domain,
                 cast.semantic_domain_arguments,
             )?
+            && let Some(&instance) = instances.last()
         {
-            qualification.domains = match entry.kind {
+            match entry.kind {
                 language_core::cast_form::CastEntryKind::Add => {
-                    qualification.domains.with(instance)
+                    for &ancestor in &instances[..instances.len() - 1] {
+                        if !qualification.domains.contains(ancestor) {
+                            qualification.domains = qualification
+                                .domains
+                                .with(ancestor)
+                                .ok_or_else(|| self.index_error())?;
+                        }
+                    }
+                    qualification.domains = qualification
+                        .domains
+                        .with(instance)
+                        .ok_or_else(|| self.index_error())?;
                 }
                 language_core::cast_form::CastEntryKind::Remove => {
-                    qualification.domains.without(instance)
+                    qualification.domains = qualification
+                        .domains
+                        .without(instance)
+                        .ok_or_else(|| self.index_error())?;
                 }
-                language_core::cast_form::CastEntryKind::Keep => qualification
-                    .domains
-                    .contains(instance)
-                    .then_some(qualification.domains),
+                language_core::cast_form::CastEntryKind::Keep => {
+                    if !qualification.domains.contains(instance) {
+                        return Err(self.index_error());
+                    }
+                    return Ok(operand);
+                }
             }
-            .ok_or_else(|| self.index_error())?;
-            // A cast on a loan changes the referent qualification. Keep
-            // its descriptor so checking still sees the captured field.
-            let result = if let ExpressionKind::Borrow { access, .. } = operand.kind {
+            let is_deref = matches!(
+                self.context.syntax.expressions.expression(cast.value),
+                ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference
+            );
+            let borrowed_access = match operand.kind {
+                ExpressionKind::Borrow { access, .. } => Some(access),
+                ExpressionKind::Slot(slot)
+                    if !is_deref
+                        && entry.kind == language_core::cast_form::CastEntryKind::Remove =>
+                {
+                    self.scope.borrowed_access(slot)
+                }
+                _ => None,
+            };
+            let result = if let Some(access) = borrowed_access {
                 let backing = operand.result.ok_or_else(|| self.index_error())?;
+                let plain = ValueType::plain(scalar);
                 let carrier = self
                     .context
-                    .intern_scalar_element_record(scalar, backing.qualification());
+                    .intern_scalar_element_record(scalar, crate::body::Qualification::NONE);
                 let Some(application) = self
                     .context
                     .scalar_applications
@@ -341,14 +382,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 let descriptor = self.context.intern_reference_record(
                     self.machine_id,
-                    backing,
+                    plain,
                     crate::lower::places::borrowed_access(access),
                 )?;
-                operand.result = Some(ValueType::Record(
-                    descriptor,
-                    backing.qualification(),
-                    Default::default(),
-                ));
+                let held =
+                    ValueType::Record(descriptor, backing.qualification(), Default::default());
+                if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
+                    operand.result = Some(held);
+                } else if !self.coerce_reference_field_value(&mut operand, held, source) {
+                    return Err(self.index_error());
+                }
                 ValueType::Record(descriptor, qualification, Default::default())
             } else {
                 ValueType::Scalar(scalar, qualification)
@@ -378,6 +421,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 )?
             }
         {
+            if entry.kind == language_core::cast_form::CastEntryKind::Keep {
+                if !qualification.domains.contains(instance) {
+                    return Err(self.index_error());
+                }
+                return Ok(operand);
+            }
             qualification.domains = match entry.kind {
                 language_core::cast_form::CastEntryKind::Add => {
                     qualification.domains.with(instance)
@@ -385,17 +434,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 language_core::cast_form::CastEntryKind::Remove => {
                     qualification.domains.without(instance)
                 }
-                language_core::cast_form::CastEntryKind::Keep => qualification
-                    .domains
-                    .contains(instance)
-                    .then_some(qualification.domains),
+                language_core::cast_form::CastEntryKind::Keep => unreachable!(),
             }
             .ok_or_else(|| self.index_error())?;
             let result = Some(ValueType::Record(carrier, qualification, regions));
-            // Requalify the descriptor, not the owned backing place.
             if let ExpressionKind::Borrow { access, .. } = &operand.kind {
-                if *access != language_core::ReferenceAccess::Shared
-                    || entry.kind != language_core::cast_form::CastEntryKind::Remove
+                let access = *access;
+                if entry.kind != language_core::cast_form::CastEntryKind::Remove
+                    || !matches!(
+                        access,
+                        language_core::ReferenceAccess::Shared
+                            | language_core::ReferenceAccess::Mutable
+                    )
                 {
                     return Err(self.index_error());
                 }
@@ -403,7 +453,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let descriptor = self.context.intern_reference_record(
                     self.machine_id,
                     backing,
-                    terminal_psi::StructuralAccess::SharedBorrow,
+                    crate::lower::places::borrowed_access(access),
                 )?;
                 operand.result = Some(ValueType::Record(
                     descriptor,
@@ -416,6 +466,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     result: Some(ValueType::Record(descriptor, qualification, regions)),
                     source,
                 };
+                if access == language_core::ReferenceAccess::Mutable {
+                    return Ok(parent);
+                }
                 let place = Expression {
                     call_context: None,
                     kind: ExpressionKind::Referent(Box::new(parent)),
@@ -431,6 +484,31 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         window: None,
                     },
                     result,
+                    source,
+                });
+            }
+            if let ExpressionKind::Slot(slot) = operand.kind
+                && entry.kind == language_core::cast_form::CastEntryKind::Remove
+                && let Some(access) = self.scope.borrowed_access(slot)
+                && !matches!(
+                    self.context.records.get(carrier).map(|row| &row.shape),
+                    Some(StorageShape::Reference { .. })
+                )
+            {
+                let backing = operand.result.ok_or_else(|| self.index_error())?;
+                let descriptor = self.context.intern_reference_record(
+                    self.machine_id,
+                    backing,
+                    crate::lower::places::borrowed_access(access),
+                )?;
+                let held = ValueType::Record(descriptor, backing.qualification(), regions);
+                if !self.coerce_reference_field_value(&mut operand, held, source) {
+                    return Err(self.index_error());
+                }
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Requalify(Box::new(operand)),
+                    result: Some(ValueType::Record(descriptor, qualification, regions)),
                     source,
                 });
             }
@@ -809,14 +887,27 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     let mut effective_result = result;
                     // Domain casts on borrowed slots reborrow the descriptor, never read the backing.
+                    let is_deref = matches!(
+                        self.context.syntax.expressions.expression(cast.value),
+                        ExpressionNode::Unary(unary)
+                            if unary.operator == UnaryOperator::Dereference
+                    );
                     let access = match operand.kind {
-                        ExpressionKind::Slot(slot) if entry.kind == CastEntryKind::Remove => {
+                        ExpressionKind::Slot(slot)
+                            if !is_deref && entry.kind == CastEntryKind::Remove =>
+                        {
                             self.scope.borrowed_access(slot)
                         }
                         ExpressionKind::Borrow {
                             access: language_core::ReferenceAccess::Shared,
                             ..
                         } => Some(language_core::ReferenceAccess::Shared),
+                        ExpressionKind::Borrow {
+                            access: language_core::ReferenceAccess::Mutable,
+                            ..
+                        } if entry.kind == CastEntryKind::Remove => {
+                            Some(language_core::ReferenceAccess::Mutable)
+                        }
                         ExpressionKind::Borrow { .. } => {
                             return Err(refuse(
                                 self.machine_id,
@@ -828,26 +919,64 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         _ => None,
                     };
-                    if let Some(access) = access
-                        && let ValueType::Record(carrier_record, _, regions) = carrier
-                        && !matches!(
-                            self.context
-                                .records
-                                .get(carrier_record)
-                                .map(|row| &row.shape),
-                            Some(StorageShape::Reference { .. })
-                        )
-                    {
-                        let descriptor = self.context.intern_reference_record(
-                            self.machine_id,
-                            carrier,
-                            crate::lower::places::borrowed_access(access),
-                        )?;
-                        let held = ValueType::Record(descriptor, carrier.qualification(), regions);
-                        if !self.coerce_reference_field_value(&mut operand, held, source) {
-                            return Err(super::super::access::unsupported(self.machine_id));
+                    if let Some(access) = access {
+                        match carrier {
+                            ValueType::Record(carrier_record, _, regions)
+                                if !matches!(
+                                    self.context
+                                        .records
+                                        .get(carrier_record)
+                                        .map(|row| &row.shape),
+                                    Some(StorageShape::Reference { .. })
+                                ) =>
+                            {
+                                let descriptor = self.context.intern_reference_record(
+                                    self.machine_id,
+                                    carrier,
+                                    crate::lower::places::borrowed_access(access),
+                                )?;
+                                let held =
+                                    ValueType::Record(descriptor, carrier.qualification(), regions);
+                                if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
+                                    operand.result = Some(held);
+                                } else if !self.coerce_reference_field_value(
+                                    &mut operand,
+                                    held,
+                                    source,
+                                ) {
+                                    return Err(super::super::access::unsupported(self.machine_id));
+                                }
+                                effective_result =
+                                    ValueType::Record(descriptor, qualification, regions);
+                            }
+                            ValueType::Scalar(scalar, _) => {
+                                let descriptor = self.context.intern_reference_record(
+                                    self.machine_id,
+                                    ValueType::plain(scalar),
+                                    crate::lower::places::borrowed_access(access),
+                                )?;
+                                let held = ValueType::Record(
+                                    descriptor,
+                                    carrier.qualification(),
+                                    Default::default(),
+                                );
+                                if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
+                                    operand.result = Some(held);
+                                } else if !self.coerce_reference_field_value(
+                                    &mut operand,
+                                    held,
+                                    source,
+                                ) {
+                                    return Err(super::super::access::unsupported(self.machine_id));
+                                }
+                                effective_result = ValueType::Record(
+                                    descriptor,
+                                    qualification,
+                                    Default::default(),
+                                );
+                            }
+                            _ => {}
                         }
-                        effective_result = ValueType::Record(descriptor, qualification, regions);
                     }
                     let enclosing_type_params = self
                         .context
@@ -949,15 +1078,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     if entry.kind == language_core::cast_form::CastEntryKind::Add
             ) && !cast.semantic_domain.is_empty()
             {
-                if let Some(target_scalar) = target_type.and_then(ValueType::scalar)
-                    && operand.result.and_then(ValueType::scalar) != Some(target_scalar)
-                {
-                    self.coerce_literal_expression(
-                        cast.value,
-                        &mut operand,
-                        ValueType::plain(target_scalar),
-                    );
-                }
                 let selected = self
                     .context
                     .dense_index
@@ -969,6 +1089,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         syntax_trees::item::Item::Domain(domain) => Some(domain),
                         _ => None,
                     });
+                let desired_scalar = target_type.and_then(ValueType::scalar).or_else(|| {
+                    let domain = selected?;
+                    let ty = self.context.type_reference_type(domain.target_type)?;
+                    if ty == TypeId::BOOL {
+                        Some(ScalarType::Boolean)
+                    } else if ty == TypeId::F32 {
+                        Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32))
+                    } else if ty == TypeId::F64 {
+                        Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64))
+                    } else {
+                        self.context.integer_type(ty).map(ScalarType::Integer)
+                    }
+                });
+                if let Some(target_scalar) = desired_scalar
+                    && operand.result.and_then(ValueType::scalar) != Some(target_scalar)
+                {
+                    self.coerce_literal_expression(
+                        cast.value,
+                        &mut operand,
+                        ValueType::plain(target_scalar),
+                    );
+                }
                 if let Some(scalar_type) = operand.result.and_then(ValueType::scalar)
                     && let Some(clauses) =
                         self.lower_domain_entry_clauses_for_cast(&cast, scalar_type, selected)?
@@ -1129,6 +1271,75 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
             if let language_core::cast_form::CastForm::Entry(entry) = cast.form
+                && matches!(
+                    entry.kind,
+                    language_core::cast_form::CastEntryKind::Remove
+                        | language_core::cast_form::CastEntryKind::Keep
+                )
+                && let Some(ValueType::Record(descriptor, mut qualification, regions)) =
+                    operand.result
+                && !qualification.domains.is_empty()
+                && let Some(StorageShape::Reference { referent, .. }) =
+                    self.context.records.get(descriptor).map(|row| &row.shape)
+                && let referent = *referent
+                && let Some(StorageShape::PrimitiveScalar {
+                    scalar_type: scalar,
+                    ..
+                }) = self.context.records.get(referent).map(|row| &row.shape)
+                && let scalar = *scalar
+                && let Some(application) = self.cast_application(&cast, scalar)
+            {
+                let instance = application.instance;
+                if entry.kind == language_core::cast_form::CastEntryKind::Keep {
+                    if !qualification.domains.contains(instance) {
+                        return Err(crate::reject(
+                            self.machine_id,
+                            source,
+                            "domain keep must match the exact application",
+                        ));
+                    }
+                    return Ok(operand);
+                }
+                qualification.domains =
+                    qualification.domains.without(instance).ok_or_else(|| {
+                        crate::reject(
+                            self.machine_id,
+                            source,
+                            "domain removal must match the exact application",
+                        )
+                    })?;
+                if let Some(application) = self
+                    .context
+                    .scalar_applications
+                    .iter_mut()
+                    .find(|application| application.instance == instance)
+                    && !application.borrowed_carriers.contains(&referent)
+                {
+                    application.borrowed_carriers.push(referent);
+                }
+                return Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Requalify(Box::new(operand)),
+                    result: Some(ValueType::Record(descriptor, qualification, regions)),
+                    source,
+                });
+            }
+            if let language_core::cast_form::CastForm::Entry(entry) = cast.form
+                && entry.kind == language_core::cast_form::CastEntryKind::Keep
+                && let Some(ValueType::Scalar(scalar, qualification)) = operand.result
+                && !qualification.domains.is_empty()
+                && let Some(application) = self.cast_application(&cast, scalar)
+            {
+                if !qualification.domains.contains(application.instance) {
+                    return Err(crate::reject(
+                        self.machine_id,
+                        source,
+                        "domain keep must match the exact application",
+                    ));
+                }
+                return Ok(operand);
+            }
+            if let language_core::cast_form::CastForm::Entry(entry) = cast.form
                 && entry.kind == language_core::cast_form::CastEntryKind::Remove
                 && let Some(ValueType::Scalar(scalar, mut qualification)) = operand.result
                 && !qualification.domains.is_empty()
@@ -1212,6 +1423,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     (removed_any && !failed).then_some(domains)
                 };
+                let removed_instance = self
+                    .cast_application(&cast, scalar)
+                    .map(|application| application.instance);
                 qualification.domains = updated.ok_or_else(|| {
                     crate::reject(
                         self.machine_id,
@@ -1219,10 +1433,50 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         "domain removal must match the exact application",
                     )
                 })?;
+                let is_deref = matches!(
+                    self.context.syntax.expressions.expression(cast.value),
+                    ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference
+                );
+                let borrowed_access = match operand.kind {
+                    ExpressionKind::Borrow { access, .. } => Some(access),
+                    ExpressionKind::Slot(slot) if !is_deref => self.scope.borrowed_access(slot),
+                    _ => None,
+                };
+                let result = if let Some(access) = borrowed_access {
+                    let backing = operand.result.ok_or_else(|| self.index_error())?;
+                    let carrier = self
+                        .context
+                        .intern_scalar_element_record(scalar, crate::body::Qualification::NONE);
+                    if let Some(instance) = removed_instance
+                        && let Some(application) = self
+                            .context
+                            .scalar_applications
+                            .iter_mut()
+                            .find(|application| application.instance == instance)
+                        && !application.borrowed_carriers.contains(&carrier)
+                    {
+                        application.borrowed_carriers.push(carrier);
+                    }
+                    let descriptor = self.context.intern_reference_record(
+                        self.machine_id,
+                        ValueType::plain(scalar),
+                        crate::lower::places::borrowed_access(access),
+                    )?;
+                    let held =
+                        ValueType::Record(descriptor, backing.qualification(), Default::default());
+                    if matches!(operand.kind, ExpressionKind::Borrow { .. }) {
+                        operand.result = Some(held);
+                    } else if !self.coerce_reference_field_value(&mut operand, held, source) {
+                        return Err(self.index_error());
+                    }
+                    ValueType::Record(descriptor, qualification, Default::default())
+                } else {
+                    ValueType::Scalar(scalar, qualification)
+                };
                 return Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Requalify(Box::new(operand)),
-                    result: Some(ValueType::Scalar(scalar, qualification)),
+                    result: Some(result),
                     source,
                 });
             }

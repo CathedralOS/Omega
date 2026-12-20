@@ -454,6 +454,115 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(in super::super) fn domain_target_matches_scalar(
+        &self,
+        definition: &syntax_trees::item::DomainDefinition,
+        symbol: u32,
+        scalar: ScalarType,
+    ) -> bool {
+        let domain_type_parameters = self
+            .syntax
+            .items
+            .type_parameters(definition.type_parameters);
+        self.type_reference_type(definition.target_type)
+            .is_some_and(|ty| {
+                if let Some(row) = self.typed.type_pool.row(ty)
+                    && row.kind == TypeKind::GenericParam
+                {
+                    domain_type_parameters.iter().any(|param| {
+                        matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
+                            && self
+                                .resolved
+                                .parameter_symbol(param.name.source_span())
+                                .map(SymbolId::raw)
+                                == Some(row.data_first)
+                    }) || (row.data_first == symbol
+                        && (row.data_second as usize) < domain_type_parameters.len())
+                } else if ty == TypeId::BOOL {
+                    scalar == ScalarType::Boolean
+                } else if ty == TypeId::F32 {
+                    scalar == ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)
+                } else if ty == TypeId::F64 {
+                    scalar == ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)
+                } else {
+                    self.integer_type(ty).map(ScalarType::Integer) == Some(scalar)
+                }
+            })
+    }
+
+    pub(in super::super) fn is_predicate_free_scalar_refinement(
+        &self,
+        machine: MachineId,
+        definition: &syntax_trees::item::DomainDefinition,
+    ) -> Checked<bool> {
+        let mut current = definition;
+        loop {
+            if super::super::access::needs_membership(self, current)
+                || current.access_policy.is_some()
+                || current.classification.is_some()
+                || current.cleanup_selection.is_some()
+                || current.alias.is_some()
+            {
+                return Ok(false);
+            }
+            let facts = self.syntax.items.proof_facts(current.facts);
+            if facts.is_empty() {
+                return Ok(
+                    current.predicate_presence == language_core::DomainPredicatePresence::Absent
+                );
+            }
+            if facts.len() != 1 {
+                return Ok(false);
+            }
+            let Some(parent) = super::super::access::refinement_parent(self, machine, current)?
+            else {
+                return Ok(false);
+            };
+            current = parent;
+        }
+    }
+
+    pub(in super::super) fn scalar_nominal_with_ancestors(
+        &mut self,
+        machine: MachineId,
+        scalar: ScalarType,
+        domain: SymbolId,
+        arguments: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> Checked<Vec<crate::body::DomainInstance>> {
+        let Some(leaf) = self.scalar_nominal_instance(machine, scalar, domain, arguments)? else {
+            return Ok(Vec::new());
+        };
+        let mut instances = Vec::new();
+        if let Some(handle) = self.item_for_symbol(domain.raw())
+            && let Item::Domain(definition) = self.syntax.items.item(handle)
+        {
+            let mut ancestor_symbols = Vec::new();
+            let mut current = definition;
+            while let Some(parent) =
+                super::super::access::refinement_parent(self, machine, current)?
+            {
+                if let Some(parent_symbol) =
+                    super::super::access::domain_symbol(self, parent).and_then(SymbolId::new)
+                {
+                    ancestor_symbols.push(parent_symbol);
+                }
+                current = parent;
+            }
+            for ancestor_symbol in ancestor_symbols.into_iter().rev() {
+                if let Some(ancestor_instance) = self.scalar_nominal_instance(
+                    machine,
+                    scalar,
+                    ancestor_symbol,
+                    arena::HandleSpan::empty(),
+                )? {
+                    instances.push(ancestor_instance);
+                }
+            }
+        }
+        instances.push(leaf);
+        Ok(instances)
+    }
+
     pub(in super::super) fn scalar_nominal_instance(
         &mut self,
         machine: MachineId,
@@ -477,8 +586,7 @@ impl<'a> SideTableContext<'a> {
                 syntax_trees::item::TypeParameterKind::Const { .. }
             )
         });
-        if super::super::access::needs_membership(self, definition)
-            || !definition.facts.is_empty()
+        if !self.is_predicate_free_scalar_refinement(machine, definition)?
             || domain_type_parameters.iter().any(|param| {
                 !matches!(
                     param.kind,
@@ -489,37 +597,10 @@ impl<'a> SideTableContext<'a> {
             || (!has_const_params && !definition.index_arguments.is_empty())
             || (has_const_params && arg_handles.is_empty())
             || (!has_const_params && !arg_handles.is_empty())
-            || definition.access_policy.is_some()
-            || definition.classification.is_some()
-            || definition.predicate_presence != language_core::DomainPredicatePresence::Absent
-            || definition.cleanup_selection.is_some()
-            || definition.alias.is_some()
         {
             return Ok(None);
         }
-        let target_matches = self
-            .type_reference_type(definition.target_type)
-            .is_some_and(|ty| {
-                if let Some(row) = self.typed.type_pool.row(ty)
-                    && row.kind == TypeKind::GenericParam
-                {
-                    domain_type_parameters.iter().any(|param| {
-                        matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
-                            && self
-                                .resolved
-                                .parameter_symbol(param.name.source_span())
-                                .map(SymbolId::raw)
-                                == Some(row.data_first)
-                    }) || (row.data_first == symbol
-                        && (row.data_second as usize) < domain_type_parameters.len())
-                } else if !domain_type_parameters.is_empty() {
-                    false
-                } else if ty == TypeId::BOOL {
-                    scalar == ScalarType::Boolean
-                } else {
-                    self.integer_type(ty).map(ScalarType::Integer) == Some(scalar)
-                }
-            });
+        let target_matches = self.domain_target_matches_scalar(definition, symbol, scalar);
         if !target_matches {
             return Ok(None);
         }
