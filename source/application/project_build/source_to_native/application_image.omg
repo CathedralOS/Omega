@@ -3,6 +3,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // for each target. The general scalar compiler also accepts non-application
 // results, so it cannot stand in for entry-contract admission here.
 use installed_application.omg as installed;
+use entry_candidates.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -32,7 +33,7 @@ public data SharedPsi {
 }
 
 public data Workspace {
-    installed_policy: |installed|::Workspace;
+    policy_sources: |entry_candidates|::InstalledSources;
     publication: |frontend|::ApplicationPublicationWorkspace;
     verification: |verify|::PsiVerifyWorkspace;
     artifact: [u8; MAX_ARTIFACT_BYTES];
@@ -146,6 +147,7 @@ public machine emit_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
     portable: bool,
+    installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
@@ -160,7 +162,7 @@ public machine emit_default_application(
                 @mutable workspace.publication,
                 @mutable workspace.artifact[..]
             );
-            finish_application(checked, published, slot, portable, workspace, image)
+            finish_application(checked, published, slot, portable, installed_policy, workspace, image)
         }
     }
 }
@@ -195,6 +197,7 @@ public machine emit_bound_application(
     name: @[u8],
     expected: u64,
     portable: bool,
+    installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
@@ -207,7 +210,7 @@ public machine emit_bound_application(
         @mutable workspace.publication,
         @mutable workspace.artifact[..]
     );
-    finish_application(checked, published, slot, portable, workspace, image)
+    finish_application(checked, published, slot, portable, installed_policy, workspace, image)
 }
 
 machine classify_external_param_kinds(
@@ -349,6 +352,7 @@ machine finish_application(
     published: |frontend|::ApplicationPublication,
     slot: |targets|::EntrySlotInfo,
     portable: bool,
+    installed_policy: @mutable |entry_candidates|::InstalledProjection,
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
@@ -360,7 +364,8 @@ machine finish_application(
             |installed|::publish(
                 slot,
                 published,
-                @mutable workspace.installed_policy,
+                @mutable workspace.policy_sources,
+                installed_policy,
                 @mutable workspace.publication.publication,
                 @mutable workspace.artifact[..]
             ),
