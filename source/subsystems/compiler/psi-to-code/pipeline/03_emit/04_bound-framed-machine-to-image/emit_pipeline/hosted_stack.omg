@@ -1,7 +1,7 @@
 // Compose reachable physical frames after the final batch. Linux may add a
 // guarded stack switch. Mach-O and PE carry their reserve in the image header.
 use {backend_target}/target_profile.omg as profiles;
-use {native_stack_demand}/model/demand.omg;
+use {native_stack_demand}/stack_demand.omg as demand;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/model/linux_stack.omg;
 use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
@@ -123,7 +123,7 @@ public machine finish(
             let private_entries: [|physical|::PrivateDemandEntry; 0] = [];
             let peak: |demand|::StackDemandResult = |demand|::derive_physical_stack_demand(
                 root,
-                root,
+                |demand|::StackEntry::Primary { primary: root },
                 profile as u32,
                 @frames.functions[..functions],
                 @frames.calls[..calls],
