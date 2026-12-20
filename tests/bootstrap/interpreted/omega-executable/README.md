@@ -232,7 +232,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 20,595 | `422d970a1e3062de54d179abfa9450d2cdfeb10a71e5d4b3cd9c3d8c771b526b` |
+| `main_ocreq.epsilon` | 21,962 | `622adb33f23bdf9ca90d11cf94d2f6277926aa987184e50875c67a7d3048757d` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
@@ -343,10 +343,19 @@ catalog directory, resolution fields, file flags and snapshot bytes.
 Only the matching `system` owner receives the system role. Its Build
 can select Alpha providers for `ProcessExit` and `Console`. D retains
 these choices along Product edges and checks for duplicates per target.
-Provider selection grants no process entry authority. Other suppliers
+Provider selection alone grants no process entry authority. Other suppliers
 such as `hardware` remain ordinary packages. The catalog adds no bytes to the
 request or the core appendix. Both Build and Product registrations use
 the same verified catalog.
+
+For a fixed-point deployment, the host checks the caller’s SHA-256 pin and
+the canonical Alpha invocation before embedding that invocation in D’s
+entry. D independently checks the subject commitment and matches the
+complete invocation before compiling an authored entry with the selected
+Alpha process providers. This binds the process to the approved request
+without hashing the whole subject twice in D. The bare adapter, an ordinary
+catalog deployment and default main receive no process grant. A different
+valid request cannot reuse the grant.
 
 Up to 128 MiB in total, the gate uses the Gamma interpreter. Larger inputs
 up to 192 MiB use the Linux x86-64 deployment profile. The gate first

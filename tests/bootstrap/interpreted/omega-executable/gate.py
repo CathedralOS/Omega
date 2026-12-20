@@ -5,8 +5,8 @@
 ENTRY_IDENTITIES = {
     "main.epsilon": (1769,
                      "bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f"),
-    "main_ocreq.epsilon": (20595,
-                           "422d970a1e3062de54d179abfa9450d2cdfeb10a71e5d4b3cd9c3d8c771b526b"),
+    "main_ocreq.epsilon": (21962,
+                           "622adb33f23bdf9ca90d11cf94d2f6277926aa987184e50875c67a7d3048757d"),
     "matrix/controls.epsilon": (3561,
                            "34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8"),
     "matrix/controls_b.epsilon": (3415,
@@ -56,7 +56,7 @@ def deployment_record(data):
     return struct.pack("<I", len(data)) + blake3_digest(data)
 
 
-def core_deployment(entry, root):
+def core_deployment(entry, root, verified_request=None):
     """Bind installed sources independently of the submitted compiler request."""
     original = sys.path.copy()
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -94,6 +94,13 @@ def core_deployment(entry, root):
         catalog.extend(deployment_record(row))
     call = (b"self.run(self.console.remaining_input, " + epsilon_literal(deployment_record(image))
             + b", " + epsilon_literal(catalog) + b");")
+    if verified_request is not None:
+        marker = b'let approved: @[u8] = "";'
+        if entry.count(marker) != 1:
+            raise SystemExit("Expected one standalone invocation hook")
+        subject_size, = struct.unpack_from("<I", verified_request, 8)
+        invocation = verified_request[16 + subject_size:]
+        entry = entry.replace(marker, b"let approved: @[u8] = " + epsilon_literal(invocation) + b";")
     return entry.replace(hook, call), image
 
 
@@ -347,7 +354,8 @@ def main():
                      entry_size, entry_sha256)
     image = b""
     if fixed:
-        entry, image = core_deployment(entry, Path(__file__).resolve().parents[4])
+        approved_request = fixed_point_request(fixed, options.request_sha256)
+        entry, image = core_deployment(entry, Path(__file__).resolve().parents[4], approved_request)
         print(f"Core image: {len(image)} bytes, sha256 {hashlib.sha256(image).hexdigest()}", flush=True)
     customer = compiler + entry
     print(f"Compiler customer: {len(customer)} bytes, sha256 {hashlib.sha256(customer).hexdigest()}", flush=True)
@@ -360,7 +368,7 @@ def main():
     request_route = options.ocreq or not (controls or options.diagnostic)
     if request_route:
         if fixed:
-            sealed_input = fixed_point_request(fixed, options.request_sha256)
+            sealed_input = approved_request
         else:
             print(f"Omega source: {len(source)} bytes, sha256 {hashlib.sha256(source).hexdigest()}", flush=True)
             snapshot_path = options.source.name.encode() if options.source else b"program.omg"

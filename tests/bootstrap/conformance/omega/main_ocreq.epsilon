@@ -401,8 +401,37 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
     machine selected(entry: OmegaRelativeSpan) {
         transition entry.end {
             0 -> missing_entry()
+            _ -> deployment(entry)
+        }
+    }
+
+    // Only a standalone host can fill this literal, after checking its
+    // request pin. bind_subject already recomputed the commitment over the
+    // exact subject. Match the entire canonical invocation, including that
+    // commitment, before granting the selected Build entry a process.
+    machine deployment(entry: OmegaRelativeSpan) {
+        let approved: @[u8] = "";
+        transition approved.len {
+            0 -> compile(request[entry.start..entry.end])
+            _ -> check_deployment(entry, approved)
+        }
+    }
+    machine check_deployment(entry: OmegaRelativeSpan, approved: @[u8]) {
+        transition (core.len == 36) && (self.compiler.span_equals(request,
+            self.structure.envelope.invocation_start, self.structure.envelope.invocation_end, approved) == 1) {
+            true -> standalone(entry)
+            _ -> build_incomplete()
+        }
+    }
+    machine standalone(entry: OmegaRelativeSpan) {
+        transition (self.compiler.build.slot_definition.end > 0) || (self.compiler.build.console_installed == 1) {
+            true -> process()
             _ -> compile(request[entry.start..entry.end])
         }
+    }
+    machine process() {
+        self.compiler.compile_process_entry(request, self.compiler.entry_unit);
+        transition true { true -> result() }
     }
     machine missing_entry() {
         self.publish_frame(1, 0, 11, 0, 0, 0, 0, 0);
@@ -411,6 +440,9 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
 
     machine compile(entry: @[u8]) {
         self.compiler.compile_set(request, self.compiler.entry_unit, entry);
+        transition true { true -> result() }
+    }
+    machine result() {
         transition self.compiler.status {
             OmegaScalarCompilationStatus::Complete -> publish(0)
             OmegaScalarCompilationStatus::Reject -> compiler_reject()
