@@ -2,10 +2,13 @@
 //
 // Directory map:
 // - `test_groups.omg`   — test-group tag validation, engine policy, target upsert, and package facade
-// - `test_fixtures.omg` — test fixture request validation
+// - `test_fixtures.omg` — fixture validation and file settings
+// - `sorted_settings.omg` — checked lower bound shared by both settings tables
 //
 // Build host test-group tag validation, engine configuration decoding, and sorted target upsert.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/test_groups.rs` 1:1.
+
+use sorted_settings.omg as settings;
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use test_fixtures.omg;
@@ -100,58 +103,18 @@ public machine decode_test_engine_config(
     }
 }
 
-machine engine_rows_strictly_sorted_loop(
+machine locate(
     rows: @[TestTargetEngineRow],
-    row_count: u64,
-    index: u64
-) -> bool
-    requires row_count <= rows.length
-    requires index <= row_count
-    terminates by row_count - index
+    target: u64,
+    cursor: u64,
+    search: |settings|::Search
+) -> |settings|::Search
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
 {
-    match index >= row_count {
-        true -> true,
-        false ->
-            match index == 0u64 || rows[index - 1u64].target_code < rows[index].target_code {
-                true -> engine_rows_strictly_sorted_loop(rows, row_count, index + 1u64),
-                false -> false
-            }
-    }
-}
-
-machine lower_bound_engine_row(
-    rows: @[TestTargetEngineRow],
-    row_count: u64,
-    low_index: u64,
-    high_index: u64,
-    target_code: u64
-) -> u64
-    requires row_count <= rows.length
-    requires high_index <= row_count
-    requires low_index <= high_index
-    ensures result <= high_index
-    terminates by high_index - low_index
-{
-    match low_index == high_index {
-        true -> low_index,
-        false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            let row: TestTargetEngineRow = rows[middle_index];
-            match row.target_code < target_code {
-                true -> {
-                    let next_low_index: u64 = middle_index + 1u64;
-                    match high_index - next_low_index < high_index - low_index {
-                        true -> lower_bound_engine_row(rows, row_count, next_low_index, high_index, target_code),
-                        false -> high_index
-                    }
-                },
-                false ->
-                    match middle_index - low_index < high_index - low_index {
-                        true -> lower_bound_engine_row(rows, row_count, low_index, middle_index, target_code),
-                        false -> low_index
-                    }
-            }
-        }
+    transition cursor == rows.length || search.invalid {
+        true -> search,
+        false -> locate(rows, target, cursor + 1, |settings|::observe(search, cursor + 1, rows[cursor].target_code, target))
     }
 }
 
@@ -199,91 +162,31 @@ public machine upsert_test_target_engine(
     is_native: bool,
     policy: u8
 ) -> UpsertEngineResult
-    requires row_count < rows.length
+    requires row_count <= rows.length
     ensures result.updated_count <= rows.length
 {
-    match policy <= ENGINE_POLICY_DISABLED && engine_rows_strictly_sorted_loop(rows, row_count, 0u64) {
-        false -> UpsertEngineResult { ok: false, updated_count: row_count, inserted_new: false },
-        true -> {
-            let default_row: TestTargetEngineRow = TestTargetEngineRow {
-                target_code: target_code,
-                psi_policy: ENGINE_POLICY_IF_AVAILABLE,
-                native_policy: ENGINE_POLICY_IF_AVAILABLE
-            };
-            match row_count == 0u64 {
-                true -> {
-                    rows[0u64] = apply_engine_policy(default_row, is_native, policy);
-                    UpsertEngineResult { ok: true, updated_count: 1u64, inserted_new: true }
+    let refused: UpsertEngineResult = UpsertEngineResult { updated_count: row_count, .. };
+    let slot: |settings|::Search = locate(@rows[..row_count], target_code, 0, |settings|::Search { .. });
+    let index: u64 = slot.index;
+    transition {
+        policy > ENGINE_POLICY_DISABLED || slot.invalid || index > row_count -> refused,
+        index < row_count && rows[index].target_code == target_code -> {
+            rows[index] = apply_engine_policy(rows[index], is_native, policy);
+            UpsertEngineResult { ok: true, updated_count: row_count, inserted_new: false }
+        },
+        row_count == rows.length -> refused,
+        _ -> {
+            shift_engine_rows_right(rows, index, row_count);
+            rows[index] = apply_engine_policy(
+                TestTargetEngineRow {
+                    target_code: target_code,
+                    psi_policy: ENGINE_POLICY_IF_AVAILABLE,
+                    native_policy: ENGINE_POLICY_IF_AVAILABLE
                 },
-                false -> {
-                    let last_index: u64 = row_count - 1u64;
-                    let last_row: TestTargetEngineRow = rows[last_index];
-                    match last_row.target_code < target_code {
-                        true -> {
-                            rows[row_count] = apply_engine_policy(default_row, is_native, policy);
-                            UpsertEngineResult {
-                                ok: true,
-                                updated_count: row_count + 1u64,
-                                inserted_new: true
-                            }
-                        },
-                        false ->
-                            match last_row.target_code == target_code {
-                                true -> {
-                                    rows[last_index] = apply_engine_policy(last_row, is_native, policy);
-                                    UpsertEngineResult { ok: true, updated_count: row_count, inserted_new: false }
-                                },
-                                false ->
-                                    match last_index == 0u64 {
-                                        true -> {
-                                            shift_engine_rows_right(rows, 0u64, row_count);
-                                            rows[0u64] = apply_engine_policy(default_row, is_native, policy);
-                                            UpsertEngineResult {
-                                                ok: true,
-                                                updated_count: row_count + 1u64,
-                                                inserted_new: true
-                                            }
-                                        },
-                                        false -> {
-                                            let first_row: TestTargetEngineRow = rows[0u64];
-                                            match first_row.target_code == target_code {
-                                                true -> {
-                                                    rows[0u64] = apply_engine_policy(first_row, is_native, policy);
-                                                    UpsertEngineResult { ok: true, updated_count: row_count, inserted_new: false }
-                                                },
-                                                false -> {
-                                                    let position_index: u64 = match target_code < first_row.target_code {
-                                                        true -> 0u64,
-                                                        false ->
-                                                            match last_index == 1u64 {
-                                                                true -> 1u64,
-                                                                false -> lower_bound_engine_row(rows, row_count, 1u64, last_index, target_code)
-                                                            }
-                                                    };
-                                                    let existing: TestTargetEngineRow = rows[position_index];
-                                                    match existing.target_code == target_code {
-                                                        true -> {
-                                                            rows[position_index] = apply_engine_policy(existing, is_native, policy);
-                                                            UpsertEngineResult { ok: true, updated_count: row_count, inserted_new: false }
-                                                        },
-                                                        false -> {
-                                                            shift_engine_rows_right(rows, position_index, row_count);
-                                                            rows[position_index] = apply_engine_policy(default_row, is_native, policy);
-                                                            UpsertEngineResult {
-                                                                ok: true,
-                                                                updated_count: row_count + 1u64,
-                                                                inserted_new: true
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
+                is_native,
+                policy
+            );
+            UpsertEngineResult { ok: true, updated_count: row_count + 1, inserted_new: true }
         }
     }
 }

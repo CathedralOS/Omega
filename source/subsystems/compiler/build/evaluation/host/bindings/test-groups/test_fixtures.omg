@@ -1,6 +1,8 @@
 // Build host test fixture validation and sorted file-entry upsert.
 // Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/test_fixtures.rs` 1:1.
 
+use sorted_settings.omg as settings;
+
 public const FIXTURE_SETTING_STDIN: u8 = 0u8;
 public const FIXTURE_SETTING_STDOUT: u8 = 1u8;
 public const FIXTURE_SETTING_STDERR: u8 = 2u8;
@@ -66,58 +68,18 @@ machine fixture_expectation_kind_is_valid(
     expectation_kind >= FIXTURE_SETTING_INITIAL_FILE && expectation_kind <= FIXTURE_SETTING_EXPECT_BYTES
 }
 
-machine fixture_entries_strictly_sorted_loop(
-    entries: @[SortedFixtureEntry],
-    entry_count: u64,
-    index: u64
-) -> bool
-    requires entry_count <= entries.length
-    requires index <= entry_count
-    terminates by entry_count - index
+machine locate(
+    rows: @[SortedFixtureEntry],
+    target: u64,
+    cursor: u64,
+    search: |settings|::Search
+) -> |settings|::Search
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
 {
-    match index >= entry_count {
-        true -> true,
-        false ->
-            match index == 0u64 || entries[index - 1u64].path_key < entries[index].path_key {
-                true -> fixture_entries_strictly_sorted_loop(entries, entry_count, index + 1u64),
-                false -> false
-            }
-    }
-}
-
-machine lower_bound_fixture_entry(
-    entries: @[SortedFixtureEntry],
-    entry_count: u64,
-    low_index: u64,
-    high_index: u64,
-    target_path_key: u64
-) -> u64
-    requires entry_count <= entries.length
-    requires high_index <= entry_count
-    requires low_index <= high_index
-    ensures result <= high_index
-    terminates by high_index - low_index
-{
-    match low_index == high_index {
-        true -> low_index,
-        false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            let entry: SortedFixtureEntry = entries[middle_index];
-            match entry.path_key < target_path_key {
-                true -> {
-                    let next_low_index: u64 = middle_index + 1u64;
-                    match high_index - next_low_index < high_index - low_index {
-                        true -> lower_bound_fixture_entry(entries, entry_count, next_low_index, high_index, target_path_key),
-                        false -> high_index
-                    }
-                },
-                false ->
-                    match middle_index - low_index < high_index - low_index {
-                        true -> lower_bound_fixture_entry(entries, entry_count, low_index, middle_index, target_path_key),
-                        false -> low_index
-                    }
-            }
-        }
+    transition cursor == rows.length || search.invalid {
+        true -> search,
+        false -> locate(rows, target, cursor + 1, |settings|::observe(search, cursor + 1, rows[cursor].path_key, target))
     }
 }
 
@@ -144,85 +106,23 @@ public machine upsert_sorted_fixture_entry(
     entry_count: u64,
     incoming: SortedFixtureEntry
 ) -> UpsertFixtureResult
-    requires entry_count < entries.length
+    requires entry_count <= entries.length
     ensures result.updated_count <= entries.length
 {
-    match fixture_expectation_kind_is_valid(incoming.expectation_kind) && fixture_entries_strictly_sorted_loop(entries, entry_count, 0u64) {
-        false -> UpsertFixtureResult { ok: false, updated_count: entry_count, inserted_new: false },
-        true ->
-            match entry_count == 0u64 {
-                true -> {
-                    entries[0u64] = incoming;
-                    UpsertFixtureResult { ok: true, updated_count: 1u64, inserted_new: true }
-                },
-                false -> {
-                    let last_index: u64 = entry_count - 1u64;
-                    let last_entry: SortedFixtureEntry = entries[last_index];
-                    match last_entry.path_key < incoming.path_key {
-                        true -> {
-                            entries[entry_count] = incoming;
-                            UpsertFixtureResult {
-                                ok: true,
-                                updated_count: entry_count + 1u64,
-                                inserted_new: true
-                            }
-                        },
-                        false ->
-                            match last_entry.path_key == incoming.path_key {
-                                true -> {
-                                    entries[last_index] = incoming;
-                                    UpsertFixtureResult { ok: true, updated_count: entry_count, inserted_new: false }
-                                },
-                                false ->
-                                    match last_index == 0u64 {
-                                        true -> {
-                                            shift_fixture_entries_right(entries, 0u64, entry_count);
-                                            entries[0u64] = incoming;
-                                            UpsertFixtureResult {
-                                                ok: true,
-                                                updated_count: entry_count + 1u64,
-                                                inserted_new: true
-                                            }
-                                        },
-                                        false -> {
-                                            let first_entry: SortedFixtureEntry = entries[0u64];
-                                            match first_entry.path_key == incoming.path_key {
-                                                true -> {
-                                                    entries[0u64] = incoming;
-                                                    UpsertFixtureResult { ok: true, updated_count: entry_count, inserted_new: false }
-                                                },
-                                                false -> {
-                                                    let position_index: u64 = match incoming.path_key < first_entry.path_key {
-                                                        true -> 0u64,
-                                                        false ->
-                                                            match last_index == 1u64 {
-                                                                true -> 1u64,
-                                                                false -> lower_bound_fixture_entry(entries, entry_count, 1u64, last_index, incoming.path_key)
-                                                            }
-                                                    };
-                                                    let existing: SortedFixtureEntry = entries[position_index];
-                                                    match existing.path_key == incoming.path_key {
-                                                        true -> {
-                                                            entries[position_index] = incoming;
-                                                            UpsertFixtureResult { ok: true, updated_count: entry_count, inserted_new: false }
-                                                        },
-                                                        false -> {
-                                                            shift_fixture_entries_right(entries, position_index, entry_count);
-                                                            entries[position_index] = incoming;
-                                                            UpsertFixtureResult {
-                                                                ok: true,
-                                                                updated_count: entry_count + 1u64,
-                                                                inserted_new: true
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
+    let refused: UpsertFixtureResult = UpsertFixtureResult { updated_count: entry_count, .. };
+    let slot: |settings|::Search = locate(@entries[..entry_count], incoming.path_key, 0, |settings|::Search { .. });
+    let index: u64 = slot.index;
+    transition {
+        !fixture_expectation_kind_is_valid(incoming.expectation_kind) || slot.invalid || index > entry_count -> refused,
+        index < entry_count && entries[index].path_key == incoming.path_key -> {
+            entries[index] = incoming;
+            UpsertFixtureResult { ok: true, updated_count: entry_count, inserted_new: false }
+        },
+        entry_count == entries.length -> refused,
+        _ -> {
+            shift_fixture_entries_right(entries, index, entry_count);
+            entries[index] = incoming;
+            UpsertFixtureResult { ok: true, updated_count: entry_count + 1, inserted_new: true }
+        }
     }
 }

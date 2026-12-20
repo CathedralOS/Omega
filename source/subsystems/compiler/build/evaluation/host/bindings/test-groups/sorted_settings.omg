@@ -1,0 +1,25 @@
+// Both setting tables must validate the entire live prefix before writing.
+// Track the first possible replacement or insertion while checking key order.
+public data Search [copy] {
+    invalid: bool;
+    previous: u64;
+    index: u64;
+}
+
+public machine observe(
+    search: Search,
+    seen: u64,
+    key: u64,
+    target: u64
+) -> Search
+    requires seen > 0
+{
+    Search {
+        invalid: search.invalid || (seen > 1 && key <= search.previous),
+        previous: key,
+        index: match key < target {
+            true -> seen,
+            false -> search.index
+        }
+    }
+}
