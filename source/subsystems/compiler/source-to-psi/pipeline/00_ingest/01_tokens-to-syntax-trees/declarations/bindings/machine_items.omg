@@ -147,42 +147,47 @@ machine parse_prefix(
         ) {
         |machines|::MachineResult::Parsed { declaration, body_span, rest } -> {
             let member_count: u32 = declaration.path.count;
-            transition member_count > 0 && member_count <= 4294967295u32 - used && (used as u64) < members.length && ((used + member_count - 1u32) as u64) < members.length
-                    && rest.pos > head.pos {
+            transition member_count > 0 && member_count <= 4294967295u32 - used && rest.pos > head.pos {
                 false -> Result::Incomplete,
                 true -> {
-                    let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan {
-                        start: match declaration.file_qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
-                            true -> declaration.qualifier_offset,
-                            false -> members[used as u64].source_span.span.start
-                        },
-                        end: members[(used + member_count - 1u32) as u64].source_span.span.end
-                    };
-                    transition {
-                        declaration.service_reach_is_installation_bound && declaration.bodyless && (!declaration.boundary || declaration.satisfies_clause.arena_index != 0) ->
-                            invalid_bound(stream, rest, declaration.boundary),
-                        !declaration.boundary && declaration.admitted_same_stack_bytes != 0 ->
-                            Result::Refused {
-                                error: |expected|::machine_clause(
-                                    |contracts|::Issue::StackOnOrdinary,
-                                    |input|::expected_one_of_here(stream, rest, 0u8).source_span
-                                )
-                            },
-                        declaration.bodyless && !declaration.boundary && declaration.satisfies_clause.arena_index != 0 ->
-                            Result::Refused {
-                                error: |expected|::machine_clause(
-                                    |contracts|::Issue::BodylessRealization,
-                                    |input|::expected_one_of_here(stream, rest, 0u8).source_span
-                                )
-                            },
-                        !|qualifiers|::close_declaration(pending, tables, first, declaration.span.span, owner, body_span, declaration.file_qualifier) ->
-                            Result::Incomplete,
-                        !|root_operands|::mark_calls(source, tables, first.statements, pending) -> Result::Incomplete,
-                        _ -> Result::Parsed {
-                                declaration: declaration,
-                                rest: rest,
-                                next_member: used + member_count
+                    let last: u64 = (used + member_count - 1u32) as u64;
+                    transition (used as u64) < members.length && last < members.length {
+                        false -> Result::Incomplete,
+                        true -> {
+                            let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan {
+                                start: match declaration.file_qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                    true -> declaration.qualifier_offset,
+                                    false -> members[used as u64].source_span.span.start
+                                },
+                                end: members[last].source_span.span.end
+                            };
+                            transition {
+                                declaration.service_reach_is_installation_bound && declaration.bodyless && (!declaration.boundary || declaration.satisfies_clause.arena_index != 0) ->
+                                    invalid_bound(stream, rest, declaration.boundary),
+                                !declaration.boundary && declaration.admitted_same_stack_bytes != 0 ->
+                                    Result::Refused {
+                                        error: |expected|::machine_clause(
+                                            |contracts|::Issue::StackOnOrdinary,
+                                            |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                        )
+                                    },
+                                declaration.bodyless && !declaration.boundary && declaration.satisfies_clause.arena_index != 0 ->
+                                    Result::Refused {
+                                        error: |expected|::machine_clause(
+                                            |contracts|::Issue::BodylessRealization,
+                                            |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                                        )
+                                    },
+                                !|qualifiers|::close_declaration(pending, tables, first, declaration.span.span, owner, body_span, declaration.file_qualifier) ->
+                                    Result::Incomplete,
+                                !|root_operands|::mark_calls(source, tables, first.statements, pending) -> Result::Incomplete,
+                                _ -> Result::Parsed {
+                                        declaration: declaration,
+                                        rest: rest,
+                                        next_member: used + member_count
+                                    }
                             }
+                        }
                     }
                 }
             }
