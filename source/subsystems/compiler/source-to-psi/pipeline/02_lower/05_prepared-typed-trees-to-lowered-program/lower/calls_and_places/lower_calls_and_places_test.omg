@@ -1,3 +1,5 @@
+use erased_fields.omg;
+use element_demands.omg;
 use calls.omg as c;
 use reads.omg as r;
 use calls_and_places_entrypoints.omg as entry;
@@ -313,7 +315,7 @@ public machine test_structural_equal_and_collection_length_plans()
     assert_true(!len_with_src.uses_field_length_op && !len_with_src.pops_final_segment && (len_with_src.path_clones == 1u64));
 }
 
-public machine test_dense_type_lookup_unique_snapshot_calls_and_erased_field_insert()
+public machine test_dense_and_sparse_type_lookup()
     satisfies Stage05LowerCallsAndPlacesTests::run
     crashes? Trap {
     // Dense 1-based lookup + sparse binary-search fallback.
@@ -328,168 +330,101 @@ public machine test_dense_type_lookup_unique_snapshot_calls_and_erased_field_ins
     assert_true(hit_sparse.found && hit_sparse.index == 1u64);
     let miss_sparse: |r|::FoundTypeIdx = |r|::find_structural_type_idx(@sparse_ids[..], 5u64);
     assert_true(!miss_sparse.found);
+}
 
-    // unique_snapshot_owner_calls: <=1 fast path, sorted with duplicates, unsorted with duplicates.
+public machine test_snapshot_calls_keep_only_unique_owners()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap {
     mutable single_call: [u64; 1] = [42u64];
     assert_true(|r|::unique_snapshot_owner_calls(@mutable single_call[..], 1u64) == 1u64 && single_call[0u64] == 42u64);
 
-    mutable dup_calls: [u64; 6] = [9u64, 3u64, 5u64, 3u64, 7u64, 9u64];
-    let u_len: u64 = |r|::unique_snapshot_owner_calls(@mutable dup_calls[..], 6u64);
-    // 3 and 9 appear twice (dropped); 5 and 7 appear once (retained in sorted order).
-    assert_true(u_len == 2u64 && dup_calls[0u64] == 5u64 && dup_calls[1u64] == 7u64);
+    mutable repeated_calls: [u64; 7] = [9u64, 3u64, 5u64, 3u64, 7u64, 9u64, 3u64];
+    let unique_count: u64 = |r|::unique_snapshot_owner_calls(@mutable repeated_calls[..], 7u64);
+    // Discard every occurrence of 3 and 9, leaving both singletons in order.
+    assert_true(unique_count == 2u64 && repeated_calls[0u64] == 5u64 && repeated_calls[1u64] == 7u64);
+    assert_true(|r|::unique_snapshot_owner_calls(@mutable repeated_calls[..], 2u64) == 2u64);
+}
 
-    // insert_erased_field_index: inline fast path, overwrite, and open-addressed spill.
-    let zero_field: |r|::ErasedFieldEntry = |r|::ErasedFieldEntry { place_id: 0u64, field_id: 0u64, term_id: 0u64 };
-    mutable entries: [|r|::ErasedFieldEntry; 48] = [
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field,
-        zero_field
-    ];
-    let e: u64 = |r|::ERASED_FIELD_EMPTY_SLOT;
-    mutable slots: [u64; 64] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
-    ];
-    mutable table: |r|::ErasedFieldIndexTable = |r|::new_erased_field_index_table();
-    let i1: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 2u64, 1u64, 100u64);
-    assert_true(!i1.replaced && i1.new_count == 1u64);
-    let i2: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 4u64, 0u64, 200u64);
-    assert_true(!i2.replaced && i2.new_count == 2u64);
-    let i3: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 4u64, 0u64, 250u64);
-    assert_true(i3.replaced && i3.new_count == 2u64);
-    let i4: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 1u64, 3u64, 50u64);
-    assert_true(!i4.replaced && i4.new_count == 3u64);
-    let i5: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 2u64, 1u64, 150u64);
-    assert_true(i5.replaced && i5.new_count == 3u64 && !table.using_open_slots);
+public machine test_erased_fields_preserve_updates_across_indexing()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap {
+    mutable entries: [|erased_fields|::ErasedFieldEntry; 48];
+    mutable slots: [u64; 64];
+    mutable table: |erased_fields|::ErasedFieldIndexTable = |erased_fields|::new_erased_field_index_table();
+    let first: |erased_fields|::FieldInsertOutcome = |erased_fields|::insert_erased_field_index(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        2u64,
+        1u64,
+        100u64
+    );
+    assert_true(!first.replaced && first.new_count == 1u64);
+    let second: |erased_fields|::FieldInsertOutcome = |erased_fields|::insert_erased_field_index(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        4u64,
+        0u64,
+        200u64
+    );
+    assert_true(!second.replaced && second.new_count == 2u64);
+    let replace_second: |erased_fields|::FieldInsertOutcome = |erased_fields|::insert_erased_field_index(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        4u64,
+        0u64,
+        250u64
+    );
+    assert_true(replace_second.replaced && replace_second.new_count == 2u64);
+    let third: |erased_fields|::FieldInsertOutcome = |erased_fields|::insert_erased_field_index(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        1u64,
+        3u64,
+        50u64
+    );
+    assert_true(!third.replaced && third.new_count == 3u64);
+    let replace_first: |erased_fields|::FieldInsertOutcome = |erased_fields|::insert_erased_field_index(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        2u64,
+        1u64,
+        150u64
+    );
+    assert_true(replace_first.replaced && replace_first.new_count == 3u64 && table.indexed_slots == 0u64);
 
     // Spill past 16 entries in descending order, then overwrite and look up.
     _ = insert_reverse_erased_fields_step(25u64, @mutable table, @mutable entries[..], @mutable slots[..]);
-    assert_true(table.using_open_slots && table.entry_count == 28u64);
-    let i_overwrite: |r|::FieldInsertOutcome = |r|::insert_erased_field_index(@mutable table, @mutable entries[..], @mutable slots[..], 25u64, 1u64, 999u64);
-    assert_true(i_overwrite.replaced && table.entry_count == 28u64);
-    let hit1: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 1u64, 3u64);
-    let hit2: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 2u64, 1u64);
-    let hit4: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 4u64, 0u64);
-    let hit25: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 25u64, 1u64);
-    let hit_miss: |r|::ErasedFieldLookup = |r|::lookup_erased_field_index(table, @entries[..], @slots[..], 999u64, 1u64);
-    assert_true(hit1.found && hit1.term_id == 50u64);
-    assert_true(hit2.found && hit2.term_id == 150u64);
-    assert_true(hit4.found && hit4.term_id == 250u64);
-    assert_true(hit25.found && hit25.term_id == 999u64);
-    assert_true(!hit_miss.found);
+    assert_true(table.indexed_slots == slots.length && table.entry_count == 28u64);
+    let indexed_update: |erased_fields|::FieldInsertOutcome = |erased_fields|::insert_erased_field_index(
+        @mutable table,
+        @mutable entries[..],
+        @mutable slots[..],
+        25u64,
+        1u64,
+        999u64
+    );
+    assert_true(indexed_update.replaced && table.entry_count == 28u64);
+    let original: |erased_fields|::ErasedFieldLookup = |erased_fields|::lookup_erased_field_index(table, @entries[..], @slots[..], 1u64, 3u64);
+    let first_update: |erased_fields|::ErasedFieldLookup = |erased_fields|::lookup_erased_field_index(table, @entries[..], @slots[..], 2u64, 1u64);
+    let second_update: |erased_fields|::ErasedFieldLookup = |erased_fields|::lookup_erased_field_index(table, @entries[..], @slots[..], 4u64, 0u64);
+    let after_spill: |erased_fields|::ErasedFieldLookup = |erased_fields|::lookup_erased_field_index(table, @entries[..], @slots[..], 25u64, 1u64);
+    let absent: |erased_fields|::ErasedFieldLookup = |erased_fields|::lookup_erased_field_index(table, @entries[..], @slots[..], 999u64, 1u64);
+    assert_true(original.found && original.term_id == 50u64);
+    assert_true(first_update.found && first_update.term_id == 150u64);
+    assert_true(second_update.found && second_update.term_id == 250u64);
+    assert_true(after_spill.found && after_spill.term_id == 999u64);
+    assert_true(!absent.found);
 }
 
 machine insert_reverse_erased_fields_step(
     remaining: u64,
-    table: @mutable |r|::ErasedFieldIndexTable,
-    entries: @mutable [|r|::ErasedFieldEntry],
+    table: @mutable |erased_fields|::ErasedFieldIndexTable,
+    entries: @mutable [|erased_fields|::ErasedFieldEntry],
     slots: @mutable [u64]
 ) -> u64
     requires remaining <= 40u64
@@ -499,7 +434,7 @@ machine insert_reverse_erased_fields_step(
         true -> 0u64,
         false -> {
             let place_id: u64 = remaining + 9u64;
-            _ = |r|::insert_erased_field_index(table, entries, slots, place_id, 1u64, place_id * 10u64);
+            _ = |erased_fields|::insert_erased_field_index(table, entries, slots, place_id, 1u64, place_id * 10u64);
             insert_reverse_erased_fields_step(remaining - 1u64, table, entries, slots)
         }
     }
@@ -554,8 +489,8 @@ public machine test_flat_csr_service_reach_tail_and_callback_spans()
 
 machine retain_descending_demands_step(
     remaining: u64,
-    table: @mutable |r|::ElementDemandTable,
-    ordered: @mutable [|r|::ElementDemandEntry],
+    table: @mutable |element_demands|::ElementDemandTable,
+    ordered: @mutable [|element_demands|::ElementDemandEntry],
     slots: @mutable [u64]
 ) -> u64
     requires remaining <= 40u64
@@ -565,11 +500,11 @@ machine retain_descending_demands_step(
         true -> 0u64,
         false -> {
             let element_index: u64 = remaining + 9u64;
-            _ = |r|::retain_element_demand(
+            _ = |element_demands|::retain_element_demand(
                 table,
                 ordered,
                 slots,
-                |r|::ElementDemandEntry {
+                |element_demands|::ElementDemandEntry {
                     record_id: 1u64,
                     root_id: element_index + 100u64,
                     segment_tag: 2u64,
@@ -585,138 +520,16 @@ machine retain_descending_demands_step(
 public machine test_element_demands_inline_and_open_spill()
     satisfies Stage05LowerCallsAndPlacesTests::run
     crashes? Trap {
-    let empty_demand: |r|::ElementDemandEntry = |r|::ElementDemandEntry {
-        record_id: 0u64,
-        root_id: 0u64,
-        segment_tag: 0u64,
-        segment_index: 0u64,
-        scalar_type_tag: 0u64
-    };
-    mutable ordered: [|r|::ElementDemandEntry; 48] = [
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand,
-        empty_demand
-    ];
-    let e: u64 = |r|::ELEMENT_DEMAND_EMPTY_SLOT;
-    mutable slots: [u64; 64] = [
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e,
-        e
-    ];
-    mutable table: |r|::ElementDemandTable = |r|::new_element_demand_table();
+    mutable ordered: [|element_demands|::ElementDemandEntry; 48];
+    mutable slots: [u64; 64];
+    mutable table: |element_demands|::ElementDemandTable = |element_demands|::new_element_demand_table();
 
     // Repeated roots keep the first root and exact path order in inline fast path.
-    assert_true(|r|::retain_element_demand(
+    assert_true(|element_demands|::retain_element_demand(
         @mutable table,
         @mutable ordered[..],
         @mutable slots[..],
-        |r|::ElementDemandEntry {
+        |element_demands|::ElementDemandEntry {
             record_id: 1u64,
             root_id: 7u64,
             segment_tag: 2u64,
@@ -724,11 +537,11 @@ public machine test_element_demands_inline_and_open_spill()
             scalar_type_tag: 32u64
         }
     ));
-    assert_true(|r|::retain_element_demand(
+    assert_true(|element_demands|::retain_element_demand(
         @mutable table,
         @mutable ordered[..],
         @mutable slots[..],
-        |r|::ElementDemandEntry {
+        |element_demands|::ElementDemandEntry {
             record_id: 1u64,
             root_id: 2u64,
             segment_tag: 2u64,
@@ -737,11 +550,11 @@ public machine test_element_demands_inline_and_open_spill()
         }
     ));
     // Duplicate key with a new root must not be inserted or replace root_id.
-    assert_true(!|r|::retain_element_demand(
+    assert_true(!|element_demands|::retain_element_demand(
         @mutable table,
         @mutable ordered[..],
         @mutable slots[..],
-        |r|::ElementDemandEntry {
+        |element_demands|::ElementDemandEntry {
             record_id: 1u64,
             root_id: 99u64,
             segment_tag: 2u64,
@@ -750,11 +563,11 @@ public machine test_element_demands_inline_and_open_spill()
         }
     ));
     // Distinct scalar type stays separate.
-    assert_true(|r|::retain_element_demand(
+    assert_true(|element_demands|::retain_element_demand(
         @mutable table,
         @mutable ordered[..],
         @mutable slots[..],
-        |r|::ElementDemandEntry {
+        |element_demands|::ElementDemandEntry {
             record_id: 1u64,
             root_id: 2u64,
             segment_tag: 2u64,
@@ -762,19 +575,19 @@ public machine test_element_demands_inline_and_open_spill()
             scalar_type_tag: 64u64
         }
     ));
-    assert_true(!table.using_open_slots && table.demand_count == 3u64);
+    assert_true(table.indexed_slots == 0u64 && table.demand_count == 3u64);
     assert_true(ordered[0u64].root_id == 7u64 && ordered[0u64].segment_index == 4u64);
     assert_true(ordered[1u64].root_id == 2u64 && ordered[1u64].segment_index == 1u64);
     assert_true(ordered[2u64].scalar_type_tag == 64u64);
 
     // Spill past 16 demands in descending order and verify open-table dedup + order preservation.
     _ = retain_descending_demands_step(30u64, @mutable table, @mutable ordered[..], @mutable slots[..]);
-    assert_true(table.using_open_slots && table.demand_count == 33u64);
-    assert_true(!|r|::retain_element_demand(
+    assert_true(table.indexed_slots == slots.length && table.demand_count == 33u64);
+    assert_true(!|element_demands|::retain_element_demand(
         @mutable table,
         @mutable ordered[..],
         @mutable slots[..],
-        |r|::ElementDemandEntry {
+        |element_demands|::ElementDemandEntry {
             record_id: 1u64,
             root_id: 999u64,
             segment_tag: 2u64,
@@ -782,11 +595,11 @@ public machine test_element_demands_inline_and_open_spill()
             scalar_type_tag: 32u64
         }
     ));
-    assert_true(|r|::retain_element_demand(
+    assert_true(|element_demands|::retain_element_demand(
         @mutable table,
         @mutable ordered[..],
         @mutable slots[..],
-        |r|::ElementDemandEntry {
+        |element_demands|::ElementDemandEntry {
             record_id: 2u64,
             root_id: 888u64,
             segment_tag: 2u64,
@@ -810,4 +623,65 @@ public machine test_calls_and_places_entrypoints_wiring()
     let type_ids: [u64; 2] = [100u64, 200u64];
     let hit: |r|::FoundTypeIdx = |entry|::find_structural_type_idx(@type_ids[..], 200u64);
     assert_true(hit.found && (hit.index == 1u64));
+}
+
+public machine test_short_indices_preserve_fields_and_demand_order()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap {
+    mutable fields: |erased_fields|::ErasedFieldIndexTable = |erased_fields|::new_erased_field_index_table();
+    mutable entries: [|erased_fields|::ErasedFieldEntry; 18];
+    mutable slots: [u64; 1];
+    _ = insert_reverse_erased_fields_step(17u64, @mutable fields, @mutable entries[..], @mutable slots[..]);
+    let last: |erased_fields|::ErasedFieldLookup = |erased_fields|::lookup_erased_field_index(fields, @entries[..], @slots[..], 10u64, 1u64);
+    assert_true(last.found && last.term_id == 100u64);
+    let update: |erased_fields|::FieldInsertOutcome = |erased_fields|::insert_erased_field_index(
+        @mutable fields,
+        @mutable entries[..],
+        @mutable slots[..],
+        10u64,
+        1u64,
+        99u64
+    );
+    assert_true(update.replaced && fields.entry_count == 17u64);
+    mutable demands: |element_demands|::ElementDemandTable = |element_demands|::new_element_demand_table();
+    mutable ordered: [|element_demands|::ElementDemandEntry; 18];
+    mutable demand_slots: [u64; 1];
+    _ = retain_descending_demands_step(18u64, @mutable demands, @mutable ordered[..], @mutable demand_slots[..]);
+    assert_true(demands.demand_count == 18u64 && ordered[17].segment_index == 10u64);
+}
+
+public machine test_full_index_can_fall_back_to_the_stored_rows()
+    satisfies Stage05LowerCallsAndPlacesTests::run
+    crashes? Trap {
+    mutable fields: |erased_fields|::ErasedFieldIndexTable = |erased_fields|::new_erased_field_index_table();
+    mutable entries: [|erased_fields|::ErasedFieldEntry; 18];
+    mutable slots: [u64; 17];
+    _ = insert_reverse_erased_fields_step(17u64, @mutable fields, @mutable entries[..], @mutable slots[..]);
+    assert_true(fields.indexed_slots == 17u64);
+    let last: |erased_fields|::ErasedFieldLookup = |erased_fields|::lookup_erased_field_index(fields, @entries[..], @slots[..0], 10u64, 1u64);
+    assert_true(last.found && last.term_id == 100u64);
+    let added: |erased_fields|::FieldInsertOutcome = |erased_fields|::insert_erased_field_index(
+        @mutable fields,
+        @mutable entries[..],
+        @mutable slots[..],
+        9u64,
+        1u64,
+        90u64
+    );
+    assert_true(added.new_count == 18u64 && fields.indexed_slots == 0u64);
+    let first: |erased_fields|::ErasedFieldLookup = |erased_fields|::lookup_erased_field_index(fields, @entries[..], @slots[..], 26u64, 1u64);
+    assert_true(first.found && first.term_id == 260u64);
+    mutable demands: |element_demands|::ElementDemandTable = |element_demands|::new_element_demand_table();
+    mutable ordered: [|element_demands|::ElementDemandEntry; 18];
+    _ = retain_descending_demands_step(18u64, @mutable demands, @mutable ordered[..], @mutable slots[..]);
+    assert_true(demands.demand_count == 18u64 && demands.indexed_slots == 0u64);
+    let duplicate: |element_demands|::ElementDemandEntry = |element_demands|::ElementDemandEntry {
+        record_id: 1u64,
+        root_id: 999u64,
+        segment_tag: 2u64,
+        segment_index: 10u64,
+        scalar_type_tag: 32u64
+    };
+    assert_true(!|element_demands|::retain_element_demand(@mutable demands, @mutable ordered[..], @mutable slots[..0], duplicate));
+    assert_true(ordered[17].root_id == 110u64);
 }

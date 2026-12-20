@@ -56,6 +56,8 @@ pub(crate) use calls::publish_write_frames;
 mod content_equations;
 #[path = "control/control.rs"]
 mod control;
+mod erased_fields;
+mod index_slots;
 mod join_reads;
 pub(crate) mod machine_order;
 pub(crate) mod operational;
@@ -82,6 +84,8 @@ use terminal_psi::{
     SuccessorEdge, TerminalMachine, TerminalMachineResult, Terminator, ValueDeclaration,
 };
 
+use self::erased_fields::ErasedFieldIndexTable;
+use self::index_slots::{IndexSlots, Probe};
 use self::places::{Bound, Records, Witness};
 use crate::body::outcome::Outcome;
 use crate::body::{Body, Signature, Signatures, Statement, ValueType};
@@ -1889,251 +1893,51 @@ fn mix_lower_key_u64(raw_value: u64) -> usize {
     mixed as usize
 }
 
-const EMPTY_SLOT: u32 = u32::MAX;
-
-// Small inline-then-open-addressed set of `ValueId`s (switches to a power-of-two
-// slot table past 16 entries, rehashing at 70% load via integer `len * 10 >= cap * 7`).
+// Reuse the same row and slot storage across all parameters of a loop.
 #[derive(Default)]
 struct SeenLoopValues {
     entries: Vec<ValueId>,
-    slots: Vec<u32>, // Empty while inline; power-of-two linear-probing index after spill.
+    slots: IndexSlots,
 }
 
 impl SeenLoopValues {
-    const INLINE_LIMIT: usize = 16;
-
     fn clear(&mut self) {
         self.entries.clear();
         self.slots.clear();
     }
 
-    fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut next_slots = vec![EMPTY_SLOT; slot_capacity];
-        let slot_mask = slot_capacity - 1;
-        for (entry_index, &value) in self.entries.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(entry_index).expect("seen loop values table exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "seen loop values table exceeded u32 limit"
-            );
-            let mut slot_index = mix_lower_key_u64(value.get()) & slot_mask;
-            while next_slots[slot_index] != EMPTY_SLOT {
-                slot_index = (slot_index + 1) & slot_mask;
-            }
-            next_slots[slot_index] = entry_slot;
-        }
-        self.slots = next_slots;
-    }
-
     fn insert(&mut self, value: ValueId) -> bool {
-        if self.slots.is_empty() {
-            if self.entries.contains(&value) {
-                return false;
-            }
-            self.entries.push(value);
-            if self.entries.len() > Self::INLINE_LIMIT {
-                self.rebuild_slots(64);
-            }
-            return true;
+        let location = self.slots.find(
+            &self.entries,
+            || mix_lower_key_u64(value.get()),
+            |entry| *entry == value,
+        );
+        if matches!(location, Probe::Found(_)) {
+            return false;
         }
-        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
-            self.rebuild_slots(self.slots.len() * 2);
-        }
-        let slot_mask = self.slots.len() - 1;
-        let mut slot_index = mix_lower_key_u64(value.get()) & slot_mask;
-        loop {
-            let entry_slot = self.slots[slot_index];
-            if entry_slot == EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                let next_slot =
-                    u32::try_from(entry_index).expect("seen loop values table exceeded u32 limit");
-                assert!(
-                    next_slot != EMPTY_SLOT,
-                    "seen loop values table exceeded u32 limit"
-                );
-                self.entries.push(value);
-                self.slots[slot_index] = next_slot;
-                return true;
-            }
-            if self.entries[entry_slot as usize] == value {
-                return false;
-            }
-            slot_index = (slot_index + 1) & slot_mask;
-        }
-    }
-}
-
-// Small inline-then-open-addressed map from `(PlaceId, StructuralFieldId)` to
-// its original erased `ScalarTerm` (same 16-entry inline spill and 70% load factor).
-#[derive(Default)]
-struct ErasedFieldIndexTable {
-    entries: Vec<(
-        (PlaceId, semantic_vocabulary::StructuralFieldId),
-        semantic_vocabulary::ScalarTerm,
-    )>,
-    slots: Vec<u32>, // Empty while inline; power-of-two linear-probing index after spill.
-}
-
-impl ErasedFieldIndexTable {
-    const INLINE_LIMIT: usize = 16;
-
-    fn key_hash(key: (PlaceId, semantic_vocabulary::StructuralFieldId)) -> usize {
-        let place_bits = key.0.get();
-        let field_bits = key.1.get();
-        mix_lower_key_u64(place_bits ^ ((field_bits & 0xFFFF_FFFF) << 17) ^ (field_bits >> 11))
-    }
-
-    fn rebuild_slots(&mut self, slot_capacity: usize) {
-        let mut next_slots = vec![EMPTY_SLOT; slot_capacity];
-        let slot_mask = slot_capacity - 1;
-        for (entry_index, &(entry_key, _)) in self.entries.iter().enumerate() {
-            let entry_slot =
-                u32::try_from(entry_index).expect("erased field index table exceeded u32 limit");
-            assert!(
-                entry_slot != EMPTY_SLOT,
-                "erased field index table exceeded u32 limit"
-            );
-            let mut slot_index = Self::key_hash(entry_key) & slot_mask;
-            while next_slots[slot_index] != EMPTY_SLOT {
-                slot_index = (slot_index + 1) & slot_mask;
-            }
-            next_slots[slot_index] = entry_slot;
-        }
-        self.slots = next_slots;
-    }
-
-    fn get(
-        &self,
-        key: &(PlaceId, semantic_vocabulary::StructuralFieldId),
-    ) -> Option<&semantic_vocabulary::ScalarTerm> {
-        if self.slots.is_empty() {
-            return self
-                .entries
-                .iter()
-                .find_map(|(existing, term)| (existing == key).then_some(term));
-        }
-        let slot_mask = self.slots.len() - 1;
-        let mut slot_index = Self::key_hash(*key) & slot_mask;
-        loop {
-            let entry_slot = self.slots[slot_index];
-            if entry_slot == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = entry_slot as usize;
-            if self.entries[entry_index].0 == *key {
-                return Some(&self.entries[entry_index].1);
-            }
-            slot_index = (slot_index + 1) & slot_mask;
-        }
-    }
-
-    fn insert(
-        &mut self,
-        key: (PlaceId, semantic_vocabulary::StructuralFieldId),
-        term: semantic_vocabulary::ScalarTerm,
-    ) {
-        if self.slots.is_empty() {
-            if let Some((_, existing_term)) = self
-                .entries
-                .iter_mut()
-                .find(|(existing, _)| *existing == key)
-            {
-                *existing_term = term;
-                return;
-            }
-            self.entries.push((key, term));
-            if self.entries.len() > Self::INLINE_LIMIT {
-                self.rebuild_slots(64);
-            }
-            return;
-        }
-        if (self.entries.len() + 1) * 10 >= self.slots.len() * 7 {
-            self.rebuild_slots(self.slots.len() * 2);
-        }
-        let slot_mask = self.slots.len() - 1;
-        let mut slot_index = Self::key_hash(key) & slot_mask;
-        loop {
-            let entry_slot = self.slots[slot_index];
-            if entry_slot == EMPTY_SLOT {
-                let entry_index = self.entries.len();
-                let next_slot = u32::try_from(entry_index)
-                    .expect("erased field index table exceeded u32 limit");
-                assert!(
-                    next_slot != EMPTY_SLOT,
-                    "erased field index table exceeded u32 limit"
-                );
-                self.entries.push((key, term));
-                self.slots[slot_index] = next_slot;
-                return;
-            }
-            let entry_index = entry_slot as usize;
-            if self.entries[entry_index].0 == key {
-                self.entries[entry_index].1 = term;
-                return;
-            }
-            slot_index = (slot_index + 1) & slot_mask;
-        }
+        self.entries.push(value);
+        self.slots.index_append(&self.entries, location, |entry| {
+            mix_lower_key_u64(entry.get())
+        });
+        true
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ErasedFieldIndexTable, SeenLoopValues};
-    use semantic_vocabulary::{PlaceId, ScalarTerm, ScalarType, StructuralFieldId, ValueId};
-
-    fn term_for(raw: u64) -> ScalarTerm {
-        ScalarTerm::value(ValueId::new(raw).unwrap(), ScalarType::Boolean)
-    }
+    use super::SeenLoopValues;
+    use semantic_vocabulary::ValueId;
 
     #[test]
-    fn erased_field_index_table_and_seen_values_handle_inline_and_open_spill() {
-        let mut table = ErasedFieldIndexTable::default();
-        let p2 = PlaceId::new(2).unwrap();
-        let p4 = PlaceId::new(4).unwrap();
-        let p1 = PlaceId::new(1).unwrap();
-        let f1 = StructuralFieldId::new(1).unwrap();
-        let f2 = StructuralFieldId::new(2).unwrap();
-
-        table.insert((p2, f1), term_for(100));
-        table.insert((p4, f2), term_for(200));
-        table.insert((p4, f2), term_for(250));
-        table.insert((p1, f1), term_for(50));
-        table.insert((p2, f1), term_for(150));
-        assert!(table.slots.is_empty());
-        assert_eq!(table.get(&(p1, f1)), Some(&term_for(50)));
-        assert_eq!(table.get(&(p2, f1)), Some(&term_for(150)));
-        assert_eq!(table.get(&(p4, f2)), Some(&term_for(250)));
-
-        // Spill past 16 entries in descending order and trigger growth.
-        for place_raw in (10u64..=90u64).rev() {
-            table.insert(
-                (PlaceId::new(place_raw).unwrap(), f1),
-                term_for(place_raw * 10),
-            );
-        }
-        assert!(!table.slots.is_empty());
-        let p42 = PlaceId::new(42).unwrap();
-        table.insert((p42, f1), term_for(999));
-        table.insert((p42, f2), term_for(888));
-
-        assert_eq!(table.get(&(p2, f1)), Some(&term_for(150)));
-        assert_eq!(table.get(&(p42, f1)), Some(&term_for(999)));
-        assert_eq!(table.get(&(p42, f2)), Some(&term_for(888)));
-        assert_eq!(
-            table.get(&(PlaceId::new(77).unwrap(), f1)),
-            Some(&term_for(770))
-        );
-        assert_eq!(table.get(&(PlaceId::new(999).unwrap(), f1)), None);
-
+    fn clearing_loop_values_restarts_the_inline_set() {
         let mut seen = SeenLoopValues::default();
         for raw in (1u64..=64u64).rev() {
             assert!(seen.insert(ValueId::new(raw).unwrap()));
         }
-        assert!(!seen.slots.is_empty());
+        assert!(seen.slots.len() > 0);
         assert!(!seen.insert(ValueId::new(32).unwrap()));
         seen.clear();
-        assert!(seen.slots.is_empty());
+        assert_eq!(seen.slots.len(), 0);
         assert!(seen.insert(ValueId::new(32).unwrap()));
         assert!(!seen.insert(ValueId::new(32).unwrap()));
     }

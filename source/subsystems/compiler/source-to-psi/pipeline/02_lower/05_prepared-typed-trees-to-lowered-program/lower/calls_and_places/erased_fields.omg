@@ -1,0 +1,192 @@
+// Stage 05 erased fields map a place and field to the latest scalar term.
+// A replacement retains the original row. See Rust ErasedFieldIndexTable.
+use index_slots.omg as index;
+
+public data ErasedFieldEntry [copy] {
+    place_id: u64;
+    field_id: u64;
+    term_id: u64;
+}
+
+public data ErasedFieldIndexTable [copy] {
+    entry_count: u64;
+    // Zero selects a linear scan. Probing uses the same modulus as the rebuild.
+    indexed_slots: u64;
+}
+
+public data FieldInsertOutcome [copy] {
+    new_count: u64;
+    replaced: bool;
+}
+
+public data ErasedFieldLookup [copy] {
+    found: bool;
+    term_id: u64;
+}
+
+public machine new_erased_field_index_table(
+) -> ErasedFieldIndexTable {
+    ErasedFieldIndexTable { entry_count: 0u64, indexed_slots: 0u64 }
+}
+
+machine erased_field_key_hash(
+    place_id: u64,
+    field_id: u64
+) -> u64 {
+    let step_one: u64 = place_id ^ ((field_id & 4294967295u64) << 17u64) ^ (field_id >> 11u64);
+    let step_two: u64 = step_one ^ (step_one >> 30u64);
+    let step_three: u64 = step_two ^ ((step_two & 4294967295u64) << 27u64);
+    step_three ^ (step_three >> 31u64)
+}
+
+machine rebuild(
+    rows: @[ErasedFieldEntry],
+    limit: u64,
+    slots: @mutable [u64],
+    row: u64
+) -> bool
+    requires slots.length > 0 && row <= limit && limit <= rows.length
+    terminates by limit - row {
+    transition row < limit {
+        false -> true,
+        true -> {
+            let slot: u64 = erased_field_key_hash(rows[row].place_id, rows[row].field_id) % slots.length;
+            let capacity: u64 = slots.length;
+            transition |index|::place(slots, slot, row, capacity) {
+                false -> false,
+                true -> rebuild(rows, limit, slots, row + 1)
+            }
+        }
+    }
+}
+
+machine scan(
+    rows: @[ErasedFieldEntry],
+    limit: u64,
+    row: u64,
+    place_id: u64,
+    field_id: u64
+) -> |index|::Probe
+    requires row <= limit && limit <= rows.length
+    terminates by limit - row {
+    transition {
+        row >= limit -> |index|::Probe::Missing,
+        rows[row].place_id == place_id && rows[row].field_id == field_id -> |index|::Probe::Found { row: row },
+        _ -> scan(rows, limit, row + 1, place_id, field_id)
+    }
+}
+
+machine probe(
+    rows: @[ErasedFieldEntry],
+    limit: u64,
+    slots: @[u64],
+    slot: u64,
+    remaining: u64,
+    place_id: u64,
+    field_id: u64
+) -> |index|::Probe
+    requires slot < slots.length && limit <= rows.length
+    terminates by remaining {
+    let row: u64 = slots[slot];
+    transition {
+        remaining == 0 -> |index|::Probe::Missing,
+        row == |index|::EMPTY -> |index|::Probe::Vacant { slot: slot },
+        row < limit && rows[row].place_id == place_id && rows[row].field_id == field_id -> |index|::Probe::Found { row: row },
+        _ -> {
+            let next: u64 = match slot + 1 == slots.length {
+                true -> 0,
+                false -> slot + 1
+            };
+            probe(rows, limit, slots, next, remaining - 1, place_id, field_id)
+        }
+    }
+}
+
+machine find(
+    table: ErasedFieldIndexTable,
+    rows: @[ErasedFieldEntry],
+    slots: @[u64],
+    place_id: u64,
+    field_id: u64
+) -> |index|::Probe {
+    let count: u64 = table.entry_count;
+    transition {
+        count > rows.length -> |index|::Probe::Missing,
+        slots.length == 0 || table.indexed_slots != slots.length -> scan(rows, count, 0, place_id, field_id),
+        _ -> probe(rows, count, slots, erased_field_key_hash(place_id, field_id) % slots.length, slots.length, place_id, field_id)
+    }
+}
+
+// The row has been appended. Publish the index only if it covers every row.
+machine index_append(
+    rows: @[ErasedFieldEntry],
+    slots: @mutable [u64],
+    row: u64,
+    location: |index|::Probe
+) -> u64
+    requires row < rows.length {
+    let count: u64 = row + 1;
+    transition {
+        |index|::fill_vacancy(slots, row, location) -> slots.length,
+        count <= |index|::INLINE_LIMIT || count > slots.length -> 0,
+        _ -> {
+            |index|::clear(slots, 0);
+            transition rebuild(rows, count, slots, 0) {
+                true -> slots.length,
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine insert_erased_field_index(
+    table: @mutable ErasedFieldIndexTable,
+    entries: @mutable [ErasedFieldEntry],
+    slots: @mutable [u64],
+    place_id: u64,
+    field_id: u64,
+    term_id: u64
+) -> FieldInsertOutcome {
+    let count: u64 = table.entry_count;
+    let location: |index|::Probe = find($table, @entries[..], @slots[..], place_id, field_id);
+    transition location {
+        |index|::Probe::Found { row } -> {
+            transition row < entries.length {
+                true -> {
+                    entries[row].term_id = term_id;
+                    FieldInsertOutcome { new_count: count, replaced: true }
+                },
+                false -> FieldInsertOutcome { new_count: count, replaced: false }
+            }
+        },
+        _ -> {
+            transition count < entries.length {
+                false -> FieldInsertOutcome { new_count: count, replaced: false },
+                true -> {
+                    entries[count] = ErasedFieldEntry { place_id: place_id, field_id: field_id, term_id: term_id };
+                    table.indexed_slots = index_append(@entries[..], slots, count, location);
+                    table.entry_count = count + 1;
+                    FieldInsertOutcome { new_count: count + 1, replaced: false }
+                }
+            }
+        }
+    }
+}
+
+public machine lookup_erased_field_index(
+    table: ErasedFieldIndexTable,
+    entries: @[ErasedFieldEntry],
+    slots: @[u64],
+    place_id: u64,
+    field_id: u64
+) -> ErasedFieldLookup {
+    transition find(table, entries, slots, place_id, field_id) {
+        |index|::Probe::Found { row } -> {
+            transition row < entries.length {
+                true -> ErasedFieldLookup { found: true, term_id: entries[row].term_id },
+                false -> ErasedFieldLookup { found: false, term_id: 0 }
+            }
+        },
+        _ -> ErasedFieldLookup { found: false, term_id: 0 }
+    }
+}
