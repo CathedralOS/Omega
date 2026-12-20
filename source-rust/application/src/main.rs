@@ -191,6 +191,5 @@ fn run_on_execution_budget(
             }
         }
     });
-    package_compilation::flush_pending_core_store_writes();
     ExitCode::SUCCESS
 }

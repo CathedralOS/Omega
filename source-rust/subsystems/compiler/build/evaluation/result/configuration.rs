@@ -2,7 +2,6 @@
 use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
 use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
 use provider_choice_inputs::{NativeBuildSupply, ProviderSelection};
-use source_compiler::representations::source_state::opaque_representations::OpaqueRepresentationSelection;
 use source_declarations::source_selections::{
     RootBinding, ServiceAuditRegistration, TestGroupRegistration, WireCompatibilityDemand,
 };
@@ -17,7 +16,6 @@ pub struct BuildConfig {
     pub native_bindings: Vec<NativeBuildSupply>,
     pub native_binding_evaluation:
         Option<std::sync::Arc<build_model::receipts::NativeBuildEvaluation>>,
-    pub opaque_representation_selections: Vec<OpaqueRepresentationSelection>,
     pub wire_compatibility_demands: Vec<WireCompatibilityDemand>,
     pub root_bindings: Vec<RootBinding>,
     pub behavior_exclusions: Vec<AuthoredBehaviorExclusion>,

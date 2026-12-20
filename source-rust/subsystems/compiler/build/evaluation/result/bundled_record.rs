@@ -39,7 +39,6 @@ use semantic_vocabulary::{
     TerminalAuthorityClass,
 };
 use source_compiler::representations::ConstantRead;
-use source_compiler::representations::source_state::opaque_representations::OpaqueRepresentationSelection;
 use source_declarations::declaration_selection::product_operands::ProductStaticEnvironment;
 use source_declarations::declaration_selection::{
     DescribedProductEntry, EnumExclusionRequest, ExecutedEnumExclusion, ExecutedNativeBinding,
@@ -545,7 +544,6 @@ fn write_build_config(config: &BuildConfig, output: &mut RecordWriter) -> Result
         )?;
         write_slice_with(&config.native_bindings, output, write_native_build_supply)?;
         config.native_binding_evaluation.write(output)?;
-        config.opaque_representation_selections.write(output)?;
         config.wire_compatibility_demands.write(output)?;
         write_slice_with(&config.root_bindings, output, |binding, output| {
             output.record(|output| {
@@ -613,7 +611,6 @@ fn read_build_config<Context>(
         let default_provider_selections = read_vec_with(input, read_provider_selection)?;
         let native_bindings = read_vec_with(input, read_native_build_supply)?;
         let native_binding_evaluation = Option::<Arc<NativeBuildEvaluation>>::read(input)?;
-        let opaque_representation_selections = Vec::<OpaqueRepresentationSelection>::read(input)?;
         let wire_compatibility_demands = Vec::<WireCompatibilityDemand>::read(input)?;
         let root_bindings = read_vec_with(input, |input| {
             input.record(|input| {
@@ -675,7 +672,6 @@ fn read_build_config<Context>(
             default_provider_selections,
             native_bindings,
             native_binding_evaluation,
-            opaque_representation_selections,
             wire_compatibility_demands,
             root_bindings,
             behavior_exclusions,

@@ -1552,6 +1552,7 @@ public boundary trait Clock {
     machine now() reaches none;
 }
 public machine main() -> u64 { 42u64 }
+public machine start() { }
 ";
         let core_text =
             "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\n";
@@ -1643,7 +1644,7 @@ public machine main() -> u64 { 42u64 }
             Vec::new(),
         )
         .expect("parse Build-opened fixture");
-        let stage = StageSource {
+        let mut stage = StageSource {
             parsed: Box::new(parsed),
             product: ProductSourceInputs {
                 reach_policy: Default::default(),
@@ -1682,6 +1683,20 @@ public machine main() -> u64 { 42u64 }
         )
         .expect("build PackageCompilationInputs");
         let mut timings = CompileTimings::default();
+        let Err(invalid_entry) =
+            review_package_source_via_side_tables(&stage, &pkg_inputs, &mut timings)
+        else {
+            panic!("a hosted entry returning u64 must be rejected");
+        };
+        assert_eq!(
+            invalid_entry[0].refusal_kind,
+            Some(diagnostics::DriverRefusalKind::EntryContractInvalid.into())
+        );
+        let valid_bindings = [ProductEntryBinding {
+            implementation: RootBindingSelection::AuthoredPath("start".to_owned()),
+            ..root_bindings[0].clone()
+        }];
+        stage.product.root_binding_requests = &valid_bindings;
         let checked = review_package_source_via_side_tables(&stage, &pkg_inputs, &mut timings)
             .expect("Build-opened StageSource should compile via side-table package review");
         assert_eq!(checked.subject(), package);

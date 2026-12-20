@@ -18,7 +18,7 @@ use syntax_trees::item::{DataDefinition, DataMember, Item};
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
-/// Side-table counterpart of [`OpaqueRepresentationSelection`] keyed by Stage 02 [`SymbolId`]s.
+/// Opaque representation selected by Stage 02 [`SymbolId`]s.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableOpaqueRepresentationSelection {
     pub opaque_symbol: SymbolId, // Stage 02 symbol of the `BoundaryOpaque` data declaration.

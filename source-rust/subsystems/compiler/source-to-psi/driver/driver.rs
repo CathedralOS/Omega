@@ -330,10 +330,22 @@ machine main() -> u64 { helper(41u64) }
             .expect("standalone admission");
         assert!(published_target(psi, &completed, "linux_x86_64", None).is_err());
 
-        let inspection_stage = StageSource {
+        let mut inspection_stage = StageSource {
             parsed: Box::new(parsed),
             product: standalone_product_inputs(),
         };
+        assert!(
+            crate::inspect(
+                StageSource {
+                    parsed: inspection_stage.parsed.clone(),
+                    product: standalone_product_inputs(),
+                },
+                "helper"
+            )
+            .is_err()
+        );
+        inspection_stage.product.subject =
+            Some(PackageKeyIdentity::from_digest([0x71; 32]).expect("fixture package key"));
         let (inspected_psi, inspected_completed) = publish_stage(
             inspection_stage,
             ProductEntry::Inspection("helper"),

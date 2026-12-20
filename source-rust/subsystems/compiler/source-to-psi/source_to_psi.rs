@@ -530,9 +530,6 @@ pub fn inspect(source: StageSource<'_>, machine: &str) -> Result<PublishedPsi, V
     })
 }
 
-// @Note: no-op hook retained for CLI callers after core-store writes became synchronous.
-pub fn flush_pending_core_store_writes() {}
-
 pub use driver::compile_product::policy::declaration_lookup::opaque_representations::OpaqueRepresentationCopyDisposition;
 
 pub use driver::stage_sources::{SourceFrontends, SourcePreparation};
