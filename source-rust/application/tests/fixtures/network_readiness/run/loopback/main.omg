@@ -102,10 +102,97 @@ machine test_udp_loopback(
     }
 }
 
+machine connect(peer: |net|::EndpointAddress) -> |poll|::Connect
+    blocks?
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
+    transition blocks? |poll|::Tcp::start(peer) {
+        |poll|::Connect::PendingConnection { attempt } -> blocks? |poll|::finish(attempt, 3000),
+        |poll|::Connect::Connected { flow } -> |poll|::Connect::Connected { flow: flow },
+        |poll|::Connect::Error { kind } -> |poll|::Connect::Error { kind: kind }
+    }
+}
+
+machine test_tcp() -> bool
+    blocks?
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
+    let local: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 0);
+    transition blocks? |net|::NetworkService::bind_listener(local, 2) {
+        |net|::ListenerOutcome::Ok { listener } -> blocks? listening(listener),
+        _ -> false
+    }
+
+    machine listening(listener: |net|::ListenerSocket) -> bool
+        blocks?
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
+        let peer: |net|::EndpointAddress = listener.local;
+        let exchange: bool = match blocks? connect(peer) {
+            |poll|::Connect::Connected { flow } -> blocks? connected(@listener, flow),
+            |poll|::Connect::PendingConnection { attempt } -> {
+                _ = blocks? |poll|::Tcp::cancel(attempt);
+                false
+            },
+            _ -> false
+        };
+        _ = blocks? |net|::NetworkService::close_listener(listener);
+        transition blocks? connect(peer) {
+            |poll|::Connect::Error { kind } -> exchange && (kind in |net|::NetworkErrorKind::Refused),
+            |poll|::Connect::PendingConnection { attempt } -> {
+                _ = blocks? |poll|::Tcp::cancel(attempt);
+                false
+            },
+            |poll|::Connect::Connected { flow } -> {
+                _ = blocks? |net|::NetworkService::close_flow(flow);
+                false
+            }
+        }
+    }
+
+    machine connected(listener: @|net|::ListenerSocket, client: |net|::ConnectedFlow) -> bool
+        blocks?
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
+        let configured: bool = |poll|::set_no_delay(@client, true);
+        let ended: bool = |poll|::shutdown_write(@client);
+        let exchanged: bool = match blocks? |net|::NetworkService::accept_flow(listener) {
+            |net|::FlowOutcome::Ok { flow } -> blocks? reply(@client, flow),
+            _ -> false
+        };
+        _ = blocks? |net|::NetworkService::close_flow(client);
+        configured && ended && exchanged
+    }
+
+    machine reply(client: @|net|::ConnectedFlow, server: |net|::ConnectedFlow) -> bool
+        blocks?
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
+        mutable buffer: [u8; 1];
+        mutable slots: [|poll|::Slot; 1];
+        let watched: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @server.socket, true, false);
+        let eof: bool = match blocks? |poll|::Readiness::wait(@mutable slots[..], 3000) {
+            |net|::TransferOutcome::Ok { count } -> match count == 1 && watched {
+                true -> match blocks? |net|::NetworkService::receive_flow(@server, @mutable buffer[..], 1) {
+                    |net|::TransferOutcome::Ok { count as bytes_read } -> bytes_read == 0,
+                    _ -> false
+                },
+                false -> false
+            },
+            _ -> false
+        };
+        _ = blocks? |net|::NetworkService::send_flow(@server, "X");
+        _ = blocks? |net|::NetworkService::close_flow(server);
+        let ready: bool = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, true, false);
+        _ = blocks? |poll|::Readiness::wait(@mutable slots[..], 3000);
+        transition blocks? |net|::NetworkService::receive_flow(client, @mutable buffer[..], 1) {
+            |net|::TransferOutcome::Ok { count } -> eof && ready && count == 1 && buffer[0] == 88,
+            _ -> false
+        }
+    }
+}
+
 public machine main()
     blocks?
-    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |proc_exit|::ProcessExit {
-    transition blocks? test_udp_loopback() {
+    reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe + |proc_exit|::ProcessExit {
+    let udp: bool = blocks? test_udp_loopback();
+    let tcp: bool = blocks? test_tcp();
+    transition udp && tcp {
         true -> |proc_exit|::ProcessExit::exit_process(0),
         false -> |proc_exit|::ProcessExit::exit_process(1)
     }

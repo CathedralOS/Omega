@@ -1,3 +1,4 @@
+use network/readiness.omg as poll;
 use network/local.omg as streams;
 use filesystem/filesystem_host.omg as paths;
 use {omega}/language/core/authority/filesystem_authority.omg as files;
@@ -879,5 +880,64 @@ LocalProvider satisfies |streams|::LocalStreams {
             true -> blocks? open_and_bind(1, endpoint, backlog, @address_bytes[0..count]),
             false -> |net|::ListenerOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
         }
+    }
+}
+
+public TcpProvider satisfies |poll|::Tcp {
+    machine start(
+        peer: |net|::EndpointAddress
+    ) -> |poll|::Connect
+        blocks?
+        reaches |authority|::NetworkInitiateContact + |authority|::Network {
+        mutable address: WinSockAddrBuf;
+        let family: i32 = win_family_domain(peer.family);
+        transition family >= 0 && encode_win_sockaddr(@peer, @mutable address) && address.len <= 28 {
+            true -> {
+                let descriptor: u64 = blocks? |raw_net|::WindowsNetworkHost::socket_open(family, WIN_SOCK_STREAM, 0);
+                match descriptor != 0 {
+                    true -> blocks? begin(descriptor, @address.bytes[0..address.len], peer),
+                    false -> |poll|::Connect::Error { kind: socket_error() }
+                }
+            },
+            false -> |poll|::Connect::Error { kind: |net|::NetworkErrorKind::InvalidInput }
+        }
+
+        machine begin(
+            descriptor: u64,
+            address: @[u8],
+            peer: |net|::EndpointAddress
+        ) -> |poll|::Connect
+            blocks?
+            reaches |authority|::NetworkInitiateContact + |authority|::Network {
+            mutable socket: |net|::SocketHandle = |net|::socket_handle_open(descriptor);
+            transition |poll|::Readiness::set_nonblocking(@mutable socket, true) {
+                true -> {
+                    let status: i32 = blocks? |raw_net|::WindowsNetworkHost::connect_raw(descriptor, address);
+                    match status == 0 {
+                        true -> |poll|::Connect::Connected { flow: |net|::ConnectedFlow { socket: socket, peer: peer } },
+                        false ->
+                            match |poll|::PollHost::in_progress(status) {
+                                true -> |poll|::Connect::PendingConnection { attempt: |poll|::Pending { socket: socket, peer: peer } },
+                                false -> {
+                                    _ = blocks? close_raw_socket(descriptor);
+                                    |poll|::Connect::Error { kind: wsa_err_from_i32(status) }
+                                }
+                            }
+                    }
+                },
+                false -> {
+                    _ = blocks? close_raw_socket(descriptor);
+                    |poll|::Connect::Error { kind: |net|::NetworkErrorKind::Other }
+                }
+            }
+        }
+    }
+
+    machine cancel(
+        attempt: |poll|::Pending
+    ) -> |net|::NetworkUnitOutcome
+        blocks?
+        reaches none {
+        blocks? close_raw_socket(attempt.socket.handle)
     }
 }

@@ -51,6 +51,27 @@ public boundary trait Readiness {
 // Provider implementations adapt native status and count results. The
 // caller must re-check readiness after any error, including interruption.
 public boundary trait PollHost {
+    machine connection_status(
+        socket: u64
+    ) -> |net|::NetworkUnitOutcome
+        reaches |authority|::Network;
+
+    machine in_progress(
+        status: i32
+    ) -> bool
+        reaches none;
+
+    machine no_delay(
+        socket: u64,
+        enabled: bool
+    ) -> bool
+        reaches |authority|::Network;
+
+    machine end_send(
+        socket: u64
+    ) -> bool
+        reaches |authority|::NetworkSend;
+
     machine set_mode(
         socket: u64,
         mode: @mutable u32
@@ -76,4 +97,93 @@ public machine wait_for_activity(
         true -> blocks? PollHost::poll(slots, timeout_ms),
         false -> |net|::TransferOutcome::Error { kind: |net|::NetworkErrorKind::InvalidInput }
     }
+}
+
+// A pending socket may be watched for writability or cancelled. Only finish
+// turns it into a flow, after checking the native pending socket error.
+public data Pending {
+    socket: |net|::SocketHandle;
+    peer: |net|::EndpointAddress;
+}
+
+public data Connect {
+    case Error(kind: |net|::NetworkErrorKind);
+    case PendingConnection(attempt: Pending);
+    case Connected(flow: |net|::ConnectedFlow);
+}
+
+public boundary trait Tcp {
+    machine start(
+        peer: |net|::EndpointAddress
+    ) -> Connect
+        blocks?
+        reaches |authority|::NetworkInitiateContact + |authority|::Network;
+
+    machine cancel(
+        attempt: Pending
+    ) -> |net|::NetworkUnitOutcome
+        blocks?
+        reaches none;
+}
+
+public machine finish(
+    attempt: Pending,
+    timeout_ms: u32
+) -> Connect
+    blocks?
+    reaches |authority|::Network {
+    mutable slots: [Slot; 1];
+    transition Readiness::watch(@mutable slots[..], 0, @attempt.socket, false, true) {
+        true -> {
+            let outcome: |net|::TransferOutcome = blocks? Readiness::wait(@mutable slots[..], timeout_ms);
+            match outcome {
+                |net|::TransferOutcome::Ok { count } ->
+                    match count == 0 {
+                        true -> Connect::PendingConnection { attempt: attempt },
+                        false -> blocks? complete(attempt)
+                    },
+                |net|::TransferOutcome::Error { kind } -> blocks? failed(attempt, kind)
+            }
+        },
+        false -> blocks? failed(attempt, |net|::NetworkErrorKind::InvalidInput)
+    }
+
+    machine complete(
+        attempt: Pending
+    ) -> Connect
+        blocks?
+        reaches |authority|::Network {
+        let status: |net|::NetworkUnitOutcome = PollHost::connection_status(attempt.socket.handle);
+        transition status {
+            |net|::NetworkUnitOutcome::Ok -> Connect::Connected {
+                    flow: |net|::ConnectedFlow { socket: attempt.socket, peer: attempt.peer }
+                },
+            |net|::NetworkUnitOutcome::Error { kind } -> blocks? failed(attempt, kind)
+        }
+    }
+
+    machine failed(
+        attempt: Pending,
+        kind: |net|::NetworkErrorKind
+    ) -> Connect
+        blocks?
+        reaches none {
+        _ = blocks? Tcp::cancel(attempt);
+        Connect::Error { kind: kind }
+    }
+}
+
+public machine set_no_delay(
+    flow: @|net|::ConnectedFlow,
+    enabled: bool
+) -> bool
+    reaches |authority|::Network {
+    PollHost::no_delay(flow.socket.handle, enabled)
+}
+
+public machine shutdown_write(
+    flow: @|net|::ConnectedFlow
+) -> bool
+    reaches |authority|::NetworkSend {
+    PollHost::end_send(flow.socket.handle)
 }
