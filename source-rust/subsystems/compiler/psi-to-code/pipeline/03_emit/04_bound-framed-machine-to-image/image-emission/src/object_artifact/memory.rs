@@ -30,13 +30,6 @@ pub struct BlockMemory {
 }
 
 impl ObjectArtifact {
-    /// Compose admitted frames using the same call graph as publication.
-    pub fn entry_stack_demand(
-        &self,
-    ) -> Result<crate::StackDemand, super::stack_demand::ObjectStackError> {
-        crate::derive_stack_demand(self, self.entry())
-    }
-
     /// Count selected bulk operations separately from the instruction widths
     /// that implement them. None means no width decoder for this architecture.
     pub fn memory_statistics(&self) -> Option<Vec<FunctionMemory>> {

@@ -29,7 +29,7 @@ use crate::{
 use calling_conventions::{
     CallSignature, CallingPolicy, EntryControl, ValueShape, evaluate_ordinary_boundary_entry_plan,
 };
-use machine_code::physical_stack::derive_physical_stack_demand;
+use machine_code::physical_stack::{StackEntry, derive_physical_stack_demand};
 pub use wrapper::plan_call;
 
 use physical_recipes::fixed_activation::{
@@ -164,8 +164,12 @@ impl FixedActivationLayout {
         .plan()?;
         // A callback with independent stack demands needs its own measured
         // physical body. Until that body is supplied, composition refuses it.
-        let body = derive_physical_stack_demand(&program, entry.context.entry, vec![])
-            .map_err(|_| "fixed activation cannot close the physical worker call graph")?;
+        let body = derive_physical_stack_demand(
+            &program,
+            StackEntry::Primary(entry.context.entry),
+            vec![],
+        )
+        .map_err(|_| "fixed activation cannot close the physical worker call graph")?;
         // A callee-saved register can be reused inside an ordinary machine.
         // Park reads this private owner at the call, so verify the actual worker
         // code after register allocation, including every callable descendant.
@@ -262,7 +266,7 @@ impl FixedActivationLayout {
                     }
                     let retained_body = derive_physical_stack_demand(
                         &retained_program,
-                        entry.context.entry,
+                        StackEntry::Primary(entry.context.entry),
                         vec![],
                     )
                     .map_err(|_| "split activation cannot bound retained call graph")?;
@@ -362,10 +366,12 @@ impl FixedActivationLayout {
                             }
                             let callee_prog = callee_program.get_or_insert_with(|| program.clone());
                             callee_prog.entry = callee;
-                            let callee_body =
-                                derive_physical_stack_demand(callee_prog, callee, vec![]).map_err(
-                                    |_| "split activation cannot bound non-suspending callee",
-                                )?;
+                            let callee_body = derive_physical_stack_demand(
+                                callee_prog,
+                                StackEntry::Primary(callee),
+                                vec![],
+                            )
+                            .map_err(|_| "split activation cannot bound non-suspending callee")?;
                             let callee_bytes = callee_body
                                 .ceiling_bytes()
                                 .ok_or("split activation callee needs a bounded stack")?

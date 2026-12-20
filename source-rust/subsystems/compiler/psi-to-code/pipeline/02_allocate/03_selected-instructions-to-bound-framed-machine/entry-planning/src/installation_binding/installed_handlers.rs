@@ -98,7 +98,7 @@ pub fn measure_installed_handler(
     ))?;
     let body = machine_code::physical_stack::derive_physical_stack_demand(
         &facts.physical.stack,
-        program.entry,
+        machine_code::physical_stack::StackEntry::Primary(program.entry),
         Vec::new(),
     )
     .map_err(Error::Demand)?;

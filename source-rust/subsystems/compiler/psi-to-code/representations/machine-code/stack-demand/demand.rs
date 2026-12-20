@@ -58,28 +58,15 @@ struct Composition {
     hosted_instruction: bool,
 }
 
-pub fn derive_physical_stack_demand(
-    program: &PhysicalStackProgram,
-    entry: MachineId,
-    private_demands: Vec<(MachineFunctionIdentity, StackDemand)>,
-) -> Result<StackDemand, Error> {
-    if entry != program.entry {
-        return Err(Error::DifferentEntry {
-            measured: program.entry,
-            requested: entry,
-        });
-    }
-    derive_physical_stack_demand_unchecked_entry(program, entry, private_demands)
-}
-
-/// Derive physical stack demand for an alternate entry inside a shared cohort
-/// `PhysicalStackProgram` whose call graph was analyzed across all cohort roots.
-pub fn derive_cohort_physical_stack_demand(
-    program: &PhysicalStackProgram,
-    entry: MachineId,
-    private_demands: Vec<(MachineFunctionIdentity, StackDemand)>,
-) -> Result<StackDemand, Error> {
-    derive_physical_stack_demand_unchecked_entry(program, entry, private_demands)
+/// The compiled primary must match the retained graph even when a shared
+/// test image starts at another member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackEntry {
+    Primary(MachineId),
+    Cohort {
+        primary: MachineId,
+        member: MachineId,
+    },
 }
 
 // Avoid allocating and sorting a pointer table when the input slice is already
@@ -137,11 +124,21 @@ impl<'a> FunctionOrder<'a> {
     }
 }
 
-fn derive_physical_stack_demand_unchecked_entry(
+pub fn derive_physical_stack_demand(
     program: &PhysicalStackProgram,
-    entry: MachineId,
+    root: StackEntry,
     private_demands: Vec<(MachineFunctionIdentity, StackDemand)>,
 ) -> Result<StackDemand, Error> {
+    let (primary, entry) = match root {
+        StackEntry::Primary(primary) => (primary, primary),
+        StackEntry::Cohort { primary, member } => (primary, member),
+    };
+    if primary != program.entry {
+        return Err(Error::DifferentEntry {
+            measured: program.entry,
+            requested: primary,
+        });
+    }
     let functions = FunctionOrder::from_slice(&program.functions);
     if let Some(duplicate) = functions.first_duplicate_machine() {
         return Err(Error::ConflictingTerminalStackEvidence(duplicate));

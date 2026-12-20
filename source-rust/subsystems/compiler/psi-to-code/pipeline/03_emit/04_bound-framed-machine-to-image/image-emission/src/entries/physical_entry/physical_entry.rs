@@ -213,7 +213,7 @@ pub(crate) fn validate_binding(artifact: &ObjectArtifact) -> Result<(), Diagnost
         binding.bridge.bytes(),
     )
     .map_err(|error| invalid(&error.to_string()))?;
-    let demand = derive_body_stack_demand(artifact, artifact.entry)
+    let demand = derive_body_stack_demand(artifact)
         .map_err(|error| invalid(&format!("ordinary body stack demand: {error}")))?;
     let installed_reserve = crate::object_artifact::installed_stack::root_reserve(
         artifact,

@@ -23,30 +23,30 @@ pub enum ObjectStackError {
 diagnostics::debug_display!(ObjectStackError);
 impl std::error::Error for ObjectStackError {}
 
-pub fn derive_stack_demand(
-    artifact: &ObjectArtifact,
-    entry: MachineId,
-) -> Result<StackDemand, ObjectStackError> {
-    let mut demand = derive_body_stack_demand(artifact, entry)?;
-    if let Some(binding) = artifact.physical_entry_binding()
-        && binding.entry() == entry
-    {
-        let alignment = demand.stack_alignment();
-        demand = demand
-            .with_entry_cost(binding.stack_overhead_bytes(), alignment)
-            .ok_or(ObjectStackError::PhysicalEntryStackArithmeticOverflow(
-                entry,
-            ))?;
+impl ObjectArtifact {
+    /// Compose the selected entry using the same call graph as publication.
+    pub fn entry_stack_demand(&self) -> Result<StackDemand, ObjectStackError> {
+        let entry = self.entry();
+        let mut demand = derive_body_stack_demand(self)?;
+        if let Some(binding) = self.physical_entry_binding()
+            && binding.entry() == entry
+        {
+            let alignment = demand.stack_alignment();
+            demand = demand
+                .with_entry_cost(binding.stack_overhead_bytes(), alignment)
+                .ok_or(ObjectStackError::PhysicalEntryStackArithmeticOverflow(
+                    entry,
+                ))?;
+        }
+        Ok(demand)
     }
-    Ok(demand)
 }
-
 pub(crate) fn derive_body_stack_demand(
     artifact: &ObjectArtifact,
-    entry: MachineId,
 ) -> Result<StackDemand, ObjectStackError> {
     callback_stack::derive(
-        describe(artifact, entry, 0),
+        describe(artifact, artifact.compiled_root_entry(), 0),
+        artifact.cohort_primary_entry.map(|_| artifact.entry()),
         &artifact.private_functions,
         |private| private.identity,
         |private| {
