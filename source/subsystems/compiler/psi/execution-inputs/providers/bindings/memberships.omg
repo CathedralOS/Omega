@@ -278,11 +278,7 @@ public machine has_valid_required_closure(
     root_idx: u64
 ) -> bool
     requires root_idx < MAX_DOMAINS {
-    let domain_count: u64 = match module.domain_count <= MAX_DOMAINS {
-        true -> module.domain_count,
-        _ -> MAX_DOMAINS
-    };
-    match root_idx >= domain_count {
+    match module.domain_count > MAX_DOMAINS || root_idx >= module.domain_count {
         true -> false,
         _ -> {
             mutable visited: [u8; 16];
@@ -290,7 +286,7 @@ public machine has_valid_required_closure(
             mutable stack_child: [u64; 16];
             has_valid_required_closure_slice(
                 @module.domains[..],
-                domain_count,
+                module.domain_count,
                 root_idx,
                 @mutable visited[..],
                 @mutable stack_idx[..],
@@ -746,15 +742,7 @@ public machine same_domain(
     target_idx: u64
 ) -> bool
     requires source_idx < MAX_DOMAINS && target_idx < MAX_DOMAINS {
-    let left_count: u64 = match left.domain_count <= MAX_DOMAINS {
-        true -> left.domain_count,
-        _ -> MAX_DOMAINS
-    };
-    let right_count: u64 = match right.domain_count <= MAX_DOMAINS {
-        true -> right.domain_count,
-        _ -> MAX_DOMAINS
-    };
-    match source_idx >= left_count || target_idx >= right_count {
+    match left.domain_count > MAX_DOMAINS || right.domain_count > MAX_DOMAINS || source_idx >= left.domain_count || target_idx >= right.domain_count {
         true -> false,
         _ -> {
             mutable visited: [u8; 16];
@@ -765,11 +753,11 @@ public machine same_domain(
             same_domain_slice(
                 @left.identities,
                 @left.domains[..],
-                left_count,
+                left.domain_count,
                 source_idx,
                 @right.identities,
                 @right.domains[..],
-                right_count,
+                right.domain_count,
                 target_idx,
                 @mutable visited[..],
                 @mutable stack_idx[..],

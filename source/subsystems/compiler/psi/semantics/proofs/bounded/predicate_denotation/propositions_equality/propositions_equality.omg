@@ -146,6 +146,14 @@ machine eq_term_children_valid(
 ) -> bool
     reaches none {
     match term.kind {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> true,
+        3u8 -> true,
+        4u8 -> true,
+        5u8 -> true,
+        6u8 -> true,
+        7u8 -> true,
         8u8 -> term.a != INVALID_U32 && term.b != INVALID_U32 && term.c != INVALID_U32,
         9u8 -> term.a != INVALID_U32 && term.b != INVALID_U32,
         10u8 -> term.a != INVALID_U32 && term.b != INVALID_U32,
@@ -170,7 +178,7 @@ machine eq_term_children_valid(
         29u8 -> term.a != INVALID_U32 && term.b != INVALID_U32,
         30u8 -> term.a != INVALID_U32 && term.b != INVALID_U32,
         31u8 -> term.a != INVALID_U32 && term.b != INVALID_U32 && term.c != INVALID_U32,
-        _ -> true
+        _ -> false
     }
 }
 
