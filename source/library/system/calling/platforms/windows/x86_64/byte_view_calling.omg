@@ -1,0 +1,24 @@
+// Opt-in Windows byte views depend on the hosted parameter planner.
+// Keep the base x64 calling convention usable by the embedded UEFI entry.
+use calling/calling.omg as abi;
+use calling/platforms/posix/byte_view_calling.omg as views;
+use calling/platforms/windows/x86_64/calling.omg as x64;
+
+// Register-only C imports that take the pointer and length of one borrow
+// in consecutive word slots. Reject a fifth word, which needs stack placement.
+public WindowsX64ByteViewCalling satisfies |abi|::CallingPolicy {
+    machine plan(
+        signature: |abi|::BoundarySignature
+    ) -> |abi|::BoundaryPlanResult {
+        mutable plan: |abi|::BoundaryEntryPlan = |x64|::windows_x64_call_entry();
+        transition |views|::byte_view_parameters(@signature, true, @mutable plan) {
+            true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
+            false ->
+                |abi|::BoundaryPlanResult::Rejected {
+                    reason: |abi|::CallingPolicyRejection {
+                        reason: "expected up to four native words of byte views, sized references or integers" as + |abi|::Utf8
+                    }
+                }
+        }
+    }
+}
