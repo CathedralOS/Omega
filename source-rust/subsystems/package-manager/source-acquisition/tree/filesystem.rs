@@ -148,7 +148,7 @@ pub(crate) fn read_capability_file_observed(
     SourceResolveError,
 > {
     let mut options = CapabilityOpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let mut file = match directory.open_with(name, &options) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -231,7 +231,11 @@ fn read_opened_file_bounded(
         .try_reserve_exact(initial_capacity)
         .map_err(|_| SourceResolveError::TooManyBytes { limit })?;
     loop {
-        let count = file.read(chunk).at(display_path)?;
+        let count = match file.read(chunk) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(io_error(display_path, error)),
+        };
         if count == 0 {
             break;
         }

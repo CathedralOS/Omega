@@ -2,7 +2,9 @@
 
 use crate::source_acquisition::SourceResolveError;
 use crate::source_acquisition::custody::platform::same_capability_file_identity;
-use crate::source_acquisition::custody::tree::{StorageCustodyKind, cache_custody_invalid};
+use crate::source_acquisition::custody::tree::{
+    StorageCustodyKind, cache_custody_invalid, open_cache_custody_directory,
+};
 #[cfg(unix)]
 use crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE;
 use crate::source_acquisition::tree::filesystem::IoResultAt;
@@ -13,7 +15,7 @@ use platform_custody::capability::fs::{
     Dir as CapabilityDirectory, Metadata as CapabilityMetadata,
     OpenOptions as CapabilityOpenOptions,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::construction::set_open_snapshot_file_mode;
 
@@ -23,70 +25,58 @@ pub(crate) fn verify_open_snapshot_tree_modes(
     display_root: &Path,
 ) -> Result<(), SourceResolveError> {
     let root_metadata = root.dir_metadata().at(display_root)?;
-    verify_open_snapshot_tree_modes_with_metadata(kind, root, display_root, &root_metadata)
-}
-
-fn verify_open_snapshot_tree_modes_with_metadata(
-    kind: StorageCustodyKind,
-    root: &CapabilityDirectory,
-    display_root: &Path,
-    root_metadata: &CapabilityMetadata,
-) -> Result<(), SourceResolveError> {
-    verify_capability_snapshot_directory_mode(kind, display_root, root_metadata)?;
-    let entries = root.entries().at(display_root)?;
-    for entry in entries {
-        let entry = entry.at(display_root)?;
-        let name = entry.file_name();
-        let path = display_root.join(&name);
-        let metadata = root.symlink_metadata(&name).at(&path)?;
-        if metadata.is_dir() {
-            let directory = root.open_dir_nofollow(&name).map_err(|error| {
-                cache_custody_invalid(
-                    kind,
-                    &path,
-                    format!("snapshot directory changed during verification: {error}"),
-                )
-            })?;
-            let opened = directory.dir_metadata().at(&path)?;
-            if !same_capability_file_identity(&metadata, &opened) {
-                return Err(cache_custody_invalid(
-                    kind,
-                    &path,
-                    "snapshot directory changed during verification",
-                ));
-            }
-            verify_open_snapshot_tree_modes_with_metadata(kind, &directory, &path, &opened)?;
-        } else if metadata.is_file() {
-            let mut options = CapabilityOpenOptions::new();
-            options.read(true).follow(FollowSymlinks::No);
-            #[cfg(not(unix))]
-            // On Windows, updating attributes on a still-writable file requires write access,
-            // while already-sealed files only need a read handle.
-            if !metadata.permissions().readonly() {
-                options.write(true);
-            }
-            let file = root.open_with(&name, &options).map_err(|error| {
-                cache_custody_invalid(
-                    kind,
-                    &path,
-                    format!("snapshot file changed during verification: {error}"),
-                )
-            })?;
-            let opened = file.metadata().at(&path)?;
-            if !same_capability_file_identity(&metadata, &opened) {
-                return Err(cache_custody_invalid(
-                    kind,
-                    &path,
-                    "snapshot file changed during verification",
-                ));
-            }
-            verify_capability_snapshot_file_mode(kind, &path, &opened)?;
-        } else if !metadata.file_type().is_symlink() {
-            return Err(cache_custody_invalid(
+    verify_capability_snapshot_directory_mode(kind, display_root, &root_metadata)?;
+    let mut pending = vec![(PathBuf::new(), display_root.to_path_buf(), root_metadata)];
+    while let Some((relative_path, current_display, classified)) = pending.pop() {
+        let owned_directory;
+        let directory = if relative_path.as_os_str().is_empty() {
+            root
+        } else {
+            owned_directory = open_cache_custody_directory(
+                root,
+                &relative_path,
+                &current_display,
+                &classified,
                 kind,
-                &path,
-                "snapshot contains an unsupported filesystem entry type",
-            ));
+            )?;
+            let opened = owned_directory.dir_metadata().at(&current_display)?;
+            verify_capability_snapshot_directory_mode(kind, &current_display, &opened)?;
+            &owned_directory
+        };
+        let entries = directory.entries().at(&current_display)?;
+        for entry in entries {
+            let entry = entry.at(&current_display)?;
+            let name = entry.file_name();
+            let path = current_display.join(&name);
+            let metadata = directory.symlink_metadata(&name).at(&path)?;
+            if metadata.is_dir() {
+                pending.push((relative_path.join(&name), path, metadata));
+            } else if metadata.is_file() {
+                let mut options = CapabilityOpenOptions::new();
+                options.read(true).follow(FollowSymlinks::No).nonblock(true);
+                let file = directory.open_with(&name, &options).map_err(|error| {
+                    cache_custody_invalid(
+                        kind,
+                        &path,
+                        format!("snapshot file changed during verification: {error}"),
+                    )
+                })?;
+                let opened = file.metadata().at(&path)?;
+                if !opened.is_file() || !same_capability_file_identity(&metadata, &opened) {
+                    return Err(cache_custody_invalid(
+                        kind,
+                        &path,
+                        "snapshot file changed during verification",
+                    ));
+                }
+                verify_capability_snapshot_file_mode(kind, &path, &opened)?;
+            } else if !metadata.file_type().is_symlink() {
+                return Err(cache_custody_invalid(
+                    kind,
+                    &path,
+                    "snapshot contains an unsupported filesystem entry type",
+                ));
+            }
         }
     }
     Ok(())
@@ -154,54 +144,82 @@ pub(crate) fn make_open_snapshot_read_only(
     root: &CapabilityDirectory,
     display_root: &Path,
 ) -> Result<(), SourceResolveError> {
-    let entries = root.entries().at(display_root)?;
-    for entry in entries {
-        let entry = entry.at(display_root)?;
-        let name = entry.file_name();
-        let path = display_root.join(&name);
-        let metadata = root.symlink_metadata(&name).at(&path)?;
-        if metadata.is_dir() {
-            let directory = root.open_dir_nofollow(&name).map_err(|error| {
-                cache_custody_invalid(
-                    kind,
-                    &path,
-                    format!("snapshot directory changed during finalization: {error}"),
-                )
-            })?;
-            let opened = directory.dir_metadata().at(&path)?;
-            if !same_capability_file_identity(&metadata, &opened) {
+    let root_metadata = root.dir_metadata().at(display_root)?;
+    let mut pending = vec![(PathBuf::new(), display_root.to_path_buf(), root_metadata)];
+    let mut subdirectories = Vec::new();
+    while let Some((relative_path, current_display, classified)) = pending.pop() {
+        let owned_directory;
+        let directory = if relative_path.as_os_str().is_empty() {
+            root
+        } else {
+            owned_directory = open_cache_custody_directory(
+                root,
+                &relative_path,
+                &current_display,
+                &classified,
+                kind,
+            )?;
+            &owned_directory
+        };
+        let entries = directory.entries().at(&current_display)?;
+        for entry in entries {
+            let entry = entry.at(&current_display)?;
+            let name = entry.file_name();
+            let path = current_display.join(&name);
+            let metadata = directory.symlink_metadata(&name).at(&path)?;
+            if metadata.is_dir() {
+                let child_relative = relative_path.join(&name);
+                subdirectories.push((child_relative.clone(), path.clone(), metadata.clone()));
+                pending.push((child_relative, path, metadata));
+            } else if metadata.is_file() {
+                let mut options = CapabilityOpenOptions::new();
+                options.read(true).follow(FollowSymlinks::No).nonblock(true);
+                #[cfg(not(unix))]
+                // On Windows, updating attributes on a still-writable file requires write access,
+                // while already-sealed files only need a read handle.
+                if !metadata.permissions().readonly() {
+                    options.write(true);
+                }
+                let file = directory.open_with(&name, &options).map_err(|error| {
+                    cache_custody_invalid(
+                        kind,
+                        &path,
+                        format!("snapshot file changed during finalization: {error}"),
+                    )
+                })?;
+                let opened = file.metadata().at(&path)?;
+                if !opened.is_file() || !same_capability_file_identity(&metadata, &opened) {
+                    return Err(cache_custody_invalid(
+                        kind,
+                        &path,
+                        "snapshot file changed during read-only finalization",
+                    ));
+                }
+                #[cfg(unix)]
+                set_open_snapshot_file_mode(&file, &path, capability_is_executable(&opened))?;
+                #[cfg(not(unix))]
+                if !opened.permissions().readonly() {
+                    set_open_snapshot_file_mode(&file, &path, false)?;
+                }
+            } else if !metadata.file_type().is_symlink() {
                 return Err(cache_custody_invalid(
                     kind,
                     &path,
-                    "snapshot directory changed during read-only finalization",
+                    "snapshot contains an unsupported filesystem entry type",
                 ));
-            }
-            make_open_snapshot_read_only(kind, &directory, &path)?;
-        } else if metadata.is_file() {
-            let mut options = CapabilityOpenOptions::new();
-            options.read(true).follow(FollowSymlinks::No);
-            let file = root.open_with(&name, &options).map_err(|error| {
-                cache_custody_invalid(
-                    kind,
-                    &path,
-                    format!("snapshot file changed during finalization: {error}"),
-                )
-            })?;
-            let opened = file.metadata().at(&path)?;
-            if !same_capability_file_identity(&metadata, &opened) {
-                return Err(cache_custody_invalid(
-                    kind,
-                    &path,
-                    "snapshot file changed during read-only finalization",
-                ));
-            }
-            #[cfg(unix)]
-            set_open_snapshot_file_mode(&file, &path, capability_is_executable(&metadata))?;
-            #[cfg(not(unix))]
-            if !opened.permissions().readonly() {
-                set_open_snapshot_file_mode(&file, &path, false)?;
             }
         }
+    }
+    // Seal child directories bottom-up so parent directories stay writable until their subtrees are sealed.
+    for (relative_path, current_display, classified) in subdirectories.into_iter().rev() {
+        let directory = open_cache_custody_directory(
+            root,
+            &relative_path,
+            &current_display,
+            &classified,
+            kind,
+        )?;
+        set_open_snapshot_directory_read_only(&directory, &current_display)?;
     }
     set_open_snapshot_directory_read_only(root, display_root)
 }
@@ -316,54 +334,69 @@ fn set_snapshot_directory_read_only(_path: &Path) -> Result<(), SourceResolveErr
     Ok(())
 }
 
+fn open_relative_directory_nofollow(
+    root: &CapabilityDirectory,
+    relative_path: &Path,
+) -> Option<CapabilityDirectory> {
+    let mut directory = root.try_clone().ok()?;
+    for component in relative_path.components() {
+        let std::path::Component::Normal(name) = component else {
+            return None;
+        };
+        directory = directory.open_dir_nofollow(name).ok()?;
+    }
+    Some(directory)
+}
+
 // Restore owner write bits (or clear Windows `readonly`) so teardown can remove sealed trees.
 #[allow(clippy::permissions_set_readonly_false)]
 pub(crate) fn make_open_tree_owner_writable(root: &CapabilityDirectory) {
-    #[cfg(unix)]
-    {
-        let _ = root.set_permissions(
-            ".",
-            platform_custody::capability::fs::Permissions::from_mode(0o700),
-        );
-        if let Ok(entries) = root.entries() {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                if let Ok(metadata) = root.symlink_metadata(&name)
-                    && metadata.is_dir()
-                    && let Ok(directory) = root.open_dir_nofollow(&name)
-                {
-                    make_open_tree_owner_writable(&directory);
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative_path) = pending.pop() {
+        let owned_directory;
+        let directory = if relative_path.as_os_str().is_empty() {
+            root
+        } else {
+            let Some(opened) = open_relative_directory_nofollow(root, &relative_path) else {
+                continue;
+            };
+            owned_directory = opened;
+            &owned_directory
+        };
+        #[cfg(unix)]
+        {
+            let _ = directory.set_permissions(
+                ".",
+                platform_custody::capability::fs::Permissions::from_mode(0o700),
+            );
+            if let Ok(entries) = directory.entries() {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    if let Ok(metadata) = directory.symlink_metadata(&name)
+                        && metadata.is_dir()
+                    {
+                        pending.push(relative_path.join(&name));
+                    }
                 }
             }
         }
-    }
-    #[cfg(not(unix))]
-    {
-        if let Ok(directory) = root.try_clone() {
-            let directory = directory.into_std_file();
-            if let Ok(metadata) = directory.metadata() {
+        #[cfg(not(unix))]
+        {
+            if let Ok(metadata) = directory.dir_metadata() {
                 let mut permissions = metadata.permissions();
                 permissions.set_readonly(false);
-                let _ = directory.set_permissions(permissions);
+                let _ = directory.set_permissions(".", permissions);
             }
-        }
-        if let Ok(entries) = root.entries() {
-            for entry in entries.flatten() {
-                let name = entry.file_name();
-                if let Ok(metadata) = root.symlink_metadata(&name) {
-                    if metadata.is_dir() {
-                        if let Ok(directory) = root.open_dir_nofollow(&name) {
-                            make_open_tree_owner_writable(&directory);
-                        }
-                    } else if metadata.is_file() {
-                        let mut options = CapabilityOpenOptions::new();
-                        options.read(true).follow(FollowSymlinks::No);
-                        if let Ok(file) = root.open_with(&name, &options)
-                            && let Ok(metadata) = file.metadata()
-                        {
+            if let Ok(entries) = directory.entries() {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    if let Ok(metadata) = directory.symlink_metadata(&name) {
+                        if metadata.is_dir() {
+                            pending.push(relative_path.join(&name));
+                        } else if metadata.is_file() {
                             let mut permissions = metadata.permissions();
                             permissions.set_readonly(false);
-                            let _ = file.set_permissions(permissions);
+                            let _ = directory.set_permissions(&name, permissions);
                         }
                     }
                 }
@@ -439,5 +472,109 @@ pub(crate) fn remove_unpublished(
         let _ = directory.remove_open_dir_all();
     } else {
         let _ = parent.remove_dir_all(stage_name);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::source_acquisition::test_support::temp_root;
+    use platform_custody::capability::ambient_authority;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn open_snapshot_permission_passes_handle_deep_trees_and_reject_named_pipes() {
+        let root_path = temp_root("deep-snapshot-permissions");
+        std::fs::create_dir(&root_path).expect("create deep snapshot root");
+        let mut current = root_path.clone();
+        // 160 nested directories stay well within filesystem path limits while exceeding
+        // naive recursive FD usage under default 256-FD soft limits on macOS.
+        for _ in 0..160 {
+            current.push("d");
+            std::fs::create_dir(&current).expect("create nested snapshot directory");
+        }
+        let regular_path = current.join("regular.txt");
+        let executable_path = current.join("tool.sh");
+        std::fs::write(&regular_path, b"data").expect("write regular file");
+        std::fs::write(&executable_path, b"#!/bin/sh\n").expect("write executable file");
+        std::fs::set_permissions(&regular_path, std::fs::Permissions::from_mode(0o644))
+            .expect("set regular mode");
+        std::fs::set_permissions(&executable_path, std::fs::Permissions::from_mode(0o755))
+            .expect("set executable mode");
+
+        let root = CapabilityDirectory::open_ambient_dir(&root_path, ambient_authority())
+            .expect("retain deep snapshot root");
+        make_open_snapshot_read_only(StorageCustodyKind::LocalSnapshot, &root, &root_path)
+            .expect("seal deep snapshot tree read-only");
+        verify_open_snapshot_tree_modes(StorageCustodyKind::LocalSnapshot, &root, &root_path)
+            .expect("verify deep snapshot tree modes");
+
+        assert_eq!(
+            std::fs::symlink_metadata(&current)
+                .expect("leaf dir metadata")
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o555
+        );
+        assert_eq!(
+            std::fs::symlink_metadata(&regular_path)
+                .expect("regular file metadata")
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o444
+        );
+        assert_eq!(
+            std::fs::symlink_metadata(&executable_path)
+                .expect("executable file metadata")
+                .permissions()
+                .mode()
+                & 0o7777,
+            0o555
+        );
+
+        make_open_tree_owner_writable(&root);
+        root.remove_open_dir_all()
+            .expect("remove unsealed deep snapshot tree");
+        let _ = std::fs::remove_dir(&root_path);
+
+        let fifo_root_path = temp_root("fifo-snapshot-permissions");
+        std::fs::create_dir(&fifo_root_path).expect("create fifo snapshot root");
+        let fifo_path = fifo_root_path.join("pipe");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()
+            .expect("invoke mkfifo");
+        assert!(status.success(), "mkfifo failed with {status}");
+        let fifo_root = CapabilityDirectory::open_ambient_dir(&fifo_root_path, ambient_authority())
+            .expect("retain fifo snapshot root");
+
+        let seal_error = make_open_snapshot_read_only(
+            StorageCustodyKind::LocalSnapshot,
+            &fifo_root,
+            &fifo_root_path,
+        )
+        .expect_err("sealing must reject unsupported named pipe entries");
+        assert!(matches!(
+            seal_error,
+            SourceResolveError::LocalSnapshotInvalid { .. }
+        ));
+
+        std::fs::set_permissions(&fifo_root_path, std::fs::Permissions::from_mode(0o555))
+            .expect("seal fifo root directory for mode verification");
+        let verify_error = verify_open_snapshot_tree_modes(
+            StorageCustodyKind::LocalSnapshot,
+            &fifo_root,
+            &fifo_root_path,
+        )
+        .expect_err("verification must reject unsupported named pipe entries");
+        assert!(matches!(
+            verify_error,
+            SourceResolveError::LocalSnapshotInvalid { .. }
+        ));
+
+        make_open_tree_owner_writable(&fifo_root);
+        let _ = std::fs::remove_dir_all(&fifo_root_path);
     }
 }

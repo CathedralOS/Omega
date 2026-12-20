@@ -203,7 +203,7 @@ pub(super) fn verify_windows_open_cache_regular_file_identity(
     classified: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
     let mut options = CapabilityOpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let file = parent.open_with(name, &options).map_err(|error| {
         cache_custody_invalid(
             kind,
@@ -233,7 +233,7 @@ pub(super) fn verify_windows_open_cache_link_identity(
     classified: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
     let mut options = CapabilityOpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let file = parent.open_with(name, &options).map_err(|error| {
         cache_custody_invalid(
             kind,
@@ -430,7 +430,7 @@ pub(super) fn verify_macos_open_cache_regular_file_acl_custody(
     classified: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
     let mut options = CapabilityOpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let file = parent.open_with(name, &options).map_err(|error| {
         cache_custody_invalid(
             kind,

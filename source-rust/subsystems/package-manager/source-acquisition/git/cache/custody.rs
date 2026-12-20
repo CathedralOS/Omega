@@ -149,7 +149,7 @@ fn verify_retained_git_regular_file(
     classified: &CapabilityMetadata,
 ) -> Result<(), SourceResolveError> {
     let mut options = CapabilityOpenOptions::new();
-    options.read(true).follow(FollowSymlinks::No);
+    options.read(true).follow(FollowSymlinks::No).nonblock(true);
     let file = parent
         .open_with(name, &options)
         .map_err(|error| cache_invalid(&parent_path.join(name), error.to_string()))?;
