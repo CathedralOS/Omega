@@ -542,6 +542,7 @@ pub(super) fn compile_product_for_extent_target(
     } else {
         terminal_check_tables::RootPurpose::Execution
     };
+    let mut inspected_subject_roots = 0..0;
     if review_all || declaration_only {
         // Ordinary declaration products own roots only in their selected
         // subject. Dependency machines enter through calls and selected providers.
@@ -614,6 +615,7 @@ pub(super) fn compile_product_for_extent_target(
             }
         }
     } else if explicit_entry_machine.is_none() {
+        let inspection_start = extra_root_symbols.len();
         // Check uncalled monomorphic runtime machines authored in the subject
         // package so unreachable proof/domain violations still fail closed.
         let user_product_sources: Vec<source_text::SourceId> = source
@@ -650,6 +652,7 @@ pub(super) fn compile_product_for_extent_target(
                 }
             }
         }
+        inspected_subject_roots = inspection_start..extra_root_symbols.len();
     }
 
     use prepared_typed_trees_to_lowered_program::side_table_lowering::{
@@ -1282,6 +1285,12 @@ pub(super) fn compile_product_for_extent_target(
                         }
                     }
                 }
+            }
+            // Uncalled subject machines still undergo proof checking. Settle the
+            // layouts they use with this row's providers, without importing other
+            // targets' entry points or making these machines executable roots.
+            if scope.checks_subject {
+                scope_roots.extend_from_slice(&extra_root_symbols[inspected_subject_roots.clone()]);
             }
             let scope_entry_spec = if !scope.entry_declarations.is_empty() && scope.checks_subject {
                 entry_specialization
