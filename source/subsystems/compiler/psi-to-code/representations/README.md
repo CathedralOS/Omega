@@ -18,4 +18,4 @@ and [entry contract](program-entry-contracts/entry_signature.omg). For the value
 passed to an operation, see [operands](operation-operands), [storage layout](structural-storage)
 and [evidence](operation-evidence) about their origin and range.
 
-[Package checks](psi_to_native_representations.omg) · [Target contracts](../targets) · [Rust representations](../../../../../source-rust/subsystems/compiler/psi-to-code/representations/README.md)
+[Target contracts](../targets) · [Rust representations](../../../../../source-rust/subsystems/compiler/psi-to-code/representations/README.md)
