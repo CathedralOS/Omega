@@ -7,20 +7,9 @@
 # source-to-artifact authority; beta_ref is untrusted and runtime never runs it.
 set -e
 OMEGA_GATE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-if [ -z "${OMEGA_REPO_ROOT:-}" ]; then
-  OMEGA_REPO_ROOT=$OMEGA_GATE_DIR
-  while [ ! -f "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" ]; do
-    OMEGA_PATH_PARENT=$(dirname -- "$OMEGA_REPO_ROOT")
-    if [ "$OMEGA_PATH_PARENT" = "$OMEGA_REPO_ROOT" ]; then
-      echo "bootstrap paths: cannot find repository root from $OMEGA_GATE_DIR" >&2
-      exit 2
-    fi
-    OMEGA_REPO_ROOT=$OMEGA_PATH_PARENT
-  done
-  unset OMEGA_PATH_PARENT
-fi
-. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" || exit $?
-. "$OMEGA_REPO_ROOT/tools/bootstrap/beta/artifact_env.sh" || exit $?
+GATE_DIR=${OMEGA_REPO_ROOT:-$OMEGA_GATE_DIR}
+GATE_ENVS=beta/artifact_env.sh
+. "$OMEGA_GATE_DIR/../../../support/gate_env.sh" || exit $?
 cd "$OMEGA_GATE_DIR"
 
 # The materialized assembler runs inside the audited Alpha container. Hosts

@@ -18,18 +18,9 @@
 set -eu
 
 TEST_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-OMEGA_REPO_ROOT=$TEST_DIR
-while [ ! -f "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" ]; do
-  OMEGA_PATH_PARENT=$(dirname -- "$OMEGA_REPO_ROOT")
-  if [ "$OMEGA_PATH_PARENT" = "$OMEGA_REPO_ROOT" ]; then
-    echo "bootstrap paths: cannot find repository root from $TEST_DIR" >&2
-    exit 2
-  fi
-  OMEGA_REPO_ROOT=$OMEGA_PATH_PARENT
-done
-unset OMEGA_PATH_PARENT
-. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-. "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
+GATE_DIR=$TEST_DIR
+GATE_ENVS=alpha/seed_env.sh
+. "$TEST_DIR/../../support/gate_env.sh" || exit $?
 
 [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] || {
   echo "seed parity: alpha_x64_linux executes only on Linux x86-64" >&2
@@ -77,7 +68,10 @@ pc() {
   if [ "$sc" = "$pc_" ] && [ "$so" = "$po" ]; then PASS=$((PASS+1)); else
     FAIL=$((FAIL+1)); echo "  FAIL $1 : seed=(rc=$sc out='$so')  ref=(rc=$pc_ out='$po')"; fi
 }
-hex() { echo "$2" | tr -d ' \n' | xxd -r -p > "$T/$1.tape"; pc "$1" "$T/$1.tape" "$3"; }
+hex() {
+  decode_hex_to_file "$T/$1.tape" "$2" || { echo "invalid hexadecimal fixture: $1" >&2; exit 1; }
+  pc "$1" "$T/$1.tape" "$3"
+}
 
 # --- per-opcode parity (conformance battery cases) ---
 hex imm_halt      "01 00 2a00000000000000  00 00" ""

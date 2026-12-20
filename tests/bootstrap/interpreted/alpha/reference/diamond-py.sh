@@ -13,21 +13,10 @@
 # gate checks cross-implementation agreement without depending on a higher rung.
 set -e
 OMEGA_GATE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-if [ -z "${OMEGA_REPO_ROOT:-}" ]; then
-  OMEGA_REPO_ROOT=$OMEGA_GATE_DIR
-  while [ ! -f "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" ]; do
-    OMEGA_PATH_PARENT=$(dirname -- "$OMEGA_REPO_ROOT")
-    if [ "$OMEGA_PATH_PARENT" = "$OMEGA_REPO_ROOT" ]; then
-      echo "bootstrap paths: cannot find repository root from $OMEGA_GATE_DIR" >&2
-      exit 2
-    fi
-    OMEGA_REPO_ROOT=$OMEGA_PATH_PARENT
-  done
-  unset OMEGA_PATH_PARENT
-fi
-. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" || exit $?
+GATE_DIR=${OMEGA_REPO_ROOT:-$OMEGA_GATE_DIR}
+GATE_ENVS=alpha/seed_env.sh
+. "$OMEGA_GATE_DIR/../../../support/gate_env.sh" || exit $?
 cd "$OMEGA_GATE_DIR"
-. "${OMEGA_REPO_ROOT}/tools/bootstrap/alpha/seed_env.sh"
 require_seed_execution_host "seed diamond"
 ALPHA_REF_BIN=$(ensure_bootstrap_tool alpha_ref "$OMEGA_GATE_DIR") || exit $?
 BOUNDS_BIN=$(ensure_bootstrap_tool bounds "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/bounds") || exit $?
@@ -57,7 +46,10 @@ cmp_tape() {  # name  tapefile  stdin  (set +e around the runs: programs exit no
   if [ "$sc" = "$pc" ] && [ "$so" = "$po" ]; then PASS=$((PASS+1)); else
     FAIL=$((FAIL+1)); echo "  FAIL $1 : seed=(rc=$sc out='$so')  ref=(rc=$pc out='$po')"; fi
 }
-hex() { echo "$2" | tr -d ' \n' | xxd -r -p > "$T/$1.tape"; cmp_tape "$1" "$T/$1.tape" "$3"; }
+hex() {
+  decode_hex_to_file "$T/$1.tape" "$2" || { echo "invalid hexadecimal fixture: $1" >&2; exit 1; }
+  cmp_tape "$1" "$T/$1.tape" "$3"
+}
 
 # --- opcode EDGES (signedness, traps, EOF) — where independent implementations most easily disagree ---
 hex imm_halt      "01 00 2a00000000000000  00 00" ""
@@ -73,4 +65,4 @@ hex io_registers "$(sed 's/;.*//' "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/
 
 echo "seed diamond (independent Omega reference VM agrees with the host seed): $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ] || exit 1
-"$BOUNDS_BIN" --reference --root "$OMEGA_REPO_ROOT" --tmp-dir "$T" --ref "$ALPHA_REF_BIN"
+run_alpha_bounds "$BOUNDS_BIN" --reference --root "$OMEGA_REPO_ROOT" --tmp-dir "$T" --ref "$ALPHA_REF_BIN"

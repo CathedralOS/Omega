@@ -329,7 +329,7 @@ machine decode_partition(
 ) -> bool
     requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
     reaches none
-    terminates by CODE_END - cursor {
+    terminates by MAX_INSTRUCTIONS - slot_count {
     transition cursor == CODE_END {
         true -> {
             count_out[0] = slot_count;

@@ -474,29 +474,31 @@ machine load_tape_into_memory(
                     true -> remaining,
                     false -> PAGE_SIZE
                 };
-                transition slice_has_nonzero(tape, offset, offset + count) {
-                    false -> copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, offset + count),
+                let copied: bool = match slice_has_nonzero(tape, offset, offset + count) {
+                    false -> true,
                     true -> {
                         let page_index: u64 = offset >> PAGE_SHIFT;
                         match get_or_alloc_page_slot(page_tags, page_slots, used_pages, max_pages, page_index) {
                             PageAlloc::Full -> false,
                             PageAlloc::Ok { slot } -> {
-                                transition slot < max_pages {
+                                let dst_start: u64 = slot *% PAGE_SIZE;
+                                transition slot < max_pages && count <= tape.length && offset <= tape.length - count && count <= page_data.length
+                                        && dst_start <= page_data.length - count {
                                     false -> false,
                                     true -> {
-                                        let dst_start: u64 = slot *% PAGE_SIZE;
-                                        transition count <= tape.length && offset <= tape.length - count && count <= page_data.length && dst_start <= page_data.length - count {
-                                            false -> false,
-                                            true -> {
-                                                copy_page_bytes(tape, offset, page_data, dst_start, count);
-                                                copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, offset + count)
-                                            }
-                                        }
+                                        copy_page_bytes(tape, offset, page_data, dst_start, count);
+                                        true
                                     }
                                 }
                             }
                         }
                     }
+                };
+                // Only full pages can have a successor.
+                transition {
+                    !copied -> false,
+                    remaining <= PAGE_SIZE -> true,
+                    _ -> copy_pages(tape, page_tags, page_slots, used_pages, page_data, max_pages, offset + PAGE_SIZE)
                 }
             }
         }

@@ -83,25 +83,6 @@ machine is_delimiter_byte(
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 13u8 || byte_value == 10u8 || byte_value == 44u8
 }
 
-machine skip_to_line_end(
-    source: @[u8],
-    cursor: u64
-) -> u64
-    requires cursor <= source.length
-    reaches none
-    terminates by source.length - cursor {
-    transition cursor >= source.length {
-        true -> cursor,
-        false -> {
-            let byte_value: u8 = source[cursor];
-            match byte_value == 10u8 || byte_value == 13u8 {
-                true -> cursor,
-                false -> skip_to_line_end(source, cursor + 1u64)
-            }
-        }
-    }
-}
-
 machine scan_token_end(
     source: @[u8],
     cursor: u64
@@ -126,27 +107,28 @@ machine next_token(
     cursor: u64
 ) -> Span
     requires cursor <= source.length
-    reaches none
-    terminates by source.length - cursor {
-    transition cursor >= source.length {
-        true -> Span::Done,
-        false -> {
-            let byte_value: u8 = source[cursor];
-            match is_delimiter_byte(byte_value) {
-                true -> next_token(source, cursor + 1u64),
-                false -> {
-                    match byte_value == 59u8 {
-                        true -> {
-                            let line_end: u64 = skip_to_line_end(source, cursor + 1u64);
-                            transition line_end > cursor && line_end <= source.length {
-                                true -> next_token(source, line_end),
-                                false -> Span::Done
-                            }
-                        },
-                        false -> {
-                            let token_end: u64 = scan_token_end(source, cursor);
-                            Span::Token { start: cursor, end: token_end, next_cursor: token_end }
-                        }
+    reaches none {
+    scan(source, cursor, false)
+
+    machine scan(
+        source: @[u8],
+        cursor: u64,
+        in_comment: bool
+    ) -> Span
+        requires cursor <= source.length
+        reaches none
+        terminates by source.length - cursor {
+        transition cursor == source.length {
+            true -> Span::Done,
+            false -> {
+                let byte_value: u8 = source[cursor];
+                transition {
+                    in_comment -> scan(source, cursor + 1u64, byte_value != 10u8 && byte_value != 13u8),
+                    byte_value == 59u8 -> scan(source, cursor + 1u64, true),
+                    is_delimiter_byte(byte_value) -> scan(source, cursor + 1u64, false),
+                    _ -> {
+                        let token_end: u64 = scan_token_end(source, cursor);
+                        Span::Token { start: cursor, end: token_end, next_cursor: token_end }
                     }
                 }
             }

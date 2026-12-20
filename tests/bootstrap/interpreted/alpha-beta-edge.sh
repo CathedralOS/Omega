@@ -20,20 +20,9 @@
 # exact Beta compiler construction; rebuilding the native container is a separate
 # supply-chain diagnostic, not another compiler-correctness premise.
 OMEGA_GATE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-if [ -z "${OMEGA_REPO_ROOT:-}" ]; then
-  OMEGA_REPO_ROOT=$OMEGA_GATE_DIR
-  while [ ! -f "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" ]; do
-    OMEGA_PATH_PARENT=$(dirname -- "$OMEGA_REPO_ROOT")
-    if [ "$OMEGA_PATH_PARENT" = "$OMEGA_REPO_ROOT" ]; then
-      echo "bootstrap paths: cannot find repository root from $OMEGA_GATE_DIR" >&2
-      exit 2
-    fi
-    OMEGA_REPO_ROOT=$OMEGA_PATH_PARENT
-  done
-  unset OMEGA_PATH_PARENT
-fi
-. "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh" || exit $?
-. "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
+GATE_DIR=${OMEGA_REPO_ROOT:-$OMEGA_GATE_DIR}
+GATE_ENVS=alpha/seed_env.sh
+. "$OMEGA_GATE_DIR/../support/gate_env.sh" || exit $?
 rc=0
 
 ALPHA_VERIFY_MODE=full
