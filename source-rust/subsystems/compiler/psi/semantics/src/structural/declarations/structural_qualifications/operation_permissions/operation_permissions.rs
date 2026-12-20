@@ -379,6 +379,8 @@ struct PermissionsContext<'a> {
     module: &'a TerminalModule,
     any_scalar_rules: bool,
     graph: DescriptorRowView<'a>,
+    // All checked alternatives, including those without a policy route.
+    checked_boundaries: std::sync::OnceLock<Vec<semantic_vocabulary::BoundaryMachineId>>,
     // Each public requirement accounts for every selected target body.
     routed_providers: Vec<(semantic_vocabulary::BoundaryMachineId, MachineId)>,
     // Inventory roots never participate in executable boundary dispatch.
@@ -435,6 +437,48 @@ fn failure(machine: MachineId, detail: &'static str) -> StructuralQualificationE
     }
 }
 impl<'a> PermissionsContext<'a> {
+    fn direct_calling_signature(&self, boundary: semantic_vocabulary::BoundaryMachineId) -> bool {
+        let Ok(signature) = self.module.boundary_calling_abi(boundary) else {
+            return false;
+        };
+        let Ok(storage) = &signature.storage else {
+            return false;
+        };
+        if signature
+            .formals
+            .iter()
+            .any(|formal| formal.callback.is_some())
+            || !storage.telescope.binders.is_empty()
+            || !storage.telescope.direct_callbacks.is_empty()
+        {
+            return false;
+        }
+
+        // A checked provider can have a calling signature too. The routed
+        // subset contains only requirements named by an access policy.
+        // Do not use absence from that subset as evidence of a native call.
+        let checked = self.checked_boundaries.get_or_init(|| {
+            let interfaces = &self.module.interfaces;
+            let mut boundaries: Vec<_> = interfaces
+                .provider_candidates
+                .iter()
+                .map(|candidate| candidate.boundary)
+                .chain(
+                    interfaces
+                        .provider_exports
+                        .iter()
+                        .flat_map(|export| &export.members)
+                        .map(|member| member.boundary),
+                )
+                .chain(self.review_members.iter().map(|member| member.0))
+                .collect();
+            boundaries.sort_unstable();
+            boundaries.dedup();
+            boundaries
+        });
+        !sorted_contains(checked, &boundary)
+    }
+
     fn declaration(&self, identity: MachineId) -> Judged<usize> {
         sorted_index_by_u64_id(&self.declarations, identity.get(), |(body, _)| {
             body.id.get()
@@ -1854,16 +1898,7 @@ impl<'a> Permissions<'_, 'a> {
                 // operand, independently of what the foreign code may write.
                 // Neither a routed body nor an authorized provider's access to
                 // a protected domain proves that for another service.
-                if boundary_accesses::routed_bodies(&self.routed_providers, *boundary).is_some()
-                    || !self
-                        .module
-                        .boundary_calling_abi(*boundary)
-                        .is_ok_and(|signature| {
-                            signature.storage.as_ref().is_ok_and(|storage| {
-                                storage.telescope.binders.is_empty()
-                                    && storage.telescope.direct_callbacks.is_empty()
-                            })
-                        })
+                if !self.direct_calling_signature(*boundary)
                     || !self.ungoverned_boundary_call(
                         machine,
                         *position,
@@ -3453,6 +3488,7 @@ fn validate_collecting(
     }
     let mut ctx = PermissionsContext {
         module,
+        checked_boundaries: std::sync::OnceLock::new(),
         any_scalar_rules,
         routed_providers,
         review_members,
