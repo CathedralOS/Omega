@@ -210,6 +210,7 @@ fn licm_hoists_packed_load128_from_shared_borrow_parameter_across_unrelated_stor
         ],
         structural_places: vec![],
         entry_claims: vec![],
+        block_entry_claims: Vec::new(),
         published_service_ceiling: vec![],
     });
     func.blocks = SelectedBlocks::from(vec![
@@ -732,6 +733,7 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             parameters: params,
             structural_places: vec![],
             entry_claims: vec![],
+            block_entry_claims: Vec::new(),
             published_service_ceiling: vec![],
         });
         func.blocks = SelectedBlocks::from(vec![
@@ -1765,6 +1767,7 @@ fn licm_hoists_slice_descriptor_base_pointers_and_dce_eliminates_dead_length_loa
         ],
         structural_places: vec![],
         entry_claims: vec![],
+        block_entry_claims: Vec::new(),
         published_service_ceiling: vec![],
     });
     Arc::make_mut(&mut func.contracts).memory_accesses = vec![
@@ -2183,6 +2186,7 @@ fn licm_and_dce_refuse_mutable_non_view_and_written_descriptor_load64() {
         ],
         structural_places: vec![],
         entry_claims: vec![],
+        block_entry_claims: Vec::new(),
         published_service_ceiling: vec![],
     });
     Arc::make_mut(&mut func.contracts).memory_accesses = vec![SelectedMemoryAccess {
@@ -3374,6 +3378,7 @@ fn licm_refuses_hoisting_shared_borrow_across_unrostered_external_write() {
         }],
         structural_places: vec![],
         entry_claims: vec![],
+        block_entry_claims: Vec::new(),
         published_service_ceiling: vec![],
     });
 
@@ -4283,6 +4288,7 @@ fn loop_scalar_promotion_promotes_mutable_struct_field_and_refuses_overlapping_w
             parameters: vec![param_mut],
             structural_places: vec![],
             entry_claims: vec![],
+            block_entry_claims: Vec::new(),
             published_service_ceiling: vec![],
         });
         Arc::make_mut(&mut func.contracts).memory_accesses = vec![
@@ -4700,6 +4706,7 @@ fn loop_scalar_promotion_enforces_x86_flags_sparse_settlements_and_untracked_ali
             parameters: vec![param_mut],
             structural_places: vec![],
             entry_claims: vec![],
+            block_entry_claims: Vec::new(),
             published_service_ceiling: vec![],
         });
         contracts.memory_accesses = vec![

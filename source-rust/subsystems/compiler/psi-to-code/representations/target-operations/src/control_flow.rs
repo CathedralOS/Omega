@@ -32,6 +32,7 @@ pub struct TargetStructuralContract {
     pub parameters: Vec<terminal_psi::StructuralParameterDeclaration>,
     pub places: Vec<terminal_psi::StructuralPlaceDeclaration>,
     pub entry_claims: Vec<terminal_psi::EntryClaim>,
+    pub block_entry_claims: Vec<terminal_psi::EntryClaim>,
     pub published_service_ceiling: Vec<semantic_vocabulary::ServiceId>,
     pub result: Option<terminal_psi::StructuralResultDeclaration>,
 }

@@ -21,8 +21,6 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 ## Target-adaptive loop optimization
 
-- **LOOP-OPT-PR2.** Add `FeatureAvailability` forward must-analysis over `CpuFeatureProbe`, preserve `block_entry_claims` in `SelectedFunctionContracts`, and attach `AccessFootprint` backing-storage provenance.
-  Acceptance: Guarded AVX2 regions are recognized with zero dispatch overhead; disabled features and unresolved aliases fail closed.
 - **LOOP-OPT-PR3.** Implement 128-to-256 contiguous lane pairing (`Contiguous32`) and an explicit lane-equivalence catalog in `SelectedLoopOptimization`.
   Acceptance: Portable 128-bit `.omg` loops emit YMM on AVX2, remain narrow without AVX2, and preserve exact Psi/native parity on odd trip counts.
 - **LOOP-OPT-PR4.** Add 2D strided row pairing (`Independent16`) and `InLanes` widening, packing, and shuffle support.

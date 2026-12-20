@@ -3317,6 +3317,7 @@ mod tests {
                     ],
                     structural_places: vec![],
                     entry_claims: vec![],
+                    block_entry_claims: Vec::new(),
                     published_service_ceiling: vec![],
                 }),
                 local_storage_slots: vec![],
@@ -3680,6 +3681,7 @@ mod tests {
                     parameters: vec![param_ro],
                     structural_places: vec![],
                     entry_claims: vec![],
+                    block_entry_claims: Vec::new(),
                     published_service_ceiling: vec![],
                 }),
                 local_storage_slots: vec![],
@@ -4300,6 +4302,7 @@ mod tests {
                         parameters: vec![param_ro.clone()],
                         structural_places: vec![],
                         entry_claims: vec![],
+                        block_entry_claims: Vec::new(),
                         published_service_ceiling: vec![],
                     }),
                     local_storage_slots: if spill_dup {
@@ -4998,6 +5001,7 @@ mod tests {
                         parameters: vec![param_mut.clone()],
                         structural_places: vec![],
                         entry_claims: vec![],
+                        block_entry_claims: Vec::new(),
                         published_service_ceiling: vec![],
                     }),
                     local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {

@@ -87,6 +87,7 @@ fn stage03_disjointness_accepts_exclusive_destination_and_distinct_sources() {
             structural_parameter(40, 2, 1, StructuralAccess::Owned),
         ],
         entry_claims: Vec::new(),
+        block_entry_claims: Vec::new(),
         published_service_ceiling: Vec::new(),
     };
 
@@ -122,6 +123,7 @@ fn stage03_disjointness_fails_closed_on_missing_contract_aliasing_and_shared_dst
             structural_parameter(20, 1, 2, StructuralAccess::SharedBorrow),
         ],
         entry_claims: Vec::new(),
+        block_entry_claims: Vec::new(),
         published_service_ceiling: Vec::new(),
     };
 

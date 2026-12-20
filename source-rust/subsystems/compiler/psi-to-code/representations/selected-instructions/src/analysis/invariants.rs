@@ -1030,6 +1030,7 @@ mod tests {
             parameters: Vec::new(),
             structural_places: Vec::new(),
             entry_claims: Vec::new(),
+            block_entry_claims: Vec::new(),
             published_service_ceiling: Vec::new(),
         });
         // Re-anchored to instruction 1 (e.g. after aegraph folds instruction 0).

@@ -5416,6 +5416,7 @@ fn licm_hoists_immutable_incoming_header_loads_and_cses_address_offset_while_ref
                 }],
                 structural_places: vec![],
                 entry_claims: vec![],
+                block_entry_claims: Vec::new(),
                 published_service_ceiling: vec![],
             });
         }

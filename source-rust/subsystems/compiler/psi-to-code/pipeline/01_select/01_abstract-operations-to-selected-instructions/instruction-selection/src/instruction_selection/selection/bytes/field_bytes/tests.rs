@@ -67,6 +67,7 @@ fn field_storage_access_retains_write_only_attenuation_and_rejects_widening() {
                 }],
                 structural_places: Vec::new(),
                 entry_claims: Vec::new(),
+                block_entry_claims: Vec::new(),
                 published_service_ceiling: Vec::new(),
             }),
             entry_block: BlockId::new(1).unwrap(),

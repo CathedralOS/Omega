@@ -61,6 +61,7 @@ pub(crate) fn structural_contract(
             .collect(),
         structural_places: contract.places.clone(),
         entry_claims: contract.entry_claims.clone(),
+        block_entry_claims: contract.block_entry_claims.clone(),
         published_service_ceiling: contract.published_service_ceiling.clone(),
         result: contract.result.clone(),
     }))

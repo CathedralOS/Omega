@@ -42,17 +42,28 @@
 #[macro_use]
 mod macros;
 
+pub mod access_footprint;
 mod admission;
 pub mod auto_vectorize;
 mod dataflow;
+pub mod feature_availability;
 mod inputs;
 pub mod loop_optimization;
 mod precolored;
 mod recovery;
 pub mod simd_cost;
 
+pub use access_footprint::{
+    AccessFootprint, AccessKind, AffineByteOffset, LoopAccessFootprints, StorageRootId,
+    StorageVersionId, UnresolvedMemoryAccess, analyze_loop_access_footprints,
+    footprints_disjoint_across_iterations, footprints_disjoint_same_iteration,
+};
 pub use admission::{allocation_legality, allocator_availability};
 pub use dataflow::{live_ranges, liveness, machine_effects, register_writes};
+pub use feature_availability::{
+    AvailableFeatures, FeatureAvailability, analyze_feature_availability,
+    analyze_feature_availability_with_entry,
+};
 pub use inputs::work_accounting;
 pub use precolored::{fixed_precolored_intervals, fixed_precolored_split_requirements};
 pub use recovery::{recovery_classification, rewriting, spill_choice};

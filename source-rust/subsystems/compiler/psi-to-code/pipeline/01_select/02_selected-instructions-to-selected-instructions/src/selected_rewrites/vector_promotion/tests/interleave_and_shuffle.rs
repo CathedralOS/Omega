@@ -3158,6 +3158,7 @@ fn promotes_external_deinterleave3_and_forwards_across_disjoint_mutable_params()
                     parameters: vec![mk_param(place_p0, 2), mk_param(place_p1, 3)],
                     result: None,
                     entry_claims: vec![],
+                    block_entry_claims: Vec::new(),
                     published_service_ceiling: vec![],
                 });
         }
