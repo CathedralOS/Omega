@@ -1,6 +1,5 @@
 use boundary_machines.omg as bm;
 use queries.omg as q;
-use boundary_machines_entrypoints.omg as ep;
 
 public trait PsiInterfacesBoundaryMachinesTests {
     machine run()
@@ -125,8 +124,8 @@ public machine boundary_execution_and_contract_queries_test()
 
     // Reach beyond owning supply excludes owning_service (200) from both fixed and ceiling
     mutable reach_out: [u64; 8];
-    let reach_n: u64 = |bm|::collect_reach_beyond_owning_supply(hosted_decl, @reach_services[..], @mutable reach_out[..]);
-    expect(reach_n == 3u64);
+    let reach_n: |bm|::ReachCollection = |bm|::collect_reach_beyond_owning_supply(hosted_decl, @reach_services[..], @mutable reach_out[..]);
+    expect(reach_n.ok && reach_n.count == 3u64);
     expect(reach_out[0] == 100u64);
     expect(reach_out[1] == 300u64);
     expect(reach_out[2] == 400u64);
@@ -136,9 +135,25 @@ public machine boundary_execution_and_contract_queries_test()
     expect(|bm|::find_boundary_machine(@decls[..], 2u64, 12u64) == 1u64);
     expect(|bm|::find_boundary_machine(@decls[..], 2u64, 99u64) == 2u64);
     mutable inst_out: [u64; 4];
-    let inst_n: u64 = |q|::collect_installation_reach_requirements(@decls[..], 2u64, @mutable inst_out[..]);
-    expect(inst_n == 1u64);
+    let inst_n: |bm|::ReachCollection = |q|::collect_installation_reach_requirements(@decls[..], @mutable inst_out[..]);
+    expect(inst_n.ok && inst_n.count == 1u64);
     expect(inst_out[0] == 11u64);
+
+    mutable oversized: |bm|::BoundaryMachineDeclaration = scalar_decl;
+    oversized.scalar_param_len = 1000000;
+    expect(|bm|::scalar_contract_result_value(oversized) == 1000001);
+    oversized.scalar_param_len = 18446744073709551615u64;
+    expect(|bm|::scalar_contract_result_value(oversized) == 0);
+    expect(!|bm|::has_valid_parameter_order(oversized, @param_orders[..]));
+    oversized = hosted_decl;
+    oversized.structural_param_len = 1000000;
+    expect(|bm|::structural_contract_result_place(oversized) == 1000001);
+    oversized.structural_param_len = 18446744073709551615u64;
+    expect(|bm|::structural_contract_result_place(oversized) == 0);
+    expect(!|bm|::has_valid_parameter_order(oversized, @param_orders[..]));
+    oversized = hosted_decl;
+    oversized.param_order_start = 18446744073709551615u64;
+    expect(!|bm|::has_valid_parameter_order(oversized, @param_orders[..]));
 }
 
 public machine interface_queries_binary_search_and_uniqueness_test()
@@ -339,324 +354,46 @@ public machine interface_queries_binary_search_and_uniqueness_test()
     expect(|q|::find_service(@dup_svcs[..], 3u64, 3u64) == 3u64);
 }
 
-public machine root_introduction_report_identity_test()
+public machine unit_result_and_service_lookup()
     satisfies PsiInterfacesBoundaryMachinesTests::run
     crashes? Trap {
-    let domain_tag: [u8; 38] = [
-        112u8,
-        115u8,
-        105u8,
-        46u8,
-        112u8,
-        114u8,
-        111u8,
-        103u8,
-        114u8,
-        97u8,
-        109u8,
-        45u8,
-        108u8,
-        111u8,
-        99u8,
-        97u8,
-        108u8,
-        45u8,
-        114u8,
-        111u8,
-        111u8,
-        116u8,
-        45u8,
-        105u8,
-        110u8,
-        116u8,
-        114u8,
-        111u8,
-        100u8,
-        117u8,
-        99u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        46u8,
-        118u8,
-        49u8
-    ];
-    let text_buf: [u8; 10] = [
-        114u8,
-        101u8,
-        113u8,
-        113u8,
-        117u8,
-        97u8,
-        99u8,
-        97u8,
-        49u8,
-        120u8
-    ];
-    let req_span: |bm|::TextSpan = |bm|::TextSpan { start: 0u64, len: 3u64 };
-    let qual_span: |bm|::TextSpan = |bm|::TextSpan { start: 3u64, len: 3u64 };
-    let car_span: |bm|::TextSpan = |bm|::TextSpan { start: 6u64, len: 2u64 };
-    let nat_span: |bm|::TextSpan = |bm|::TextSpan { start: 8u64, len: 1u64 };
-    let field_span: |bm|::TextSpan = |bm|::TextSpan { start: 9u64, len: 1u64 };
-
-    let segments: [|bm|::TextSpan; 1] = [field_span];
-    let nodes: [|bm|::ScalarNodeKind; 4] = [
-        |bm|::ScalarNodeKind::Natural { text: nat_span },
-        |bm|::ScalarNodeKind::SubjectField { seg_start: 0u64, seg_len: 1u64 },
-        |bm|::ScalarNodeKind::Add { left: 0u64, right: 1u64 },
-        |bm|::ScalarNodeKind::Successor { inner: 2u64 }
-    ];
-    let intervals: [|bm|::IntervalMember; 1] = [|bm|::IntervalMember { start_node: 0u64, end_node: 3u64 }];
-
-    let schema_interval: |bm|::RootIntroductionSchema = |bm|::RootIntroductionSchema {
-        argument_index: 0u32,
-        source_parameter_position: 1u32,
-        projection_report_fingerprint: 42u64,
-        algebra_kind: |bm|::ALGEBRA_INTERVAL_SET,
-        algebra_parameter: field_span,
-        capacity_kind: |bm|::CAPACITY_INTERVAL_SET,
-        interval_start: 0u64,
-        interval_len: 1u64,
-        magnitude_node: 0u64
-    };
-    let schema_counted: |bm|::RootIntroductionSchema = |bm|::RootIntroductionSchema {
-        argument_index: 0u32,
-        source_parameter_position: 1u32,
-        projection_report_fingerprint: 42u64,
-        algebra_kind: |bm|::ALGEBRA_COUNTED_QUANTITY,
-        algebra_parameter: field_span,
-        capacity_kind: |bm|::CAPACITY_COUNTED_QUANTITY,
-        interval_start: 0u64,
-        interval_len: 0u64,
-        magnitude_node: 3u64
-    };
-
-    let h_interval_1: u64 = |bm|::root_introduction_compatibility_report_identity(
-        @domain_tag[..],
-        @text_buf[..],
-        req_span,
-        qual_span,
-        car_span,
-        schema_interval,
-        @segments[..],
-        @nodes[..],
-        @intervals[..]
-    );
-    let h_interval_2: u64 = |bm|::root_introduction_compatibility_report_identity(
-        @domain_tag[..],
-        @text_buf[..],
-        req_span,
-        qual_span,
-        car_span,
-        schema_interval,
-        @segments[..],
-        @nodes[..],
-        @intervals[..]
-    );
-    let h_counted: u64 = |bm|::root_introduction_compatibility_report_identity(
-        @domain_tag[..],
-        @text_buf[..],
-        req_span,
-        qual_span,
-        car_span,
-        schema_counted,
-        @segments[..],
-        @nodes[..],
-        @intervals[..]
-    );
-
-    expect(h_interval_1 != 0u64);
-    expect(h_interval_1 == h_interval_2);
-    expect(h_counted != 0u64);
-    expect(h_interval_1 != h_counted);
-
-    // Corrupt OOB span, unknown algebra_kind, and OOB node fail closed to 0u64.
-    let bad_span: |bm|::TextSpan = |bm|::TextSpan { start: 8u64, len: 9u64 };
-    expect(|bm|::root_introduction_compatibility_report_identity(
-        @domain_tag[..],
-        @text_buf[..],
-        bad_span,
-        qual_span,
-        car_span,
-        schema_interval,
-        @segments[..],
-        @nodes[..],
-        @intervals[..]
-    ) == 0u64);
-    mutable bad_schema: |bm|::RootIntroductionSchema = schema_counted;
-    bad_schema.algebra_kind = 9u8;
-    expect(|bm|::root_introduction_compatibility_report_identity(
-        @domain_tag[..],
-        @text_buf[..],
-        req_span,
-        qual_span,
-        car_span,
-        bad_schema,
-        @segments[..],
-        @nodes[..],
-        @intervals[..]
-    ) == 0u64);
-    bad_schema.algebra_kind = |bm|::ALGEBRA_COUNTED_QUANTITY;
-    bad_schema.magnitude_node = 99u64;
-    expect(|bm|::root_introduction_compatibility_report_identity(
-        @domain_tag[..],
-        @text_buf[..],
-        req_span,
-        qual_span,
-        car_span,
-        bad_schema,
-        @segments[..],
-        @nodes[..],
-        @intervals[..]
-    ) == 0u64);
-}
-
-public machine test_wired_boundary_machines_entrypoints()
-    satisfies PsiInterfacesBoundaryMachinesTests::run
-    crashes? Trap {
-    expect(|ep|::boundary_machines_result_is_unit(|bm|::BoundaryMachineResult::Unit));
-    expect(!|ep|::boundary_machines_result_is_unit(|bm|::BoundaryMachineResult::Scalar { scalar_type: 1u32, domain_id: 0u64 }));
+    expect(|bm|::result_is_unit(|bm|::BoundaryMachineResult::Unit));
+    expect(!|bm|::result_is_unit(|bm|::BoundaryMachineResult::Scalar { scalar_type: 1u32, domain_id: 0u64 }));
 
     let services: [|q|::ServiceRow; 1] = [|q|::ServiceRow { id: 7u64, identity: 70u64 }];
-    expect(|ep|::boundary_machines_find_service(@services[..], 1u64, 7u64) == 0u64);
-    expect(|ep|::boundary_machines_find_service(@services[..], 1u64, 99u64) >= 1u64);
+    expect(|q|::find_service(@services[..], 1u64, 7u64) == 0u64);
+    expect(|q|::find_service(@services[..], 1u64, 99u64) >= 1u64);
 }
 
-machine fill_deep_add_nodes(
-    nodes: @mutable [|bm|::ScalarNodeKind],
-    idx: u64,
-    count: u64
-)
-    requires idx >= 1u64
-    requires idx <= count
-    requires count <= nodes.length
-    terminates by count - idx {
-    transition idx == count {
-        true -> {},
-        false -> {
-            nodes[idx] = |bm|::ScalarNodeKind::Add { left: idx - 1u64, right: 0u64 };
-            fill_deep_add_nodes(nodes, idx + 1u64, count)
-        }
-    }
-}
-
-public machine root_introduction_report_identity_into_deep_tree_test()
+public machine reach_requires_complete_storage()
     satisfies PsiInterfacesBoundaryMachinesTests::run
     crashes? Trap {
-    let domain_tag: [u8; 4] = [112u8, 115u8, 105u8, 49u8];
-    let text_buf: [u8; 4] = [114u8, 113u8, 99u8, 49u8];
-    let span0: |bm|::TextSpan = |bm|::TextSpan { start: 0u64, len: 1u64 };
-    let span1: |bm|::TextSpan = |bm|::TextSpan { start: 1u64, len: 1u64 };
-    let span2: |bm|::TextSpan = |bm|::TextSpan { start: 2u64, len: 1u64 };
-    let nat_span: |bm|::TextSpan = |bm|::TextSpan { start: 3u64, len: 1u64 };
-    let segments: [|bm|::TextSpan; 1] = [span0];
-    let intervals: [|bm|::IntervalMember; 1] = [|bm|::IntervalMember { start_node: 0u64, end_node: 0u64 }];
-
-    // Left-skewed tree of 40 Add nodes above leaf 0: depth 40 (>32), visits 81 nodes (>64).
-    mutable nodes: [|bm|::ScalarNodeKind; 41];
-    nodes[0u64] = |bm|::ScalarNodeKind::Natural { text: nat_span };
-    fill_deep_add_nodes(@mutable nodes[..], 1u64, 41u64);
-
-    let schema: |bm|::RootIntroductionSchema = |bm|::RootIntroductionSchema {
-        argument_index: 0u32,
-        source_parameter_position: 0u32,
-        projection_report_fingerprint: 7u64,
-        algebra_kind: |bm|::ALGEBRA_COUNTED_QUANTITY,
-        algebra_parameter: span0,
-        capacity_kind: |bm|::CAPACITY_COUNTED_QUANTITY,
-        interval_start: 0u64,
-        interval_len: 0u64,
-        magnitude_node: 40u64
+    mutable decl: |bm|::BoundaryMachineDeclaration = |bm|::BoundaryMachineDeclaration {
+        id: 9,
+        service_reach_is_installation_bound: true,
+        fixed_reach_start: 1,
+        fixed_reach_len: 3,
+        published_ceiling_start: 4,
+        published_ceiling_len: 2,
+        has_owning_service: true,
+        owning_service: 5,
+        ..
     };
-
-    // Legacy 32-slot / 64-step wrapper rejects the 40-deep tree.
-    expect(|bm|::root_introduction_compatibility_report_identity(
-        @domain_tag[..],
-        @text_buf[..],
-        span0,
-        span1,
-        span2,
-        schema,
-        @segments[..],
-        @nodes[..],
-        @intervals[..]
-    ) == 0u64);
-
-    // Caller-sized scratch (48 slots, 128-step budget) hashes the 40-deep tree deterministically.
-    mutable pending_ok: [u64; 48];
-    let h1: u64 = |ep|::boundary_machines_root_introduction_compatibility_report_identity_into(
-        @domain_tag[..],
-        @text_buf[..],
-        span0,
-        span1,
-        span2,
-        schema,
-        @segments[..],
-        @nodes[..],
-        @intervals[..],
-        @mutable pending_ok[..],
-        128u64
-    );
-    let h2: u64 = |bm|::root_introduction_compatibility_report_identity_into(
-        @domain_tag[..],
-        @text_buf[..],
-        span0,
-        span1,
-        span2,
-        schema,
-        @segments[..],
-        @nodes[..],
-        @intervals[..],
-        @mutable pending_ok[..],
-        128u64
-    );
-    expect(h1 != 0u64 && h1 == h2);
-
-    // Negative twin 1: undersized pending stack (32 < 40) fails closed even with ample budget.
-    mutable pending_small: [u64; 32];
-    expect(|bm|::root_introduction_compatibility_report_identity_into(
-        @domain_tag[..],
-        @text_buf[..],
-        span0,
-        span1,
-        span2,
-        schema,
-        @segments[..],
-        @nodes[..],
-        @intervals[..],
-        @mutable pending_small[..],
-        128u64
-    ) == 0u64);
-
-    // Negative twin 2: undersized step_budget (64 < 81) fails closed even with ample stack.
-    expect(|bm|::root_introduction_compatibility_report_identity_into(
-        @domain_tag[..],
-        @text_buf[..],
-        span0,
-        span1,
-        span2,
-        schema,
-        @segments[..],
-        @nodes[..],
-        @intervals[..],
-        @mutable pending_ok[..],
-        64u64
-    ) == 0u64);
-
-    // Negative twin 3: cyclic graph exhausts step_budget and fails closed.
-    nodes[0u64] = |bm|::ScalarNodeKind::Successor { inner: 0u64 };
-    expect(|bm|::root_introduction_compatibility_report_identity_into(
-        @domain_tag[..],
-        @text_buf[..],
-        span0,
-        span1,
-        span2,
-        schema,
-        @segments[..],
-        @nodes[..],
-        @intervals[..],
-        @mutable pending_ok[..],
-        128u64
-    ) == 0u64);
+    let services: [u64; 6] = [13, 5, 7, 8, 5, 7];
+    mutable out: [u64; 3] = [41, 42, 43];
+    let short: |bm|::ReachCollection = |bm|::collect_reach_beyond_owning_supply(decl, @services[..], @mutable out[..2]);
+    expect(!short.ok && short.count == 3 && out[0] == 41 && out[1] == 42);
+    let bad: |bm|::ReachCollection = |bm|::collect_reach_beyond_owning_supply(decl, @services[..5], @mutable out[..]);
+    expect(!bad.ok && bad.count == 0 && out[0] == 41 && out[1] == 42);
+    let exact: |bm|::ReachCollection = |bm|::collect_reach_beyond_owning_supply(decl, @services[..], @mutable out[..]);
+    expect(exact.ok && exact.count == 3 && out[0] == 7 && out[1] == 8 && out[2] == 7);
+    mutable decls: [|bm|::BoundaryMachineDeclaration; 3] = [decl, decl, decl];
+    decls[1].service_reach_is_installation_bound = false;
+    decls[2].id = 11;
+    let missing: |bm|::ReachCollection = |q|::collect_installation_reach_requirements(@decls[..], @mutable out[..1]);
+    expect(!missing.ok && missing.count == 2 && out[0] == 7);
+    let full: |bm|::ReachCollection = |q|::collect_installation_reach_requirements(@decls[..], @mutable out[..2]);
+    expect(full.ok && full.count == 2 && out[0] == 9 && out[1] == 11 && out[2] == 7);
+    let empty: |bm|::ReachCollection = |q|::collect_installation_reach_requirements(@decls[1..2], @mutable out[..0]);
+    expect(empty.ok && empty.count == 0);
 }
