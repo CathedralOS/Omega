@@ -14,13 +14,37 @@ machine build_profile_avx2(
     configure(builder, |x86|::Feature::Avx2);
 }
 
+machine build_profile_avx(
+    builder: @mutable BuildPlan
+) {
+    configure_features(builder, |x86|::Feature::Avx);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::check_shifts);
+    _ = builder.tests.group::<|app|::ShiftChecks::compare>();
+}
+
+machine build_profile_runtime(
+    builder: @mutable BuildPlan
+) {
+    configure_features(builder, |x86|::Feature::Avx2);
+    builder.cpu_features.windows_x86_64[1] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx512f,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    builder.cpu_features.windows_x86_64[2] = CpuFeatureSetting::<|x86|::Feature>::Set {
+        feature: |x86|::Feature::Avx512bw,
+        policy: CpuFeaturePolicy::Runtime
+    };
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::guarded);
+    _ = builder.tests.group::<|app|::GuardChecks::compare>();
+}
+
 machine build_profile_baseline(
     builder: @mutable BuildPlan
 ) {
     configure(builder, |x86|::Feature::Sse2);
 }
 
-machine configure(
+machine configure_features(
     builder: @mutable BuildPlan,
     feature: |x86|::Feature
 ) {
@@ -29,6 +53,13 @@ machine configure(
     builder.cpu_features.windows_x86_64[0] = CpuFeatureSetting::<|x86|::Feature>::Set { feature: feature, policy: CpuFeaturePolicy::Guaranteed };
     Optimizations::enable(@mutable builder.optimizations, Optimization::AutoVectorize);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
+}
+
+machine configure(
+    builder: @mutable BuildPlan,
+    feature: |x86|::Feature
+) {
+    configure_features(builder, feature);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     _ = builder.tests.group::<|app|::WideChecks::compare>();

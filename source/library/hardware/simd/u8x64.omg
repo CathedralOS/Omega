@@ -717,8 +717,36 @@ public machine select(
 public machine abs_i8(
     input: @|simd|::Lanes<u8, 64>
 ) -> |simd|::Lanes<u8, 64>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let zero: |simd|::Lanes<u8, 64> = splat(0u8);
-    let negative: |simd|::Lanes<u8, 64> = wrapping_sub(@zero, input);
-    min(input, @negative)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && (!|x86|::cpu_supports(|x86|::Feature::Avx2) || !|x86|::cpu_supports(|x86|::Feature::Ssse3)) {
+    let lower: |simd|::Lanes<u8, 32> = low(input);
+    let upper: |simd|::Lanes<u8, 32> = high(input);
+    let first: |simd|::Lanes<u8, 16> = |u8x32|::low(@lower);
+    let second: |simd|::Lanes<u8, 16> = |u8x32|::high(@lower);
+    let third: |simd|::Lanes<u8, 16> = |u8x32|::low(@upper);
+    let fourth: |simd|::Lanes<u8, 16> = |u8x32|::high(@upper);
+    let first_result: |simd|::Lanes<u8, 16> = abs_quarter(@first);
+    let second_result: |simd|::Lanes<u8, 16> = abs_quarter(@second);
+    let third_result: |simd|::Lanes<u8, 16> = abs_quarter(@third);
+    let fourth_result: |simd|::Lanes<u8, 16> = abs_quarter(@fourth);
+    let low_result: |simd|::Lanes<u8, 32> = |u8x32|::from_halves(@first_result, @second_result);
+    let high_result: |simd|::Lanes<u8, 32> = |u8x32|::from_halves(@third_result, @fourth_result);
+    from_halves(@low_result, @high_result)
+}
+
+machine abs_quarter(
+    input: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    mutable values: [u8; 16];
+    vpabsb(@write values, input);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpabsb(
+    destination: @write [u8; 16],
+    source: @|simd|::Lanes<u8, 16>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
+    vpabsb $destination, source.values;
+    ret;
 }

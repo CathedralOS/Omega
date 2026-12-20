@@ -242,7 +242,7 @@ fn zmm_saturation_matches_scalar_carrier_and_clamp_scratch() {
 }
 
 #[test]
-fn zmm_maps_require_bw_and_preserve_scalar_tails() {
+fn zmm_maps_require_bw_for_subwords_and_preserve_scalar_tails() {
     use selected_instructions::instructions::IntegerBinary512 as Binary;
     for profile in HOSTED {
         for (kind, lane_bytes, operation) in [
@@ -251,9 +251,9 @@ fn zmm_maps_require_bw_and_preserve_scalar_tails() {
             (TestLoopKind::I32Mul, 4, Binary::MulLowDword),
         ] {
             for (feature, end, wide) in [
-                (X86TargetFeature::Avx512f, None, false),
-                (X86TargetFeature::Avx512vl, None, false),
-                (X86TargetFeature::Avx512Vnni, None, false),
+                (X86TargetFeature::Avx512f, None, lane_bytes == 4),
+                (X86TargetFeature::Avx512vl, None, lane_bytes == 4),
+                (X86TargetFeature::Avx512Vnni, None, lane_bytes == 4),
                 (
                     X86TargetFeature::Avx512bw,
                     Some(64 / u64::from(lane_bytes) - 1),

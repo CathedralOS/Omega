@@ -378,6 +378,45 @@ public machine max(
     from_halves(@lower, @upper)
 }
 
+public machine shift_left<const Count: u64>(
+    input: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16>
+    requires Count < 32u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let lower: |simd|::Lanes<i32, 8> = low(input);
+    let upper: |simd|::Lanes<i32, 8> = high(input);
+    let first: |simd|::Lanes<i32, 4> = |i32x8|::low(@lower);
+    let second: |simd|::Lanes<i32, 4> = |i32x8|::high(@lower);
+    let third: |simd|::Lanes<i32, 4> = |i32x8|::low(@upper);
+    let fourth: |simd|::Lanes<i32, 4> = |i32x8|::high(@upper);
+    let first_result: |simd|::Lanes<i32, 4> = |i32x4|::shift_left::<Count>(@first);
+    let second_result: |simd|::Lanes<i32, 4> = |i32x4|::shift_left::<Count>(@second);
+    let third_result: |simd|::Lanes<i32, 4> = |i32x4|::shift_left::<Count>(@third);
+    let fourth_result: |simd|::Lanes<i32, 4> = |i32x4|::shift_left::<Count>(@fourth);
+    let low_result: |simd|::Lanes<i32, 8> = |i32x8|::from_halves(@first_result, @second_result);
+    let high_result: |simd|::Lanes<i32, 8> = |i32x8|::from_halves(@third_result, @fourth_result);
+    from_halves(@low_result, @high_result)
+}
+
+public machine wrapping_abs(
+    input: @|simd|::Lanes<i32, 16>
+) -> |simd|::Lanes<i32, 16>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && (!|x86|::cpu_supports(|x86|::Feature::Avx2) || !|x86|::cpu_supports(|x86|::Feature::Ssse3)) {
+    let lower: |simd|::Lanes<i32, 8> = low(input);
+    let upper: |simd|::Lanes<i32, 8> = high(input);
+    let first: |simd|::Lanes<i32, 4> = |i32x8|::low(@lower);
+    let second: |simd|::Lanes<i32, 4> = |i32x8|::high(@lower);
+    let third: |simd|::Lanes<i32, 4> = |i32x8|::low(@upper);
+    let fourth: |simd|::Lanes<i32, 4> = |i32x8|::high(@upper);
+    let first_result: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_abs(@first);
+    let second_result: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_abs(@second);
+    let third_result: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_abs(@third);
+    let fourth_result: |simd|::Lanes<i32, 4> = |i32x4|::wrapping_abs(@fourth);
+    let low_result: |simd|::Lanes<i32, 8> = |i32x8|::from_halves(@first_result, @second_result);
+    let high_result: |simd|::Lanes<i32, 8> = |i32x8|::from_halves(@third_result, @fourth_result);
+    from_halves(@low_result, @high_result)
+}
+
 public machine shift_right_arithmetic<const Count: u64>(
     input: @|simd|::Lanes<i32, 16>
 ) -> |simd|::Lanes<i32, 16>

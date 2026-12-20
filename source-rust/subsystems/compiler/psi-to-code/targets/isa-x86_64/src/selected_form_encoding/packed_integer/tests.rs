@@ -383,6 +383,24 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0x66, 0x48, 0x0f, 0x6e, 0xc0, 0x66, 0x0f, 0x6c, 0xc0],
         ),
         (
+            Kind::PackedVexShiftLeftU32x4Reg { count: 16 },
+            Family::PackedShiftLeftU32x4Reg,
+            &["xmm9", "xmm13"],
+            &[0xc4, 0xc1, 0x11, 0x72, 0xf1, 0x10],
+        ),
+        (
+            Kind::PackedVexShiftRightArithmeticI32x4Reg { count: 24 },
+            Family::PackedShiftRightArithmeticI32x4Reg,
+            &["xmm9", "xmm13"],
+            &[0xc4, 0xc1, 0x11, 0x72, 0xe1, 0x18],
+        ),
+        (
+            Kind::PackedVexShiftLeftUniformI16x8Reg,
+            Family::PackedVexShiftLeftUniformI16x8Reg,
+            &["xmm3", "xmm1", "xmm2"],
+            &[0xc5, 0xe1, 0xf1, 0xd1],
+        ),
+        (
             Kind::PackedShiftLeftU32x4Reg { count: 16 },
             Family::PackedShiftLeftU32x4Reg,
             &["xmm9", "xmm9"],
@@ -443,6 +461,38 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             Family::PackedBroadcastGpr256,
             &["r15", "ymm15"],
             &[0xc4, 0x41, 0xf9, 0x6e, 0xff, 0xc4, 0x42, 0x7d, 0x59, 0xff],
+        ),
+        (
+            Kind::PackedInsertHigh256Of512Reg,
+            Family::PackedInsertHigh256Of512Reg,
+            &["ymm0", "ymm1", "zmm16"],
+            &[0x62, 0xe3, 0xfd, 0x48, 0x3a, 0xc1, 1],
+        ),
+        (
+            Kind::PackedExtract256Of512Reg {
+                high: false,
+                linear_pack: false,
+            },
+            Family::PackedExtract256Of512Reg,
+            &["zmm16", "ymm1"],
+            &[0x62, 0xe3, 0xfd, 0x48, 0x3b, 0xc1, 0],
+        ),
+        (
+            Kind::PackedExtract256Of512Reg {
+                high: true,
+                linear_pack: true,
+            },
+            Family::PackedExtract256Of512Reg,
+            &["zmm16", "ymm0"],
+            &[
+                0x62, 0xe3, 0xfd, 0x48, 0x3b, 0xc0, 1, 0xc4, 0xe3, 0xfd, 0x00, 0xc0, 0xd8,
+            ],
+        ),
+        (
+            Kind::PackedWidenU8x32ToI16x32Reg,
+            Family::PackedWidenU8x32ToI16x32Reg,
+            &["ymm0", "zmm16"],
+            &[0x62, 0xe2, 0x7d, 0x48, 0x30, 0xc0],
         ),
         (
             Kind::PackedAddI16x8Reg,

@@ -99,6 +99,7 @@ pub(super) fn promote_legacy_sse_to_vex(
             }
             scratch.clear();
             if try_promote_legacy_broadcast_gpr(&row.bytes, allow_avx2, &mut scratch)
+                || try_promote_copied_shift(&row.bytes, &mut scratch)
                 || try_promote_single_legacy_sse(&row.bytes, &mut scratch)
             {
                 row.bytes.clear();
@@ -396,6 +397,51 @@ fn parse_legacy_66_0f_rr(bytes: &[u8], cursor: usize) -> Option<(u8, u8, u8, u8,
     let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
     let rm = (modrm & 7) | ((rex & 1) << 3);
     Some((opcode, rex, reg, rm, index))
+}
+
+// The destructive shift and its optional input copy are one selected form.
+// Match the whole record so neither a live copy nor trailing bytes can disappear.
+fn try_promote_copied_shift(bytes: &[u8], out: &mut Vec<u8>) -> bool {
+    let Some((0x6f, copy_rex, destination, source, next)) = parse_legacy_66_0f_rr(bytes, 0) else {
+        return false;
+    };
+    let Some((opcode, shift_rex, register, operand, end)) = parse_legacy_66_0f_rr(bytes, next)
+    else {
+        return false;
+    };
+    if (copy_rex | shift_rex) & 0x0a != 0 {
+        return false;
+    }
+    match (opcode, register, &bytes[end..]) {
+        (0x71 | 0x72, 2 | 4 | 6, [count]) | (0x73, 2 | 3 | 6 | 7, [count])
+            if operand == destination =>
+        {
+            push_vex_prefix(out, 1, 1, false, false, 0, 0, source >> 3, destination);
+            out.extend([opcode, 0xc0 | (register << 3) | (source & 7), *count]);
+        }
+        (0xd1..=0xd3 | 0xe1 | 0xe2 | 0xf1..=0xf3, _, []) if register == destination => {
+            // If the count aliases the copy output it also reads the copied value.
+            let count = if operand == destination {
+                source
+            } else {
+                operand
+            };
+            push_vex_prefix(
+                out,
+                1,
+                1,
+                false,
+                false,
+                destination >> 3,
+                0,
+                count >> 3,
+                source,
+            );
+            out.extend([opcode, 0xc0 | ((destination & 7) << 3) | (count & 7)]);
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// Matches the multi-instruction legacy SSE2 `PackedBroadcastGpr` sequence:
@@ -701,6 +747,8 @@ fn try_promote_single_legacy_sse(bytes: &[u8], out: &mut Vec<u8>) -> bool {
         {
             (full_rm, false, 1usize)
         }
+        // Register or memory count. The original destination is the data input.
+        (1, 1, 0xd1..=0xd3 | 0xe1 | 0xe2 | 0xf1..=0xf3) if !rex_w => (full_reg, false, 0usize),
         // Destructive 2-operand packed float ops (`0f 54..5c`, pp=0)
         (1, 0, 0x54 | 0x55 | 0x56 | 0x57 | 0x58 | 0x59 | 0x5c) if !rex_w => {
             (full_reg, false, 0usize)
@@ -778,6 +826,79 @@ mod tests {
             bytes: flat_bytes,
             blocks: out_blocks,
         }
+    }
+
+    #[test]
+    fn avx2_eliminates_copies_and_legacy_packed_shifts() {
+        let mut rows = vec![vec![0xc5, 0xfd, 0xfd, 0xc1]];
+        let mut expected = rows.clone();
+        for (opcode, extensions) in [
+            (0x71, &[2, 4, 6][..]),
+            (0x72, &[2, 4, 6]),
+            (0x73, &[2, 3, 6, 7]),
+        ] {
+            for extension in extensions {
+                // movdqa xmm13,xmm9 followed by an in-place shift of xmm13.
+                rows.push(vec![
+                    0x66,
+                    0x45,
+                    0x0f,
+                    0x6f,
+                    0xe9,
+                    0x66,
+                    0x41,
+                    0x0f,
+                    opcode,
+                    0xc5 | (extension << 3),
+                    7,
+                ]);
+                expected.push(vec![0xc4, 0xc1, 0x11, opcode, 0xc1 | (extension << 3), 7]);
+            }
+        }
+        for opcode in [0xd1, 0xd2, 0xd3, 0xe1, 0xe2, 0xf1, 0xf2, 0xf3] {
+            rows.push(vec![0x66, 0x0f, opcode, 0xd1]);
+            expected.push(vec![0xc5, 0xe9, opcode, 0xd1]);
+            rows.push(vec![0x66, 0x0f, 0x6f, 0xd3, 0x66, 0x0f, opcode, 0xd1]);
+            expected.push(vec![0xc5, 0xe1, opcode, 0xd1]);
+        }
+        let mut fragment = make_fragment(vec![rows]);
+        let successors = SuccessorGraph::from_edges(&[&[]]);
+        assert!(promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            false
+        ));
+        for (row, bytes) in fragment.blocks[0].instructions.iter().zip(expected) {
+            assert_eq!(row.bytes, bytes);
+        }
+    }
+
+    #[test]
+    fn copied_shift_requires_avx_and_matching_registers() {
+        let bytes = vec![0x66, 0x0f, 0x6f, 0xd1, 0x66, 0x0f, 0x72, 0xf2, 7];
+        let mut fragment = make_fragment(vec![vec![bytes.clone()]]);
+        let successors = SuccessorGraph::from_edges(&[&[]]);
+        assert!(!promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            false
+        ));
+        assert_eq!(fragment.blocks[0].instructions[0].bytes, bytes);
+        let mut mismatched = bytes;
+        mismatched[7] = 0xf3;
+        assert!(!try_promote_copied_shift(&mismatched, &mut Vec::new()));
+        assert!(promote_legacy_sse_to_vex(
+            &mut fragment,
+            &successors,
+            None,
+            true
+        ));
+        assert_eq!(
+            fragment.blocks[0].instructions[0].bytes,
+            [0xc5, 0xe9, 0x72, 0xf1, 7]
+        );
     }
 
     #[test]

@@ -1238,6 +1238,10 @@ fn encoded_effects(
         // x86-only semantics have no AArch64 realization.
         S::PackedIntegerBinary512
         | S::PackedIntegerUnary512
+        | S::PackedInsertHigh256Of512Reg
+        | S::PackedVexShiftLeftUniformI16x8Reg
+        | S::PackedExtract256Of512Reg
+        | S::PackedWidenU8x32ToI16x32Reg
         | S::PackedBroadcastGpr512
         | S::PackedAddF32x16
         | S::PackedMulF32x16

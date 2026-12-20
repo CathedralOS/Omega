@@ -111,6 +111,9 @@ pub const X86_64_SCALAR_FLOAT_COMPARE_REG: Key = Key::instruction(1042);
 pub const X86_64_VZEROUPPER: Key = Key::instruction(1043);
 pub const X86_64_PACKED_LOAD_512: Key = Key::instruction(2604);
 pub const X86_64_PACKED_STORE_512: Key = Key::instruction(2605);
+pub const X86_64_PACKED_INSERT_HIGH_256_OF_512_REG: Key = Key::instruction(2611);
+pub const X86_64_PACKED_EXTRACT_256_OF_512_REG: Key = Key::instruction(2612);
+pub const X86_64_PACKED_WIDEN_U8X32_TO_I16X32_REG: Key = Key::instruction(2613);
 pub const X86_64_PACKED_COPY_512_REG: Key = Key::instruction(2606);
 pub const X86_64_PACKED_LOAD_256: Key = Key::instruction(1044);
 pub const X86_64_PACKED_STORE_256: Key = Key::instruction(1045);
@@ -507,7 +510,7 @@ pub const X86_64_JUMP: Key = Key::instruction(9);
 
 // @Volatile: every key listed here must have a matching row emitted by
 // `constraint_catalog.rs` or `packed_constraints.rs`, or catalog validation fails.
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 449] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 452] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -640,6 +643,9 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 449] = [
     X86_64_VZEROUPPER,
     X86_64_PACKED_LOAD_512,
     X86_64_PACKED_STORE_512,
+    X86_64_PACKED_INSERT_HIGH_256_OF_512_REG,
+    X86_64_PACKED_EXTRACT_256_OF_512_REG,
+    X86_64_PACKED_WIDEN_U8X32_TO_I16X32_REG,
     X86_64_PACKED_COPY_512_REG,
     X86_64_PACKED_LOAD_256,
     X86_64_PACKED_STORE_256,

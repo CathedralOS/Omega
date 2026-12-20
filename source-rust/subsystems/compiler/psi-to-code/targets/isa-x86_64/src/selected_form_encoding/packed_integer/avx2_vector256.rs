@@ -131,6 +131,9 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedCopy512Reg
             | Kind::PackedIntegerBinary512 { .. }
             | Kind::PackedIntegerUnary512 { .. }
+            | Kind::PackedInsertHigh256Of512Reg
+            | Kind::PackedExtract256Of512Reg { .. }
+            | Kind::PackedWidenU8x32ToI16x32Reg
             | Kind::PackedBroadcastGpr512 { .. }
             | Kind::PackedAddF32x16
             | Kind::PackedMulF32x16
@@ -393,6 +396,70 @@ fn spec(
                 lane,
                 source_gpr: resolve_gpr(physical, source)?,
                 destination_zmm: resolve_zmm(physical, destination)?,
+            };
+            Ok(pure(
+                vec![instruction],
+                vec![source],
+                vec![destination],
+                vec![0],
+                vec![1],
+            ))
+        }
+        Kind::PackedInsertHigh256Of512Reg => {
+            check_alt(physical, alternative, Family::PackedInsertHigh256Of512Reg)?;
+            let &[low, high, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            // The high half of the first source is replaced. Only its YMM view is read.
+            let instruction = Insn::InsertI64x4 {
+                destination_zmm: resolve_zmm(physical, destination)?,
+                low_zmm: resolve_ymm(physical, low)?,
+                high_ymm: resolve_ymm(physical, high)?,
+            };
+            Ok(pure(
+                vec![instruction],
+                vec![low, high],
+                vec![destination],
+                vec![0, 1],
+                vec![2],
+            ))
+        }
+        Kind::PackedExtract256Of512Reg { high, linear_pack } => {
+            check_alt(physical, alternative, Family::PackedExtract256Of512Reg)?;
+            let &[source, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let instruction = Insn::ExtractI64x4 {
+                destination_ymm: resolve_ymm(physical, destination)?,
+                source_zmm: resolve_zmm(physical, source)?,
+                high,
+            };
+            let mut instructions = vec![instruction];
+            if linear_pack {
+                let half = resolve_ymm(physical, destination)?;
+                instructions.push(Insn::VpermqYmm {
+                    destination_ymm: half,
+                    source_ymm: half,
+                    imm: 0xd8,
+                });
+            }
+            Ok(pure(
+                instructions,
+                vec![source],
+                vec![destination],
+                vec![0],
+                vec![1],
+            ))
+        }
+        Kind::PackedWidenU8x32ToI16x32Reg => {
+            check_alt(physical, alternative, Family::PackedWidenU8x32ToI16x32Reg)?;
+            let &[source, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let instruction = Insn::UnaryZmm {
+                operation: crate::x86_64_encoding::packed_integer::ZmmUnary::WidenUnsignedBytes,
+                destination_zmm: resolve_zmm(physical, destination)?,
+                source: resolve_ymm(physical, source)?,
             };
             Ok(pure(
                 vec![instruction],

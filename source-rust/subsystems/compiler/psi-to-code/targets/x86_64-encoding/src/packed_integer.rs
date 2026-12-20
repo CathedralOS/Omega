@@ -540,6 +540,11 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    VpsllwUniform {
+        destination_xmm: u8,
+        source_xmm: u8,
+        count_xmm: u8,
+    },
     Vpmullw {
         destination_xmm: u8,
         left_xmm: u8,

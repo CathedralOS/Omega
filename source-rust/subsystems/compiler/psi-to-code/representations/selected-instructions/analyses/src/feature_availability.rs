@@ -695,6 +695,25 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
     contracts: Option<&SelectedProgramContracts>,
     vec256_class: Option<RegisterClassId>,
 ) -> Vec<bool> {
+    compute_entry_proof(functions, contracts, X86TargetFeature::Avx, vec256_class)
+}
+
+/// A private helper may use a wider ISA only if every incoming edge proves it.
+/// Merely using a YMM register proves nothing about AVX-512.
+pub fn compute_x86_entry_feature<F: std::borrow::Borrow<SelectedFunction>>(
+    functions: &[F],
+    contracts: &SelectedProgramContracts,
+    feature: X86TargetFeature,
+) -> Vec<bool> {
+    compute_entry_proof(functions, Some(contracts), feature, None)
+}
+
+fn compute_entry_proof<F: std::borrow::Borrow<SelectedFunction>>(
+    functions: &[F],
+    contracts: Option<&SelectedProgramContracts>,
+    feature: X86TargetFeature,
+    vec256_class: Option<RegisterClassId>,
+) -> Vec<bool> {
     let function_count = functions.len();
     if function_count == 0 {
         return Vec::new();
@@ -702,7 +721,7 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
     let deployment_features = contracts
         .map(|program| program.x86_deployment_features().with_implied())
         .unwrap_or(X86FeatureSet::EMPTY);
-    if deployment_features.contains(X86TargetFeature::Avx) {
+    if deployment_features.contains(feature) {
         return vec![true; function_count];
     }
 
@@ -737,7 +756,7 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
         .ok()
         .flatten();
 
-    let mut rule2_entry_avx = vec![false; function_count];
+    let mut entry_instruction_proof = vec![false; function_count];
     let mut has_internal_caller = vec![false; function_count];
     let mut incoming_sites: Vec<Vec<(usize, bool)>> = vec![Vec::new(); function_count];
 
@@ -747,7 +766,7 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
         if let Some(mask) = vec256_vregs.as_deref()
             && entry_block_unconditionally_executes_vec256(function, mask)
         {
-            rule2_entry_avx[caller_index] = true;
+            entry_instruction_proof[caller_index] = true;
         }
 
         let has_probe = function.blocks.iter().any(|block| {
@@ -766,8 +785,8 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
             .map(|resolved_policies| analyze_feature_availability(function, resolved_policies));
 
         for block in &function.blocks {
-            let block_avx_guarded = availability.as_ref().is_some_and(|avail| {
-                avail.is_available_at_block(block.id, CpuFeature::X86_64(X86TargetFeature::Avx))
+            let guarded = availability.as_ref().is_some_and(|avail| {
+                avail.is_available_at_block(block.id, CpuFeature::X86_64(feature))
             });
             let mut saw_vec256_in_block = false;
             for instruction in &block.instructions {
@@ -775,8 +794,8 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
                     && let Some(callee_index) = lookup_machine(target_machine)
                 {
                     has_internal_caller[callee_index] = true;
-                    let site_locally_avx = block_avx_guarded || saw_vec256_in_block;
-                    incoming_sites[callee_index].push((caller_index, site_locally_avx));
+                    let site_proven = guarded || saw_vec256_in_block;
+                    incoming_sites[callee_index].push((caller_index, site_proven));
                 }
                 if let Some(mask) = vec256_vregs.as_deref()
                     && instruction_uses_vec256(instruction, mask)
@@ -789,8 +808,8 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
                 && let Some(callee_index) = lookup_machine(target_machine)
             {
                 has_internal_caller[callee_index] = true;
-                let site_locally_avx = block_avx_guarded || saw_vec256_in_block;
-                incoming_sites[callee_index].push((caller_index, site_locally_avx));
+                let site_proven = guarded || saw_vec256_in_block;
+                incoming_sites[callee_index].push((caller_index, site_proven));
             }
         }
     }
@@ -817,32 +836,30 @@ pub fn compute_x86_entry_avx_proven<F: std::borrow::Borrow<SelectedFunction>>(
     }
 
     // Greatest fixpoint over strictly-internal call graph: an internal function
-    // remains AVX-proven iff every incoming call site is either locally AVX-proven
-    // or comes from an AVX-proven caller.
-    let mut entry_avx_proven = vec![false; function_count];
+    // remains proven iff every incoming call site is either locally proven
+    // or comes from a proven caller.
+    let mut entry_proven = vec![false; function_count];
     for function_index in 0..function_count {
-        entry_avx_proven[function_index] =
-            rule2_entry_avx[function_index] || !externally_entered[function_index];
+        entry_proven[function_index] =
+            entry_instruction_proof[function_index] || !externally_entered[function_index];
     }
     let mut changed = true;
     while changed {
         changed = false;
         for function_index in 0..function_count {
-            if !entry_avx_proven[function_index] || rule2_entry_avx[function_index] {
+            if !entry_proven[function_index] || entry_instruction_proof[function_index] {
                 continue;
             }
             if incoming_sites[function_index]
                 .iter()
-                .any(|&(caller_index, site_locally_avx)| {
-                    !site_locally_avx && !entry_avx_proven[caller_index]
-                })
+                .any(|&(caller_index, site_proven)| !site_proven && !entry_proven[caller_index])
             {
-                entry_avx_proven[function_index] = false;
+                entry_proven[function_index] = false;
                 changed = true;
             }
         }
     }
-    entry_avx_proven
+    entry_proven
 }
 
 fn direct_call_machine(kind: &SelectedInstructionKind) -> Option<MachineId> {
@@ -1058,12 +1075,21 @@ mod tests {
     }
 
     #[test]
-    fn guarded_avx2_region_establishes_avx2_and_implied_features_and_drops_on_unguarded_join() {
-        let avx2 = CpuFeature::X86_64(X86TargetFeature::Avx2);
-        let avx = CpuFeature::X86_64(X86TargetFeature::Avx);
+    fn guarded_feature_includes_prerequisites_and_stops_at_an_unguarded_join() {
+        for (probe, implied) in [
+            (X86TargetFeature::Avx2, X86TargetFeature::Avx),
+            (X86TargetFeature::Avx512bw, X86TargetFeature::Avx512f),
+        ] {
+            guarded_feature(probe, implied);
+        }
+    }
+
+    fn guarded_feature(probe: X86TargetFeature, implied: X86TargetFeature) {
+        let tested = CpuFeature::X86_64(probe);
+        let prerequisite = CpuFeature::X86_64(implied);
         let sse2 = CpuFeature::X86_64(X86TargetFeature::Sse2);
 
-        // bb0: r0 = CpuFeatureProbe(Avx2); CompareI64Zero(r0); branch -> bb1 (avx2), bb2 (fallback)
+        // bb0: r0 = CpuFeatureProbe(probe); CompareI64Zero(r0); branch -> bb1 (tested), bb2 (fallback)
         // bb1: jump bb3
         // bb2: jump bb3
         // bb3: return (unguarded join -> falls back to baseline)
@@ -1077,7 +1103,7 @@ mod tests {
                         instruction(
                             0,
                             SelectedInstructionKind::RegisterAccess {
-                                operation: RegisterOperation::CpuFeatureProbe(avx2),
+                                operation: RegisterOperation::CpuFeatureProbe(tested),
                             },
                             vec![operand(0, 0, RegisterOperandAccess::Def)],
                         ),
@@ -1121,18 +1147,19 @@ mod tests {
         let availability = analyze_feature_availability(&function, baseline_x86_policies());
 
         assert!(availability.is_available_at_block(block_id(0), sse2));
-        assert!(!availability.is_available_at_block(block_id(0), avx2));
+        assert!(!availability.is_available_at_block(block_id(0), tested));
 
-        // Taken branch establishes AVX2 and implied AVX.
-        assert!(availability.is_available_at_block(block_id(1), avx2));
-        assert!(availability.is_available_at_block(block_id(1), avx));
+        // Taken branch establishes the tested feature and its prerequisite.
+        assert!(availability.is_available_at_block(block_id(1), tested));
+        assert!(availability.is_available_at_block(block_id(1), prerequisite));
 
         // Fallback branch remains at baseline.
-        assert!(!availability.is_available_at_block(block_id(2), avx2));
+        assert!(!availability.is_available_at_block(block_id(2), tested));
         assert!(availability.is_available_at_block(block_id(2), sse2));
 
-        // Join of AVX2 and baseline falls back to baseline.
-        assert!(!availability.is_available_at_block(block_id(3), avx2));
+        // The unguarded predecessor removes both additional features.
+        assert!(!availability.is_available_at_block(block_id(3), tested));
+        assert!(!availability.is_available_at_block(block_id(3), prerequisite));
         assert!(availability.is_available_at_block(block_id(3), sse2));
     }
 

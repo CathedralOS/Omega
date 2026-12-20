@@ -285,9 +285,35 @@ pub fn vectorize_scalar_loops(
     let place_index = place_index
         .as_ref()
         .ok_or(VectorizationError::MalformedLoop)?;
+    // A loop is entered only through its header. Intersect all incoming
+    // paths there, including backedges, before choosing the register width.
+    let availability = match isa {
+        LoopIsa::X86(guaranteed)
+            if function.instructions().any(|instruction| {
+                matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::RegisterAccess {
+                        operation: selected_instructions::RegisterOperation::CpuFeatureProbe(_)
+                    }
+                )
+            }) =>
+        {
+            Some(crate::feature_availability::analyze_feature_availability(
+                function,
+                target::TargetCpuFeaturePolicies::X86_64 {
+                    guaranteed,
+                    disabled: target::X86FeatureSet::EMPTY,
+                },
+            ))
+        }
+        LoopIsa::Unavailable | LoopIsa::Neon | LoopIsa::X86(_) => None,
+    };
     for candidate in candidates {
         let (memory, vector_class) = match isa {
             LoopIsa::X86(features) => {
+                let features = availability.as_ref().map_or(features, |facts| {
+                    facts.x86_features_at_block(candidate.header_block)
+                });
                 let Some(plan) = x86::plan(
                     &candidate,
                     features,

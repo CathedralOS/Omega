@@ -408,6 +408,15 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedAddF32x4 => return self.rows.packed_add_f32x4,
             MachineSemanticKind::PackedIntegerBinary512 => return self.rows.packed_add_f32x16,
             MachineSemanticKind::PackedIntegerUnary512 => return self.rows.packed_copy_512_reg,
+            MachineSemanticKind::PackedInsertHigh256Of512Reg => {
+                return self.rows.packed_insert_high_256_of_512_reg;
+            }
+            MachineSemanticKind::PackedExtract256Of512Reg => {
+                return self.rows.packed_extract_256_of_512_reg;
+            }
+            MachineSemanticKind::PackedWidenU8x32ToI16x32Reg => {
+                return self.rows.packed_widen_u8x32_to_i16x32_reg;
+            }
             MachineSemanticKind::PackedBroadcastGpr512 => return self.rows.packed_load_512,
             MachineSemanticKind::PackedAddF32x16 => return self.rows.packed_add_f32x16,
             MachineSemanticKind::PackedSubF32x4 => return self.rows.packed_sub_f32x4,
@@ -1122,6 +1131,15 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedShiftLeftUniformI16x8Reg
             | MachineSemanticKind::PackedSseBinary128Reg => {
                 return self.rows.packed_binary_128_tied_left_reg;
+            }
+            MachineSemanticKind::PackedVexShiftLeftUniformI16x8Reg => {
+                // Only targets with the SSE shift can select its untied VEX form.
+                // The three-register add constraint alone also exists on AArch64.
+                return if self.rows.packed_binary_128_tied_left_reg.is_some() {
+                    self.rows.packed_add_u32x4_reg
+                } else {
+                    None
+                };
             }
             MachineSemanticKind::PackedSseUnary128Reg => {
                 return if self.rows.packed_binary_128_tied_left_reg.is_some() {

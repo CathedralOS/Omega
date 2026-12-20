@@ -1119,6 +1119,14 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (1, 1, false, 0xf1) => (
+                    Self::VpsllwUniform {
+                        destination_xmm: reg,
+                        source_xmm: vvvv,
+                        count_xmm: rm,
+                    },
+                    after_modrm,
+                ),
                 (1, 1, false, 0xd5) => (
                     Self::Vpmullw {
                         destination_xmm: reg,

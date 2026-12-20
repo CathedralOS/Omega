@@ -20,19 +20,20 @@ For example, `|u8x64|::saturating_add_into(@mutable output, @pixels, @bias)`
 clips each result to 255. The original value-returning byte operations keep
 their two 32-byte halves.
 
-Enable `Optimization::AutoVectorize` and guarantee `Avx512bw` (which includes
-`Avx512f`) in the build plan for an appropriate x86-64 deployment. This allows
-64-byte transfers, broadcasts, wrapping arithmetic, byte and signed word
-saturation, bitwise operations and supported absolute differences in proven
-independent maps. Short tails use the scalar body. A runtime feature probe
-alone does not enable this lowering. Existing 256-bit primitives still require
-AVX2 on x86-64.
+On x86-64, enable `Optimization::AutoVectorize` for independent integer maps
+and `Optimization::SelectedPackedVectorPromotion` for register operations.
+A deployment guarantee or a successful `cpu_supports(Feature::Avx512bw)`
+test establishes AVX-512BW and AVX-512F. A private helper inherits the proof
+only when all its callers establish it. A join with an unguarded path loses
+the proof. Existing 256-bit primitives still require AVX2 on x86-64.
 
-A 64-byte result can use several instructions. Comparisons, explicit shifts,
-pair products, widening and packing compose narrower operations. The
-`in_lanes` packs concatenate the corresponding parts of each input within
-each 128-bit lane. The other packs place all left results before all right
-results. Rounded signed Q15 multiplication saturates the product of two
-minimum words to 32767.
+When the inputs are available together in a basic block, the compiler can
+join halves to select ZMM min/max, absolute value, immediate shifts, pair
+products, widening and saturating packs. The `in_lanes` packs preserve each
+128-bit lane. The other packs restore linear order with the left input first.
+Rounded signed Q15 multiplication saturates the product of two minimum words
+to 32767. Comparisons and blends keep their existing implementations until
+the allocator models mask registers k1 through k7, including call clobbers
+and spills.
 
 [Hardware package](../README.md) · [SIMD specification](../../../../wiki/spec/language/simd.md)

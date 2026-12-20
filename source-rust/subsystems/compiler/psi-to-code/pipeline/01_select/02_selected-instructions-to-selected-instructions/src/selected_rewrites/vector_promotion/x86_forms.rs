@@ -30,7 +30,12 @@ pub(crate) fn select_x86_forms(
         if !function.instructions().any(|instruction| {
             matches!(
                 instruction.kind,
-                Kind::TrailingZerosU64 | Kind::TrailingZerosU32 | Kind::PackedFromGpr64Pair
+                Kind::TrailingZerosU64
+                    | Kind::TrailingZerosU32
+                    | Kind::PackedFromGpr64Pair
+                    | Kind::PackedShiftLeftUniformI16x8Reg
+                    | Kind::PackedShiftLeftU32x4Reg { .. }
+                    | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
             )
         }) {
             continue;
@@ -64,12 +69,50 @@ pub(crate) fn select_x86_forms(
                     .instructions
                     .iter()
                     .any(|instruction| instruction.kind == Kind::PackedFromGpr64Pair);
-            if !use_tzcnt && !use_sse2 {
+            let use_vex_shift = features.contains(X86TargetFeature::Avx)
+                && block.instructions.iter().any(|row| {
+                    matches!(
+                        row.kind,
+                        Kind::PackedShiftLeftUniformI16x8Reg
+                            | Kind::PackedShiftLeftU32x4Reg { .. }
+                            | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+                    )
+                });
+            if !use_tzcnt && !use_sse2 && !use_vex_shift {
                 continue;
             }
             let function = &mut Arc::make_mut(plan).functions[index];
             if changed.last() != Some(&function.machine) {
                 changed.push(function.machine);
+            }
+            if use_vex_shift {
+                for row in &mut function.blocks[block_index].instructions {
+                    if let Kind::PackedShiftLeftU32x4Reg { count } = row.kind {
+                        row.kind = Kind::PackedVexShiftLeftU32x4Reg { count };
+                    } else if let Kind::PackedShiftRightArithmeticI32x4Reg { count } = row.kind {
+                        row.kind = Kind::PackedVexShiftRightArithmeticI32x4Reg { count };
+                    } else if row.kind == Kind::PackedShiftLeftUniformI16x8Reg {
+                        // Release the SSE two-address tie before register allocation.
+                        let [source, count, destination] = row.operands.as_slice() else {
+                            return Err(StructuralRewriteError::custody());
+                        };
+                        let key = environment
+                            .selected_keys()
+                            .packed_add_u32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?;
+                        *row = instruction_from_row(
+                            row.id,
+                            Kind::PackedVexShiftLeftUniformI16x8Reg,
+                            &[
+                                source.virtual_register,
+                                count.virtual_register,
+                                destination.virtual_register,
+                            ],
+                            row.provenance.clone(),
+                            constraint_row(environment, key)?,
+                        )?;
+                    }
+                }
             }
             if use_tzcnt {
                 for instruction in &mut function.blocks[block_index].instructions {
