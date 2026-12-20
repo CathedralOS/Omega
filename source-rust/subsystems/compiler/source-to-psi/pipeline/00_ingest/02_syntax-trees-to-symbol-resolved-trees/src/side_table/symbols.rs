@@ -383,6 +383,9 @@ pub(crate) struct SideTableSymbolIndex {
     pub(super) code_layout_modules: Vec<SymbolId>,
     /// Selected hardware modules authenticated against the installed core sources.
     pub(super) cpu_feature_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
+    /// Runtime value-index parameters on `data` declarations (e.g. `Frame<Limit: u32>`),
+    /// which nested `data` declarations do not inherit across a `Data` scope boundary.
+    pub(super) non_inheritable_data_value_params: Vec<SymbolId>,
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
@@ -490,6 +493,7 @@ impl SideTableSymbolIndex {
             layout_modules: Vec::new(),
             code_layout_modules: Vec::new(),
             cpu_feature_modules: Vec::new(),
+            non_inheritable_data_value_params: Vec::new(),
         };
         let root = index.insert_symbol(
             SideTableSymbolKind::Root,
@@ -1675,16 +1679,31 @@ impl SideTableSymbolIndex {
         namespace_mask: u32,
         allow_runtime: bool,
     ) -> Option<SymbolId> {
+        self.find_lexical_child_in_scope(parent, name_id, namespace_mask, allow_runtime, false)
+    }
+
+    fn find_lexical_child_in_scope(
+        &self,
+        parent: SymbolId,
+        name_id: u32,
+        namespace_mask: u32,
+        allow_runtime: bool,
+        crossed_data_boundary: bool,
+    ) -> Option<SymbolId> {
         let mut cursor = self.lookup_parent_name_last(parent, name_id);
         while cursor != 0 {
             let slot = (cursor - 1) as usize;
             let Some(record) = self.record_by_slot(slot) else {
                 break;
             };
-            if (allow_runtime || !record.kind.is_runtime_binding())
+            let candidate = SymbolId::from_zero_based(slot);
+            let blocked_by_data_boundary = crossed_data_boundary
+                && self.non_inheritable_data_value_params.contains(&candidate);
+            if !blocked_by_data_boundary
+                && (allow_runtime || !record.kind.is_runtime_binding())
                 && record.kind.in_namespace(namespace_mask)
             {
-                return Some(SymbolId::from_zero_based(slot));
+                return Some(candidate);
             }
             cursor = self.parent_name_prev_slot(slot);
         }
@@ -1701,15 +1720,20 @@ impl SideTableSymbolIndex {
         if let Some(name_id) = name_id {
             let mut current_scope = Some(scope);
             let mut allow_runtime = true;
+            let mut crossed_data_boundary = false;
             let mut depth = 0usize;
             while let Some(scope_symbol) = current_scope {
                 if depth >= MAX_SCOPE_WALK_DEPTH {
                     break;
                 }
                 depth += 1;
-                if let Some(found) =
-                    self.find_lexical_child(scope_symbol, name_id, namespace_mask, allow_runtime)
-                {
+                if let Some(found) = self.find_lexical_child_in_scope(
+                    scope_symbol,
+                    name_id,
+                    namespace_mask,
+                    allow_runtime,
+                    crossed_data_boundary,
+                ) {
                     return Some(found);
                 }
                 let Some(record) = self.record(scope_symbol) else {
@@ -1768,6 +1792,9 @@ impl SideTableSymbolIndex {
                     SideTableSymbolKind::Machine | SideTableSymbolKind::State
                 ) {
                     allow_runtime = false;
+                }
+                if record.kind == SideTableSymbolKind::Data {
+                    crossed_data_boundary = true;
                 }
                 current_scope = self.lexical_parent(record);
             }

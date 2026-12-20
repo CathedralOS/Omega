@@ -899,7 +899,10 @@ pub(crate) struct SideTableContext<'a> {
     builtin_signed_width_symbols: Vec<u32>,
     /// Active existential `some T` witness records `(param_index, witness_record_id)` while
     /// materializing a `DataDefinition` with `TypeParameterKind::SomeType` binders.
-    active_some_witnesses: Vec<(usize, StructuralTypeId)>,
+    pub(super) active_some_witnesses: Vec<(usize, StructuralTypeId)>,
+    /// Synthetic witness records for unused primary-file pure-type generic machines
+    /// checked for linear ownership obligations.
+    pub(super) template_witness_params: Vec<(MachineId, Vec<(usize, StructuralTypeId)>)>,
     /// Persistent existential `some T` witness records keyed by `(owner_symbol, param_index)`.
     some_witnesses_by_owner: Vec<(u32, usize, StructuralTypeId)>,
     /// Closed core shifts whose exact obligations are checked at the caller.
@@ -1030,6 +1033,7 @@ impl<'a> SideTableContext<'a> {
             builtin_unsigned_width_symbols: Vec::new(),
             builtin_signed_width_symbols: Vec::new(),
             active_some_witnesses: Vec::new(),
+            template_witness_params: Vec::new(),
             some_witnesses_by_owner: Vec::new(),
             exact_shifts: Vec::new(),
             collection_contracts: Vec::new(),

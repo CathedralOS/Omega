@@ -598,11 +598,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Unserved::Expression("value index needs a destination application"),
                     ));
                 }
-                let TypeReferenceNode::Generic { arguments, .. } =
-                    syntax.type_references.type_reference(destination)
-                else {
-                    return Err(invalid());
-                };
                 let owner = self
                     .context
                     .type_reference_type(destination)
@@ -613,10 +608,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Err(invalid());
                 };
                 let parameters = syntax.items.type_parameters(data.type_parameters);
-                let arguments = syntax.type_references.type_reference_handles(*arguments);
-                if arguments.len() != parameters.len() {
-                    return Err(invalid());
-                }
                 if self
                     .context
                     .record_metadata_for(record_id)
@@ -627,20 +618,53 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     return Err(invalid());
                 }
-                match syntax.type_references.type_reference(arguments[index]) {
-                    TypeReferenceNode::ConstExpression(handle) => *handle,
-                    node => {
-                        let argument = node
-                            .nominal_selection(&syntax.type_references)
-                            .ok_or_else(invalid)?;
+                match syntax.type_references.type_reference(destination) {
+                    TypeReferenceNode::Generic { arguments, .. } => {
+                        let arguments = syntax.type_references.type_reference_handles(*arguments);
+                        if arguments.len() != parameters.len() {
+                            return Err(invalid());
+                        }
+                        match syntax.type_references.type_reference(arguments[index]) {
+                            TypeReferenceNode::ConstExpression(handle) => *handle,
+                            node => {
+                                let argument = node
+                                    .nominal_selection(&syntax.type_references)
+                                    .ok_or_else(invalid)?;
+                                let value = self.lower_runtime_value_static_arg(
+                                    &argument,
+                                    Some(expected),
+                                    source,
+                                )?;
+                                if value.result != Some(expected) {
+                                    return Err(invalid());
+                                }
+                                witnesses.push((id, value));
+                                continue;
+                            }
+                        }
+                    }
+                    TypeReferenceNode::StaticSelection(selection)
+                    | TypeReferenceNode::ConstructorCarrier(selection) => {
+                        let mut static_args = Vec::new();
+                        if let Some(app) = &selection.application {
+                            static_args.extend(app.arguments.iter());
+                            if app.member.is_valid()
+                                && let Some(member) = syntax.expressions.static_member(app.member)
+                                && let Some(member_app) = &member.application
+                            {
+                                static_args.extend(member_app.arguments.iter());
+                            }
+                        }
+                        let argument = *static_args.get(index).ok_or_else(invalid)?;
                         let value =
-                            self.lower_runtime_value_static_arg(&argument, Some(expected), source)?;
+                            self.lower_runtime_value_static_arg(argument, Some(expected), source)?;
                         if value.result != Some(expected) {
                             return Err(invalid());
                         }
                         witnesses.push((id, value));
                         continue;
                     }
+                    _ => return Err(invalid()),
                 }
             } else {
                 let Some(fields) = literal else {

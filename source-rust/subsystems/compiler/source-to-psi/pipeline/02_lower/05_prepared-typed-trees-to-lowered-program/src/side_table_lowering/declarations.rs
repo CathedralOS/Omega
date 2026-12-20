@@ -1177,6 +1177,122 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
+    // Check unused user-file pure-type generic machines declaring `[linear]`
+    // parameters by instantiating each type parameter with an abstract witness
+    // record carrying its declared multiplicity so Stage 06 verifies consumption.
+    let template_check_source_id = primary_source_id.or_else(|| {
+        context
+            .explicit_entry_spec
+            .and_then(|spec| context.prepared.specs.get(spec.zero_based_index()))
+            .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
+            .and_then(|src| context.machine_decl(src))
+            .map(|decl| decl.name.source_span().source_id)
+    });
+    if !declaration_roots {
+        for &(symbol_id, source) in &machine_sources {
+            if context
+                .machine_plans
+                .iter()
+                .any(|plan| plan.source == source)
+            {
+                continue;
+            }
+            let MachineSource::Item(handle) = source else {
+                continue;
+            };
+            if proof_steps.contains(&handle) {
+                continue;
+            }
+            let Some(decl) = context.machine_decl(source) else {
+                continue;
+            };
+            let decl_source_id = decl.name.source_span().source_id;
+            let in_checked_file = template_check_source_id.is_some_and(|sid| sid == decl_source_id)
+                || context.machine_plans.iter().any(|plan| {
+                    context
+                        .machine_decl(plan.source)
+                        .is_some_and(|d| d.name.source_span().source_id == decl_source_id)
+                });
+            if !in_checked_file
+                || decl.bodyless
+                || decl.boundary
+                || !decl.conformance_bounds.is_empty()
+                || decl.type_parameters.is_empty()
+                || context.enclosing_machine_parameters(source).is_some()
+                || is_mathematical_proof_only_machine(context, decl)
+                || is_quotient_proof_machine(context, decl)
+            {
+                continue;
+            }
+            let type_params = context.syntax.items.type_parameters(decl.type_parameters);
+            let all_pure_types = type_params
+                .iter()
+                .all(|param| matches!(param.kind, syntax_trees::item::TypeParameterKind::Type));
+            let has_linear_param = type_params
+                .iter()
+                .any(|param| param.bounds.multiplicity == language_core::Multiplicity::Linear);
+            if !all_pure_types || !has_linear_param {
+                continue;
+            }
+            let mut witnesses = Vec::with_capacity(type_params.len());
+            for (param_index, param) in type_params.iter().enumerate() {
+                let multiplicity = match param.bounds.multiplicity {
+                    language_core::Multiplicity::Unrestricted => {
+                        terminal_psi::StructuralMultiplicity::Unrestricted
+                    }
+                    language_core::Multiplicity::Affine => {
+                        terminal_psi::StructuralMultiplicity::Affine
+                    }
+                    language_core::Multiplicity::Linear => {
+                        terminal_psi::StructuralMultiplicity::Linear
+                    }
+                };
+                let witness_id = context.records.push(crate::body::RecordType {
+                    multiplicity,
+                    cleanup: None,
+                    identity: format!(
+                        "template_param::{}::{}",
+                        decl.name.as_str(context.syntax),
+                        param.name.as_str(context.syntax)
+                    ),
+                    shape: crate::body::StorageShape::Record(Vec::new()),
+                    requires: Vec::new(),
+                    authored_layout: None,
+                    has_erased_lifetimes: false,
+                    erased: Vec::new(),
+                });
+                context
+                    .record_metadata
+                    .push(super::context::LoweredRecordMetadata {
+                        owner: None,
+                        field_names: Vec::new(),
+                        case_names: Vec::new(),
+                        case_field_names: super::context::CaseFieldNames::new(),
+                    });
+                witnesses.push((param_index, witness_id));
+            }
+            let prev_witnesses_len = context.active_some_witnesses.len();
+            context.active_some_witnesses.extend_from_slice(&witnesses);
+            let prev_plans_len = context.machine_plans.len();
+            let plan_res = plan_machine_states(
+                context,
+                &mut signatures,
+                source,
+                None,
+                None,
+                symbol_id,
+                false,
+            );
+            context.active_some_witnesses.truncate(prev_witnesses_len);
+            plan_res?;
+            for planned in &context.machine_plans[prev_plans_len..] {
+                context
+                    .template_witness_params
+                    .push((planned.machine_id, witnesses.clone()));
+            }
+        }
+    }
+
     // Generic boundary applications belong to planned callers, including
     // specialized provider conformance bodies that call further generic
     // boundary traits. Iterate to a fixed point.

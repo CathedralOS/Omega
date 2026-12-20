@@ -52,6 +52,17 @@ impl BodyLowerer<'_, '_> {
             .strip_prefix("named(name(")
             .and_then(|rest| rest.strip_suffix("))"))
         {
+            let existing_id = self
+                .context
+                .records
+                .iter()
+                .find_map(|(id, rec)| (rec.identity == name).then_some(id));
+            if let Some(existing_id) = existing_id {
+                if let Some(rec) = self.context.records.get_mut(existing_id) {
+                    rec.identity = identity.to_owned();
+                }
+                return existing_id;
+            }
             let scalar = match name {
                 "bool" => Some(ScalarType::Boolean),
                 "f32" => Some(ScalarType::IeeeFloat(
