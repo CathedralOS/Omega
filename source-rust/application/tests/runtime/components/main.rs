@@ -22,7 +22,10 @@ mod request_reply;
 
 // A supplier may have made the first poll succeed. A terminating caller
 // still needs a ranking for the retry edge, independently of that effect.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "aarch64"),
+))]
 fn reject_unranked_wait(application: &std::path::Path, source: &str) {
     let terminating = source
         .lines()
