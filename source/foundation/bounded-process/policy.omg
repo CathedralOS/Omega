@@ -129,21 +129,25 @@ public machine budget_charge(
     reaches none {
     let cur: u64 = budget.observed;
     let ceil: u64 = budget.ceiling;
-    match count == 0u64 {
-        true -> BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: cur },
+    match cur > ceil {
+        true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: cur },
         false ->
-            match count > 18446744073709551615u64 - cur {
-                true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: 18446744073709551615u64 },
-                false -> {
-                    let attempted: u64 = cur + count;
-                    match attempted > ceil {
-                        true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: attempted },
+            match count == 0u64 {
+                true -> BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: cur },
+                false ->
+                    match count > 18446744073709551615u64 - cur {
+                        true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: 18446744073709551615u64 },
                         false -> {
-                            budget.observed = attempted;
-                            BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: attempted }
+                            let attempted: u64 = cur + count;
+                            match attempted > ceil {
+                                true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: attempted },
+                                false -> {
+                                    budget.observed = attempted;
+                                    BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: attempted }
+                                }
+                            }
                         }
                     }
-                }
             }
     }
 }
@@ -739,22 +743,20 @@ public machine validate_private_root_contents(
                 let path_start: u64 = path_span.start;
                 let path_length: u64 = path_span.len;
                 match path_start <= pool_bytes.length && path_length <= pool_bytes.length - path_start {
-                    false ->
-                        PrivateRootSummary {
+                    false -> PrivateRootSummary {
                             status: ROOT_ERR_INVALID_PATH,
-                            total_bytes: total_bytes,
-                            read_only_count: read_only_count,
-                            writable_count: writable_count
+                            total_bytes: 0u64,
+                            read_only_count: 0u64,
+                            writable_count: 0u64
                         },
                     true -> {
                         let current_path: @[u8] = @pool_bytes[path_start..path_start + path_length];
                         match validate_private_relative_path(current_path) {
-                            false ->
-                                PrivateRootSummary {
+                            false -> PrivateRootSummary {
                                     status: ROOT_ERR_INVALID_PATH,
-                                    total_bytes: total_bytes,
-                                    read_only_count: read_only_count,
-                                    writable_count: writable_count
+                                    total_bytes: 0u64,
+                                    read_only_count: 0u64,
+                                    writable_count: 0u64
                                 },
                             true -> {
                                 let order_ok: bool = match file_index > 0u64 {
@@ -770,30 +772,29 @@ public machine validate_private_root_contents(
                                     }
                                 };
                                 match order_ok {
-                                    false ->
-                                        PrivateRootSummary {
+                                    false -> PrivateRootSummary {
                                             status: ROOT_ERR_UNSORTED,
-                                            total_bytes: total_bytes,
-                                            read_only_count: read_only_count,
-                                            writable_count: writable_count
+                                            total_bytes: 0u64,
+                                            read_only_count: 0u64,
+                                            writable_count: 0u64
                                         },
                                     true ->
                                         match entry.byte_len > PRIVATE_ROOT_MAX_BYTES || total_bytes > PRIVATE_ROOT_MAX_BYTES - entry.byte_len {
                                             true ->
                                                 PrivateRootSummary {
                                                     status: ROOT_ERR_CAPACITY,
-                                                    total_bytes: total_bytes,
-                                                    read_only_count: read_only_count,
-                                                    writable_count: writable_count
+                                                    total_bytes: 0u64,
+                                                    read_only_count: 0u64,
+                                                    writable_count: 0u64
                                                 },
                                             false ->
                                                 match has_parent_in_initial(pool_bytes, initial_files, file_index, current_path) {
                                                     true ->
                                                         PrivateRootSummary {
                                                             status: ROOT_ERR_FILE_IS_PARENT,
-                                                            total_bytes: total_bytes,
-                                                            read_only_count: read_only_count,
-                                                            writable_count: writable_count
+                                                            total_bytes: 0u64,
+                                                            read_only_count: 0u64,
+                                                            writable_count: 0u64
                                                         },
                                                     false -> {
                                                         let out_match: OutputMatchResult = match protect {
@@ -1037,7 +1038,15 @@ public machine admit_bounded_child_capture_and_syscall_policy(
             },
         false -> {
             let exec_budget_ns: u64 = |cas|::compute_execution_budget_ns(req.timeout_ns, req.cleanup_timeout_ns);
-            let step: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(capture_state, req.chunk_len);
+            mutable staged_capture: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+                captured_bytes: capture_state.captured_bytes,
+                stream_limit: capture_state.stream_limit,
+                aggregate_used: capture_state.aggregate_used,
+                aggregate_ceiling: capture_state.aggregate_ceiling,
+                truncate: capture_state.truncate,
+                truncated: capture_state.truncated
+            };
+            let step: |cas|::StreamStepOutcome = |cas|::capture_stream_chunk(@mutable staged_capture, req.chunk_len);
             let poll_state: u8 = |cas|::classify_poll_state(
                 req.now_ns,
                 req.deadline_ns,
@@ -1099,7 +1108,10 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                                         seccomp_verdict: seccomp_verdict,
                                         probe_fd_survives: survives
                                     },
-                                false ->
+                                false -> {
+                                    capture_state.captured_bytes = staged_capture.captured_bytes;
+                                    capture_state.aggregate_used = staged_capture.aggregate_used;
+                                    capture_state.truncated = staged_capture.truncated;
                                     BoundedChildPolicyVerdict {
                                         status: CHILD_POLICY_OK,
                                         execution_budget_ns: exec_budget_ns,
@@ -1111,6 +1123,7 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                                         seccomp_verdict: seccomp_verdict,
                                         probe_fd_survives: survives
                                     }
+                                }
                             }
                         }
                     }

@@ -96,7 +96,7 @@ public machine plan_scm_rights_batches(
             },
         false -> 0u64
     };
-    match retained_descriptor_count > 18446744073709551613u64 {
+    match retained_descriptor_count > 18446744073709551615u64 - extra_for_root {
         true -> ScmBatchPlan { total_descriptors: 0u64, batch_count: 0u64 },
         false -> {
             let total: u64 = retained_descriptor_count + extra_for_root;

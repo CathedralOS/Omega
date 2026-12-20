@@ -887,3 +887,131 @@ public machine test_bounded_process_entrypoints()
     let hardening: |lt|::PrivateRootHardeningPlan = |bpep|::plan_private_root_hardening(|lsw|::PURPOSE_REVIEWED_PROGRAM);
     require_true(hardening.install_seccomp_filter);
 }
+
+public machine test_bounded_process_hardening_atomicity_and_precision()
+    satisfies BoundedProcessTests::run
+    crashes? Trap {
+    // 1. Atomic `decode_launch_header_and_rlimits`: truncated 2nd rlimit leaves output slice untouched.
+    let flags: u32 = |lsw|::build_launch_flags(true, false, true);
+    let rlimits: [|lsw|::LinuxRlimitEntry; 2] = [
+        |lsw|::LinuxRlimitEntry { resource_id: 4i32, soft_limit: 10u64, hard_limit: 20u64 },
+        |lsw|::LinuxRlimitEntry { resource_id: 7i32, soft_limit: 32u64, hard_limit: 64u64 }
+    ];
+    mutable wire_payload: [u8; 52];
+    require_true(|lsw|::encode_launch_header_and_rlimits(@mutable wire_payload[..], flags, @rlimits[..]).ok);
+    mutable sentinel_rlimits: [|lsw|::LinuxRlimitEntry; 2] = [
+        |lsw|::LinuxRlimitEntry { resource_id: 99i32, soft_limit: 111u64, hard_limit: 222u64 },
+        |lsw|::LinuxRlimitEntry { resource_id: 88i32, soft_limit: 333u64, hard_limit: 444u64 }
+    ];
+    let trunc_dec: |lt|::DecodedLaunchHeader = |lt|::decode_launch_header_and_rlimits(@wire_payload[0u64..32u64], @mutable sentinel_rlimits[..]);
+    require_true(trunc_dec.status == |lt|::DECODE_ERR_TRUNCATED && trunc_dec.limit_count == 0u64);
+    require_true(sentinel_rlimits[0u64].resource_id == 99i32 && sentinel_rlimits[0u64].soft_limit == 111u64 && sentinel_rlimits[1u64].resource_id == 88i32);
+
+    // 2. Atomic `admit_bounded_child_capture_and_syscall_policy`: seccomp denial & ambient FD leak must NOT mutate `capture_state`.
+    mutable allowed_syscalls: [u32; 16];
+    allowed_syscalls[0u64] = 60u32;
+    mutable retained_fds: [u32; 16];
+    retained_fds[0u64] = 5u32;
+    let base_req: |bp|::BoundedChildPolicyRequest = |bp|::BoundedChildPolicyRequest {
+        timeout_ns: 1000000000u64,
+        cleanup_timeout_ns: 100000000u64,
+        poll_interval_ns: 1000000u64,
+        chunk_len: 128u64,
+        now_ns: 500000000u64,
+        deadline_ns: 1000000000u64,
+        status_complete: true,
+        input_complete: true,
+        stdout_ready: true,
+        stderr_ready: true,
+        channel_disconnected: false,
+        purpose: |cas|::PURPOSE_REVIEWED_PROGRAM,
+        expected_arch: |cas|::AUDIT_ARCH_X86_64,
+        actual_arch: |cas|::AUDIT_ARCH_X86_64,
+        syscall_nr: 59u32,
+        probe_fd: 7u32,
+        expect_probe_fd_closed: true
+    };
+    mutable cap_state: |cas|::StreamCaptureState = |cas|::StreamCaptureState {
+        captured_bytes: 16u64,
+        stream_limit: 512u64,
+        aggregate_used: 32u64,
+        aggregate_ceiling: 1024u64,
+        truncate: false,
+        truncated: false
+    };
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(base_req, @mutable cap_state, @allowed_syscalls, 1u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_SECCOMP_DENIED);
+    require_true(cap_state.captured_bytes == 16u64 && cap_state.aggregate_used == 32u64 && !cap_state.truncated);
+
+    mutable leak_req: |bp|::BoundedChildPolicyRequest = base_req;
+    leak_req.syscall_nr = 60u32;
+    leak_req.probe_fd = 5u32;
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(leak_req, @mutable cap_state, @allowed_syscalls, 1u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_ERR_AMBIENT_FD_LEAK);
+    require_true(cap_state.captured_bytes == 16u64 && cap_state.aggregate_used == 32u64 && !cap_state.truncated);
+
+    mutable ok_req: |bp|::BoundedChildPolicyRequest = leak_req;
+    ok_req.probe_fd = 7u32;
+    require_true(|bp|::admit_bounded_child_capture_and_syscall_policy(ok_req, @mutable cap_state, @allowed_syscalls, 1u64, @retained_fds, 1u64).status == |bp|::CHILD_POLICY_OK);
+    require_true(cap_state.captured_bytes == 144u64 && cap_state.aggregate_used == 160u64);
+
+    // 3. `budget_charge` fails closed on corrupt pre-exceeded budget even for zero-byte charge.
+    mutable corrupt_budget: |bp|::BoundedCaptureBudget = |bp|::BoundedCaptureBudget { ceiling: 100u64, observed: 101u64 };
+    let zero_corrupt: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable corrupt_budget, 0u64);
+    require_true(!zero_corrupt.ok && zero_corrupt.attempted == 101u64 && corrupt_budget.observed == 101u64);
+
+    // 4. `validate_private_root_contents` zeroes counts on rejected root after earlier valid files.
+    let pool: @[u8] = "a/ina/out";
+    let over_files: [|bp|::InitialFileSpec; 2] = [
+        |bp|::InitialFileSpec {
+            path: |bp|::PathSpan { start: 0u64, len: 4u64 },
+            byte_len: 100u64
+        },
+        |bp|::InitialFileSpec {
+            path: |bp|::PathSpan { start: 4u64, len: 5u64 },
+            byte_len: |bp|::PRIVATE_ROOT_MAX_BYTES
+        }
+    ];
+    let empty_outputs: [|bp|::PathSpan; 0] = [];
+    let rejected_root: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @over_files[..], @empty_outputs[..], true);
+    require_true(rejected_root.status == |bp|::ROOT_ERR_CAPACITY && rejected_root.total_bytes == 0u64 && rejected_root.read_only_count == 0u64
+        && rejected_root.writable_count == 0u64);
+
+    // 5. Exact overflow-free subsecond nanosecond scaling at ultra-high clock rates (> 18.4 GHz).
+    let hi_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 19999999999u64 };
+    let hi_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+        monotonic_ticks: 19999999998u64,
+        ticks_per_second: 19999999999u64
+    };
+    require_true(|hspawn|::host_elapsed_nanoseconds(hi_start, hi_end) == 999999999u64);
+
+    let hi20_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 20000000000u64 };
+    let hi20_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+        monotonic_ticks: 39000000000u64,
+        ticks_per_second: 20000000000u64
+    };
+    require_true(|hspawn|::host_elapsed_nanoseconds(hi20_start, hi20_end) == 1950000000u64);
+
+    let max_rate_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+        monotonic_ticks: 0u64,
+        ticks_per_second: 18446744073709551615u64
+    };
+    let max_rate_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+        monotonic_ticks: 18446744073709551614u64,
+        ticks_per_second: 18446744073709551615u64
+    };
+    require_true(|hspawn|::host_elapsed_nanoseconds(max_rate_start, max_rate_end) == 999999999u64);
+
+    // 6. Exact SCM_RIGHTS batch overflow boundary.
+    let no_root_max: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(18446744073709551615u64, false, false);
+    require_true(no_root_max.total_descriptors == 18446744073709551615u64 && no_root_max.batch_count == 288230376151711744u64);
+    let root_ovf: |lsw|::ScmBatchPlan = |lsw|::plan_scm_rights_batches(18446744073709551615u64, true, false);
+    require_true(root_ovf.total_descriptors == 0u64 && root_ovf.batch_count == 0u64);
+
+    // 7. `admit_bounded_launch` rejects corrupt `table.count > LAUNCH_MAX_GRANTS`.
+    mutable corrupt_table: |sys_launch|::LaunchTable;
+    let valid_limits: |bp|::BoundedProcessLimits = valid_host_limits();
+    require_true(|hspawn|::register_bounded_grant(@mutable corrupt_table, "/tools/probe", "/usr/bin/probe", valid_limits, 3000u64) == |hspawn|::HOST_SPAWN_OK);
+    corrupt_table.count = |sys_launch|::LAUNCH_MAX_GRANTS + 1u64;
+    let policy: |hspawn|::HostLaunchPolicy = |hspawn|::default_host_launch_policy(valid_limits, 64u64, 64u64, 128u64, 1000u64);
+    let args: [@[u8]; 1] = ["--ok"];
+    require_true(|hspawn|::admit_bounded_launch(@corrupt_table, "/tools/probe", @args[..], @policy).status == |hspawn|::HOST_SPAWN_ERR_GRANT_NOT_FOUND);
+}
