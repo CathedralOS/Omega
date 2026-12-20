@@ -1,0 +1,752 @@
+use proofs/bounds/branch_bounds.omg;
+use result_lifetimes.omg;
+use proofs/bounds/integer_bounds.omg;
+use proofs/bounds/value_origins.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use check_workspace.omg;
+use scalar_facts.omg;
+use element_bounds.omg;
+
+// Verify that a reference returned under an explicit caller-chosen lifetime
+// binder originates from a static literal or a parameter carrying that binder.
+machine result_satisfies_lifetime_binder(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    machine_idx: u32,
+    block_id: u32,
+    value_id: u32,
+    param_mask: u64
+) -> bool {
+    let val_slot: u64 = (value_id as u64) -| 1u64;
+    let machine_slot: u64 = (machine_idx as u64) -| 1u64;
+    transition {
+        value_id == 0u32 || val_slot >= program.insts.length || machine_idx == 0u32 || machine_slot >= program.machines.length -> false,
+        program.insts[val_slot].op == |lpir|::OP_BLOCK_PARAM -> {
+            let owner: |lpir|::LoweredMachine = program.machines[machine_slot];
+            let first: u64 = owner.block_start as u64;
+            let local_blk: u64 = ((block_id as u64) -| 1u64) -| first;
+            transition block_id > 0u32 && ((block_id as u64) - 1u64) >= first && local_blk < |check_workspace|::MAX_MACHINE_BLOCKS && local_blk + 1u64 < workspace.pred_offsets.length {
+                false -> false,
+                true -> {
+                    let edge_start: u64 = workspace.pred_offsets[local_blk];
+                    let edge_end: u64 = workspace.pred_offsets[local_blk + 1u64];
+                    edge_start < edge_end && edge_end <= |check_workspace|::MAX_MACHINE_EDGES && check_phi_preds(
+                        program,
+                        workspace,
+                        machine_idx,
+                        first,
+                        edge_start,
+                        edge_end,
+                        param_mask
+                    )
+                }
+            }
+        },
+        _ -> |result_lifetimes|::satisfies_binder(program, machine_idx, block_id, value_id, param_mask)
+    }
+
+    machine check_phi_preds(
+        program: @|lpir|::LoweredProgram,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        machine_idx: u32,
+        first: u64,
+        edge: u64,
+        end: u64,
+        param_mask: u64
+    ) -> bool
+        requires edge <= end && end <= |check_workspace|::MAX_MACHINE_EDGES
+        terminates by end - edge {
+        transition edge == end {
+            true -> true,
+            false -> {
+                let source: u64 = workspace.pred_sources[edge];
+                let ok: bool = match source < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[source] && !workspace.normal_entry[source] {
+                    true -> true,
+                    false -> {
+                        match first <= program.blocks.length && source < program.blocks.length - first {
+                            false -> false,
+                            true -> {
+                                let pred_slot: u64 = first + source;
+                                program.blocks[pred_slot].terminator_kind == |lpir|::TERM_JUMP && |result_lifetimes|::satisfies_binder(
+                                    program,
+                                    machine_idx,
+                                    (pred_slot + 1u64) as u32,
+                                    program.blocks[pred_slot].term_val_a,
+                                    param_mask
+                                )
+                            }
+                        }
+                    }
+                };
+                transition ok {
+                    false -> false,
+                    true -> check_phi_preds(program, workspace, machine_idx, first, edge + 1u64, end, param_mask)
+                }
+            }
+        }
+    }
+}
+
+machine proves_deref_ensures(
+    program: @|lpir|::LoweredProgram,
+    machine_id: u32,
+    states: @|check_workspace|::LocalStateTable
+) -> bool {
+    let owner: u64 = machine_id as u64;
+    transition {
+        owner == 0u64 || owner > program.deref_ensures.length || owner > program.machines.length -> false,
+        _ -> {
+            let post: |lpir|::DerefPostcondition = program.deref_ensures[owner - 1u64];
+            transition post.param_local == 0u32 {
+                true -> true,
+                false -> {
+                    let row: |lpir|::LoweredMachine = program.machines[owner - 1u64];
+                    let param: u64 = post.param_local as u64;
+                    let first: u64 = row.param_start as u64;
+                    transition param <= first || param > first + (row.param_count as u64) || param > states.ranges.length {
+                        true -> false,
+                        false ->
+                            match post.range {
+                                |lpir|::EntryRange::Unrestricted -> true,
+                                |lpir|::EntryRange::Bounded { minimum, maximum } -> |integer_bounds|::within(states.ranges[param - 1u64], minimum, maximum)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_call_deref_ensures(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    callee_slot: u64,
+    arg_base: u32,
+    states: @mutable |check_workspace|::LocalStateTable
+) {
+    transition callee_slot >= program.deref_ensures.length {
+        true -> {},
+        false -> {
+            let post: |lpir|::DerefPostcondition = program.deref_ensures[callee_slot];
+            let param: u64 = post.param_local as u64;
+            let first: u64 = callee.param_start as u64;
+            match post.range {
+                |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                    match param > first && param <= first + (callee.param_count as u64) {
+                        true -> {
+                            let arg_idx: u64 = (arg_base as u64) +| ((param - 1u64) - first);
+                            match arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                                true -> {
+                                    let actual_id: u64 = program.args[arg_idx] as u64;
+                                    let actual_slot: u64 = actual_id -| 1u64;
+                                    match actual_id > 0u64 && actual_slot < |lpir|::MAX_LOWERED_INSTS {
+                                        true -> {
+                                            let borrow_inst: |lpir|::LoweredInst = program.insts[actual_slot];
+                                            let src_id: u64 = borrow_inst.arg_a as u64;
+                                            let src_slot: u64 = src_id -| 1u64;
+                                            match borrow_inst.op == |lpir|::OP_BORROW && src_id > 0u64 && src_slot < |lpir|::MAX_LOWERED_INSTS {
+                                                true -> {
+                                                    let src_inst: |lpir|::LoweredInst = program.insts[src_slot];
+                                                    let target_local: u64 = src_inst.arg_a as u64;
+                                                    let target_slot: u64 = target_local -| 1u64;
+                                                    match src_inst.op == |lpir|::OP_LOAD_LOCAL && target_local > 0u64 && target_slot < |lpir|::MAX_LOWERED_LOCALS {
+                                                        true -> {
+                                                            states.ranges[target_slot] = |cverdict|::Interval {
+                                                                known: true,
+                                                                minimum: minimum,
+                                                                maximum: maximum
+                                                            };
+                                                            states.kb_mask[target_slot] = 0u64;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+        }
+    }
+}
+
+// Every normal exit must establish the entire declared interval. A residual
+// fact is an obligation for which this checker has no proof.
+machine call_result_upper_param_range(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    callee_slot: u64,
+    inst: |lpir|::LoweredInst,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> |cverdict|::Interval {
+    transition callee_slot >= program.result_upper_param.length || program.result_upper_param[callee_slot] == 0u32 {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let param_local: u32 = program.result_upper_param[callee_slot];
+            let param_start: u32 = callee.param_start;
+            transition param_local <= param_start || (param_local - param_start - 1u32) >= callee.param_count {
+                true -> |cverdict|::Interval { .. },
+                false -> {
+                    let arg_pos: u64 = (inst.arg_b as u64) + ((param_local - param_start - 1u32) as u64);
+                    transition arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+                        true -> |cverdict|::Interval { .. },
+                        false -> {
+                            let arg_val: u64 = program.args[arg_pos] as u64;
+                            transition arg_val == 0u64 {
+                                true -> |cverdict|::Interval { .. },
+                                false -> {
+                                    let arg_slot: u64 = arg_val -| 1u64;
+                                    transition arg_slot >= verdict.ranges.length {
+                                        true -> |cverdict|::Interval { .. },
+                                        false -> {
+                                            let iv: |cverdict|::Interval = verdict.ranges[arg_slot];
+                                            match iv.known && iv.maximum >= 0i128 {
+                                                true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: iv.maximum },
+                                                false -> |cverdict|::Interval { .. }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine proves_result(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    machine_id: u32,
+    value_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let owner: u64 = machine_id as u64;
+    transition {
+        owner == 0 || owner > program.result_ranges.length || owner > program.residual_ensures.length -> false,
+        program.impossible_return[owner - 1] || program.residual_ensures[owner - 1] -> false,
+        _ -> {
+            let range_ok: bool = match program.result_ranges[owner - 1] {
+                |lpir|::EntryRange::Unrestricted -> true,
+                |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                    let value: u64 = value_id as u64;
+                    match value > 0 && value <= program.inst_count as u64 && value <= program.insts.length && value <= verdict.ranges.length {
+                        false -> false,
+                        true -> {
+                            // Boolean and float comparisons already have checked
+                            // intervals. Only integer operands can supply a
+                            // fallback from the carrier width.
+                            let val_ty: u32 = program.insts[value - 1].type_id;
+                            let range: |cverdict|::Interval = match val_ty == |tside|::TYPE_BOOL || |scalar_facts|::is_float_type(val_ty) {
+                                true -> verdict.ranges[value - 1],
+                                false -> |branch_bounds|::operand(program, typed, verdict, value_id).range
+                            };
+                            |integer_bounds|::within(range, minimum, maximum)
+                        }
+                    }
+                }
+            };
+            let upper_param_ok: bool = match owner <= program.result_upper_param.length && program.result_upper_param[owner - 1] != 0u32 {
+                false -> true,
+                true -> {
+                    let param_local: u32 = program.result_upper_param[owner - 1];
+                    let value: u64 = value_id as u64;
+                    match value == 0u64 || value >(program.inst_count as u64) || value > program.insts.length || value > verdict.ranges.length {
+                        true -> false,
+                        false -> {
+                            let val_iv: |cverdict|::Interval = verdict.ranges[value - 1u64];
+                            let is_zero: bool = val_iv.known && val_iv.minimum == 0i128 && val_iv.maximum == 0i128;
+                            let val_local: u32 = |branch_bounds|::stable_local(program, value_id);
+                            let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+                            let is_sub_of_param: bool = match unwrapped > 0u32 && (unwrapped as u64) <= program.insts.length {
+                                false -> false,
+                                true -> {
+                                    let row: |lpir|::LoweredInst = program.insts[(unwrapped - 1u32) as u64];
+                                    row.op == |lpir|::OP_SUB && |branch_bounds|::stable_local(program, row.arg_a) == param_local
+                                }
+                            };
+                            is_zero || val_local == param_local || is_sub_of_param
+                        }
+                    }
+                }
+            };
+            range_ok && upper_param_ok
+        }
+    }
+}
+
+// Discharge `program.ensures_comparisons` (`ensures a < c`) at normal return
+// via reflexivity, entry-range entailment, or bounded transitive closure over
+// the machine's `requires` `program.comparisons`.
+machine proves_ensures_comparisons(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    machine_idx: u32
+) -> bool {
+    let owner: u64 = (machine_idx as u64) -| 1u64;
+    let limit: u64 = match program.ensures_comparison_count <= |lpir|::MAX_ENSURES_COMPARISONS {
+        true -> program.ensures_comparison_count,
+        false -> |lpir|::MAX_ENSURES_COMPARISONS
+    };
+    transition machine_idx == 0u32 || owner >= program.machines.length || owner >= (program.machine_count as u64) {
+        true -> false,
+        false -> check_all(program, typed, owner, 0u64, limit)
+    }
+
+    machine check_all(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u64,
+        index: u64,
+        limit: u64
+    ) -> bool
+        requires index <= limit && limit <= |lpir|::MAX_ENSURES_COMPARISONS && owner < program.machines.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let goal: |lpir|::ParameterComparison = program.ensures_comparisons[index];
+                match goal.owner == owner {
+                    false -> check_all(program, typed, owner, index + 1u64, limit),
+                    true ->
+                        match proves_one_comparison(program, typed, owner, goal) {
+                            true -> check_all(program, typed, owner, index + 1u64, limit),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine proves_one_comparison(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        owner: u64,
+        goal: |lpir|::ParameterComparison
+    ) -> bool
+        requires owner < program.machines.length {
+        let row: |lpir|::LoweredMachine = program.machines[owner];
+        let p_start: u64 = row.param_start as u64;
+        let p_count: u64 = row.param_count as u64;
+        let left_id: u64 = goal.left as u64;
+        let right_id: u64 = goal.right as u64;
+        transition {
+            goal.left_length || goal.right_length || p_count == 0u64 || p_count > 64u64 -> false,
+            left_id <= p_start || left_id > p_start + p_count || left_id > program.locals.length -> false,
+            right_id <= p_start || right_id > p_start + p_count || right_id > program.locals.length -> false,
+            !program.locals[left_id - 1u64].is_param || program.locals[left_id - 1u64].is_mutable || program.locals[left_id - 1u64].type_id != goal.carrier ->
+                false,
+            !program.locals[right_id - 1u64].is_param || program.locals[right_id - 1u64].is_mutable || program.locals[right_id - 1u64].type_id != goal.carrier ->
+                false,
+            goal.left == goal.right -> !(goal.relation in |lpir|::ParameterRelation::Less),
+            _ -> {
+                let left_pos: u64 = (left_id - 1u64) -| p_start;
+                let right_pos: u64 = (right_id - 1u64) -| p_start;
+                let range_entails: bool = match program.locals[left_id - 1u64].entry_range {
+                    |lpir|::EntryRange::Bounded { minimum as lmin, maximum as lmax } ->
+                        match program.locals[right_id - 1u64].entry_range {
+                            |lpir|::EntryRange::Bounded { minimum as rmin, maximum as rmax } ->
+                                match goal.relation {
+                                    |lpir|::ParameterRelation::Equal -> lmin == lmax && rmin == rmax && lmin == rmin,
+                                    |lpir|::ParameterRelation::Less -> lmax < rmin,
+                                    |lpir|::ParameterRelation::LessOrEqual -> lmax <= rmin
+                                },
+                            |lpir|::EntryRange::Unrestricted -> false
+                        },
+                    |lpir|::EntryRange::Unrestricted -> false
+                };
+                transition {
+                    range_entails -> true,
+                    left_pos >= 64u64 || right_pos >= 64u64 -> false,
+                    _ -> {
+                        mutable reach_le: [bool; 64];
+                        mutable reach_lt: [bool; 64];
+                        reach_le[left_pos] = true;
+                        let eq_only: bool = goal.relation in |lpir|::ParameterRelation::Equal;
+                        let cmp_limit: u64 = match program.comparison_count <= |lpir|::MAX_PARAMETER_COMPARISONS {
+                            true -> program.comparison_count,
+                            false -> |lpir|::MAX_PARAMETER_COMPARISONS
+                        };
+                        relax_rounds(program, owner, goal.carrier, p_start, p_count, eq_only, cmp_limit, p_count, @mutable reach_le, @mutable reach_lt);
+                        match goal.relation {
+                            |lpir|::ParameterRelation::Less -> reach_lt[right_pos],
+                            |lpir|::ParameterRelation::LessOrEqual -> reach_le[right_pos],
+                            |lpir|::ParameterRelation::Equal -> reach_le[right_pos]
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine relax_rounds(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        carrier: u32,
+        p_start: u64,
+        p_count: u64,
+        eq_only: bool,
+        cmp_limit: u64,
+        remaining: u64,
+        reach_le: @mutable [bool; 64],
+        reach_lt: @mutable [bool; 64]
+    )
+        requires p_count <= 64u64 && cmp_limit <= |lpir|::MAX_PARAMETER_COMPARISONS
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                relax_edges(program, owner, carrier, p_start, p_count, eq_only, 0u64, cmp_limit, reach_le, reach_lt);
+                relax_rounds(program, owner, carrier, p_start, p_count, eq_only, cmp_limit, remaining - 1u64, reach_le, reach_lt)
+            }
+        }
+    }
+
+    machine relax_edges(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        carrier: u32,
+        p_start: u64,
+        p_count: u64,
+        eq_only: bool,
+        index: u64,
+        cmp_limit: u64,
+        reach_le: @mutable [bool; 64],
+        reach_lt: @mutable [bool; 64]
+    )
+        requires p_count <= 64u64 && index <= cmp_limit && cmp_limit <= |lpir|::MAX_PARAMETER_COMPARISONS
+        terminates by cmp_limit - index {
+        transition index >= cmp_limit {
+            true -> {},
+            false -> {
+                let edge: |lpir|::ParameterComparison = program.comparisons[index];
+                let u_id: u64 = edge.left as u64;
+                let v_id: u64 = edge.right as u64;
+                match edge.owner == owner && edge.carrier == carrier && !edge.left_length && !edge.right_length && u_id > p_start && u_id <= p_start + p_count
+                        && v_id > p_start && v_id <= p_start + p_count {
+                    false -> {},
+                    true -> {
+                        let u: u64 = (u_id - 1u64) -| p_start;
+                        let v: u64 = (v_id - 1u64) -| p_start;
+                        match u < 64u64 && v < 64u64 {
+                            false -> {},
+                            true -> {
+                                match edge.relation {
+                                    |lpir|::ParameterRelation::Equal -> {
+                                        match reach_le[u] {
+                                            true -> {
+                                                reach_le[v] = true;
+                                            },
+                                            false -> {}
+                                        };
+                                        match reach_lt[u] {
+                                            true -> {
+                                                reach_lt[v] = true;
+                                            },
+                                            false -> {}
+                                        };
+                                        match reach_le[v] {
+                                            true -> {
+                                                reach_le[u] = true;
+                                            },
+                                            false -> {}
+                                        };
+                                        match reach_lt[v] {
+                                            true -> {
+                                                reach_lt[u] = true;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    |lpir|::ParameterRelation::LessOrEqual ->
+                                        match !eq_only {
+                                            true -> {
+                                                match reach_le[u] {
+                                                    true -> {
+                                                        reach_le[v] = true;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                match reach_lt[u] {
+                                                    true -> {
+                                                        reach_lt[v] = true;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        },
+                                    |lpir|::ParameterRelation::Less ->
+                                        match !eq_only {
+                                            true -> {
+                                                match reach_le[u] {
+                                                    true -> {
+                                                        reach_le[v] = true;
+                                                        reach_lt[v] = true;
+                                                    },
+                                                    false -> {}
+                                                };
+                                            },
+                                            false -> {}
+                                        }
+                                };
+                            }
+                        };
+                    }
+                };
+                relax_edges(program, owner, carrier, p_start, p_count, eq_only, index + 1u64, cmp_limit, reach_le, reach_lt)
+            }
+        }
+    }
+}
+
+// Discharge `program.ensures_field_bounds` at normal return for both
+// `result.items[k].field` and `@mutable param.field[k]` postconditions.
+machine proves_ensures_field_bounds(
+    program: @|lpir|::LoweredProgram,
+    machine_idx: u32,
+    block_idx: u32,
+    blk: |lpir|::LoweredBlock,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let owner: u64 = (machine_idx as u64) -| 1u64;
+    let limit: u64 = match program.ensures_field_bound_count <= |lpir|::MAX_ENSURES_FIELD_BOUNDS {
+        true -> program.ensures_field_bound_count,
+        false -> |lpir|::MAX_ENSURES_FIELD_BOUNDS
+    };
+    transition machine_idx == 0u32 || owner >= program.machines.length {
+        true -> false,
+        false -> check_all(program, owner, block_idx, blk, verdict, 0u64, limit)
+    }
+
+    machine check_all(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        block_idx: u32,
+        blk: |lpir|::LoweredBlock,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64
+    ) -> bool
+        requires index <= limit && limit <= |lpir|::MAX_ENSURES_FIELD_BOUNDS && owner < program.machines.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let bound: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                match bound.owner == owner {
+                    false -> check_all(program, owner, block_idx, blk, verdict, index + 1u64, limit),
+                    true ->
+                        match proves_one(program, owner, block_idx, blk, bound, verdict) {
+                            true -> check_all(program, owner, block_idx, blk, verdict, index + 1u64, limit),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk_struct_fields(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        current_val: u32,
+        offsets: @[u32; 8],
+        index: u64,
+        depth: u64
+    ) -> u32
+        requires index <= depth && depth <= 8u64
+        terminates by depth - index {
+        transition index >= depth || current_val == 0u32 {
+            true -> current_val,
+            false -> {
+                let resolved_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, current_val);
+                let slot: u64 = (resolved_val as u64) -| 1u64;
+                transition resolved_val > 0u32 && slot < program.insts.length && program.insts[slot].op == |lpir|::OP_STRUCT_INIT {
+                    false -> 0u32,
+                    true -> {
+                        let ctor: |lpir|::LoweredInst = program.insts[slot];
+                        let field_off: u64 = offsets[index] as u64;
+                        let arg_pos: u64 = (ctor.arg_a as u64) +| field_off;
+                        transition field_off < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                            true -> walk_struct_fields(program, block_idx, program.args[arg_pos], offsets, index + 1u64, depth),
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine proves_result_bound(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        ret_val: u32,
+        bound: |lpir|::EnsuresFieldBound,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool {
+        transition bound.prefix_depth > 8u64 || bound.suffix_depth > 8u64 || ret_val == 0u32 {
+            true -> false,
+            false -> {
+                let after_prefix: u32 = walk_struct_fields(program, block_idx, ret_val, @bound.prefix_offsets, 0u64, bound.prefix_depth);
+                let after_index: u32 = match bound.has_index {
+                    false -> after_prefix,
+                    true -> {
+                        let arr_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, after_prefix);
+                        let arr_slot: u64 = (arr_val as u64) -| 1u64;
+                        match arr_val > 0u32 && arr_slot < program.insts.length && program.insts[arr_slot].op == |lpir|::OP_ARRAY_INIT {
+                            false -> 0u32,
+                            true -> {
+                                let arr_inst: |lpir|::LoweredInst = program.insts[arr_slot];
+                                let arg_pos: u64 = (arr_inst.arg_a as u64) +| bound.index_const;
+                                match bound.index_const < (arr_inst.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                                    true -> program.args[arg_pos],
+                                    false -> 0u32
+                                }
+                            }
+                        }
+                    }
+                };
+                let leaf: u32 = walk_struct_fields(program, block_idx, after_index, @bound.suffix_offsets, 0u64, bound.suffix_depth);
+                let leaf_slot: u64 = (leaf as u64) -| 1u64;
+                transition leaf == 0u32 || leaf_slot >= verdict.ranges.length {
+                    true -> false,
+                    false ->
+                        match bound.value_param != 0u32 {
+                            true -> |branch_bounds|::stable_local(program, leaf) == bound.value_param,
+                            false -> {
+                                let fb: |lpir|::FieldBound = |lpir|::FieldBound {
+                                    lower: bound.lower,
+                                    upper: bound.upper,
+                                    strict: bound.strict,
+                                    endpoint: bound.endpoint,
+                                    ..
+                                };
+                                let iv: |cverdict|::Interval = verdict.ranges[leaf_slot];
+                                iv.known && |lpir|::field_range_holds(fb, iv.minimum, iv.maximum)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine param_index_entails(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        src_param: u32,
+        elem_idx: u64,
+        req: |lpir|::EnsuresFieldBound,
+        index: u64,
+        limit: u64
+    ) -> bool
+        requires index <= limit && limit <= program.param_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let pb: |lpir|::ParameterFieldBound = program.param_field_bounds[index];
+                let exact_match: bool = pb.owner == owner && pb.param_local == src_param && pb.depth == 0u64 && pb.has_index && pb.index_param == 0u32
+                    && pb.index_const == elem_idx && pb.lower == req.lower && pb.upper == req.upper && pb.strict == req.strict && pb.endpoint == req.endpoint;
+                match exact_match {
+                    true -> true,
+                    false -> param_index_entails(program, owner, src_param, elem_idx, req, index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine proves_param_field_write(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        block_idx: u32,
+        start: u64,
+        cursor: u64,
+        bound: |lpir|::EnsuresFieldBound,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        fuel: u64
+    ) -> bool
+        terminates by fuel {
+        transition fuel == 0u64 || cursor <= start || cursor > program.insts.length {
+            true -> false,
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[cursor - 1u64];
+                let recv_slot: u64 = (inst.arg_a as u64) -| 1u64;
+                let writes_target: bool = inst.op == |lpir|::OP_FIELD_WRITE && inst.imm_u64 == (bound.prefix_offsets[0] as u64) && inst.arg_a > 0u32
+                    && recv_slot < program.insts.length && program.insts[recv_slot].op == |lpir|::OP_LOAD_LOCAL && program.insts[recv_slot].arg_a == bound.param_local;
+                match {
+                    writes_target -> {
+                        let rhs: u32 = inst.arg_b;
+                        let fb: |lpir|::FieldBound = |lpir|::FieldBound {
+                            lower: bound.lower,
+                            upper: bound.upper,
+                            strict: bound.strict,
+                            endpoint: bound.endpoint,
+                            ..
+                        };
+                        let iv: |cverdict|::Interval = |element_bounds|::array_element_interval_at(
+                            program,
+                            block_idx,
+                            cursor as u32,
+                            rhs,
+                            bound.index_const,
+                            verdict
+                        );
+                        let via_iv: bool = iv.known && |lpir|::field_range_holds(fb, iv.minimum, iv.maximum);
+                        let rhs_slot: u64 = (rhs as u64) -| 1u64;
+                        let pfb_limit: u64 = match program.param_field_bound_count <= program.param_field_bounds.length {
+                            true -> program.param_field_bound_count,
+                            false -> program.param_field_bounds.length
+                        };
+                        let via_param: bool = !via_iv && rhs > 0u32 && rhs_slot < program.insts.length && program.insts[rhs_slot].op == |lpir|::OP_LOAD_LOCAL
+                            && param_index_entails(program, owner, program.insts[rhs_slot].arg_a, bound.index_const, bound, 0u64, pfb_limit);
+                        via_iv || via_param
+                    },
+                    inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ATOMIC_OP ->
+                        false,
+                    _ -> proves_param_field_write(program, owner, block_idx, start, cursor - 1u64, bound, verdict, fuel - 1u64)
+                }
+            }
+        }
+    }
+
+    machine proves_one(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        block_idx: u32,
+        blk: |lpir|::LoweredBlock,
+        bound: |lpir|::EnsuresFieldBound,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool {
+        transition bound.param_local == 0u32 {
+            true -> proves_result_bound(program, block_idx, blk.term_val_a, bound, verdict),
+            false ->
+                match bound.prefix_depth == 1u64 && bound.has_index && bound.suffix_depth == 0u64 && bound.value_param == 0u32 {
+                    true ->
+                        proves_param_field_write(
+                            program,
+                            owner,
+                            block_idx,
+                            blk.inst_start as u64,
+                            (blk.inst_start as u64) +| (blk.inst_count as u64),
+                            bound,
+                            verdict,
+                            64u64
+                        ),
+                    false -> false
+                }
+        }
+    }
+}

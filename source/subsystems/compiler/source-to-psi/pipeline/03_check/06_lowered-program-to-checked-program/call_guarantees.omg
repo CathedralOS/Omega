@@ -1,0 +1,468 @@
+use proofs/bounds/value_origins.omg;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use scalar_facts.omg;
+
+// Discharge a `ParameterFieldBound` at a call site when the argument comes from
+// an indexed field of a callee with an `EnsuresFieldBound` (e.g. `issue(seed.code).items[0]`).
+machine param_field_bound_via_call_ensures(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    arg_val: u32,
+    bound: |lpir|::ParameterFieldBound,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let limit: u64 = match program.ensures_field_bound_count <= |lpir|::MAX_ENSURES_FIELD_BOUNDS {
+        true -> program.ensures_field_bound_count,
+        false -> |lpir|::MAX_ENSURES_FIELD_BOUNDS
+    };
+    let resolved_arg: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, arg_val);
+    let slot: u64 = (resolved_arg as u64) -| 1u64;
+    transition limit == 0u64 || resolved_arg == 0u32 || slot >= program.insts.length || bound.depth == 0u64 || bound.depth > 8u64 {
+        true -> false,
+        false -> {
+            let idx_read: |lpir|::LoweredInst = program.insts[slot];
+            let idx_slot: u64 = (idx_read.arg_b as u64) -| 1u64;
+            transition idx_read.op == |lpir|::OP_INDEX_READ && idx_read.arg_b > 0u32 && idx_slot < verdict.ranges.length {
+                false -> false,
+                true -> {
+                    let idx_iv: |cverdict|::Interval = verdict.ranges[idx_slot];
+                    let min_val: i128 = idx_iv.minimum;
+                    let arr_base: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, idx_read.arg_a);
+                    let arr_slot: u64 = (arr_base as u64) -| 1u64;
+                    transition idx_iv.known && min_val == idx_iv.maximum && min_val >= 0i128 && min_val <= 18446744073709551615i128 && arr_base > 0u32
+                            && arr_slot < program.insts.length && program.insts[arr_slot].op == |lpir|::OP_FIELD_READ && program.insts[arr_slot].imm_u64 == 0u64 {
+                        false -> false,
+                        true -> {
+                            let elem_idx: u64 = min_val as u64;
+                            let field_read: |lpir|::LoweredInst = program.insts[arr_slot];
+                            let call_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, field_read.arg_a);
+                            let call_slot: u64 = (call_val as u64) -| 1u64;
+                            transition call_val > 0u32 && call_slot < program.insts.length && program.insts[call_slot].op == |lpir|::OP_CALL {
+                                false -> false,
+                                true -> {
+                                    let call_inst: |lpir|::LoweredInst = program.insts[call_slot];
+                                    let callee_id: u32 = |lpir|::find_machine_by_spec(program, call_inst.arg_a);
+                                    let callee_slot: u64 = (callee_id as u64) -| 1u64;
+                                    transition callee_id > 0u32 && callee_slot < program.machines.length && !program.residual_ensures[callee_slot] {
+                                        false -> false,
+                                        true -> scan_ensures(program, callee_slot, call_inst, field_read.arg_b, elem_idx, bound, verdict, 0u64, limit)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine suffix_matches(
+        ef: |lpir|::EnsuresFieldBound,
+        bound: |lpir|::ParameterFieldBound,
+        index: u64,
+        depth: u64
+    ) -> bool
+        requires index <= depth && depth <= 8u64 && depth <= bound.offsets.length
+        terminates by depth - index {
+        transition index >= depth {
+            true -> true,
+            false ->
+                match ef.suffix_offsets[index] == bound.offsets[depth - 1u64 - index] {
+                    true -> suffix_matches(ef, bound, index + 1u64, depth),
+                    false -> false
+                }
+        }
+    }
+
+    machine scan_ensures(
+        program: @|lpir|::LoweredProgram,
+        callee_slot: u64,
+        call_inst: |lpir|::LoweredInst,
+        field_off: u32,
+        elem_idx: u64,
+        bound: |lpir|::ParameterFieldBound,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u64,
+        limit: u64
+    ) -> bool
+        requires index <= limit && limit <= |lpir|::MAX_ENSURES_FIELD_BOUNDS && callee_slot < program.machines.length && bound.depth <= 8u64
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let ef: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let path_ok: bool = ef.owner == callee_slot && ef.param_local == 0u32 && ef.prefix_depth == 1u64 && ef.prefix_offsets[0] == field_off
+                    && ef.has_index && ef.index_const == elem_idx && ef.suffix_depth == bound.depth && suffix_matches(ef, bound, 0u64, bound.depth);
+                let fb: |lpir|::FieldBound = |lpir|::FieldBound {
+                    lower: bound.lower,
+                    upper: bound.upper,
+                    strict: bound.strict,
+                    endpoint: bound.endpoint,
+                    ..
+                };
+                let holds: bool = match path_ok {
+                    false -> false,
+                    true ->
+                        match ef.value_param == 0u32 {
+                            true -> {
+                                let lo: i128 = match ef.lower {
+                                    true ->
+                                        match ef.strict {
+                                            true -> (ef.endpoint as i128) +% 1i128,
+                                            false -> ef.endpoint as i128
+                                        },
+                                    false -> 0i128
+                                };
+                                let hi: i128 = match ef.upper {
+                                    true ->
+                                        match ef.strict {
+                                            true -> (ef.endpoint as i128) -% 1i128,
+                                            false -> ef.endpoint as i128
+                                        },
+                                    false -> 18446744073709551615i128
+                                };
+                                lo <= hi && |lpir|::field_range_holds(fb, lo, hi)
+                            },
+                            false -> {
+                                let callee: |lpir|::LoweredMachine = program.machines[callee_slot];
+                                let p_start: u64 = callee.param_start as u64;
+                                let p_id: u64 = ef.value_param as u64;
+                                let arg_pos: u64 = (call_inst.arg_b as u64) +| ((p_id -| 1u64) -| p_start);
+                                match p_id > p_start && p_id <= p_start + (callee.param_count as u64) && arg_pos < (program.arg_count as u64)
+                                        && arg_pos < program.args.length {
+                                    false -> false,
+                                    true -> {
+                                        let actual_val: u32 = program.args[arg_pos];
+                                        let aslot: u64 = (actual_val as u64) -| 1u64;
+                                        actual_val > 0u32 && aslot < verdict.ranges.length && verdict.ranges[aslot].known && |lpir|::field_range_holds(
+                                            fb,
+                                            verdict.ranges[aslot].minimum,
+                                            verdict.ranges[aslot].maximum
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                };
+                match holds {
+                    true -> true,
+                    false -> scan_ensures(program, callee_slot, call_inst, field_off, elem_idx, bound, verdict, index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Look up an element interval established on `local_id.field_off[elem_idx]` by a
+// preceding `OP_CALL` in `block_idx` whose callee has a verified `EnsuresFieldBound`.
+machine call_ensures_param_element_interval(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    before_inst: u32,
+    local_id: u32,
+    field_off: u32,
+    elem_idx: u64
+) -> |cverdict|::Interval {
+    let blk_slot: u64 = (block_idx as u64) -| 1u64;
+    let limit: u64 = match program.ensures_field_bound_count <= |lpir|::MAX_ENSURES_FIELD_BOUNDS {
+        true -> program.ensures_field_bound_count,
+        false -> |lpir|::MAX_ENSURES_FIELD_BOUNDS
+    };
+    transition limit == 0u64 || local_id == 0u32 || block_idx == 0u32 || blk_slot >= program.blocks.length {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let start: u64 = program.blocks[blk_slot].inst_start as u64;
+            scan_block(program, start, (before_inst as u64) -| 1u64, local_id, field_off, elem_idx, limit, 64u64)
+        }
+    }
+
+    machine find_borrowed_param(
+        program: @|lpir|::LoweredProgram,
+        call_inst: |lpir|::LoweredInst,
+        callee: |lpir|::LoweredMachine,
+        local_id: u32,
+        pos: u64,
+        limit: u64
+    ) -> u32
+        requires pos <= limit
+        terminates by limit - pos {
+        transition pos >= limit {
+            true -> 0u32,
+            false -> {
+                let arg_idx: u64 = (call_inst.arg_b as u64) +| pos;
+                let matches_local: bool = match arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                    false -> false,
+                    true -> {
+                        let a_val: u32 = program.args[arg_idx];
+                        let a_slot: u64 = (a_val as u64) -| 1u64;
+                        match a_val > 0u32 && a_slot < program.insts.length && program.insts[a_slot].op == |lpir|::OP_BORROW {
+                            false -> false,
+                            true -> {
+                                let tgt: u32 = program.insts[a_slot].arg_a;
+                                let t_slot: u64 = (tgt as u64) -| 1u64;
+                                tgt > 0u32 && t_slot < program.insts.length && program.insts[t_slot].op == |lpir|::OP_LOAD_LOCAL && program.insts[t_slot].arg_a == local_id
+                            }
+                        }
+                    }
+                };
+                match matches_local {
+                    true -> {
+                        let out_id: u64 = (callee.param_start as u64) +| pos +| 1u64;
+                        match out_id <= 4294967295u64 {
+                            true -> out_id as u32,
+                            false -> 0u32
+                        }
+                    },
+                    false -> find_borrowed_param(program, call_inst, callee, local_id, pos + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine lookup_ensures(
+        program: @|lpir|::LoweredProgram,
+        callee_slot: u64,
+        param_local: u32,
+        field_off: u32,
+        elem_idx: u64,
+        index: u64,
+        limit: u64
+    ) -> |cverdict|::Interval
+        requires index <= limit && limit <= |lpir|::MAX_ENSURES_FIELD_BOUNDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> |cverdict|::Interval { .. },
+            false -> {
+                let ef: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                match ef.owner == callee_slot && ef.param_local == param_local && ef.prefix_depth == 1u64 && ef.prefix_offsets[0] == field_off
+                        && ef.has_index && ef.index_const == elem_idx && ef.suffix_depth == 0u64 && ef.value_param == 0u32 {
+                    false -> lookup_ensures(program, callee_slot, param_local, field_off, elem_idx, index + 1u64, limit),
+                    true -> {
+                        let lo: i128 = match ef.lower {
+                            true ->
+                                match ef.strict {
+                                    true -> (ef.endpoint as i128) +% 1i128,
+                                    false -> ef.endpoint as i128
+                                },
+                            false -> 0i128
+                        };
+                        let hi: i128 = match ef.upper {
+                            true ->
+                                match ef.strict {
+                                    true -> (ef.endpoint as i128) -% 1i128,
+                                    false -> ef.endpoint as i128
+                                },
+                            false -> 18446744073709551615i128
+                        };
+                        match lo <= hi {
+                            true -> |cverdict|::Interval { known: true, minimum: lo, maximum: hi },
+                            false -> |cverdict|::Interval { .. }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_block(
+        program: @|lpir|::LoweredProgram,
+        start: u64,
+        cursor: u64,
+        local_id: u32,
+        field_off: u32,
+        elem_idx: u64,
+        limit: u64,
+        fuel: u64
+    ) -> |cverdict|::Interval
+        requires limit <= |lpir|::MAX_ENSURES_FIELD_BOUNDS
+        terminates by fuel {
+        transition fuel == 0u64 || cursor <= start || cursor > program.insts.length {
+            true -> |cverdict|::Interval { .. },
+            false -> {
+                let inst: |lpir|::LoweredInst = program.insts[cursor - 1u64];
+                match {
+                    inst.op == |lpir|::OP_CALL -> {
+                        let callee_id: u32 = |lpir|::find_machine_by_spec(program, inst.arg_a);
+                        let callee_slot: u64 = (callee_id as u64) -| 1u64;
+                        match callee_id > 0u32 && callee_slot < program.machines.length {
+                            false -> scan_block(program, start, cursor - 1u64, local_id, field_off, elem_idx, limit, fuel - 1u64),
+                            true -> {
+                                let callee_row: |lpir|::LoweredMachine = program.machines[callee_slot];
+                                let param_local: u32 = find_borrowed_param(program, inst, callee_row, local_id, 0u64, callee_row.param_count as u64);
+                                match param_local != 0u32 {
+                                    false -> scan_block(program, start, cursor - 1u64, local_id, field_off, elem_idx, limit, fuel - 1u64),
+                                    true ->
+                                        match !program.residual_ensures[callee_slot] {
+                                            true -> lookup_ensures(program, callee_slot, param_local, field_off, elem_idx, 0u64, limit),
+                                            false -> |cverdict|::Interval { .. }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    inst.op == |lpir|::OP_STORE_LOCAL && inst.arg_a == local_id -> |cverdict|::Interval { .. },
+                    inst.op == |lpir|::OP_FIELD_WRITE && inst.imm_u64 == (field_off as u64) -> |cverdict|::Interval { .. },
+                    _ -> scan_block(program, start, cursor - 1u64, local_id, field_off, elem_idx, limit, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Discharge `param_index_bound_holds` when the array field lives inside a record
+// local (or nested struct constructed from that local) updated by a callee's `EnsuresFieldBound`.
+machine param_index_bound_via_call_ensures(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    root_val: u32,
+    offsets: @[u32; 16],
+    depth: u64,
+    elem_idx: u64,
+    fb: |lpir|::FieldBound
+) -> bool {
+    transition depth == 0u64 || depth > 16u64 {
+        true -> false,
+        false -> {
+            let parent_val: u32 = walk_to_parent(program, block_idx, root_val, offsets, depth - 1u64);
+            let pslot: u64 = (parent_val as u64) -| 1u64;
+            transition parent_val > 0u32 && pslot < program.insts.length && program.insts[pslot].op == |lpir|::OP_LOAD_LOCAL {
+                false -> false,
+                true -> {
+                    let iv: |cverdict|::Interval = call_ensures_param_element_interval(
+                        program,
+                        block_idx,
+                        parent_val,
+                        program.insts[pslot].arg_a,
+                        offsets[0],
+                        elem_idx
+                    );
+                    iv.known && |lpir|::field_range_holds(fb, iv.minimum, iv.maximum)
+                }
+            }
+        }
+    }
+
+    machine walk_to_parent(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        current_val: u32,
+        offsets: @[u32; 16],
+        remaining: u64
+    ) -> u32
+        requires remaining <= 15u64
+        terminates by remaining {
+        let unwrapped: u32 = match current_val > 0u32 && ((current_val - 1u32) as u64) < program.insts.length && program.insts[(current_val - 1u32) as u64].op == |lpir|::OP_BORROW {
+            true -> program.insts[(current_val - 1u32) as u64].arg_a,
+            false -> current_val
+        };
+        transition remaining == 0u64 || unwrapped == 0u32 {
+            true -> unwrapped,
+            false -> {
+                let resolved_val: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, unwrapped);
+                let slot: u64 = (resolved_val as u64) -| 1u64;
+                transition resolved_val > 0u32 && slot < program.insts.length && program.insts[slot].op == |lpir|::OP_STRUCT_INIT {
+                    false -> 0u32,
+                    true -> {
+                        let ctor: |lpir|::LoweredInst = program.insts[slot];
+                        let off: u64 = offsets[remaining] as u64;
+                        let arg_pos: u64 = (ctor.arg_a as u64) +| off;
+                        transition off < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                            true -> walk_to_parent(program, block_idx, program.args[arg_pos], offsets, remaining - 1u64),
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Narrow an `OP_INDEX_READ` interval using `call_ensures_param_element_interval`
+// when reading `holder.items[k]` or `packet.current.items[k]` after a mutating call.
+machine apply_call_ensures_element_bounds(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    inst_id: u32,
+    arr_val: u32,
+    idx_val: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    seed: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let idx_slot: u64 = (idx_val as u64) -| 1u64;
+    let arr_slot: u64 = (arr_val as u64) -| 1u64;
+    transition program.ensures_field_bound_count == 0u64 || idx_val == 0u32 || idx_slot >= verdict.ranges.length || arr_val == 0u32 || arr_slot >= program.insts.length {
+        true -> seed,
+        false -> {
+            let idx_iv: |cverdict|::Interval = verdict.ranges[idx_slot];
+            let min_val: i128 = idx_iv.minimum;
+            let arr_inst: |lpir|::LoweredInst = program.insts[arr_slot];
+            transition idx_iv.known && min_val == idx_iv.maximum && min_val >= 0i128 && min_val <= 18446744073709551615i128 && arr_inst.op == |lpir|::OP_FIELD_READ
+                    && arr_inst.imm_u64 == 0u64 {
+                false -> seed,
+                true -> {
+                    let elem_idx: u64 = min_val as u64;
+                    let holder_val: u32 = trace_holder_load(program, block_idx, arr_inst.arg_a, 8u64);
+                    let hslot: u64 = (holder_val as u64) -| 1u64;
+                    transition holder_val > 0u32 && hslot < program.insts.length && program.insts[hslot].op == |lpir|::OP_LOAD_LOCAL {
+                        false -> seed,
+                        true -> {
+                            let found: |cverdict|::Interval = call_ensures_param_element_interval(
+                                program,
+                                block_idx,
+                                holder_val,
+                                program.insts[hslot].arg_a,
+                                arr_inst.arg_b,
+                                elem_idx
+                            );
+                            match found.known && seed.known {
+                                true -> |scalar_facts|::intersect_intervals(seed, found),
+                                false ->
+                                    match found.known {
+                                        true -> found,
+                                        false -> seed
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine trace_holder_load(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        val_id: u32,
+        fuel: u64
+    ) -> u32
+        terminates by fuel {
+        let slot: u64 = (val_id as u64) -| 1u64;
+        transition fuel == 0u64 || val_id == 0u32 || slot >= program.insts.length {
+            true -> 0u32,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[slot];
+                match {
+                    row.op == |lpir|::OP_LOAD_LOCAL -> val_id,
+                    row.op == |lpir|::OP_FIELD_READ && row.imm_u64 == 0u64 -> {
+                        let base: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, row.arg_a);
+                        let bslot: u64 = (base as u64) -| 1u64;
+                        match base > 0u32 && bslot < program.insts.length && program.insts[bslot].op == |lpir|::OP_STRUCT_INIT {
+                            false -> 0u32,
+                            true -> {
+                                let ctor: |lpir|::LoweredInst = program.insts[bslot];
+                                let off: u64 = row.arg_b as u64;
+                                let arg_pos: u64 = (ctor.arg_a as u64) +| off;
+                                match off < (ctor.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                                    true -> trace_holder_load(program, block_idx, program.args[arg_pos], fuel - 1u64),
+                                    false -> 0u32
+                                }
+                            }
+                        }
+                    },
+                    _ -> 0u32
+                }
+            }
+        }
+    }
+}

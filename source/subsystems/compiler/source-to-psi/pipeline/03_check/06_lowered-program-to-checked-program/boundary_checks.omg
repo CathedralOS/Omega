@@ -1,0 +1,396 @@
+use call_progress.omg;
+use crash_conditions.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use check_workspace.omg;
+use instruction_shapes.omg;
+use field_bounds.omg;
+use crash_contracts.omg;
+
+// Feed Build-selected boundary provider edges into the inter-procedural call
+// graph so unranked recursion through a selected boundary provider is refused.
+machine record_selected_boundary_provider_calls(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    member: u32,
+    caller: u32,
+    block_idx: u32,
+    inst_id: u32,
+    index: u64,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires index <= program.boundary_provider_selections.length
+    terminates by program.boundary_provider_selections.length - index {
+    let limit: u64 = program.boundary_provider_selection_count;
+    transition index < limit && limit <= program.boundary_provider_selections.length && |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            let row: |lpir|::BoundaryProviderSelection = program.boundary_provider_selections[index];
+            match row.requirement_member == member && row.provider_machine > 0u32 && row.provider_machine <= program.machine_count {
+                true -> |call_progress|::record(@mutable workspace.calls, program, typed, caller, row.provider_machine, block_idx, inst_id, verdict),
+                false -> {}
+            };
+            record_selected_boundary_provider_calls(program, typed, member, caller, block_idx, inst_id, index + 1u64, workspace, verdict)
+        }
+    }
+}
+
+machine check_boundary_crash(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    call: |lpir|::LoweredInst,
+    application_id: u32,
+    inst_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    workspace: @mutable |check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let app_id: u64 = application_id as u64;
+    transition workspace.normal_path && app_id > 0u64 {
+        false -> {},
+        true -> {
+            let app_slot: u64 = app_id - 1u64;
+            transition app_slot < typed.boundary_applications.length {
+                false -> {},
+                true -> {
+                    let member_id: u64 = typed.boundary_applications[app_slot].symbol as u64;
+                    transition member_id > 0u64 {
+                        false -> {},
+                        true -> {
+                            let member_slot: u64 = member_id - 1u64;
+                            transition member_slot < typed.boundary_crashes.length {
+                                false -> {},
+                                true -> {
+                                    let crash_bits: u8 = typed.boundary_crashes[member_slot];
+                                    let caller: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
+                                    match {
+                                        (crash_bits & |tside|::BOUNDARY_CRASH_TRAP) != 0u8 && !caller.trap.unconditional && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, typed.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_TRAP, block_idx, program.boundary_crash_count, false) ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                                machine_idx,
+                                                block_idx,
+                                                inst_id,
+                                                |lpir|::CRASH_TRAP
+                                            ),
+                                        (crash_bits & |tside|::BOUNDARY_CRASH_ABORT) != 0u8 && !caller.abort.unconditional && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, typed.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_ABORT, block_idx, program.boundary_crash_count, false) ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                                machine_idx,
+                                                block_idx,
+                                                inst_id,
+                                                |lpir|::CRASH_ABORT
+                                            ),
+                                        (crash_bits & |tside|::BOUNDARY_CRASH_GUARANTEED) != 0u8 || call.type_id == |tside|::TYPE_NEVER || is_empty_record_type(program, typed, call.type_id) -> {
+                                            workspace.normal_path = false;
+                                        },
+                                        _ -> {}
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_empty_record_type(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+    let owner: u64 = |tside|::type_data_a(@typed.pool, ty) as u64;
+    (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && owner <= program.empty_records.length && program.empty_records[owner - 1u64]
+}
+
+// Boundary predicates currently describe first-order arguments only.
+// A scalar interval for one argument cannot certify the invocation
+// contract of a callback carried by another argument.
+machine first_order_arguments(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    call: |lpir|::LoweredInst,
+    remaining: u64
+) -> bool
+    terminates by remaining {
+    let slot: u64 = (call.arg_b as u64) +| (remaining -| 1);
+    transition {
+        remaining == 0 -> true,
+        slot >= program.arg_count || slot >= program.args.length -> false,
+        _ -> {
+            let value: u64 = program.args[slot] as u64;
+            let source: u64 = value -| 1;
+            transition {
+                value == 0 || source >= program.insts.length -> false,
+                |instruction_shapes|::resolve_indirect_signature(typed, program.insts[source].type_id) != |tside|::TYPE_NONE -> false,
+                _ -> first_order_arguments(program, typed, call, remaining - 1)
+            }
+        }
+    }
+}
+
+machine check_boundary_preconditions(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    inst: |lpir|::LoweredInst,
+    inst_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let app_id: u64 = inst.arg_a as u64;
+    let count: u64 = program.boundary_requires_count;
+    transition !|cverdict|::is_ok(verdict) || count == 0u64 || app_id == 0u64 {
+        true -> {},
+        false -> {
+            let app_slot: u64 = app_id - 1u64;
+            transition app_slot < typed.boundary_applications.length && count <= program.boundary_requires.length {
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a),
+                true -> {
+                    let member: u32 = typed.boundary_applications[app_slot].symbol;
+                    match |lpir|::boundary_requires_index_ready(program) {
+                        true ->
+                            scan_indexed(
+                                program,
+                                typed,
+                                workspace,
+                                inst,
+                                inst_id,
+                                machine_idx,
+                                block_idx,
+                                member,
+                                |lpir|::first_boundary_requires_for_member(program, member),
+                                count,
+                                verdict
+                            ),
+                        false -> scan(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, count, verdict)
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_row(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        inst: |lpir|::LoweredInst,
+        inst_id: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        member: u32,
+        row: |lpir|::BoundaryRequirementPrecondition,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) {
+        match row.member == member {
+            false -> {},
+            true -> {
+                let arg_idx: u64 = (inst.arg_b as u64) +| (row.param_index as u64);
+                let has_arg: bool = (row.param_index as u64) < inst.imm_u64 && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length;
+                let holds: bool = match {
+                    row.kind == |lpir|::BOUNDARY_REQ_UNPROVED -> false,
+                    !first_order_arguments(program, typed, inst, inst.imm_u64) -> false,
+                    !has_arg -> false,
+                    row.kind == |lpir|::BOUNDARY_REQ_SCALAR_BOUND -> {
+                        let actual: u32 = program.args[arg_idx];
+                        let slot: u64 = match actual == 0u32 {
+                            true -> |cverdict|::MAX_CHECKED_VALUES,
+                            false -> (actual - 1u32) as u64
+                        };
+                        match slot < |cverdict|::MAX_CHECKED_VALUES {
+                            false -> false,
+                            true -> {
+                                let iv: |cverdict|::Interval = verdict.ranges[slot];
+                                iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
+                                    || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
+                            }
+                        }
+                    },
+                    row.kind == |lpir|::BOUNDARY_REQ_FIELD_BOUND ->
+                        match row.endpoint >= 0i128 && row.endpoint <= 18446744073709551615i128 {
+                            false -> false,
+                            true -> {
+                                let fb: |lpir|::ParameterFieldBound = |lpir|::ParameterFieldBound {
+                                    owner: 0u64,
+                                    param_local: 0u32,
+                                    offsets: row.offsets,
+                                    depth: row.depth,
+                                    lower: row.lower,
+                                    upper: row.upper,
+                                    strict: row.strict,
+                                    endpoint: row.endpoint as u64,
+                                    ..
+                                };
+                                |field_bounds|::param_field_bound_holds(
+                                    program,
+                                    typed,
+                                    block_idx,
+                                    machine_idx,
+                                    inst_id,
+                                    workspace,
+                                    verdict,
+                                    program.args[arg_idx],
+                                    fb
+                                ) || zeroed_origin_holds(program, block_idx, inst_id, program.args[arg_idx], row)
+                            }
+                        },
+                    row.kind == |lpir|::BOUNDARY_REQ_LENGTH_BOUND -> {
+                        let actual: u32 = program.args[arg_idx];
+                        let slot: u64 = match actual == 0u32 {
+                            true -> |lpir|::MAX_LOWERED_INSTS,
+                            false -> (actual - 1u32) as u64
+                        };
+                        match slot < |lpir|::MAX_LOWERED_INSTS {
+                            false -> false,
+                            true -> {
+                                let iv: |cverdict|::Interval = workspace.collection_lengths[slot];
+                                iv.known && (!row.lower || iv.minimum > row.endpoint || (!row.strict && iv.minimum == row.endpoint)) && (!row.upper
+                                    || iv.maximum < row.endpoint || (!row.strict && iv.maximum == row.endpoint))
+                            }
+                        }
+                    },
+                    _ -> false
+                };
+                match holds {
+                    true -> {},
+                    false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, member)
+                };
+            }
+        }
+    }
+
+    machine scan_indexed(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        inst: |lpir|::LoweredInst,
+        inst_id: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        member: u32,
+        slot_one_based: u64,
+        budget: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        terminates by budget {
+        transition slot_one_based == 0u64 || budget == 0u64 || !|cverdict|::is_ok(verdict) || slot_one_based > program.boundary_requires.length {
+            true -> {},
+            false -> {
+                check_row(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, program.boundary_requires[slot_one_based - 1u64], verdict);
+                scan_indexed(
+                    program,
+                    typed,
+                    workspace,
+                    inst,
+                    inst_id,
+                    machine_idx,
+                    block_idx,
+                    member,
+                    |lpir|::next_boundary_requires_for_member(program, slot_one_based),
+                    budget - 1u64,
+                    verdict
+                )
+            }
+        }
+    }
+
+    machine scan(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        inst: |lpir|::LoweredInst,
+        inst_id: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        member: u32,
+        remaining: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires remaining <= program.boundary_requires.length
+        terminates by remaining {
+        transition remaining == 0u64 || !|cverdict|::is_ok(verdict) {
+            true -> {},
+            false -> {
+                check_row(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, program.boundary_requires[remaining - 1u64], verdict);
+                scan(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, remaining - 1u64, verdict)
+            }
+        }
+    }
+
+    machine zeroed_origin_holds(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        before_inst: u32,
+        arg_val: u32,
+        row: |lpir|::BoundaryRequirementPrecondition
+    ) -> bool {
+        let zero_fits: bool = row.depth > 0u64 && (!row.lower || 0i128 > row.endpoint || (!row.strict && 0i128 == row.endpoint)) && (!row.upper
+            || 0i128 < row.endpoint || (!row.strict && 0i128 == row.endpoint));
+        let arg_slot: u64 = (arg_val as u64) -| 1u64;
+        transition !zero_fits || arg_val == 0u32 || arg_slot >= program.insts.length {
+            true -> false,
+            false -> {
+                let first: |lpir|::LoweredInst = program.insts[arg_slot];
+                let unwrapped: u32 = match first.op == |lpir|::OP_BORROW {
+                    true -> first.arg_a,
+                    false -> arg_val
+                };
+                let unwrapped_slot: u64 = (unwrapped as u64) -| 1u64;
+                transition unwrapped == 0u32 || unwrapped_slot >= program.insts.length {
+                    true -> false,
+                    false -> {
+                        let target: |lpir|::LoweredInst = program.insts[unwrapped_slot];
+                        let blk_slot: u64 = (block_idx as u64) -| 1u64;
+                        let before_slot: u64 = (before_inst as u64) -| 1u64;
+                        match {
+                            target.op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
+                            target.op != |lpir|::OP_LOAD_LOCAL || target.arg_a == |lpir|::LOCAL_NONE -> false,
+                            block_idx == 0u32 || blk_slot >= program.blocks.length || before_inst <= 1u32 || before_slot == 0u64 || before_slot > |lpir|::MAX_LOWERED_INSTS ->
+                                false,
+                            _ -> {
+                                let start: u64 = program.blocks[blk_slot].inst_start as u64;
+                                let cursor: u64 = before_slot - 1u64;
+                                match cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
+                                    true -> false,
+                                    false -> scan_zero_store(program, start, cursor, target.arg_a, arg_val)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_zero_store(
+        program: @|lpir|::LoweredProgram,
+        start: u64,
+        cursor: u64,
+        local_id: u32,
+        self_borrow_id: u32
+    ) -> bool
+        requires start <= cursor && cursor < |lpir|::MAX_LOWERED_INSTS
+        terminates by cursor - start {
+        let cand: |lpir|::LoweredInst = program.insts[cursor];
+        let cand_id: u32 = (cursor + 1u64) as u32;
+        match {
+            cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id -> {
+                let rhs_slot: u64 = (cand.arg_b as u64) -| 1u64;
+                cand.arg_b > 0u32 && rhs_slot < program.insts.length && program.insts[rhs_slot].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL
+            },
+            cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE || cand.op == |lpir|::OP_CALL || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_ATOMIC_OP ->
+                false,
+            cand.op == |lpir|::OP_BORROW && cand_id != self_borrow_id -> false,
+            cursor == start -> false,
+            _ -> scan_zero_store(program, start, cursor - 1u64, local_id, self_borrow_id)
+        }
+    }
+}

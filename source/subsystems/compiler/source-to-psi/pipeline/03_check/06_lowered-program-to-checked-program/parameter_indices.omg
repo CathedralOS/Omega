@@ -1,0 +1,457 @@
+use proofs/bounds/projection_bounds.omg;
+use proofs/bounds/value_origins.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use check_workspace.omg;
+use index_bounds.omg;
+use field_bounds.omg;
+use call_guarantees.omg;
+
+machine param_index_bound_holds(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    caller_idx: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    arg_val: u32,
+    idx_arg_val: u32,
+    bound: |lpir|::ParameterFieldBound
+) -> bool {
+    transition !bound.has_index || bound.depth > bound.offsets.length {
+        true -> false,
+        false -> {
+            let idx_slot: u64 = (idx_arg_val as u64) -| 1u64;
+            let has_const_idx: bool = bound.index_param == 0u32 || (idx_arg_val > 0u32 && idx_slot < verdict.ranges.length && verdict.ranges[idx_slot].known
+                && verdict.ranges[idx_slot].minimum == verdict.ranges[idx_slot].maximum && verdict.ranges[idx_slot].minimum >= 0i128 && verdict.ranges[idx_slot].minimum <= 18446744073709551615i128);
+            let const_idx: u64 = match bound.index_param == 0u32 {
+                true -> bound.index_const,
+                false ->
+                    match has_const_idx {
+                        true -> verdict.ranges[idx_slot].minimum as u64,
+                        false -> 0u64
+                    }
+            };
+            // A call in a successor block can still see the original record.
+            // Follow the predecessor's checked store only while the path is intact.
+            let initializer: u32 = |projection_bounds|::reaching_initializer(program, @workspace.history, arg_val);
+            let root: u32 = match initializer != 0 {
+                true -> initializer,
+                false -> arg_val
+            };
+            let arr_val: u32 = walk_ctor_arr(program, block_idx, workspace, root, @bound.offsets, bound.depth);
+            let arr_slot: u64 = (arr_val as u64) -| 1u64;
+            let fb: |lpir|::FieldBound = |lpir|::FieldBound {
+                lower: bound.lower,
+                upper: bound.upper,
+                strict: bound.strict,
+                endpoint: bound.endpoint,
+                ..
+            };
+            let via_ctor: bool = match arr_val != |lpir|::VALUE_NONE && arr_slot < program.insts.length {
+                false -> false,
+                true -> {
+                    let array: |lpir|::LoweredInst = program.insts[arr_slot];
+                    let source: u32 = match array.op == |lpir|::OP_BORROW && array.arg_b == |tside|::REF_ACCESS_SHARED {
+                        true -> array.arg_a,
+                        false -> arr_val
+                    };
+                    let resolved_arr: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, source);
+                    let rslot: u64 = (resolved_arr as u64) -| 1u64;
+                    match resolved_arr > 0u32 && rslot < program.insts.length && program.insts[rslot].op == |lpir|::OP_ARRAY_INIT {
+                        false -> false,
+                        true -> {
+                            let arr_inst: |lpir|::LoweredInst = program.insts[rslot];
+                            match has_const_idx && const_idx < (arr_inst.arg_b as u64) {
+                                true -> {
+                                    let elem_arg_idx: u64 = (arr_inst.arg_a as u64) +| const_idx;
+                                    match elem_arg_idx < (program.arg_count as u64) && elem_arg_idx < program.args.length {
+                                        false -> false,
+                                        true -> {
+                                            let elem_v: u32 = program.args[elem_arg_idx];
+                                            let eslot: u64 = (elem_v as u64) -| 1u64;
+                                            match elem_v > 0u32 && eslot < verdict.ranges.length && verdict.ranges[eslot].known {
+                                                true -> |lpir|::field_range_holds(fb, verdict.ranges[eslot].minimum, verdict.ranges[eslot].maximum),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let union_r: |cverdict|::Interval = |index_bounds|::array_init_element_range(
+                                        program,
+                                        block_idx,
+                                        workspace,
+                                        verdict,
+                                        resolved_arr
+                                    );
+                                    union_r.known && |lpir|::field_range_holds(fb, union_r.minimum, union_r.maximum)
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            let caller_root: u32 = |field_bounds|::root_param_local_of_val(program, arg_val);
+            let caller_idx_root: u32 = match bound.index_param != 0u32 {
+                true -> |field_bounds|::root_param_local_of_val(program, idx_arg_val),
+                false -> 0u32
+            };
+            let via_caller: bool = match !via_ctor && caller_idx > 0u32 && caller_root != 0u32 && program.param_field_bound_count <= program.param_field_bounds.length {
+                true ->
+                    scan_caller_idx_bounds(
+                        program,
+                        (caller_idx as u64) - 1u64,
+                        caller_root,
+                        caller_idx_root,
+                        has_const_idx,
+                        const_idx,
+                        bound,
+                        program.param_field_bound_count
+                    ),
+                false -> false
+            };
+            let via_call_ensures: bool = match !via_ctor && !via_caller && has_const_idx && bound.depth > 0u64 {
+                true -> |call_guarantees|::param_index_bound_via_call_ensures(program, block_idx, root, @bound.offsets, bound.depth, const_idx, fb),
+                false -> false
+            };
+            let owner: u64 = (caller_idx as u64) -| 1;
+            transition {
+                via_ctor || via_caller || via_call_ensures -> true,
+                bound.depth != 0 || bound.index_param == 0 || caller_idx == 0 || owner >= program.machines.length -> false,
+                _ -> {
+                    let first: u64 = program.machines[owner].block_start as u64;
+                    let slot: u64 = (block_idx as u64) -| (first + 1);
+                    (block_idx as u64) > first && slot < workspace.dominators.length && |projection_bounds|::selected_element(
+                        program,
+                        @workspace.history,
+                        arg_val,
+                        idx_arg_val,
+                        fb,
+                        @workspace.branches[..],
+                        @workspace.dominators[slot].positive,
+                        workspace.dominators[slot].positive.limit
+                    )
+                }
+            }
+        }
+    }
+
+    machine walk_ctor_arr(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        current_val: u32,
+        offsets: @[u32; 16],
+        remaining: u64
+    ) -> u32
+        requires remaining <= 16u64
+        terminates by remaining {
+        transition remaining == 0u64 || current_val == |lpir|::VALUE_NONE {
+            true -> current_val,
+            false -> {
+                let next_val: u32 = |field_bounds|::ctor_field_origin(program, block_idx, workspace, current_val, offsets[remaining - 1u64], 0u64);
+                walk_ctor_arr(program, block_idx, workspace, next_val, offsets, remaining - 1u64)
+            }
+        }
+    }
+
+    machine scan_caller_idx_bounds(
+        program: @|lpir|::LoweredProgram,
+        caller_owner: u64,
+        caller_param: u32,
+        caller_idx_param: u32,
+        has_const_idx: bool,
+        const_idx: u64,
+        req: |lpir|::ParameterFieldBound,
+        remaining: u64
+    ) -> bool
+        requires remaining <= program.param_field_bounds.length {
+        match remaining == program.param_field_bound_count && |lpir|::param_field_bound_index_ready(program) {
+            true ->
+                scan_indexed(
+                    program,
+                    caller_owner,
+                    caller_param,
+                    caller_idx_param,
+                    has_const_idx,
+                    const_idx,
+                    req,
+                    |lpir|::first_param_field_bound_for_owner(program, caller_owner),
+                    program.param_field_bound_count
+                ),
+            false -> scan_linear(program, caller_owner, caller_param, caller_idx_param, has_const_idx, const_idx, req, remaining)
+        }
+
+        machine scan_indexed(
+            program: @|lpir|::LoweredProgram,
+            caller_owner: u64,
+            caller_param: u32,
+            caller_idx_param: u32,
+            has_const_idx: bool,
+            const_idx: u64,
+            req: |lpir|::ParameterFieldBound,
+            slot_one_based: u64,
+            budget: u64
+        ) -> bool
+            terminates by budget {
+            transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
+                true -> false,
+                false -> {
+                    let cand: |lpir|::ParameterFieldBound = program.param_field_bounds[slot_one_based - 1u64];
+                    let idx_matches: bool = match cand.index_param != 0u32 {
+                        true -> req.index_param != 0u32 && cand.index_param == caller_idx_param,
+                        false -> has_const_idx && cand.index_const == const_idx
+                    };
+                    let ok: bool = cand.has_index && cand.owner == caller_owner && cand.param_local == caller_param && cand.depth == req.depth
+                        && idx_matches && |field_bounds|::same_field_offsets(@cand.offsets, @req.offsets, req.depth) && |field_bounds|::field_bound_implies(
+                        cand.lower,
+                        cand.upper,
+                        cand.strict,
+                        cand.endpoint,
+                        req.lower,
+                        req.upper,
+                        req.strict,
+                        req.endpoint
+                    );
+                    transition ok {
+                        true -> true,
+                        false ->
+                            scan_indexed(
+                                program,
+                                caller_owner,
+                                caller_param,
+                                caller_idx_param,
+                                has_const_idx,
+                                const_idx,
+                                req,
+                                |lpir|::next_param_field_bound_for_owner(program, slot_one_based),
+                                budget - 1u64
+                            )
+                    }
+                }
+            }
+        }
+
+        machine scan_linear(
+            program: @|lpir|::LoweredProgram,
+            caller_owner: u64,
+            caller_param: u32,
+            caller_idx_param: u32,
+            has_const_idx: bool,
+            const_idx: u64,
+            req: |lpir|::ParameterFieldBound,
+            remaining: u64
+        ) -> bool
+            requires remaining <= program.param_field_bounds.length
+            terminates by remaining {
+            transition remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let cand: |lpir|::ParameterFieldBound = program.param_field_bounds[remaining - 1u64];
+                    let idx_matches: bool = match cand.index_param != 0u32 {
+                        true -> req.index_param != 0u32 && cand.index_param == caller_idx_param,
+                        false -> has_const_idx && cand.index_const == const_idx
+                    };
+                    let ok: bool = cand.has_index && cand.owner == caller_owner && cand.param_local == caller_param && cand.depth == req.depth
+                        && idx_matches && |field_bounds|::same_field_offsets(@cand.offsets, @req.offsets, req.depth) && |field_bounds|::field_bound_implies(
+                        cand.lower,
+                        cand.upper,
+                        cand.strict,
+                        cand.endpoint,
+                        req.lower,
+                        req.upper,
+                        req.strict,
+                        req.endpoint
+                    );
+                    transition ok {
+                        true -> true,
+                        false -> scan_linear(program, caller_owner, caller_param, caller_idx_param, has_const_idx, const_idx, req, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_param_index_bounds(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    machine_idx: u32,
+    collection_val: u32,
+    index_val: u32,
+    carrier: |cverdict|::Interval,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    current: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    transition {
+        !carrier.known || machine_idx == 0u32 || program.param_field_bound_count == 0u64 || program.param_field_bound_count > program.param_field_bounds.length ->
+            current,
+        |lpir|::param_field_bound_index_ready(program) -> {
+            let owner: u64 = (machine_idx as u64) - 1u64;
+            scan_idx_bounds_indexed(
+                program,
+                block_idx,
+                owner,
+                collection_val,
+                index_val,
+                carrier,
+                verdict,
+                current,
+                |lpir|::first_param_field_bound_for_owner(program, owner),
+                program.param_field_bound_count
+            )
+        },
+        _ -> scan_idx_bounds(program, block_idx, (machine_idx as u64) - 1u64, collection_val, index_val, carrier, verdict, current, 0u64)
+    }
+
+    machine step_parent(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        current_val: u32,
+        expected_offset: u32
+    ) -> u32 {
+        let resolved: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, current_val);
+        let slot: u64 = (resolved as u64) -| 1u64;
+        transition resolved == 0u32 || slot >= program.insts.length {
+            true -> 0u32,
+            false -> {
+                let step_inst: |lpir|::LoweredInst = program.insts[slot];
+                match step_inst.op == |lpir|::OP_FIELD_READ && step_inst.imm_u64 == 0u64 && step_inst.arg_b == expected_offset {
+                    true -> step_inst.arg_a,
+                    false -> 0u32
+                }
+            }
+        }
+    }
+
+    machine walk_collection(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        current_val: u32,
+        bound: |lpir|::ParameterFieldBound,
+        step: u64
+    ) -> bool
+        requires step <= bound.depth && bound.depth <= bound.offsets.length
+        terminates by bound.depth - step {
+        transition step == bound.depth {
+            true -> |field_bounds|::root_param_local_of_val(program, current_val) == bound.param_local,
+            false -> {
+                let parent_val: u32 = step_parent(program, block_idx, current_val, bound.offsets[step]);
+                transition parent_val == 0u32 {
+                    true -> false,
+                    false -> walk_collection(program, block_idx, parent_val, bound, step + 1u64)
+                }
+            }
+        }
+    }
+
+    machine apply_one_idx_bound(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        owner: u64,
+        collection_val: u32,
+        index_val: u32,
+        carrier: |cverdict|::Interval,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        acc: |cverdict|::Interval,
+        bound: |lpir|::ParameterFieldBound
+    ) -> |cverdict|::Interval {
+        let idx_slot: u64 = (index_val as u64) -| 1u64;
+        let idx_ok: bool = match bound.index_param != 0u32 {
+            true -> |field_bounds|::root_param_local_of_val(program, index_val) == bound.index_param,
+            false ->
+                index_val > 0u32 && idx_slot < verdict.ranges.length && verdict.ranges[idx_slot].known && verdict.ranges[idx_slot].minimum == (bound.index_const as i128)
+                    && verdict.ranges[idx_slot].maximum == (bound.index_const as i128)
+        };
+        let matches_idx: bool = bound.has_index && bound.owner == owner && bound.depth >= 1u64 && bound.depth <= bound.offsets.length && (bound.lower
+            || bound.upper) && idx_ok && walk_collection(program, block_idx, collection_val, bound, 0u64);
+        match matches_idx {
+            false -> acc,
+            true -> {
+                let base: |cverdict|::Interval = match acc.known {
+                    true -> acc,
+                    false -> carrier
+                };
+                let ep: i128 = bound.endpoint as i128;
+                let lower_bound: i128 = match bound.strict {
+                    true -> ep + 1i128,
+                    false -> ep
+                };
+                let upper_bound: i128 = match bound.strict {
+                    true -> ep - 1i128,
+                    false -> ep
+                };
+                let lo: i128 = match bound.lower && lower_bound > base.minimum {
+                    true -> lower_bound,
+                    false -> base.minimum
+                };
+                let hi: i128 = match bound.upper && upper_bound < base.maximum {
+                    true -> upper_bound,
+                    false -> base.maximum
+                };
+                match lo <= hi {
+                    true -> |cverdict|::Interval { known: true, minimum: lo, maximum: hi },
+                    false -> acc
+                }
+            }
+        }
+    }
+
+    machine scan_idx_bounds_indexed(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        owner: u64,
+        collection_val: u32,
+        index_val: u32,
+        carrier: |cverdict|::Interval,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        acc: |cverdict|::Interval,
+        slot_one_based: u64,
+        budget: u64
+    ) -> |cverdict|::Interval
+        terminates by budget {
+        transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
+            true -> acc,
+            false -> {
+                let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[slot_one_based - 1u64];
+                let next: |cverdict|::Interval = apply_one_idx_bound(program, block_idx, owner, collection_val, index_val, carrier, verdict, acc, bound);
+                scan_idx_bounds_indexed(
+                    program,
+                    block_idx,
+                    owner,
+                    collection_val,
+                    index_val,
+                    carrier,
+                    verdict,
+                    next,
+                    |lpir|::next_param_field_bound_for_owner(program, slot_one_based),
+                    budget - 1u64
+                )
+            }
+        }
+    }
+
+    machine scan_idx_bounds(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        owner: u64,
+        collection_val: u32,
+        index_val: u32,
+        carrier: |cverdict|::Interval,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        acc: |cverdict|::Interval,
+        index: u64
+    ) -> |cverdict|::Interval
+        requires index <= program.param_field_bound_count && program.param_field_bound_count <= program.param_field_bounds.length
+        terminates by program.param_field_bound_count - index {
+        transition index == program.param_field_bound_count {
+            true -> acc,
+            false -> {
+                let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[index];
+                let next: |cverdict|::Interval = apply_one_idx_bound(program, block_idx, owner, collection_val, index_val, carrier, verdict, acc, bound);
+                scan_idx_bounds(program, block_idx, owner, collection_val, index_val, carrier, verdict, next, index + 1u64)
+            }
+        }
+    }
+}

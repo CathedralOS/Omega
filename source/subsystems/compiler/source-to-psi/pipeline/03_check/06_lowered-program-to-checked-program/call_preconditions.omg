@@ -1,0 +1,953 @@
+use entry_guards.omg as guards;
+use proofs/bounds/branch_bounds.omg;
+use proofs/bounds/integer_bounds.omg;
+use field_restoration.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
+use check_workspace.omg;
+use layout_queries.omg;
+use index_bounds.omg;
+use field_bounds.omg;
+use parameter_indices.omg;
+
+// Check the same normalized entry range that seeds the callee. SSA uses
+// must already have passed the ordinary argument list and dominance checks.
+machine check_preconditions(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    callee_id: u32,
+    base: u32,
+    block: u64,
+    machine_idx: u32,
+    block_idx: u32,
+    inst_id: u32,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+) {
+    let index: u64 = callee_id as u64;
+    transition {
+        !|cverdict|::is_ok(verdict) -> {},
+        index == 0 || index > program.machines.length || index > program.residual_requires.length ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, callee_id),
+        program.residual_requires[index - 1] || block >= workspace.dominators.length || !|guards|::admits(block_idx, machine_idx, program, typed, verdict, @workspace.history, |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative, program.guard_count) ->
+            refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id, 0),
+        _ -> {
+            let target: |lpir|::LoweredMachine = program.machines[index - 1];
+            transition target.param_count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count) {
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, callee_id),
+                true -> {
+                    prove(program, typed, base, callee_id, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, workspace, verdict);
+                    match |lpir|::comparison_index_ready(program) {
+                        true ->
+                            prove_comparisons_chain(
+                                program,
+                                typed,
+                                workspace,
+                                block,
+                                base,
+                                index - 1,
+                                machine_idx,
+                                block_idx,
+                                inst_id,
+                                |lpir|::first_comparison_for_owner(program, index - 1),
+                                |lpir|::MAX_PARAMETER_COMPARISONS,
+                                verdict
+                            ),
+                        false ->
+                            prove_comparisons(
+                                program,
+                                typed,
+                                workspace,
+                                block,
+                                base,
+                                index - 1,
+                                machine_idx,
+                                block_idx,
+                                inst_id,
+                                program.comparison_count,
+                                verdict
+                            )
+                    };
+                    match |lpir|::param_field_bound_index_ready(program) {
+                        true ->
+                            prove_param_field_bounds_indexed(
+                                program,
+                                typed,
+                                workspace,
+                                base,
+                                index - 1,
+                                callee_id,
+                                machine_idx,
+                                block_idx,
+                                inst_id,
+                                |lpir|::first_param_field_bound_for_owner(program, index - 1),
+                                program.param_field_bound_count,
+                                verdict
+                            ),
+                        false ->
+                            prove_param_field_bounds(
+                                program,
+                                typed,
+                                workspace,
+                                base,
+                                index - 1,
+                                callee_id,
+                                machine_idx,
+                                block_idx,
+                                inst_id,
+                                program.param_field_bound_count,
+                                verdict
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine refuse(
+        verdict: @mutable |cverdict|::CheckedProgramVerdict,
+        caller: u32,
+        block: u32,
+        instruction: u32,
+        callee: u32,
+        related: u32,
+        range_parameter: u64
+    ) {
+        transition |cverdict|::is_ok(verdict) {
+            false -> {},
+            true -> {
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, caller, block, instruction, related);
+                verdict.refusal.evidence = |cverdict|::RefusalEvidence::Requires { callee: callee, range_parameter: range_parameter };
+            }
+        }
+    }
+
+    machine prove_comparisons_chain(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
+        base: u32,
+        owner: u64,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        slot_one_based: u64,
+        fuel: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        terminates by fuel {
+        transition {
+            slot_one_based == 0u64 || !|cverdict|::is_ok(verdict) -> {},
+            fuel == 0u64 || slot_one_based > program.comparisons.length || owner >= program.machines.length ->
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
+            _ -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
+                let target: |lpir|::LoweredMachine = program.machines[owner];
+                let left: u32 = actual(program, typed, target, pair.left, pair.left_length, pair.carrier, base);
+                let right: u32 = actual(program, typed, target, pair.right, pair.right_length, pair.carrier, base);
+                match comparison_holds(
+                        program,
+                        typed,
+                        workspace,
+                        machine_idx,
+                        block,
+                        pair.carrier,
+                        pair.relation,
+                        left,
+                        pair.left_length,
+                        right,
+                        pair.right_length,
+                        verdict
+                    ) {
+                    true -> |check_workspace|::record_discharged_obligation(verdict),
+                    false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
+                };
+                prove_comparisons_chain(
+                    program,
+                    typed,
+                    workspace,
+                    block,
+                    base,
+                    owner,
+                    machine_idx,
+                    block_idx,
+                    inst_id,
+                    |lpir|::next_comparison_for_owner(program, slot_one_based),
+                    fuel - 1u64,
+                    verdict
+                )
+            }
+        }
+    }
+
+    machine prove_one_param_field_bound(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        base: u32,
+        owner: u64,
+        callee_id: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        bound: |lpir|::ParameterFieldBound,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires owner < program.machines.length {
+        match {
+            bound.owner >= (program.machine_count as u64) -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
+            bound.owner == owner -> {
+                let target: |lpir|::LoweredMachine = program.machines[owner];
+                let p_start: u64 = target.param_start as u64;
+                let p_count: u64 = target.param_count as u64;
+                let p_id: u64 = bound.param_local as u64;
+                let p_slot: u64 = p_id -| 1u64;
+                let valid_param: bool = p_id > 0u64 && p_slot >= p_start && p_slot -| p_start < p_count;
+                let arg_idx: u64 = (base as u64) +| (p_slot -| p_start);
+                let holds: bool = match valid_param && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                    false -> false,
+                    true ->
+                        match bound.has_index {
+                            false ->
+                                |field_bounds|::param_field_bound_holds(
+                                    program,
+                                    typed,
+                                    block_idx,
+                                    machine_idx,
+                                    inst_id,
+                                    workspace,
+                                    verdict,
+                                    program.args[arg_idx],
+                                    bound
+                                ),
+                            true -> {
+                                let idx_id: u64 = bound.index_param as u64;
+                                let idx_slot: u64 = idx_id -| 1u64;
+                                let idx_arg_idx: u64 = (base as u64) +| (idx_slot -| p_start);
+                                let idx_val: u32 = match bound.index_param == 0u32 {
+                                    true -> 0u32,
+                                    false ->
+                                        match idx_id > 0u64 && idx_slot >= p_start && idx_slot -| p_start < p_count && idx_arg_idx < (program.arg_count as u64)
+                                                && idx_arg_idx < program.args.length {
+                                            true -> program.args[idx_arg_idx],
+                                            false -> 0u32
+                                        }
+                                };
+                                match bound.index_param != 0u32 && idx_val == 0u32 {
+                                    true -> false,
+                                    false ->
+                                        |parameter_indices|::param_index_bound_holds(
+                                            program,
+                                            block_idx,
+                                            machine_idx,
+                                            workspace,
+                                            verdict,
+                                            program.args[arg_idx],
+                                            idx_val,
+                                            bound
+                                        )
+                                }
+                            }
+                        }
+                };
+                match holds {
+                    true -> {},
+                    false -> refuse(verdict, machine_idx, block_idx, inst_id, callee_id, bound.param_local, 0)
+                };
+            },
+            _ -> {}
+        }
+    }
+
+    machine prove_param_field_bounds_indexed(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        base: u32,
+        owner: u64,
+        callee_id: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        slot_one_based: u64,
+        budget: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        terminates by budget {
+        transition {
+            slot_one_based == 0u64 || budget == 0u64 || !|cverdict|::is_ok(verdict) -> {},
+            slot_one_based > program.param_field_bounds.length || owner >= program.machines.length ->
+                refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
+            _ -> {
+                let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[slot_one_based - 1u64];
+                prove_one_param_field_bound(program, typed, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
+                prove_param_field_bounds_indexed(
+                    program,
+                    typed,
+                    workspace,
+                    base,
+                    owner,
+                    callee_id,
+                    machine_idx,
+                    block_idx,
+                    inst_id,
+                    |lpir|::next_param_field_bound_for_owner(program, slot_one_based),
+                    budget - 1u64,
+                    verdict
+                )
+            }
+        }
+    }
+
+    machine prove_param_field_bounds(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        base: u32,
+        owner: u64,
+        callee_id: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        remaining: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        terminates by remaining {
+        transition {
+            remaining == 0u64 || !|cverdict|::is_ok(verdict) -> {},
+            remaining > program.param_field_bounds.length || owner >= program.machines.length ->
+                refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
+            _ -> {
+                let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[remaining - 1u64];
+                prove_one_param_field_bound(program, typed, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
+                prove_param_field_bounds(program, typed, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, remaining - 1u64, verdict)
+            }
+        }
+    }
+
+    machine prove_comparisons(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
+        base: u32,
+        owner: u64,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        remaining: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        terminates by remaining {
+        transition {
+            remaining == 0 || !|cverdict|::is_ok(verdict) -> {},
+            remaining > program.comparisons.length || owner >= program.machines.length ->
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
+            _ -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1];
+                match {
+                    pair.owner >= (program.machine_count as u64) ->
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
+                    pair.owner == owner -> {
+                        let target: |lpir|::LoweredMachine = program.machines[owner];
+                        let left: u32 = actual(program, typed, target, pair.left, pair.left_length, pair.carrier, base);
+                        let right: u32 = actual(program, typed, target, pair.right, pair.right_length, pair.carrier, base);
+                        match comparison_holds(
+                                program,
+                                typed,
+                                workspace,
+                                machine_idx,
+                                block,
+                                pair.carrier,
+                                pair.relation,
+                                left,
+                                pair.left_length,
+                                right,
+                                pair.right_length,
+                                verdict
+                            ) {
+                            true -> |check_workspace|::record_discharged_obligation(verdict),
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left, 0)
+                        };
+                    },
+                    _ -> {}
+                };
+                prove_comparisons(program, typed, workspace, block, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
+            }
+        }
+    }
+
+    machine actual(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: |lpir|::LoweredMachine,
+        local: u32,
+        is_length: bool,
+        carrier: u32,
+        base: u32
+    ) -> u32 {
+        let id: u64 = local as u64;
+        let start: u64 = target.param_start as u64;
+        transition {
+            id <= start || id > start + (target.param_count as u64) || id > program.locals.length || id >(program.local_count as u64) -> |lpir|::VALUE_NONE,
+            id == 0 || !program.locals[id - 1].is_param -> |lpir|::VALUE_NONE,
+            !is_length && program.locals[id - 1].type_id != carrier -> |lpir|::VALUE_NONE,
+            is_length && |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[id - 1].type_id)) != |tside|::TY_KIND_SLICE ->
+                |lpir|::VALUE_NONE,
+            _ -> {
+                let argument: u64 = (base as u64) + (id - 1 - start);
+                transition argument < program.args.length && argument < (program.arg_count as u64) {
+                    false -> |lpir|::VALUE_NONE,
+                    true -> checked_actual(program, typed, program.args[argument], is_length, carrier)
+                }
+            }
+        }
+    }
+
+    machine checked_actual(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        value: u32,
+        is_length: bool,
+        carrier: u32
+    ) -> u32 {
+        transition value == |lpir|::VALUE_NONE {
+            true -> |lpir|::VALUE_NONE,
+            false -> {
+                let slot: u64 = (value - 1) as u64;
+                transition slot < program.insts.length && slot < (program.inst_count as u64) {
+                    false -> |lpir|::VALUE_NONE,
+                    true ->
+                        match is_length {
+                            false ->
+                                match program.insts[slot].type_id == carrier {
+                                    true -> value,
+                                    false -> |lpir|::VALUE_NONE
+                                },
+                            true ->
+                                match |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.insts[slot].type_id)) == |tside|::TY_KIND_SLICE {
+                                    true -> value,
+                                    false -> |lpir|::VALUE_NONE
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    // An immutable binding equals itself. For independent values the
+    // relation must hold for every pair in the two checked intervals.
+    machine comparison_holds(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        caller_machine_idx: u32,
+        block: u64,
+        carrier: u32,
+        relation: |lpir|::ParameterRelation,
+        left: u32,
+        left_length: bool,
+        right: u32,
+        right_length: bool,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool {
+        let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+        let allow_scalar_window: bool = carrier == |tside|::TYPE_U64;
+        let resolved_left: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(program, verdict, left, left_length, allow_scalar_window);
+        let resolved_right: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(
+            program,
+            verdict,
+            right,
+            right_length,
+            allow_scalar_window
+        );
+        let eff_left: u32 = resolved_left.value;
+        let eff_left_length: bool = resolved_left.is_length;
+        let eff_right: u32 = resolved_right.value;
+        let eff_right_length: bool = resolved_right.is_length;
+        let a: u64 = eff_left as u64;
+        let b: u64 = eff_right as u64;
+        let left_local: u32 = match eff_left_length {
+            true -> |branch_bounds|::stable_collection_local(program, typed, eff_left),
+            false -> |branch_bounds|::stable_local(program, eff_left)
+        };
+        let right_local: u32 = match eff_right_length {
+            true -> |branch_bounds|::stable_collection_local(program, typed, eff_right),
+            false -> |branch_bounds|::stable_local(program, eff_right)
+        };
+        let a_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_left) as u64;
+        let b_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_right) as u64;
+        let same_measured_eq: bool = (!eff_left_length && eff_right_length && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
+            && |index_bounds|::same_collection_source(program, typed, workspace, program.insts[a_init - 1].arg_a, eff_right)) || (eff_left_length
+            && !eff_right_length && b_init > 0 && b_init <= program.insts.length && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
+            && |index_bounds|::same_collection_source(program, typed, workspace, program.insts[b_init - 1].arg_a, eff_left)) || (!eff_left_length
+            && !eff_right_length && a_init > 0 && a_init <= program.insts.length && b_init > 0 && b_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
+            && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH && |index_bounds|::same_collection_source(
+            program,
+            typed,
+            workspace,
+            program.insts[a_init - 1].arg_a,
+            program.insts[b_init - 1].arg_a
+        ));
+        let sum_le_right: bool = match (relation in |lpir|::ParameterRelation::LessOrEqual || relation in |lpir|::ParameterRelation::Less) && !eff_left_length
+                && block < workspace.dominators.length && a_init > 0 && a_init <= program.insts.length && (a_init - 1) < verdict.exact_arithmetic_proved.length
+                && verdict.exact_arithmetic_proved[a_init - 1] && program.insts[a_init - 1].op == |lpir|::OP_ADD && program.insts[a_init - 1].imm_u64 == 0u64
+                && program.insts[a_init - 1].type_id == carrier {
+            false -> false,
+            true -> {
+                let add_a: u32 = program.insts[a_init - 1].arg_a;
+                let add_b: u32 = program.insts[a_init - 1].arg_b;
+                let want_strict: bool = relation in |lpir|::ParameterRelation::Less;
+                let by_guard: bool = !want_strict && !eff_right_length && |guards|::sum_bounded_by(
+                    program,
+                    verdict,
+                    caller_machine_idx,
+                    carrier,
+                    add_a,
+                    add_b,
+                    eff_right,
+                    @workspace.branches[..],
+                    @workspace.dominators[block].positive,
+                    @workspace.dominators[block].negative
+                );
+                let direct_diff: |branch_bounds|::DifferenceBound = match !by_guard && right_local != |lpir|::LOCAL_NONE {
+                    true ->
+                        |branch_bounds|::branch_difference_bound(
+                            program,
+                            typed,
+                            verdict,
+                            carrier,
+                            @workspace.branches[..],
+                            @workspace.dominators[block].positive,
+                            @workspace.dominators[block].negative,
+                            add_a,
+                            add_b,
+                            want_strict,
+                            right_local,
+                            eff_right_length
+                        ),
+                    false -> |branch_bounds|::DifferenceBound { .. }
+                };
+                let any_diff: |branch_bounds|::DifferenceBound = match !by_guard && !direct_diff.proved && right_local != |lpir|::LOCAL_NONE {
+                    true ->
+                        |branch_bounds|::branch_difference_bound(
+                            program,
+                            typed,
+                            verdict,
+                            carrier,
+                            @workspace.branches[..],
+                            @workspace.dominators[block].positive,
+                            @workspace.dominators[block].negative,
+                            add_a,
+                            add_b,
+                            want_strict,
+                            0u32,
+                            false
+                        ),
+                    false -> |branch_bounds|::DifferenceBound { .. }
+                };
+                by_guard || direct_diff.proved || (any_diff.proved && any_diff.upper_local != 0u32 && inherited_comparison(
+                    program,
+                    caller_machine_idx,
+                    carrier,
+                    |lpir|::ParameterRelation::LessOrEqual,
+                    any_diff.upper_local,
+                    any_diff.upper_is_length,
+                    right_local,
+                    eff_right_length
+                ))
+            }
+        };
+        let sub_le_right: bool = match (relation in |lpir|::ParameterRelation::LessOrEqual || relation in |lpir|::ParameterRelation::Less) && !eff_left_length
+                && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_SUB && program.insts[a_init - 1].type_id == carrier {
+            false -> false,
+            true -> {
+                let sub_row: |lpir|::LoweredInst = program.insts[a_init - 1];
+                let sub_exact: bool = (sub_row.imm_u64 == 0u64 || sub_row.imm_u64 == 3u64) && (a_init - 1) < verdict.exact_arithmetic_proved.length
+                    && verdict.exact_arithmetic_proved[a_init - 1];
+                let sub_sat: bool = sub_row.imm_u64 == 2u64;
+                match sub_exact || sub_sat {
+                    false -> false,
+                    true -> {
+                        let sub_lhs: u32 = sub_row.arg_a;
+                        let sub_lhs_init: u64 = |branch_bounds|::unique_immutable_init(program, sub_lhs) as u64;
+                        let sub_lhs_is_len: bool = sub_lhs_init > 0u64 && sub_lhs_init <= program.insts.length && program.insts[sub_lhs_init - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
+                        let sub_lhs_local: u32 = match sub_lhs_is_len {
+                            true -> |branch_bounds|::stable_collection_local(program, typed, program.insts[sub_lhs_init - 1u64].arg_a),
+                            false -> |branch_bounds|::stable_local(program, sub_lhs)
+                        };
+                        let lhs_le_right: bool = (!eff_right_length && !sub_lhs_is_len && (sub_lhs == eff_right || (sub_lhs_local != |lpir|::LOCAL_NONE
+                            && sub_lhs_local == right_local))) || (eff_right_length && sub_lhs_is_len && sub_lhs_local != |lpir|::LOCAL_NONE && sub_lhs_local == right_local)
+                            || (sub_lhs_local != |lpir|::LOCAL_NONE && right_local != |lpir|::LOCAL_NONE && inherited_comparison(
+                            program,
+                            caller_machine_idx,
+                            carrier,
+                            |lpir|::ParameterRelation::LessOrEqual,
+                            sub_lhs_local,
+                            sub_lhs_is_len,
+                            right_local,
+                            eff_right_length
+                        ));
+                        match relation in |lpir|::ParameterRelation::LessOrEqual {
+                            true -> lhs_le_right,
+                            false -> {
+                                let rhs_pos: bool = sub_exact && sub_row.arg_b > 0u32 && (sub_row.arg_b as u64) <= verdict.ranges.length && verdict.ranges[(sub_row.arg_b as u64) - 1u64].known
+                                    && verdict.ranges[(sub_row.arg_b as u64) - 1u64].minimum >= 1i128;
+                                let lhs_lt_right: bool = sub_lhs_local != |lpir|::LOCAL_NONE && right_local != |lpir|::LOCAL_NONE && inherited_comparison(
+                                    program,
+                                    caller_machine_idx,
+                                    carrier,
+                                    |lpir|::ParameterRelation::Less,
+                                    sub_lhs_local,
+                                    sub_lhs_is_len,
+                                    right_local,
+                                    eff_right_length
+                                );
+                                (rhs_pos && lhs_le_right) || lhs_lt_right
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        transition {
+            |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
+                false,
+            left_length && right_length && carrier != |tside|::TYPE_U64 -> false,
+            a == 0 || b == 0 || a > |cverdict|::MAX_CHECKED_VALUES || b > |cverdict|::MAX_CHECKED_VALUES -> false,
+            relation in |lpir|::ParameterRelation::Equal && !eff_left_length && !eff_right_length && |guards|::payload_equal(program, typed, verdict, eff_left, eff_right) ->
+                true,
+            same_measured_eq -> !(relation in |lpir|::ParameterRelation::Less),
+            sum_le_right || sub_le_right -> true,
+            eff_left_length == eff_right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
+                !(relation in |lpir|::ParameterRelation::Less),
+            inherited_comparison(program, caller_machine_idx, carrier, relation, left_local, eff_left_length, right_local, eff_right_length) -> true,
+            _ -> {
+                let first: |cverdict|::Interval = match eff_left_length {
+                    true -> workspace.collection_lengths[a - 1],
+                    false -> verdict.ranges[a - 1]
+                };
+                let second: |cverdict|::Interval = match eff_right_length {
+                    true -> workspace.collection_lengths[b - 1],
+                    false -> verdict.ranges[b - 1]
+                };
+                // Collection lengths retain their full range even beside a narrower formal.
+                let scalar_limit: i128 = |s6_kb|::all_bits_u64(width) as i128;
+                let length_limit: i128 = |s6_kb|::all_bits_u64(64) as i128;
+                transition {
+                    !first.known || !second.known || first.minimum > first.maximum || second.minimum > second.maximum -> false,
+                    first.minimum < 0 || second.minimum < 0 || first.maximum >(match left_length { true -> length_limit, false -> scalar_limit }) || second.maximum >(match right_length { true -> length_limit, false -> scalar_limit }) ->
+                        false,
+                    _ ->
+                        match relation {
+                            |lpir|::ParameterRelation::Equal ->
+                                first.minimum == first.maximum && second.minimum == second.maximum && first.minimum == second.minimum,
+                            |lpir|::ParameterRelation::Less ->
+                                first.maximum < second.minimum || guarded(
+                                    program,
+                                    typed,
+                                    workspace,
+                                    block,
+                                    eff_left,
+                                    eff_left_length,
+                                    eff_right,
+                                    eff_right_length,
+                                    true,
+                                    verdict
+                                ),
+                            |lpir|::ParameterRelation::LessOrEqual ->
+                                first.maximum <= second.minimum || guarded(
+                                    program,
+                                    typed,
+                                    workspace,
+                                    block,
+                                    eff_left,
+                                    eff_left_length,
+                                    eff_right,
+                                    eff_right_length,
+                                    false,
+                                    verdict
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine inherited_comparison(
+        program: @|lpir|::LoweredProgram,
+        caller_machine_idx: u32,
+        carrier: u32,
+        relation: |lpir|::ParameterRelation,
+        left_local: u32,
+        left_length: bool,
+        right_local: u32,
+        right_length: bool
+    ) -> bool {
+        transition caller_machine_idx == 0u32 || left_local == |lpir|::LOCAL_NONE || right_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
+                || program.comparison_count > program.comparisons.length {
+            true -> false,
+            false -> {
+                transition |lpir|::comparison_index_ready(program) {
+                    true ->
+                        scan_caller_chain(
+                            program,
+                            carrier,
+                            relation,
+                            left_local,
+                            left_length,
+                            right_local,
+                            right_length,
+                            |lpir|::first_comparison_for_owner(program, (caller_machine_idx - 1u32) as u64),
+                            |lpir|::MAX_PARAMETER_COMPARISONS
+                        ),
+                    false ->
+                        scan_caller(
+                            program,
+                            (caller_machine_idx - 1u32) as u64,
+                            carrier,
+                            relation,
+                            left_local,
+                            left_length,
+                            right_local,
+                            right_length,
+                            program.comparison_count
+                        )
+                }
+            }
+        }
+
+        machine scan_caller_chain(
+            program: @|lpir|::LoweredProgram,
+            carrier: u32,
+            relation: |lpir|::ParameterRelation,
+            left_local: u32,
+            left_length: bool,
+            right_local: u32,
+            right_length: bool,
+            slot_one_based: u64,
+            fuel: u64
+        ) -> bool
+            terminates by fuel {
+            transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
+                true -> false,
+                false -> {
+                    let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
+                    let direct_match: bool = pair.carrier == carrier && pair.left == left_local && pair.right == right_local && pair.left_length == left_length
+                        && pair.right_length == right_length;
+                    let sym_eq: bool = pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local
+                        && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
+                    let entails: bool = match relation {
+                        |lpir|::ParameterRelation::Equal -> (direct_match && pair.relation in |lpir|::ParameterRelation::Equal) || sym_eq,
+                        |lpir|::ParameterRelation::Less -> direct_match && pair.relation in |lpir|::ParameterRelation::Less,
+                        |lpir|::ParameterRelation::LessOrEqual -> direct_match || sym_eq
+                    };
+                    transition entails {
+                        true -> true,
+                        false ->
+                            scan_caller_chain(
+                                program,
+                                carrier,
+                                relation,
+                                left_local,
+                                left_length,
+                                right_local,
+                                right_length,
+                                |lpir|::next_comparison_for_owner(program, slot_one_based),
+                                fuel - 1u64
+                            )
+                    }
+                }
+            }
+        }
+
+        machine scan_caller(
+            program: @|lpir|::LoweredProgram,
+            owner: u64,
+            carrier: u32,
+            relation: |lpir|::ParameterRelation,
+            left_local: u32,
+            left_length: bool,
+            right_local: u32,
+            right_length: bool,
+            remaining: u64
+        ) -> bool
+            requires remaining <= program.comparisons.length
+            terminates by remaining {
+            transition remaining == 0u64 {
+                true -> false,
+                false -> {
+                    let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
+                    let direct_match: bool = pair.owner == owner && pair.carrier == carrier && pair.left == left_local && pair.right == right_local
+                        && pair.left_length == left_length && pair.right_length == right_length;
+                    let sym_eq: bool = pair.owner == owner && pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local
+                        && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
+                    let entails: bool = match relation {
+                        |lpir|::ParameterRelation::Equal -> (direct_match && pair.relation in |lpir|::ParameterRelation::Equal) || sym_eq,
+                        |lpir|::ParameterRelation::Less -> direct_match && pair.relation in |lpir|::ParameterRelation::Less,
+                        |lpir|::ParameterRelation::LessOrEqual -> direct_match || sym_eq
+                    };
+                    transition entails {
+                        true -> true,
+                        false -> scan_caller(program, owner, carrier, relation, left_local, left_length, right_local, right_length, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    // A dominating edge can order the two arguments even when their
+    // independent intervals overlap. Only reuse immutable bindings (or
+    // immutable slice-length parameters).
+    machine guarded(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        block: u64,
+        left: u32,
+        left_length: bool,
+        right: u32,
+        right_length: bool,
+        strict: bool,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool {
+        let a: |branch_bounds|::Operand = match left_length {
+            true -> |branch_bounds|::Operand {
+                    local: |branch_bounds|::stable_collection_local(program, typed, left),
+                    ..
+                },
+            false -> |branch_bounds|::operand(program, typed, verdict, left)
+        };
+        let b: |branch_bounds|::Operand = match right_length {
+            true -> |branch_bounds|::Operand {
+                    local: |branch_bounds|::stable_collection_local(program, typed, right),
+                    ..
+                },
+            false -> |branch_bounds|::operand(program, typed, verdict, right)
+        };
+        let direct: bool = match block < workspace.dominators.length && a.local != 0u32 && b.local != 0u32 {
+            false -> false,
+            true -> {
+                let guard: |check_workspace|::Dominators = workspace.dominators[block];
+                let order: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, a, b);
+                !order.greater && (order.less || order.equal) && (!strict || !order.equal)
+            }
+        };
+        transition {
+            direct -> true,
+            strict || left_length || block >= workspace.dominators.length || b.local == 0u32 -> false,
+            _ -> {
+                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, left);
+                let u_slot: u64 = (unwrapped as u64) -| 1u64;
+                match unwrapped != 0u32 && u_slot < program.insts.length && program.insts[u_slot].op == |lpir|::OP_ADD {
+                    false -> false,
+                    true -> {
+                        let add_inst: |lpir|::LoweredInst = program.insts[u_slot];
+                        let a_slot: u64 = (add_inst.arg_a as u64) -| 1u64;
+                        let b_slot: u64 = (add_inst.arg_b as u64) -| 1u64;
+                        let base_val: u32 = match {
+                            add_inst.arg_b != 0u32 && b_slot < program.insts.length && (program.insts[b_slot].op == |lpir|::OP_CONST_UINT || program.insts[b_slot].op == |lpir|::OP_CONST_INT) && program.insts[b_slot].imm_u64 == 1u64 ->
+                                add_inst.arg_a,
+                            add_inst.arg_a != 0u32 && a_slot < program.insts.length && (program.insts[a_slot].op == |lpir|::OP_CONST_UINT || program.insts[a_slot].op == |lpir|::OP_CONST_INT) && program.insts[a_slot].imm_u64 == 1u64 ->
+                                add_inst.arg_b,
+                            _ -> 0u32
+                        };
+                        let base_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, base_val);
+                        match base_val != 0u32 && base_op.local != 0u32 {
+                            false -> false,
+                            true -> {
+                                let guard: |check_workspace|::Dominators = workspace.dominators[block];
+                                let order: |branch_bounds|::Order = |branch_bounds|::relative(
+                                    @workspace.branches[..],
+                                    @guard.positive,
+                                    @guard.negative,
+                                    base_op,
+                                    b
+                                );
+                                order.less && !order.equal && !order.greater
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prove(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        base: u32,
+        callee: u32,
+        first: u32,
+        count: u32,
+        offset: u32,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        workspace: @|check_workspace|::MachineCheckWorkspace,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        requires offset <= count
+        terminates by count - offset {
+        let argument: u64 = (base as u64) + (offset as u64);
+        let parameter: u64 = (first as u64) + (offset as u64);
+        transition {
+            offset == count || !|cverdict|::is_ok(verdict) -> {},
+            argument >= program.args.length || argument >= (program.arg_count as u64) || parameter >= program.locals.length || parameter >= (program.local_count as u64) || !program.locals[parameter].is_param ->
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, offset),
+            _ -> {
+                let actual: u32 = program.args[argument];
+                let slot: u64 = match actual == 0 {
+                    true -> |cverdict|::MAX_CHECKED_VALUES,
+                    false -> (actual - 1) as u64
+                };
+                // A shared reference cannot supply write authority, even when
+                // the parameter has no scalar entry predicate to discharge.
+                let formal: u32 = program.locals[parameter].type_id;
+                match |tside|::type_kind(@typed.pool, formal) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, formal) == |tside|::REF_ACCESS_MUTABLE {
+                    true -> {
+                        match slot < program.insts.length && |tside|::type_kind(@typed.pool, program.insts[slot].type_id) == |tside|::TY_KIND_REFERENCE
+                                && |tside|::type_data_b(@typed.pool, program.insts[slot].type_id) == |tside|::REF_ACCESS_MUTABLE {
+                            true -> {},
+                            false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, actual)
+                        };
+                    },
+                    false -> {}
+                };
+                let multiple: u64 = program.locals[parameter].entry_multiple;
+                match multiple != 0 {
+                    true -> {
+                        match slot < program.insts.length && program.insts[slot].type_id == program.locals[parameter].type_id && |field_restoration|::proves_multiple(
+                                multiple,
+                                actual as u64,
+                                @workspace.val_kb_mask[..],
+                                @workspace.val_kb_value[..]
+                            ) {
+                            true -> |check_workspace|::record_discharged_obligation(verdict),
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual, 0)
+                        }
+                    },
+                    false -> {}
+                };
+                match program.locals[parameter].entry_range {
+                    |lpir|::EntryRange::Unrestricted -> {},
+                    |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                        let param_is_slice: bool = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[parameter].type_id)) == |tside|::TY_KIND_SLICE;
+                        let proved: bool = match param_is_slice {
+                            true -> slot < |lpir|::MAX_LOWERED_INSTS && |integer_bounds|::within(workspace.collection_lengths[slot], minimum, maximum),
+                            false -> slot < |cverdict|::MAX_CHECKED_VALUES && |integer_bounds|::within(verdict.ranges[slot], minimum, maximum)
+                        };
+                        match proved {
+                            true -> |check_workspace|::record_discharged_obligation(verdict),
+                            false -> refuse(verdict, machine_idx, block_idx, inst_id, callee, actual, parameter + 1)
+                        };
+                    }
+                };
+                prove(program, typed, base, callee, first, count, offset + 1, machine_idx, block_idx, inst_id, workspace, verdict)
+            }
+        }
+    }
+}
