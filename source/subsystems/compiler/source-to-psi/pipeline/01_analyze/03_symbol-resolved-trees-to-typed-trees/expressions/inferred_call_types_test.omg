@@ -3,6 +3,7 @@ use expressions/inferred_constructor_arguments.omg as constructors;
 use types/type_declarations.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/declarations.omg;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 
@@ -103,6 +104,53 @@ public machine test_constructor_lengths_keep_only_their_own_spans()
     // An old, still-owned span cannot be presented as the staged suffix.
     check(|type_declarations|::finish_instance(owner, 0, 3, @mutable typed) == 0);
     check(typed.pool.args_count == 6 && typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_constructor_arguments_fit_one_parameter_page()
+    satisfies InferredArgumentTests::run
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let receiver: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, owner, 0, 0);
+    mutable inferred: |constructors|::Arguments;
+    inferred.owner = owner;
+    inferred.inferred = true;
+    inferred.parameters = |rel|::page_handle_span(0, |declarations|::TYPE_PARAMETER_CAPACITY as u32, 1);
+    check(inferred.selected.length == |declarations|::TYPE_PARAMETER_CAPACITY);
+    let length: u32 = |types|::intern_u64_argument(@mutable typed.pool, 4);
+    fill(@mutable inferred.selected[..], length, |declarations|::TYPE_PARAMETER_CAPACITY);
+    let applied: u32 = |constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0);
+    check(applied != |types|::TYPE_NONE && |types|::type_data_c(@typed.pool, applied) == inferred.parameters.count);
+    let used: u32 = typed.pool.args_count;
+    check(used == inferred.parameters.count && typed.pool.args[|declarations|::TYPE_PARAMETER_CAPACITY - 1] == length);
+
+    // An incomplete application must give back the entire staged prefix.
+    inferred.selected[|declarations|::TYPE_PARAMETER_CAPACITY - 1] = |types|::TYPE_NONE;
+    check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH && typed.pool.args_count == used);
+    typed.refusal = |types|::TypeRefusal { .. };
+    inferred.parameters.count = (|declarations|::TYPE_PARAMETER_CAPACITY + 1) as u32;
+    check(|constructors|::finish(@resolved, @mutable typed, @mutable inferred, receiver, 0, 0) == |types|::TYPE_NONE);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == used);
+
+    machine fill(
+        selected: @mutable [u32],
+        value: u32,
+        remaining: u64
+    )
+        requires remaining <= selected.length
+        terminates by remaining {
+        transition remaining == 0 {
+            true -> {},
+            false -> {
+                selected[remaining - 1] = value;
+                fill(selected, value, remaining - 1)
+            }
+        }
+    }
 }
 
 public machine test_const_generic_call_inference_and_array_equation_twins()
