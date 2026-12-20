@@ -434,6 +434,7 @@ public machine admits(
     call: |ir|::LoweredInst,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
     remaining: u64
 ) -> bool {
     match call.arg_a > 0u32 && remaining == program.guard_count && |ir|::guard_index_ready(program) {
@@ -448,10 +449,11 @@ public machine admits(
                 call,
                 branches,
                 positive,
+                negative,
                 |ir|::first_guard_for_machine(program, call.arg_a),
                 program.guard_count
             ),
-        false -> scan_linear(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, remaining)
+        false -> scan_linear(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, negative, remaining)
     }
 
     machine guard_proved(
@@ -464,6 +466,7 @@ public machine admits(
         call: |ir|::LoweredInst,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
         guard: |ir|::EntryGuard
     ) -> bool {
         guard.machine_id != call.arg_a || match guard.predicate {
@@ -482,7 +485,8 @@ public machine admits(
                     l_arg,
                     u_arg,
                     branches,
-                    positive
+                    positive,
+                    negative
                 )
             },
             |ir|::ScalarGuard::Alternative { first, first_max, second, second_max } -> {
@@ -522,6 +526,7 @@ public machine admits(
         call: |ir|::LoweredInst,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
         slot_one_based: u64,
         budget: u64
     ) -> bool
@@ -530,7 +535,7 @@ public machine admits(
             true -> true,
             false -> {
                 let guard: |ir|::EntryGuard = program.guards[slot_one_based - 1u64];
-                transition guard_proved(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, guard) {
+                transition guard_proved(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, negative, guard) {
                     false -> false,
                     true ->
                         scan_indexed(
@@ -543,6 +548,7 @@ public machine admits(
                             call,
                             branches,
                             positive,
+                            negative,
                             |ir|::next_guard_for_machine(program, slot_one_based),
                             budget - 1u64
                         )
@@ -561,6 +567,7 @@ public machine admits(
         call: |ir|::LoweredInst,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
         remaining: u64
     ) -> bool
         terminates by remaining {
@@ -569,9 +576,9 @@ public machine admits(
             remaining > program.guards.length -> false,
             _ -> {
                 let guard: |ir|::EntryGuard = program.guards[remaining - 1];
-                transition guard_proved(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, guard) {
+                transition guard_proved(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, negative, guard) {
                     false -> false,
-                    true -> scan_linear(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, remaining - 1)
+                    true -> scan_linear(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, negative, remaining - 1)
                 }
             }
         }
@@ -921,8 +928,10 @@ machine is_sub_of(
     lower: u32
 ) -> bool {
     let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+    let slot: u64 = (unwrapped as u64) -| 1u64;
     let row: |ir|::LoweredInst = instruction(program, unwrapped);
-    row.op == |ir|::OP_SUB && row.type_id == carrier && same_scalar_operand(program, verdict, row.arg_a, upper) && same_scalar_operand(
+    unwrapped != 0u32 && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] && row.op == |ir|::OP_SUB && (row.imm_u64 == 0u64
+        || row.imm_u64 == 3u64) && row.type_id == carrier && same_scalar_operand(program, verdict, row.arg_a, upper) && same_scalar_operand(
         program,
         verdict,
         row.arg_b,
@@ -939,6 +948,7 @@ machine branch_proves_difference(
     upper_id: u32,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
     remaining: u64
 ) -> bool
     terminates by remaining {
@@ -946,17 +956,35 @@ machine branch_proves_difference(
         true -> false,
         false -> {
             let slot: u64 = remaining - 1u64;
-            transition slot < branches.length && |bounds|::has_block(positive, slot) {
-                false -> branch_proves_difference(program, verdict, carrier, val_id, lower_id, upper_id, branches, positive, slot),
+            let yes: bool = slot < branches.length && |bounds|::has_block(positive, slot);
+            let no: bool = slot < branches.length && |bounds|::has_block(negative, slot);
+            transition slot < branches.length && yes != no {
+                false -> branch_proves_difference(program, verdict, carrier, val_id, lower_id, upper_id, branches, positive, negative, slot),
                 true -> {
                     let edge: |bounds|::Branch = branches[slot];
-                    let direct: bool = (edge.op == |ir|::OP_LE || edge.op == |ir|::OP_LT) && same_scalar_operand(program, verdict, edge.left_value, val_id)
-                        && is_sub_of(program, verdict, edge.right_value, carrier, upper_id, lower_id);
-                    let reversed: bool = (edge.op == |ir|::OP_GE || edge.op == |ir|::OP_GT) && same_scalar_operand(program, verdict, edge.right_value, val_id)
-                        && is_sub_of(program, verdict, edge.left_value, carrier, upper_id, lower_id);
+                    let op: u8 = edge.op;
+                    let eq_edge: bool = (yes && op == |ir|::OP_EQ) || (!yes && op == |ir|::OP_NE);
+                    let left_le_right: bool = eq_edge || (yes && (op == |ir|::OP_LE || op == |ir|::OP_LT)) || (!yes && (op == |ir|::OP_GT || op == |ir|::OP_GE));
+                    let right_le_left: bool = eq_edge || (yes && (op == |ir|::OP_GE || op == |ir|::OP_GT)) || (!yes && (op == |ir|::OP_LT || op == |ir|::OP_LE));
+                    let direct: bool = left_le_right && same_scalar_operand(program, verdict, edge.left_value, val_id) && is_sub_of(
+                        program,
+                        verdict,
+                        edge.right_value,
+                        carrier,
+                        upper_id,
+                        lower_id
+                    );
+                    let reversed: bool = right_le_left && same_scalar_operand(program, verdict, edge.right_value, val_id) && is_sub_of(
+                        program,
+                        verdict,
+                        edge.left_value,
+                        carrier,
+                        upper_id,
+                        lower_id
+                    );
                     transition direct || reversed {
                         true -> true,
-                        false -> branch_proves_difference(program, verdict, carrier, val_id, lower_id, upper_id, branches, positive, slot)
+                        false -> branch_proves_difference(program, verdict, carrier, val_id, lower_id, upper_id, branches, positive, negative, slot)
                     }
                 }
             }
@@ -1000,11 +1028,16 @@ machine difference_bound_proved(
     l_arg: u32,
     u_arg: u32,
     branches: @[|bounds|::Branch],
-    positive: @|bounds|::BlockSet
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
 ) -> bool {
     let v_local: u32 = |bounds|::stable_local(program, v_arg);
     let l_local: u32 = |bounds|::stable_local(program, l_arg);
     let u_local: u32 = |bounds|::stable_local(program, u_arg);
+    let limit: u64 = match positive.limit > negative.limit {
+        true -> positive.limit,
+        false -> negative.limit
+    };
     is_sub_of(program, verdict, v_arg, carrier, u_arg, l_arg) || branch_proves_difference(
         program,
         verdict,
@@ -1014,7 +1047,8 @@ machine difference_bound_proved(
         u_arg,
         branches,
         positive,
-        positive.limit
+        negative,
+        limit
     ) || inherited_difference_bound(program, caller_machine_idx, carrier, v_local, l_local, u_local, program.guard_count)
 }
 
@@ -1027,11 +1061,16 @@ public machine sum_bounded_by(
     b_val: u32,
     upper_val: u32,
     branches: @[|bounds|::Branch],
-    positive: @|bounds|::BlockSet
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
 ) -> bool {
     let a_local: u32 = |bounds|::stable_local(program, a_val);
     let b_local: u32 = |bounds|::stable_local(program, b_val);
     let u_local: u32 = |bounds|::stable_local(program, upper_val);
+    let limit: u64 = match positive.limit > negative.limit {
+        true -> positive.limit,
+        false -> negative.limit
+    };
     inherited_difference_bound(program, machine_idx, carrier, b_local, a_local, u_local, program.guard_count) || inherited_difference_bound(
         program,
         machine_idx,
@@ -1040,7 +1079,7 @@ public machine sum_bounded_by(
         b_local,
         u_local,
         program.guard_count
-    ) || branch_proves_difference(program, verdict, carrier, b_val, a_val, upper_val, branches, positive, positive.limit) || branch_proves_difference(
+    ) || branch_proves_difference(program, verdict, carrier, b_val, a_val, upper_val, branches, positive, negative, limit) || branch_proves_difference(
         program,
         verdict,
         carrier,
@@ -1049,7 +1088,8 @@ public machine sum_bounded_by(
         upper_val,
         branches,
         positive,
-        positive.limit
+        negative,
+        limit
     )
 }
 
