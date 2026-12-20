@@ -28,9 +28,26 @@ public data ClosureResult [copy] {
     reached_count: u64;
 }
 
+// The source slices are projections in conformance-table order. A working
+// entry retains the exact source row, including its signature and refinement.
 public data ProviderCandidateRow [copy] {
     boundary: u32;
     provider_identity: u32;
+}
+
+public const PUBLISHED: u8 = 1u8;
+public const INTENT: u8 = 2u8;
+public const STATIC: u8 = 3u8;
+
+public data CandidateRef [copy] {
+    source: u8;
+    index: u64;
+    provider_identity: u32;
+}
+
+public data CandidateView [copy] {
+    ok: bool;
+    count: u64;
 }
 
 public data BinderEntry [copy] {
@@ -236,60 +253,68 @@ public machine service_display_name_is_unique(
     }
 }
 
-// Mirrors external native provider masking in
-// `Elaboration::with_provisional_provider_candidates`. Returns how many rows
-// had their provider identity masked to `absent_identity`.
-public machine mask_external_provider_candidates(
-    candidates: @mutable [ProviderCandidateRow],
+// Storage and frame planning can run before final candidate publication.
+// Keep the effective identities in scratch so a refusal cannot leak provisional
+// candidates or a masked identity back into the module.
+public machine prepare_provider_candidates(
+    published: @[ProviderCandidateRow],
+    intents: @[ProviderCandidateRow],
+    static_candidates: @[ProviderCandidateRow],
     external_requirements: @[u32],
-    absent_identity: u32
-) -> u64
+    output: @mutable [CandidateRef]
+) -> CandidateView
     reaches none {
-    match external_requirements.length == 0u64 {
-        true -> 0u64,
-        false -> scan(candidates, external_requirements, absent_identity, 0u64, 0u64)
-    }
-
-    machine contains_u32(
-        haystack: @[u32],
-        needle: u32,
-        idx: u64
-    ) -> bool
-        requires idx <= haystack.length
-        reaches none
-        terminates by haystack.length - idx {
-        match idx < haystack.length {
-            false -> false,
-            true ->
-                match haystack[idx] == needle {
-                    true -> true,
-                    false -> contains_u32(haystack, needle, idx + 1u64)
-                }
+    let refused: CandidateView = CandidateView { ok: false, count: 0u64 };
+    transition {
+        published.length > output.length -> refused,
+        published.length > 0u64 -> {
+            copy_candidates(PUBLISHED, published, external_requirements, output, 0u64);
+            CandidateView { ok: true, count: published.length }
+        },
+        intents.length > output.length || static_candidates.length > output.length - intents.length -> refused,
+        _ -> {
+            copy_candidates(INTENT, intents, external_requirements, output, 0u64);
+            copy_candidates(STATIC, static_candidates, external_requirements, @mutable output[intents.length..], 0u64);
+            CandidateView { ok: true, count: intents.length + static_candidates.length }
         }
     }
 
-    machine scan(
-        rows: @mutable [ProviderCandidateRow],
-        exts: @[u32],
-        absent: u32,
-        idx: u64,
-        masked: u64
-    ) -> u64
-        requires idx <= rows.length
-        requires masked <= idx
+    machine is_external(
+        requirements: @[u32],
+        boundary: u32,
+        index: u64
+    ) -> bool
+        requires index <= requirements.length
         reaches none
-        terminates by rows.length - idx {
-        match idx < rows.length {
-            false -> masked,
-            true -> {
-                let row: ProviderCandidateRow = rows[idx];
-                match row.provider_identity != absent && contains_u32(exts, row.boundary, 0u64) {
-                    true -> {
-                        rows[idx] = ProviderCandidateRow { boundary: row.boundary, provider_identity: absent };
-                        scan(rows, exts, absent, idx + 1u64, masked + 1u64)
-                    },
-                    false -> scan(rows, exts, absent, idx + 1u64, masked)
-                }
+        terminates by requirements.length - index {
+        transition {
+            index == requirements.length -> false,
+            requirements[index] == boundary -> true,
+            _ -> is_external(requirements, boundary, index + 1u64)
+        }
+    }
+
+    machine copy_candidates(
+        origin: u8,
+        source: @[ProviderCandidateRow],
+        external: @[u32],
+        rows: @mutable [CandidateRef],
+        idx: u64
+    )
+        requires idx <= source.length
+        requires source.length <= rows.length
+        reaches none
+        terminates by source.length - idx {
+        transition idx == source.length {
+            true -> {},
+            false -> {
+                let row: ProviderCandidateRow = source[idx];
+                let identity: u32 = match row.provider_identity != 0u32 && is_external(external, row.boundary, 0u64) {
+                    true -> 0u32,
+                    false -> row.provider_identity
+                };
+                rows[idx] = CandidateRef { source: origin, index: idx, provider_identity: identity };
+                copy_candidates(origin, source, external, rows, idx + 1u64)
             }
         }
     }

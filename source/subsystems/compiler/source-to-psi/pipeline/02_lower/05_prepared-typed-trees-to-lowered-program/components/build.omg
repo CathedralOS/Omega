@@ -1,14 +1,15 @@
 use {omega}/build/dependency.omg;
 use components_test.omg as ctest;
+use rankings_test.omg as rankings;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "stage05_lowering_components" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "components_rankings_and_finish" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machine_conformers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machine_contracts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machine_rows_and_witnesses" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "machine_shape_and_components" }));
     _ = builder.tests.group::<|ctest|::Stage05LoweringComponentsTests::run>();
+    _ = builder.tests.group::<|rankings|::ComponentRankingTests::run>();
 }

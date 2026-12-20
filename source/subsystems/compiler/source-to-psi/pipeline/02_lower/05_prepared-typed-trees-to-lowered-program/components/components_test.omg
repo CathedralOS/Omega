@@ -418,28 +418,22 @@ public machine test_intrusive_rev_edge_dedup_and_backward_reachability()
 public machine test_wired_components_subpackages()
     satisfies Stage05LoweringComponentsTests::run
     crashes? Trap {
-    // 1. components_rankings_and_finish (`stage05_components_rankings_and_finish`)
-    mutable reqs_dup: [u64; 4] = [3u64, 1u64, 3u64, 2u64];
-    require_true(|comp_ep|::components_dedup_requirements(@mutable reqs_dup[..]) == 3u64);
-    mutable reqs_empty: [u64; 0] = [];
-    require_true(|comp_ep|::components_dedup_requirements(@mutable reqs_empty[..]) == 0u64);
-
-    // 2. machine_conformers (`stage05_machine_conformers`)
+    // machine_conformers (`stage05_machine_conformers`)
     require_true(!|comp_ep|::components_inherit_requires_for_clause(0u64, true));
     require_true(|comp_ep|::components_inherit_requires_for_clause(0u64, false));
     require_true(|comp_ep|::components_inherit_requires_for_clause(1u64, true));
 
-    // 3. machine_contracts (`stage05_machine_contracts`): SCALAR_INT=0, SCALAR_CALLABLE=3
+    // machine_contracts (`stage05_machine_contracts`): SCALAR_INT=0, SCALAR_CALLABLE=3
     require_true(|comp_ep|::components_has_builtin_scalar_storage(0u64, false));
     require_true(!|comp_ep|::components_has_builtin_scalar_storage(0u64, true));
     require_true(!|comp_ep|::components_has_builtin_scalar_storage(3u64, false));
 
-    // 4. machine_rows_and_witnesses (`stage05_machine_rows_and_witnesses`)
+    // machine_rows_and_witnesses (`stage05_machine_rows_and_witnesses`)
     require_true(|comp_ep|::components_witness_signatures_ok(true, false, false, false));
     require_true(|comp_ep|::components_witness_signatures_ok(false, true, true, true));
     require_true(!|comp_ep|::components_witness_signatures_ok(false, true, true, false));
 
-    // 5. machine_shape_and_components (`stage05_machine_shape_and_components`)
+    // machine_shape_and_components (`stage05_machine_shape_and_components`)
     require_true(|comp_ep|::components_is_unapplied_map_body(true, 1u64, 0u64));
     require_true(!|comp_ep|::components_is_unapplied_map_body(false, 1u64, 0u64));
     require_true(!|comp_ep|::components_is_unapplied_map_body(true, 0u64, 0u64));
