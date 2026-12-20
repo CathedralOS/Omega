@@ -11,6 +11,29 @@ pub(crate) fn require_access(
 ) -> Checked<()> {
     let reason = match (granted, requested) {
         (
+            StructuralAccess::Owned,
+            StructuralAccess::Owned
+            | StructuralAccess::SharedBorrow
+            | StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow,
+        )
+        | (
+            StructuralAccess::MutableBorrow,
+            StructuralAccess::SharedBorrow
+            | StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow,
+        )
+        | (StructuralAccess::SharedBorrow, StructuralAccess::SharedBorrow)
+        | (StructuralAccess::WriteOnlyBorrow, StructuralAccess::WriteOnlyBorrow) => return Ok(()),
+        (
+            StructuralAccess::SharedBorrow
+            | StructuralAccess::MutableBorrow
+            | StructuralAccess::WriteOnlyBorrow,
+            StructuralAccess::Owned,
+        ) => {
+            "this place requires owned source access, and the reference it is reached through grants borrowed access only"
+        }
+        (
             StructuralAccess::SharedBorrow,
             StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
         ) => {
@@ -22,7 +45,6 @@ pub(crate) fn require_access(
         (StructuralAccess::WriteOnlyBorrow, StructuralAccess::MutableBorrow) => {
             "this place requires mutable source access, and the reference it is reached through grants write-only access only"
         }
-        _ => return Ok(()),
     };
     Err(crate::reject(machine, source, reason))
 }

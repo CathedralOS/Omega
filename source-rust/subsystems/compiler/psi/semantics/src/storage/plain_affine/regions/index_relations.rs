@@ -1601,7 +1601,7 @@ impl IndexRelations {
                 let slot = usize::try_from(def_block.get())
                     .ok()
                     .and_then(|raw| raw.checked_sub(1));
-                slot.is_none_or(|slot| crossed.get(slot).copied() != Some(true))
+                slot.is_some_and(|slot| crossed.get(slot).copied() == Some(false))
                     && self.dominators.as_ref().is_some_and(|doms| {
                         doms.dominates(*def_block, at_a) && doms.dominates(*def_block, at_b)
                     })
