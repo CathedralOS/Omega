@@ -238,7 +238,7 @@ fn unranked_poll_cannot_publish_or_replace_a_psi_image() {
 }
 
 #[test]
-fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_252() {
+fn reviewed_adapters_run_with_their_declared_authority() {
     let positive_build = r#"
         use main.omg as app;
         use {omega}/build/dependency.omg;
@@ -278,12 +278,12 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
 
     // Live clock reads require the executing host, even before serial admission.
     let host = target::TargetProfile::host().target_name();
-    let negative_build = r#"
+    let clock_build = r#"
         use main.omg as app;
         use {omega}/build/dependency.omg;
         use {system}/time/time_host.omg as sys_clock;
         machine build(builder: @mutable BuildPlan) {
-            builder.product = BuildProduct::Application { name: "clock_read_refused" };
+            builder.product = BuildProduct::Application { name: "clock_read" };
             let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
             let allowed: [BoundaryServiceReference; 1] = [
                 Build::service::<|sys_clock|::TimeHost>(builder)
@@ -292,28 +292,35 @@ fn reviewed_synchronous_adapters_admit_while_unreviewed_host_adapters_refuse_at_
             Build::bind(builder, HOST::ProgramEntry, |app|::entry);
         }
     "#.replace("HOST", host);
-    let negative_main = r#"
+    let clock_main = r#"
         use {system}/time/time_host.omg as clock;
-        public machine entry() reaches |clock|::TimeHost {
-            _ = |clock|::TimeHost::monotonic_ticks();
+        public machine entry() reaches |clock|::TimeHost crashes? Trap {
+            let first: u64 = |clock|::TimeHost::monotonic_ticks();
+            let next: u64 = |clock|::TimeHost::monotonic_ticks();
+            transition first <= next { true -> {}, false -> { crash Trap; } }
         }
     "#;
-    let negative_dir = program::project::stage(
-        "omega-sync-adapter-neg",
-        &[("build.omg", &negative_build), ("main.omg", negative_main)],
+    let clock_dir = program::project::stage(
+        "omega-sync-adapter-clock",
+        &[("build.omg", &clock_build), ("main.omg", clock_main)],
     );
-    let negative =
-        program::project::omega(negative_dir.path(), &["run", "--target", host, "build.omg"]);
-    let stderr = String::from_utf8_lossy(&negative.stderr);
+    let clock = program::project::omega(clock_dir.path(), &["run", "--target", host, "build.omg"]);
     assert!(
-        !negative.status.success(),
-        "unreviewed clock read adapter must be refused:\nstdout:\n{}\nstderr:\n{stderr}",
-        String::from_utf8_lossy(&negative.stdout),
+        clock.status.success(),
+        "{}",
+        String::from_utf8_lossy(&clock.stderr)
     );
-    // @Volatile: wire tag 38 / fact 252 identifies the unreviewed host-adapter refusal.
+    let denied = clock_build.replace("@allowed[..]", "@allowed[0..0]");
+    let (accepted, diagnostic) = program::project::check(
+        "omega-sync-adapter-denied",
+        &[("build.omg", &denied), ("main.omg", clock_main)],
+        &["run", "--target", host, "build.omg"],
+    );
     assert!(
-        stderr.contains("tag 38") && stderr.contains("fact 252"),
-        "expected tag 38, fact 252 refusal for unreviewed clock adapter, got:\n{stderr}"
+        !accepted
+            && diagnostic.contains("TimeHost")
+            && !diagnostic.contains("internal compiler error"),
+        "{diagnostic}"
     );
 }
 

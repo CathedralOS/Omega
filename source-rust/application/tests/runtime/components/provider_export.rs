@@ -54,10 +54,14 @@ fn supplier_export_survives_without_a_static_provider_selection() {
     let [export] = module.interfaces.provider_exports.as_slice() else {
         panic!("expected one independently published provider export");
     };
-    assert_eq!(
-        module.identities.text(export.schema_declaration),
-        Some("Output")
-    );
+    // The schema is imported from output_api. Writer is local to the supplier.
+    let schema = module.identities.text(export.schema_declaration).unwrap();
+    let digest = schema
+        .strip_prefix("nominal(package-owner(32:")
+        .and_then(|text| text.strip_suffix("),path(Output))"))
+        .unwrap_or_else(|| panic!("expected package-owned Output, got {schema}"));
+    assert_eq!(digest.len(), 64);
+    assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
     assert_eq!(
         module.identities.text(export.provider_identity),
         Some("Writer")

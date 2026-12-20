@@ -978,8 +978,6 @@ public machine main() crashes? Trap {
 
 #[test]
 fn portable_fences_run_in_psi_and_respect_synchronization_publication_admission() {
-    // Lean `synchronization.rs` admits `Fence` (tag 76) for checked in-memory Psi
-    // execution (`omega run`), while strictly refusing tag 76 on portable Psi publication.
     let main_source = r#"use {omega}/language/core/concurrency/atomic.omg;
 use {omega}/language/core/concurrency/fence_ordering.omg;
 
@@ -1034,7 +1032,7 @@ public machine main() crashes? Trap {
         &[],
     );
 
-    // The portable artifact must still refuse the fence opcode.
+    // Publication preserves each checked fence and its ordering.
     let artifact = scratch.path().join("fences.psi");
     let build = omega_command(&app_dir)
         .arg("--emit-psi")
@@ -1044,11 +1042,21 @@ public machine main() crashes? Trap {
         .expect("build fenced program");
     assert_no_ice("portable-fences (publication admission)", &build);
     let stderr = String::from_utf8_lossy(&build.stderr);
-    assert!(
-        !build.status.success() && stderr.contains("tag 76") && !artifact.exists(),
-        "expected fail-closed synchronization.rs tag 76 refusal on portable publication, got:\nstdout:\n{}\nstderr:\n{stderr}",
-        String::from_utf8_lossy(&build.stdout),
-    );
+    assert!(build.status.success(), "{stderr}");
+    let decoded =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&fs::read(artifact).unwrap())
+            .unwrap();
+    let mut fences = Vec::new();
+    terminal_codec::visit_synchronization_rows(decoded.semantic_module(), |_, row| {
+        if let terminal_codec::SynchronizationRow::Fence(ordering) = row {
+            fences.push(ordering);
+        }
+    });
+    use terminal_psi::FenceOrdering::{Publish, Receive, ReceivePublish};
+    assert_eq!(fences.len(), 3);
+    for expected in [Publish, Receive, ReceivePublish] {
+        assert!(fences.contains(&expected), "{fences:?}");
+    }
 }
 
 #[test]
