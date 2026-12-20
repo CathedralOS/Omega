@@ -72,7 +72,7 @@ fn trace_spans(fragment: &FunctionFragment, stage: &str) {
 
 pub(crate) struct PlacementContext<'a> {
     pub controls: &'a mut crate::pgo_layout::ResolvedControls, // Mutable so AArch64 loop rotation and bound pruning can record new branch forms.
-    pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>, // Used for AArch64 ABI scratch-register queries when available.
+    pub contracts: Option<&'a selected_instructions::SelectedProgramContracts>, // Deployment features and ABI scratch-register queries.
     pub next_machine: Option<semantic_vocabulary::MachineId>, // Immediately following function in `.text` when adjacent-tail elision is enabled.
     pub preserve_unwritten_volatiles: bool, // True for AArch64 IPRA callees whose callers may keep live values in unwritten caller-saved registers.
 }
@@ -200,6 +200,12 @@ pub(crate) fn optimize_function_fragment(
         Vec::new()
     };
     let mut foreign_sites = ForeignSiteSet::default();
+    let deployment = placement
+        .as_ref()
+        .and_then(|context| context.contracts)
+        .map_or(target::X86FeatureSet::EMPTY, |contracts| {
+            contracts.x86_deployment_features()
+        });
     let mut live_after_row = Vec::new();
     let mut aarch64_words = Vec::new();
     for (block_idx, block) in fragment.blocks.iter_mut().enumerate() {
@@ -211,6 +217,7 @@ pub(crate) fn optimize_function_fragment(
             &mut block.instructions,
             architecture,
             block_live_out,
+            deployment,
             &mut foreign_sites,
             &mut live_after_row,
             &mut aarch64_words,
@@ -802,6 +809,7 @@ fn optimize_block(
     rows: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
     block_live_out: u32,
+    deployment: target::X86FeatureSet,
     foreign_sites: &mut ForeignSiteSet,
     live_after_row: &mut Vec<u32>,
     aarch64_words: &mut Vec<Option<u32>>,
@@ -844,6 +852,11 @@ fn optimize_block(
             .unwrap_or(LIVE_ALL_MASK);
         let flags_dead_at_end = (live_at_end & LIVE_FLAGS_BIT) == 0;
         let live_gpr_at_end = (live_at_end & 0xffff) as u16;
+        if architecture == Architecture::X86_64
+            && deployment.contains(target::X86TargetFeature::Bmi2)
+        {
+            changed |= x86_peephole::fold_masked_shifts(&mut rows[start..end], flags_dead_at_end);
+        }
         changed |= optimize_region(
             &mut rows[start..end],
             architecture,

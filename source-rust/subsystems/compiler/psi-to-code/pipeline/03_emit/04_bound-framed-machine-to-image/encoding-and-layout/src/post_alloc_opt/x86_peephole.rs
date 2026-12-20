@@ -14,7 +14,7 @@
 //    and forward consecutive XMM stack-lane stores into YMM reloads.
 
 use super::aarch64_decode::{MemAccess, REG_FLAGS};
-use super::x86_decode::decode_x86_64;
+use super::x86_decode::{bmi2_register_shift, decode_x86_64};
 use machine_code::FunctionFragmentInstructionSpan;
 use selected_instructions::MachineAlternativeFamily;
 
@@ -116,6 +116,13 @@ pub(super) fn optimize_x86_64_region(
             i += 1;
             continue;
         }
+        if region[i].bytes.len() >= 10 && specialize_bit_scan(region, i) {
+            changed = true;
+            flags_cursor.valid = false;
+            known_flags = None;
+            i += 1;
+            continue;
+        }
         // Double-negation collapse: 5 consecutive instructions.
         if i + 4 < len
             && let Some(r) = match_sete_r8(&region[i].bytes)
@@ -176,7 +183,7 @@ pub(super) fn optimize_x86_64_region(
             let preserves_flags = region[i].bytes.as_slice() == [0xc5, 0xf8, 0x77]
                 || decode_vex_simd_gpr_reads(&region[i].bytes).is_some();
             if !preserves_flags {
-                let d = decode_x86_64(&region[i].bytes);
+                let d = super::x86_decode::decode_liveness(&region[i].bytes);
                 if d.is_barrier
                     || (d.writes & REG_FLAGS) != 0
                     || ((d.writes as u16) & kf.dep_gprs()) != 0
@@ -1299,12 +1306,243 @@ fn try_fold_mov_and_alu_to_lea(bytes: &[u8], src: u8, dst: u8) -> Option<Encoded
     }
 }
 
+/// Match the entire baseline BSF/BSR span from append_baseline_bit_scan.
+/// The scan sets ZF for zero and leaves its destination undefined in that
+/// case. Preserve the final XOR for leading zeros, including its flags.
+fn specialize_bit_scan(region: &mut [FunctionFragmentInstructionSpan], index: usize) -> bool {
+    let bytes = &region[index].bytes;
+    let (prefix, instruction) = match bytes.as_slice() {
+        [prefix @ 0x40..=0x4f, instruction @ ..] => (*prefix, instruction),
+        _ => (0, bytes.as_slice()),
+    };
+    let [
+        0x0f,
+        opcode @ (0xbc | 0xbd),
+        operands @ 0xc0..=0xff,
+        0x75,
+        skip @ (5 | 6),
+        tail @ ..,
+    ] = instruction
+    else {
+        return false;
+    };
+    let source = (operands & 7) | ((prefix & 1) << 3);
+    let destination = ((operands >> 3) & 7) | ((prefix & 4) << 1);
+    let wide = prefix & 8 != 0;
+    let width = if wide { 64 } else { 32 };
+    let leading = *opcode == 0xbd;
+    let sentinel = if leading { 2 * width - 1 } else { width };
+    let Some((fallback, suffix)) = tail.split_at_checked(usize::from(*skip)) else {
+        return false;
+    };
+    let expected_xor = [0x41, 0x83, 0xf0 | (destination & 7), width - 1];
+    if destination == 4
+        || match_mov_imm_to_gpr(fallback) != Some((destination, u64::from(sentinel)))
+        || if leading {
+            suffix != &expected_xor[usize::from(destination < 8)..]
+        } else {
+            !suffix.is_empty()
+        }
+    {
+        return false;
+    }
+    let scan_end = bytes.len() - tail.len() - 2;
+    let suffix_start = bytes.len() - suffix.len();
+    if scan_source_nonzero(&region[..index], source, wide) {
+        region[index].bytes.drain(scan_end..suffix_start);
+        return true;
+    }
+    // Only borrow a register that this straight-line region already
+    // overwrites before reading. A dead live-out alone would not authorize
+    // clobbering an otherwise untouched nonvolatile register.
+    let Some(scratch) = scan_scratch(&region[index + 1..], destination) else {
+        return false;
+    };
+    let output = &mut region[index].bytes;
+    output.truncate(scan_end);
+    if scratch >= 8 {
+        output.push(0x41);
+    }
+    output.extend([0xb8 | (scratch & 7), sentinel, 0, 0, 0]);
+    let rex = 0x40 | ((destination >> 3) << 2) | (scratch >> 3);
+    if rex != 0x40 {
+        output.push(rex);
+    }
+    // CMOVZ r32 clears the high half. A nonzero scan index fits in six bits.
+    output.extend([0x0f, 0x44, 0xc0 | ((destination & 7) << 3) | (scratch & 7)]);
+    if leading {
+        output.extend_from_slice(&expected_xor[usize::from(destination < 8)..]);
+    }
+    true
+}
+
+fn scan_source_nonzero(
+    preceding: &[FunctionFragmentInstructionSpan],
+    mut source: u8,
+    wide: bool,
+) -> bool {
+    for row in preceding.iter().rev().take(16) {
+        let bytes = row.bytes.as_slice();
+        if bytes.is_empty() {
+            continue;
+        }
+        if let Some((register, value)) = match_mov_imm_to_gpr(bytes)
+            && register == source
+        {
+            return if wide { value != 0 } else { value as u32 != 0 };
+        }
+        if let Some((original, copy)) = match_mov_r64_r64(bytes)
+            && copy == source
+        {
+            source = original;
+            continue;
+        }
+        // A selected OR can include the initializing copy. A nonzero
+        // imm8/imm32 always sets at least one bit in the low 32 bits.
+        let operation = if bytes.len() > 3 && match_mov_r64_r64(&bytes[..3]).is_some() {
+            &bytes[3..]
+        } else {
+            bytes
+        };
+        let (extension, operation) = match operation {
+            [prefix @ (0x40 | 0x41 | 0x48 | 0x49), rest @ ..] => ((prefix & 1) << 3, rest),
+            _ => (0, operation),
+        };
+        if let [opcode, operand @ 0xc8..=0xcf, immediate @ ..] = operation
+            && matches!((*opcode, immediate.len()), (0x83, 1) | (0x81, 4))
+            && (operand & 7) | extension == source
+            && immediate.iter().any(|&byte| byte != 0)
+        {
+            return true;
+        }
+        let effects = super::x86_decode::decode_liveness(bytes);
+        if effects.is_barrier || effects.writes & (1 << source) != 0 {
+            return false;
+        }
+    }
+    false
+}
+
+fn scan_scratch(following: &[FunctionFragmentInstructionSpan], destination: u8) -> Option<u8> {
+    let mut available: u16 = !(1 << 4) & !(1 << destination);
+    for row in following.iter().take(8) {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        let effects = super::x86_decode::decode_liveness(&row.bytes);
+        if effects.is_barrier {
+            break;
+        }
+        available &= !(effects.reads as u16);
+        let overwritten = effects.writes as u16 & available;
+        if overwritten != 0 && !is_partial_gpr_write(&row.bytes) {
+            return Some(overwritten.trailing_zeros() as u8);
+        }
+    }
+    None
+}
+
+/// On BMI2, RORX can extract the same low field as a copied right shift.
+/// The consumer must overwrite the rotated value and discard every wrapped
+/// bit. AND replaces the shift flags, while MOVZX leaves them live.
+pub(super) fn fold_masked_shifts(
+    region: &mut [FunctionFragmentInstructionSpan],
+    flags_dead_at_end: bool,
+) -> bool {
+    let mut changed = false;
+    let mut flags = FlagsLivenessCursor::default();
+    for index in 0..region.len() {
+        let bytes = &region[index].bytes;
+        let Some((source, destination)) = bytes.get(..3).and_then(match_mov_r64_r64) else {
+            continue;
+        };
+        if source == destination || destination == 4 {
+            continue;
+        }
+        // Immediate shifts can include their input copy in the same span.
+        let (shift_index, shift) = if bytes.len() == 3 {
+            let Some(next) = next_non_empty(region, index + 1) else {
+                continue;
+            };
+            (next, region[next].bytes.as_slice())
+        } else {
+            (index, &bytes[3..])
+        };
+        let prefix = 0x48 | (destination >> 3);
+        let operand = 0xe8 | (destination & 7);
+        let count = match *shift {
+            [rex, 0xc1, register, count @ 1..=63] if rex == prefix && register == operand => count,
+            [rex, 0xd1, register] if rex == prefix && register == operand => 1,
+            _ => continue,
+        };
+        let Some(consumer) = next_non_empty(region, shift_index + 1) else {
+            continue;
+        };
+        let mask = &region[consumer].bytes;
+        if let Some((register, retained)) = immediate_mask(mask) {
+            if register != destination || retained > (u64::MAX >> count) {
+                continue;
+            }
+        } else if !((count <= 56 && match_movzbl_same_reg(mask, destination))
+            || (count <= 48 && match_movzwl_same_reg(mask, destination))
+            || (count <= 32 && match_mov_r32_self(mask) == Some(destination)))
+            || !flags.is_dead_from(region, consumer + 1, flags_dead_at_end)
+        {
+            continue;
+        }
+        // VEX.LZ.F2.0F3A.W1 F0 /r ib. RORX has no implicit count register.
+        let map = 0xe3 ^ ((destination & 8) << 4) ^ ((source & 8) << 2);
+        let operands = 0xc0 | ((destination & 7) << 3) | (source & 7);
+        region[index].bytes.clear();
+        let output = &mut region[shift_index].bytes;
+        output.clear();
+        output.extend([0xc4, map, 0xfb, 0xf0, operands, count]);
+        changed = true;
+        flags.valid = false;
+    }
+    changed
+}
+
+fn immediate_mask(bytes: &[u8]) -> Option<(u8, u64)> {
+    if let Some((register, mask)) = match_and64_imm(bytes) {
+        return Some((register, mask as i64 as u64));
+    }
+    let (extension, instruction) = match bytes {
+        [0x41, instruction @ ..] => (8, instruction),
+        _ => (0, bytes),
+    };
+    let (operand, mask) = match *instruction {
+        [0x83, operand, immediate] => (operand, i32::from(immediate as i8) as u32),
+        [0x81, operand, low, second, third, high] => {
+            (operand, u32::from_le_bytes([low, second, third, high]))
+        }
+        _ => return None,
+    };
+    (operand & 0xf8 == 0xe0).then_some((extension | (operand & 7), u64::from(mask)))
+}
+
 /// Forward-fold `mov %src, %dst` into the immediately following instruction `bytes`
 /// (caller has verified `src != dst` and `dst != 4`).
 /// Returns `Some((new_bytes, overwrites_dst))`, where `overwrites_dst == true` means
 /// `new_bytes` overwrites `%dst` itself so the caller does not need `%dst` to be dead
 /// after `new_bytes`.
 fn try_fold_mov_r64_into_next(bytes: &[u8], src: u8, dst: u8) -> Option<(EncodedInsn16, bool)> {
+    if let Some(shift) = bmi2_register_shift(bytes) {
+        if shift.value != dst && shift.count != dst {
+            return None;
+        }
+        // Both inputs are read before the destination is written. Replace
+        // both when they alias, preserving W, the direction and VEX.R.
+        let mut rewritten = EncodedInsn16::from_slice(bytes);
+        if shift.value == dst {
+            rewritten.bytes[1] = (bytes[1] & !0x20) | ((!src & 8) << 2);
+            rewritten.bytes[4] = (bytes[4] & !7) | (src & 7);
+        }
+        if shift.count == dst {
+            rewritten.bytes[2] = (bytes[2] & !0x78) | ((!src & 15) << 3);
+        }
+        return Some((rewritten, shift.destination == dst));
+    }
     // 1. `mov %src, %dst; mov %dst, %c` -> `mov %src, %c` (or empty if `src == c`).
     if let Some((next_src, next_dst)) = match_mov_r64_r64(bytes)
         && next_src == dst
@@ -1554,24 +1792,18 @@ fn flip_sete_to_setne(bytes: &mut [u8]) {
 
 /// Match `movzbl r8, r32` where source and destination are the same register `target`.
 fn match_movzbl_same_reg(bytes: &[u8], target: u8) -> bool {
-    let (rex_r, rex_b, modrm) = match bytes {
-        [0x0f, 0xb6, m] => {
-            if target >= 4 {
-                return false;
-            }
-            (0u8, 0u8, *m)
-        }
-        [rex, 0x0f, 0xb6, m] if (*rex & 0xf0) == 0x40 && (*rex & 0x0a) == 0 => {
-            (((*rex >> 2) & 1) << 3, (*rex & 1) << 3, *m)
-        }
-        _ => return false,
-    };
-    if (modrm >> 6) != 3 {
-        return false;
-    }
-    let reg = ((modrm >> 3) & 7) | rex_r;
-    let rm = (modrm & 7) | rex_b;
-    reg == target && rm == target
+    match_movzx_same_reg(bytes, target, 0xb6)
+}
+
+fn match_movzwl_same_reg(bytes: &[u8], target: u8) -> bool {
+    match_movzx_same_reg(bytes, target, 0xb7)
+}
+
+fn match_movzx_same_reg(bytes: &[u8], target: u8, opcode: u8) -> bool {
+    let operands = 0xc0 | ((target & 7) << 3) | (target & 7);
+    let prefix = if target < 8 { 0x40 } else { 0x45 };
+    bytes == [prefix, 0x0f, opcode, operands]
+        || (target < 8 && (opcode != 0xb6 || target < 4) && bytes == [0x0f, opcode, operands])
 }
 
 /// Parsed x86-64 non-RIP-relative memory operand (`ModRM` + optional `SIB` + optional `disp`).

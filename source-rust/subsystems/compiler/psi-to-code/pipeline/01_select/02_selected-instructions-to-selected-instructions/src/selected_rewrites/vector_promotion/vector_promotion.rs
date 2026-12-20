@@ -278,8 +278,9 @@ fn promote_bmi2_shifts(
     {
         return;
     }
-    let add_key = keys.add_i64;
-    let Some(add_row) = environment.constraint(add_key) else {
+    // The x86 add constraint describes the untied GPR use/use/def shape
+    // shared with LEA. Flag effects belong to the selected operation.
+    let Some(shift_row) = environment.constraint(keys.add_i64) else {
         return;
     };
     use selected_instructions::instructions::Bmi2ShiftDirection as Dir;
@@ -334,15 +335,15 @@ fn promote_bmi2_shifts(
                 };
                 if let Some(new_kind) = replacement {
                     inst.kind = new_kind;
-                    inst.constraint = add_key;
+                    inst.constraint = shift_row.key;
                     for op in &mut inst.operands {
                         op.fixed_view = None;
                         op.early_clobber = false;
                         op.tied_to = None;
                     }
-                    inst.implicit_uses = add_row.implicit_uses.clone();
-                    inst.implicit_defs = add_row.implicit_defs.clone();
-                    inst.clobbers = add_row.clobbers.clone();
+                    inst.implicit_uses.clone_from(&shift_row.implicit_uses);
+                    inst.implicit_defs.clone_from(&shift_row.implicit_defs);
+                    inst.clobbers.clone_from(&shift_row.clobbers);
                 }
             }
         }
