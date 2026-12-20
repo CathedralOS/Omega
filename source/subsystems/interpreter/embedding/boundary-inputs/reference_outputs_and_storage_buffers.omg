@@ -71,12 +71,16 @@ public machine ref_access_covers(
     match available_access <= REF_ACCESS_WRITE_ONLY_BORROW && requested_access <= REF_ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
-            match available_access == requested_access {
+            match available_access == REF_ACCESS_OWNED {
                 true -> true,
                 false ->
-                    match available_access == REF_ACCESS_MUTABLE_BORROW {
-                        true -> requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW,
-                        false -> false
+                    match available_access == requested_access {
+                        true -> true,
+                        false ->
+                            match available_access == REF_ACCESS_MUTABLE_BORROW {
+                                true -> requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW,
+                                false -> false
+                            }
                     }
             }
     }
@@ -515,7 +519,8 @@ public machine validate_reference_output_endpoint_and_source_access(
     selected_access: u8
 ) -> u8
     reaches none {
-    match !endpoint_is_reference || endpoint_access != output_access || binding_access != REF_ACCESS_MUTABLE_BORROW {
+    let valid_output_borrow: bool = output_access == REF_ACCESS_SHARED_BORROW || output_access == REF_ACCESS_MUTABLE_BORROW || output_access == REF_ACCESS_WRITE_ONLY_BORROW;
+    match !endpoint_is_reference || !valid_output_borrow || endpoint_access != output_access || binding_access != REF_ACCESS_MUTABLE_BORROW {
         true -> REF_STAGE_ERR_INVALID_ENDPOINT_OR_BINDING_ACCESS,
         false ->
             match request_source_access != output_access || !ref_access_covers(selected_access, output_access) {
@@ -763,8 +768,14 @@ public machine match_reference_output_dependencies(
                             true -> REF_STAGE_ERR_INVALID_DEPENDENCY,
                             false -> {
                                 let dep_valid: bool = match dep.is_stored_path {
-                                    true -> dep.tip_is_reference && ref_access_covers(dep.tip_access, dep.expected_access) && dep.projection_live,
-                                    false -> capture.capture_index != (REF_ACCESS_OWNED as u64) && ref_access_covers(dep.parameter_access, dep.expected_access)
+                                    true ->
+                                        dep.tip_is_reference && dep.tip_access != REF_ACCESS_OWNED && dep.expected_access != REF_ACCESS_OWNED
+                                            && ref_access_covers(dep.tip_access, dep.expected_access) && dep.projection_live,
+                                    false ->
+                                        capture.capture_index != (REF_ACCESS_OWNED as u64) && dep.expected_access != REF_ACCESS_OWNED && ref_access_covers(
+                                            dep.parameter_access,
+                                            dep.expected_access
+                                        )
                                 };
                                 match !dep_valid {
                                     true -> REF_STAGE_ERR_INVALID_DEPENDENCY,

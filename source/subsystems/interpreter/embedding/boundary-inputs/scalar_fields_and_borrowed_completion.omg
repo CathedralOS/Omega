@@ -419,9 +419,14 @@ public machine reference_access_covers(
     match source_access <= ACCESS_WRITE_ONLY_BORROW && required_access <= ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
-            match source_access == ACCESS_MUTABLE_BORROW {
-                true -> required_access == ACCESS_SHARED_BORROW || required_access == ACCESS_MUTABLE_BORROW || required_access == ACCESS_WRITE_ONLY_BORROW,
-                false -> source_access == required_access
+            match source_access == ACCESS_OWNED {
+                true -> true,
+                false ->
+                    match source_access == ACCESS_MUTABLE_BORROW {
+                        true ->
+                            required_access == ACCESS_SHARED_BORROW || required_access == ACCESS_MUTABLE_BORROW || required_access == ACCESS_WRITE_ONLY_BORROW,
+                        false -> source_access == required_access
+                    }
             }
     }
 }
@@ -520,7 +525,11 @@ public machine validate_reference_result_selection(
     result_access: u8
 ) -> u8
     requires region_count <= regions.length {
-    match selection_access != result_access || !reference_access_covers(selected_capture_access, result_access) {
+    let valid_result_borrow: bool = result_access == ACCESS_SHARED_BORROW || result_access == ACCESS_MUTABLE_BORROW || result_access == ACCESS_WRITE_ONLY_BORROW;
+    match !valid_result_borrow || selected_capture_access == ACCESS_OWNED || selection_access != result_access || !reference_access_covers(
+            selected_capture_access,
+            result_access
+        ) {
         true -> REF_RESULT_ACCESS_MISMATCH,
         false ->
             match selection_matches_any_region_loop(regions, region_count, 0u64, selected_argument_index, result_access) {
