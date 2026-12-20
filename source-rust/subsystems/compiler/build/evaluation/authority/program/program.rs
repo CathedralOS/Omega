@@ -205,3 +205,129 @@ pub fn run_worker_if_requested() {
     }
     std::process::exit(1);
 }
+
+#[cfg(any(windows, test))]
+fn is_windows_reserved_device_name(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or(segment);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+#[cfg(any(windows, test))]
+fn validate_windows_relative_path(raw: &[u8]) -> io::Result<std::path::PathBuf> {
+    use std::path::{Component, PathBuf};
+
+    let text = std::str::from_utf8(raw)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "program path must be UTF-8"))?;
+    if text.is_empty()
+        || text.starts_with('/')
+        || text.contains('\\')
+        || text.bytes().any(|byte| byte < 0x20)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "program resource path must be canonical and relative",
+        ));
+    }
+    let mut relative = PathBuf::new();
+    for segment in text.split('/') {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || segment.contains(':')
+            || segment.ends_with('.')
+            || segment.ends_with(' ')
+            || is_windows_reserved_device_name(segment)
+            || !matches!(
+                Path::new(segment).components().next(),
+                Some(Component::Normal(_))
+            )
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "program resource path contains an invalid segment",
+            ));
+        }
+        relative.push(segment);
+    }
+    Ok(relative)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_windows_relative_path;
+    use std::path::PathBuf;
+
+    #[test]
+    fn windows_relative_path_rejects_reserved_devices_trailing_dots_and_traversal() {
+        for (input, expected) in [
+            (b"in".as_slice(), "in"),
+            (b"nested/out.bin", "nested/out.bin"),
+            (b"com10/lpt0.txt", "com10/lpt0.txt"),
+            (b"console.txt", "console.txt"),
+            (b"nul_file", "nul_file"),
+        ] {
+            assert_eq!(
+                validate_windows_relative_path(input).unwrap(),
+                PathBuf::from(expected)
+            );
+        }
+
+        for bad in [
+            b"".as_slice(),
+            b"/abs",
+            b"dir/",
+            b"dir//file",
+            b".",
+            b"..",
+            b"a/../b",
+            b"a\\b",
+            b"a\0b",
+            b"a\tb",
+            b"C:drive",
+            b"file.txt:stream",
+            b"out.",
+            b"out ",
+            b"dir./file",
+            b"dir /file",
+            b"CON",
+            b"con.txt",
+            b"Prn",
+            b"AUX.bin",
+            b"nul",
+            b"COM1",
+            b"com9.log",
+            b"nested/LPT1.dat",
+            b"lpt9",
+            &[0xff],
+        ] {
+            assert!(
+                validate_windows_relative_path(bad).is_err(),
+                "expected invalid Windows path for {bad:?}"
+            );
+        }
+    }
+}
