@@ -1984,11 +1984,22 @@ machine OmegaScalarCompiler::rank_record_path(
     transition ((((kind >= 100000) && (kind < 104096)) || ((kind >= 400000) && (kind < 404096))) &&
         (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
         ((kind >= 500000) && (kind < 504096)) {
-        true -> record(kind % 100000, 1, 0)
+        true -> self.rank_record_prefix(source, root, kind % 100000, path, path.payload1)
+        _ -> OmegaEntryParamField::Absent()
+    }
+}
+
+// A scalar rank consumes the entire path. A fixed extent stops at the
+// array field, before the final .length. Both traverse only inline records.
+machine OmegaScalarCompiler::rank_record_prefix(
+    @mutable self, source: @[u8], root: i32, record_id: i32, path: OmegaExpressionSyntax, end: i32
+) -> OmegaEntryParamField {
+    transition (end > 1) && (end <= path.payload1) {
+        true -> record(record_id, 1, 0)
         _ -> OmegaEntryParamField::Absent()
     }
     machine record(decl: i32, index: i32, base: i32) {
-        transition (index < path.payload1) && (self.has_known_layout(decl) == 1) {
+        transition (index < end) && (self.has_known_layout(decl) == 1) {
             true -> member(decl, index, base, self.parser.members[path.payload0 + index])
             _ -> OmegaEntryParamField::Absent()
         }
@@ -2001,7 +2012,7 @@ machine OmegaScalarCompiler::rank_record_path(
         }
     }
     machine step(index: i32, offset: i32, field: i32, member_type: i32) {
-        transition index == path.payload1 {
+        transition index == end {
             true -> OmegaEntryParamField::Match(root, field, offset, member_type)
             _ -> inner(index, offset, member_type)
         }
@@ -3054,39 +3065,34 @@ machine OmegaScalarCompiler::scan_rank_bounded_int(
         }
     }
     machine path_member_len(row: OmegaExpressionSyntax) {
-        transition (row.payload1 == 3) && (row.payload2 == 0) && (row.payload3 == 1) &&
+        transition (row.payload1 >= 3) && (row.payload2 == 0) && (row.payload3 == 1) &&
             ((req_kind == 0) || (req_kind == 64)) {
-            true -> path_member_len_parts(self.parser.members[row.payload0],
-                self.parser.members[row.payload0 + 1], self.parser.members[row.payload0 + 2])
+            true -> path_member_len_parts(row, self.parser.members[row.payload0],
+                self.parser.members[row.payload0 + row.payload1 - 1])
             _ -> -1
         }
     }
-    machine path_member_len_parts(rec_name: OmegaRelativeSpan, fld_name: OmegaRelativeSpan, tail: OmegaRelativeSpan) {
+    machine path_member_len_parts(row: OmegaExpressionSyntax, rec_name: OmegaRelativeSpan, tail: OmegaRelativeSpan) {
         let rec_slot: i32 = self.value_cell(source, state, 0, rec_name.start, rec_name.end);
         let first: i32 = self.state_first_parameter(state);
         transition (self.span_equals(source, tail.start, tail.end, "length") == 1) &&
             (rec_slot >= first) && (rec_slot < first + self.state_parameter_count(state)) {
-            true -> path_member_len_rec(self.parameter_type(source, rec_slot), fld_name)
+            true -> path_member_len_rec(row, rec_slot, self.parameter_type(source, rec_slot))
             _ -> -1
         }
     }
-    machine path_member_len_rec(rtype: i32, fld_name: OmegaRelativeSpan) {
+    machine path_member_len_rec(row: OmegaExpressionSyntax, root: i32, rtype: i32) {
         transition ((rtype >= 100000) && (rtype < 104096)) ||
             ((rtype >= 400000) && (rtype < 404096)) ||
             ((rtype >= 500000) && (rtype < 504096)) {
-            true -> path_member_len_layout(rtype % 100000, fld_name)
+            true -> path_member_len_field(self.rank_record_prefix(source, root, rtype % 100000, row, row.payload1 - 1))
             _ -> -1
         }
     }
-    machine path_member_len_layout(rec_id: i32, fld_name: OmegaRelativeSpan) {
-        transition self.has_known_layout(rec_id) {
-            1 -> path_member_len_field(self.resolve_field(source, rec_id, fld_name.start, fld_name.end))
-            _ -> -1
-        }
-    }
-    machine path_member_len_field(field: i32) {
-        transition field >= 0 {
-            true -> path_member_len_array(self.indexable_array_row(self.field_types[field], 0))
+    machine path_member_len_field(result: OmegaEntryParamField) {
+        transition result {
+            OmegaEntryParamField::Match{slot, field, offset, kind} ->
+                path_member_len_array(self.indexable_array_row(kind, 0))
             _ -> -1
         }
     }

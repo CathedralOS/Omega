@@ -752,6 +752,9 @@ variable-sum-mutable-record-field-refused	refuse	2	0	+ e.live, exp)
 nested-field-distance	exit	42
 nested-field-distance-sibling	refuse	1	0	machine visit(declaration: Declaration, offset: u32)
 nested-field-distance-stalled	refuse	2	0	visit(declaration, offset),
+nested-array-distance	exit	42
+nested-array-distance-sibling	refuse	1	0	machine visit(roots: Roots, index: u64)
+nested-array-distance-stalled	refuse	2	0	visit(roots, index)
 record-field-rank-missing-entry-bound-refused	refuse	1	0	machine bad(s: S, i: u32) terminates by s.count - i {
 record-field-rank-non-decreasing-step-refused	refuse	2	0	bad(s, i), _ -> {} }
 record-field-rank-different-record-arg-refused	refuse	2	0	bad(other, s, i + 1u32), _ -> {} }

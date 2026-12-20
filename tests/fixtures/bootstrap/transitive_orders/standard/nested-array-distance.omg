@@ -1,0 +1,27 @@
+data Inherited [copy] {
+    count: u64;
+    places: [u32; 3];
+}
+
+data Roots [copy] {
+    inherited: Inherited;
+    other: [u32; 4];
+}
+
+machine visit(roots: Roots, index: u64) -> u8
+    requires index <= roots.inherited.places.length
+    terminates by roots.inherited.places.length - index {
+    transition {
+        index == roots.inherited.count -> 42,
+        index >= roots.inherited.places.length -> 1,
+        _ -> visit(roots, index + 1u64)
+    }
+}
+
+machine main() -> u8 {
+    let roots: Roots = Roots {
+        inherited: Inherited { count: 3u64, places: [0u32, 0u32, 0u32] },
+        other: [0u32, 0u32, 0u32, 0u32]
+    };
+    visit(roots, 0u64)
+}
