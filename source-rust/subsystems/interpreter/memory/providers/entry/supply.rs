@@ -120,11 +120,17 @@ impl TerminalExecution<'_> {
             }
         }
         if let Some(allocation) = existing_handle {
+            let request_end = offset
+                .checked_add(request.length)
+                .ok_or_else(|| refusal("dynamic provider grant overflows its allocation"))?;
             for (other, binding) in self.provider_storage.descriptors.iter() {
                 if binding.allocation == allocation
                     && *other != home
-                    && binding.offset < offset + request.length
-                    && offset < binding.offset + binding.length
+                    && binding.offset < request_end
+                    && binding
+                        .offset
+                        .checked_add(binding.length)
+                        .is_none_or(|binding_end| offset < binding_end)
                     && self.is_live_provider_descriptor(other, binding)
                 {
                     return Err(refusal(

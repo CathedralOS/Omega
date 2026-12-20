@@ -885,10 +885,12 @@ impl TerminalExecution<'_> {
                         (
                             projected,
                             ReferenceByteRegion {
-                                endpoint: crate::storage::primitive_storage::shifted_byte_endpoint(
-                                    &region.endpoint,
-                                    byte_offset,
-                                )?,
+                                endpoint:
+                                    crate::storage::primitive_storage::shifted_byte_region_endpoint(
+                                        &region.endpoint,
+                                        byte_offset,
+                                        byte_length,
+                                    )?,
                                 byte_length,
                             },
                         )

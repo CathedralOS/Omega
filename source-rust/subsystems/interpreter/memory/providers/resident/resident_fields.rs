@@ -172,6 +172,7 @@ impl TerminalExecution<'_> {
             .ok_or(malformed())?;
         let end = offset.checked_add(size).ok_or(malformed())?;
         if unit == 0
+            || !width.is_multiple_of(8)
             || size == 0
             || !start_in_region.is_multiple_of(unit)
             || !size.is_multiple_of(unit)
