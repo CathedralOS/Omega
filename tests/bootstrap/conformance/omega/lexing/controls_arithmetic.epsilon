@@ -204,6 +204,15 @@ machine Main::main(@mutable self) {
         self.refusal("machine main()->u8 {transition true && target<4 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}}",1,171);
         self.refusal("machine unused()->u8 {transition true && target<4 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {1}} machine main()->u8 {0}",1,172);
         self.positive("machine main()->u8 {transition false {true->miss(),_->pass()} machine pass()->u8 {44} machine miss()->u8 {1}}",44,174);
+        // A full backing table can have just one active fact, or none.
+        // The literal false in the last program proves no numeric bound.
+        self.compiler.operand_facts[511].condition = 0;
+        self.compiler.operand_facts[511].truth = 0;
+        self.compiler.operand_fact_count = 512;
+        self.compiler.first_operand_fact = 511;
+        assert self.compiler.prove_bool_match_word_ceiling(0, 0, 0, 0, 0, 0, -1, 0) == 0;
+        self.compiler.first_operand_fact = 512;
+        assert self.compiler.prove_bool_match_word_ceiling(0, 0, 0, 0, 0, 0, -1, 0) == 0;
     }
 
     machine batch_9() {

@@ -4202,19 +4202,19 @@ machine OmegaScalarCompiler::prove_bool_match_word_ceiling(
     transition (guard >= 0) &&
         (self.bool_match_guard_walk(state_index, before, root, offset, maximum, cap_high, guard, truth, 8) == 1) {
         true -> 1
-        _ -> facts_scan(self.first_operand_fact, self.first_operand_fact + self.operand_fact_count)
+        _ -> facts_scan(self.first_operand_fact)
     }
-    machine facts_scan(idx: i32, end: i32) {
-        transition idx < end {
-            true -> facts_check(idx, end, self.operand_facts[idx])
+    machine facts_scan(index: i32) {
+        transition index < self.operand_fact_count {
+            true -> facts_check(index, self.operand_facts[index])
             _ -> enclosing()
         }
     }
-    machine facts_check(idx: i32, end: i32, fact: OmegaBranchFact) {
+    machine facts_check(index: i32, fact: OmegaBranchFact) {
         transition (fact.condition >= 0) &&
             (self.bool_match_guard_walk(state_index, before, root, offset, maximum, cap_high, fact.condition, fact.truth, 8) == 1) {
             true -> 1
-            _ -> facts_scan(idx + 1, end)
+            _ -> facts_scan(index + 1)
         }
     }
     machine enclosing() {
