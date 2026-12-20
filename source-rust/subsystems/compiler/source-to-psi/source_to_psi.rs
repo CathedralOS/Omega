@@ -25,7 +25,8 @@ pub use driver::compile_build::{
     SideTableBuildInvocation, SideTableBuildJudgment,
 };
 pub use driver::core_store::{
-    CoreArtifactBackend, backend as core_artifact_backend, register_core_artifact_backend,
+    CoreArtifactBackend, backend as core_artifact_backend, compiler_binary_identity,
+    core_artifact_digest, register_core_artifact_backend,
 };
 pub use driver::declaration_usage::DeclarationUsageAdvisories;
 pub use driver::frontend_stats::{

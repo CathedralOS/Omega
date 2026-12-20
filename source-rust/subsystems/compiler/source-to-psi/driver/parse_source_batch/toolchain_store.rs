@@ -76,8 +76,14 @@ pub(super) struct ParseRequest<'source> {
 }
 
 impl<'source> ParseRequest<'source> {
+    // Standalone parsing can reuse exact source text in this process. Only a
+    // compiler- and library-bound key can be used for persistent reads or writes.
+    fn memory_key(&self) -> &[u8; 32] {
+        self.key.as_ref().unwrap_or(&self.digest)
+    }
+
     pub(super) fn new(slot: usize, source: &'source Arc<str>) -> Self {
-        let digest = core_store::hash_domain(SOURCE_DOMAIN, &[source.as_bytes()]);
+        let digest = core_store::core_artifact_digest(SOURCE_DOMAIN, &[source.as_bytes()]);
         Self {
             slot,
             key: None,
@@ -121,25 +127,27 @@ pub(super) fn load_retained_parses(
     disk_needed: &mut Vec<ParseRequest<'_>>,
     units: &mut [Option<Arc<RetainedSourceParse>>],
 ) {
-    let compiler = core_store::compiler_binary_identity();
-    let Some(toolchain) = core_store::toolchain_identity() else {
-        return;
-    };
+    let backend = core_store::backend();
+    let toolchain = backend.and_then(|store| store.toolchain_identity());
     for request in disk_needed.iter_mut() {
-        request.key = Some(core_store::hash_domain(
-            KEY_DOMAIN,
-            &[compiler.as_bytes(), toolchain.as_bytes(), &request.digest],
-        ));
+        request.key = toolchain.as_ref().map(|library| {
+            core_store::core_artifact_digest(
+                KEY_DOMAIN,
+                &[
+                    core_store::compiler_binary_identity().as_bytes(),
+                    library.as_bytes(),
+                    &request.digest,
+                ],
+            )
+        });
     }
 
     // Keep misses in request order. A poisoned lock leaves every request for disk.
     if let Ok(entries) = RETAINED_PARSES.lock() {
         disk_needed.retain(|request| {
-            if let Some(unit) = lookup_retained_parse(
-                &entries,
-                request.key.as_ref().expect("keyed request"),
-                request.source,
-            ) {
+            if let Some(unit) =
+                lookup_retained_parse(&entries, request.memory_key(), request.source)
+            {
                 units[request.slot] = Some(unit);
                 false
             } else {
@@ -148,10 +156,10 @@ pub(super) fn load_retained_parses(
         });
     }
 
-    if disk_needed.is_empty() {
+    if disk_needed.is_empty() || toolchain.is_none() {
         return;
     }
-    let Some(backend) = core_store::backend() else {
+    let Some(backend) = backend else {
         return;
     };
     let key_hexes: Vec<String> = disk_needed
@@ -178,8 +186,8 @@ pub(super) fn store_retained_parses(
 ) {
     if let Ok(mut guard) = RETAINED_PARSES.lock() {
         for request in requests {
-            if let (Some(key), Some(unit)) = (request.key, &units[request.slot]) {
-                insert_retained_parse_sorted(&mut guard, key, unit);
+            if let Some(unit) = &units[request.slot] {
+                insert_retained_parse_sorted(&mut guard, *request.memory_key(), unit);
             }
         }
     }
@@ -194,7 +202,9 @@ pub(super) fn store_retained_parses(
             batch.push((core_store::format_hex_digest(&key), bytes));
         }
     }
-    backend.write_entries("parses", &batch);
+    if !batch.is_empty() {
+        backend.write_entries("parses", &batch);
+    }
 }
 
 fn parse_record_limits() -> RecordLimits {
@@ -212,12 +222,12 @@ fn encode_parse_entry(unit: &RetainedSourceParse, source_digest: [u8; 32]) -> Op
     let summary = unit.compute_summary()?;
     let summary_bytes =
         record_storage::encode(&(source_digest, summary), parse_record_limits()).ok()?;
-    let summary_digest = core_store::hash_domain(SUMMARY_DOMAIN, &[&summary_bytes]);
+    let summary_digest = core_store::core_artifact_digest(SUMMARY_DOMAIN, &[&summary_bytes]);
     let summary_len = u32::try_from(summary_bytes.len()).ok()?;
 
     let parsed = unit.parsed_unit().ok()?;
     let syntax_bytes = record_storage::encode(parsed, parse_record_limits()).ok()?;
-    let syntax_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[&syntax_bytes]);
+    let syntax_digest = core_store::core_artifact_digest(PAYLOAD_DOMAIN, &[&syntax_bytes]);
 
     let mut out = Vec::with_capacity(
         PARSE_MAGIC.len() + 32 + 4 + summary_bytes.len() + 32 + syntax_bytes.len(),
@@ -245,7 +255,7 @@ fn decode_parse_entry(bytes: &[u8], request: &ParseRequest<'_>) -> Option<Retain
         return None;
     }
     let summary_bytes = &bytes[prefix_len..summary_end];
-    let actual_summary_digest = core_store::hash_domain(SUMMARY_DOMAIN, &[summary_bytes]);
+    let actual_summary_digest = core_store::core_artifact_digest(SUMMARY_DOMAIN, &[summary_bytes]);
     if stored_summary_digest != actual_summary_digest {
         return None;
     }
@@ -271,7 +281,7 @@ pub(super) fn decode_syntax_payload(
     payload: &EncodedSyntaxPayload,
     expected_source: &str,
 ) -> Option<syntax_trees::ParsedUnit> {
-    let actual_digest = core_store::hash_domain(PAYLOAD_DOMAIN, &[&payload.bytes]);
+    let actual_digest = core_store::core_artifact_digest(PAYLOAD_DOMAIN, &[&payload.bytes]);
     if payload.digest != actual_digest {
         return None;
     }

@@ -1,14 +1,13 @@
 // Process-wide backend registration for custody-verified core state, toolchain parse, and interface-summary persistence.
 
 use std::sync::OnceLock;
+use worker_budget::prelude::*;
 
 pub trait CoreArtifactBackend: Send + Sync {
-    fn compiler_binary_identity(&self) -> &str;
     fn toolchain_identity(&self) -> Option<String>;
     fn is_writable(&self) -> bool {
         true
     }
-    fn hash_domain(&self, domain: &[u8], segments: &[&[u8]]) -> [u8; 32];
     fn read_entry(&self, sublane: &str, key_hex: &str, maximum_bytes: usize) -> Option<Vec<u8>>;
     fn write_entry(&self, sublane: &str, key_hex: &str, bytes: &[u8]);
     fn read_entries(
@@ -41,64 +40,61 @@ pub fn backend() -> Option<&'static dyn CoreArtifactBackend> {
     BACKEND.get().copied()
 }
 
-pub(crate) fn compiler_binary_identity() -> &'static str {
-    backend().map_or("unregistered-compiler", |store| {
-        store.compiler_binary_identity()
+/// Identity of this compiler build, including its host target. It is available
+/// before storage registration and stays fixed for the life of the process.
+pub fn compiler_binary_identity() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| {
+        format!(
+            "{}-{}-{}",
+            format_hex_digest(&compiler_identity::compiler_identity()),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )
     })
 }
 
-pub(crate) fn toolchain_identity() -> Option<String> {
-    match backend() {
-        Some(store) => store.toolchain_identity(),
-        None => Some("unregistered-toolchain".to_owned()),
+const PARALLEL_HASH_CHUNK_BYTES: usize = 1 << 20;
+
+fn digest_with_workers(domain: &[u8], segments: &[&[u8]], parallel: bool) -> [u8; 32] {
+    let mut hasher = wire::crypto::blake3::Hasher::new();
+    hasher.update(&(domain.len() as u64).to_le_bytes());
+    hasher.update(domain);
+    for segment in segments {
+        hasher.update(&(segment.len() as u64).to_le_bytes());
+        // The `1u8` / `0u8` mode byte separates chunked leaf-folding from
+        // direct hashing so the two representations can never collide.
+        if segment.len() >= PARALLEL_HASH_CHUNK_BYTES * 2 {
+            hasher.update(&[1u8]);
+            if parallel {
+                let leaf_digests: Vec<[u8; 32]> = segment
+                    .par_chunks(PARALLEL_HASH_CHUNK_BYTES)
+                    .map(|chunk| *wire::crypto::blake3::hash(chunk).as_bytes())
+                    .collect();
+                for leaf in &leaf_digests {
+                    hasher.update(leaf);
+                }
+            } else {
+                for chunk in segment.chunks(PARALLEL_HASH_CHUNK_BYTES) {
+                    hasher.update(wire::crypto::blake3::hash(chunk).as_bytes());
+                }
+            }
+        } else {
+            hasher.update(&[0u8]);
+            hasher.update(segment);
+        }
     }
+    *hasher.finalize().as_bytes()
 }
 
-pub(crate) fn hash_domain(domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
-    if let Some(store) = backend() {
-        return store.hash_domain(domain, segments);
-    }
-    // Deterministic 256-bit mixing fallback for isolated unit tests when no
-    // disk backend is registered, keeping cache-key tests hermetic.
-    let mut state = [
-        0x243f_6a88_85a3_08d3u64,
-        0x1319_8a2e_0370_7344u64,
-        0xa409_3822_299f_31d0u64,
-        0x082e_fa98_ec4e_6c89u64,
-    ];
-    let mut mix = |bytes: &[u8]| {
-        let len = bytes.len() as u64;
-        state[0] ^= len.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        let (chunks, remainder) = bytes.as_chunks::<8>();
-        for (chunk_index, chunk) in chunks.iter().enumerate() {
-            let word = u64::from_le_bytes(*chunk);
-            let lane = chunk_index & 3;
-            state[lane] = state[lane]
-                .wrapping_add(word)
-                .wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            state[(lane + 1) & 3] ^= state[lane].rotate_left(27);
-        }
-        if !remainder.is_empty() {
-            let mut word = 0u64;
-            for (shift, &byte) in remainder.iter().enumerate() {
-                word |= u64::from(byte) << (shift * 8);
-            }
-            let lane = chunks.len() & 3;
-            state[lane] = state[lane]
-                .wrapping_add(word)
-                .wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            state[(lane + 1) & 3] ^= state[lane].rotate_left(27);
-        }
-    };
-    mix(domain);
-    for segment in segments {
-        mix(segment);
-    }
-    let mut out = [0u8; 32];
-    for (index, word) in state.iter().enumerate() {
-        out[index * 8..(index + 1) * 8].copy_from_slice(&word.to_le_bytes());
-    }
-    out
+/// Domain-separated, length-prefixed BLAKE3 commitment for local core-state
+/// and toolchain parse store keys and payload integrity checks.
+///
+/// Segments of at least two chunks (`>= 2 MiB`) hash fixed 1 MiB leaves (in
+/// parallel when multiple workers are available) and fold those leaf digests
+/// in order, so the output is identical regardless of worker count.
+pub fn core_artifact_digest(domain: &[u8], segments: &[&[u8]]) -> [u8; 32] {
+    digest_with_workers(domain, segments, worker_budget::current_workers() > 1)
 }
 
 pub(crate) fn format_hex_digest(digest: &[u8; 32]) -> String {
@@ -109,4 +105,53 @@ pub(crate) fn format_hex_digest(digest: &[u8; 32]) -> String {
         out.push(HEX[(byte & 0x0f) as usize] as char);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PARALLEL_HASH_CHUNK_BYTES, core_artifact_digest, digest_with_workers};
+
+    #[test]
+    fn compiler_key_uses_the_embedded_binary_identity() {
+        let fingerprint = compiler_identity::compiler_identity();
+        let expected = format!(
+            "{}-{}-{}",
+            super::format_hex_digest(&fingerprint),
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
+        assert_eq!(super::compiler_binary_identity(), expected);
+    }
+
+    #[test]
+    fn blake3_domain_hash_separates_domains_and_segment_boundaries() {
+        assert_ne!(
+            core_artifact_digest(b"domain-a", &[b"payload"]),
+            core_artifact_digest(b"domain-b", &[b"payload"]),
+        );
+        assert_ne!(
+            core_artifact_digest(b"domain", &[b"ab", b"c"]),
+            core_artifact_digest(b"domain", &[b"a", b"bc"]),
+        );
+    }
+
+    #[test]
+    fn blake3_chunked_hash_matches_sequential_and_detects_single_byte_tamper() {
+        let mut buf = vec![0x5au8; PARALLEL_HASH_CHUNK_BYTES * 2 + 137];
+        buf[0] = 1;
+        buf[PARALLEL_HASH_CHUNK_BYTES] = 2;
+        buf[PARALLEL_HASH_CHUNK_BYTES * 2 + 136] = 3;
+
+        let seq = digest_with_workers(b"payload", &[b"key", &buf], false);
+        let par = digest_with_workers(b"payload", &[b"key", &buf], true);
+        assert_eq!(seq, par);
+        assert_eq!(core_artifact_digest(b"payload", &[b"key", &buf]), seq);
+
+        for pos in [0, PARALLEL_HASH_CHUNK_BYTES, buf.len() - 1] {
+            let mut tampered = buf.clone();
+            tampered[pos] ^= 1;
+            let digest = digest_with_workers(b"payload", &[b"key", &tampered], true);
+            assert_ne!(digest, par, "tamper at byte {pos} must change digest");
+        }
+    }
 }
