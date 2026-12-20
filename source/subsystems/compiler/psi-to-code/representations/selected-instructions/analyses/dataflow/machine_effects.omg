@@ -205,6 +205,132 @@ machine decl_key_eq(
     a_sem == b_sem && a_key == b_key
 }
 
+public const ME_ERR_DUPLICATE_SELECTED_KEY: u32 = 12u32;
+public const ME_ERR_NON_CANONICAL_DECLARATIONS: u32 = 13u32;
+public const ME_ERR_DECLARATION_ROSTER: u32 = 14u32;
+
+public data DeclarationBinding [copy] {
+    semantic_kind: u32;
+    selected_index: u64;
+}
+
+public data PreparedCatalog [copy] {
+    status: u32;
+    index_count: u64;
+}
+
+// Selected constraint identities must be distinct. Multiple semantic kinds
+// can share one constraint, so check the declaration sequence separately.
+public machine prepare_catalog(
+    roots: CatalogRootSpec,
+    selected_keys: @[u32],
+    bindings: @[DeclarationBinding],
+    declarations: @[MachineDeclRow],
+    scratch_keys: @mutable [u32],
+    index: @mutable [DeclIndexEntry]
+) -> PreparedCatalog
+    ensures result.index_count <= index.length {
+    let root_status: u32 = validate_catalog_roots(roots);
+    transition {
+        root_status != ME_OK -> refused(root_status),
+        selected_keys.length > scratch_keys.length || declarations.length > index.length || declarations.length >= 4294967294u64 -> refused(ME_ERR_CAPACITY),
+        _ -> {
+            copy_keys(selected_keys, scratch_keys, 0u64);
+            sort_u32_heapsort(scratch_keys, selected_keys.length);
+            transition {
+                !distinct(@scratch_keys[..], selected_keys.length) -> refused(ME_ERR_DUPLICATE_SELECTED_KEY),
+                !canonical(declarations, declarations.length) -> refused(ME_ERR_NON_CANONICAL_DECLARATIONS),
+                bindings.length != declarations.length || !matches_roster(declarations, bindings, selected_keys, 0u64) -> refused(ME_ERR_DECLARATION_ROSTER),
+                _ -> {
+                    let count: u64 = build_declaration_index(declarations, index);
+                    match count == declarations.length {
+                        true -> PreparedCatalog { status: ME_OK, index_count: count },
+                        _ -> refused(ME_ERR_AMBIGUOUS_DECLARATION)
+                    }
+                }
+            }
+        }
+    }
+
+    machine refused(
+        reason: u32
+    ) -> PreparedCatalog
+        ensures result.index_count == 0u64 {
+        PreparedCatalog { status: reason, index_count: 0u64 }
+    }
+
+    machine copy_keys(
+        keys: @[u32],
+        scratch: @mutable [u32],
+        i: u64
+    )
+        requires i <= keys.length && keys.length <= scratch.length
+        terminates by keys.length - i {
+        transition i < keys.length {
+            true -> {
+                scratch[i] = keys[i];
+                copy_keys(keys, scratch, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine distinct(
+        keys: @[u32],
+        n: u64
+    ) -> bool
+        requires n <= keys.length
+        terminates by n {
+        transition n > 1u64 {
+            true -> {
+                match keys[n - 1u64] != keys[n - 2u64] {
+                    true -> distinct(keys, n - 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine canonical(
+        rows: @[MachineDeclRow],
+        n: u64
+    ) -> bool
+        requires n <= rows.length
+        terminates by n {
+        transition n > 1u64 {
+            true -> {
+                match rows[n - 2u64].semantic_kind <= rows[n - 1u64].semantic_kind {
+                    true -> canonical(rows, n - 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine matches_roster(
+        rows: @[MachineDeclRow],
+        bindings: @[DeclarationBinding],
+        selected: @[u32],
+        i: u64
+    ) -> bool
+        requires i <= rows.length && rows.length == bindings.length
+        terminates by rows.length - i {
+        transition i < rows.length {
+            true -> {
+                let binding: DeclarationBinding = bindings[i];
+                transition {
+                    binding.selected_index >= selected.length -> false,
+                    !decl_key_eq(rows[i].semantic_kind, rows[i].constraint_key, binding.semantic_kind, selected[binding.selected_index]) -> false,
+                    _ -> matches_roster(rows, bindings, selected, i + 1u64)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
 // Build sorted `(semantic_kind, constraint_key) -> decl_index` lookup table,
 // skipping sorting when already sorted and collapsing duplicate keys to `DECL_AMBIGUOUS`.
 public machine build_declaration_index(
@@ -672,90 +798,90 @@ public machine index_foreign_call_ids(
             _ -> is_sorted
         }
     }
+}
 
-    machine sift_down_u32(
-        values: @mutable [u32],
-        root_index: u64,
-        heap_count: u64
-    )
-        requires heap_count <= values.length && root_index < heap_count
-        terminates by heap_count - root_index {
-        let tail_count: u64 = heap_count - root_index;
-        transition tail_count > root_index + 1u64 {
-            false -> {},
-            true -> {
-                let rem_after_left: u64 = tail_count - (root_index + 1u64);
-                let left_child: u64 = heap_count - rem_after_left;
-                let best_child: u64 = match rem_after_left > 1u64 {
-                    true -> {
-                        let right_child: u64 = heap_count - (rem_after_left - 1u64);
-                        match values[left_child] < values[right_child] {
-                            true -> right_child,
-                            false -> left_child
-                        }
-                    },
-                    false -> left_child
-                };
-                match best_child > root_index && heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
-                    false -> {},
-                    true -> {
-                        let saved_root: u32 = values[root_index];
-                        values[root_index] = values[best_child];
-                        values[best_child] = saved_root;
-                        sift_down_u32(values, best_child, heap_count)
+machine sift_down_u32(
+    values: @mutable [u32],
+    root_index: u64,
+    heap_count: u64
+)
+    requires heap_count <= values.length && root_index < heap_count
+    terminates by heap_count - root_index {
+    let tail_count: u64 = heap_count - root_index;
+    transition tail_count > root_index + 1u64 {
+        false -> {},
+        true -> {
+            let rem_after_left: u64 = tail_count - (root_index + 1u64);
+            let left_child: u64 = heap_count - rem_after_left;
+            let best_child: u64 = match rem_after_left > 1u64 {
+                true -> {
+                    let right_child: u64 = heap_count - (rem_after_left - 1u64);
+                    match values[left_child] < values[right_child] {
+                        true -> right_child,
+                        false -> left_child
                     }
+                },
+                false -> left_child
+            };
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
+                false -> {},
+                true -> {
+                    let saved_root: u32 = values[root_index];
+                    values[root_index] = values[best_child];
+                    values[best_child] = saved_root;
+                    sift_down_u32(values, best_child, heap_count)
                 }
             }
         }
     }
+}
 
-    machine build_u32_heap(
-        values: @mutable [u32],
-        remaining_roots: u64,
-        value_count: u64
-    )
-        requires value_count <= values.length && remaining_roots <= value_count
-        terminates by remaining_roots {
-        match remaining_roots == 0u64 {
-            true -> {},
-            false -> {
-                let root_index: u64 = remaining_roots - 1u64;
-                sift_down_u32(values, root_index, value_count);
-                build_u32_heap(values, root_index, value_count)
-            }
+machine build_u32_heap(
+    values: @mutable [u32],
+    remaining_roots: u64,
+    value_count: u64
+)
+    requires value_count <= values.length && remaining_roots <= value_count
+    terminates by remaining_roots {
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_u32(values, root_index, value_count);
+            build_u32_heap(values, root_index, value_count)
         }
     }
+}
 
-    machine drain_u32_heap(
-        values: @mutable [u32],
-        heap_count: u64
-    )
-        requires heap_count <= values.length
-        terminates by heap_count {
-        match heap_count <= 1u64 {
-            true -> {},
-            false -> {
-                let last_index: u64 = heap_count - 1u64;
-                let top_value: u32 = values[0u64];
-                values[0u64] = values[last_index];
-                values[last_index] = top_value;
-                sift_down_u32(values, 0u64, last_index);
-                drain_u32_heap(values, last_index)
-            }
+machine drain_u32_heap(
+    values: @mutable [u32],
+    heap_count: u64
+)
+    requires heap_count <= values.length
+    terminates by heap_count {
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_value: u32 = values[0u64];
+            values[0u64] = values[last_index];
+            values[last_index] = top_value;
+            sift_down_u32(values, 0u64, last_index);
+            drain_u32_heap(values, last_index)
         }
     }
+}
 
-    machine sort_u32_heapsort(
-        values: @mutable [u32],
-        value_count: u64
-    )
-        requires value_count <= values.length {
-        match value_count <= 1u64 {
-            true -> {},
-            false -> {
-                build_u32_heap(values, value_count / 2u64, value_count);
-                drain_u32_heap(values, value_count)
-            }
+machine sort_u32_heapsort(
+    values: @mutable [u32],
+    value_count: u64
+)
+    requires value_count <= values.length {
+    match value_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_u32_heap(values, value_count / 2u64, value_count);
+            drain_u32_heap(values, value_count)
         }
     }
 }
