@@ -245,14 +245,14 @@ impl ProductStage<'_> {
                 timings,
             )?;
             if partition_index == 0 {
-                source_advisories = published.source.compiled.advisories.clone();
+                source_advisories = published.compiled().advisories.clone();
             }
             if !multi_partition {
-                published_psi = Some(std::sync::Arc::clone(&published.source.compiled.psi));
+                published_psi = Some(std::sync::Arc::clone(&published.compiled().psi));
             }
             let publications = partition
                 .iter()
-                .map(|&target| (target, published.for_target(target)))
+                .map(|&target| (target, published.for_target(target.target_name())))
                 .collect::<Vec<_>>();
             let prepared = timings.record_result(
                 artifacts::compile_timings::CHECKED_TARGET_PREPARATION,

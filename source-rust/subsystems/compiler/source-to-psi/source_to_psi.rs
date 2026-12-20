@@ -267,14 +267,14 @@ impl PublishedProductSource {
 
 /// The full binding roster is checked together. Only available deployments
 /// contribute physical calling contracts to the shared product.
-pub struct DeploymentTargets<'a> {
+struct DeploymentTargets<'a> {
     pub calling: Vec<&'a str>,
     pub realization: Vec<&'a str>,
     pub unavailable: Vec<(String, Vec<Diagnostic>)>,
 }
 
 impl<'a> ProductSourceInputs<'a> {
-    pub fn deployment_targets(&self) -> DeploymentTargets<'a> {
+    fn deployment_targets(&self) -> DeploymentTargets<'a> {
         let mut calling = Vec::new();
         let mut unavailable = Vec::new();
         for &name in self.calling_targets {
@@ -294,6 +294,79 @@ impl<'a> ProductSourceInputs<'a> {
             realization,
             unavailable,
         }
+    }
+}
+
+/// One checked product and the package whose permissions govern its deployments.
+#[derive(Clone)]
+pub struct CheckedDeployment {
+    pub compiled: Arc<compile_product::SideTableCompiledProduct>,
+    pub subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+}
+
+/// A single source judgment can serve several targets. Entry and dependency
+/// refusals belong to their target even when a sibling can be prepared.
+pub struct CheckedDeployments {
+    source: CheckedDeployment,
+    admissions: std::collections::BTreeMap<String, Result<(), Vec<Diagnostic>>>,
+}
+
+impl CheckedDeployments {
+    pub fn compiled(&self) -> &compile_product::SideTableCompiledProduct {
+        &self.source.compiled
+    }
+
+    pub fn contains(&self, target: &str) -> bool {
+        self.admissions.contains_key(target)
+    }
+
+    pub fn for_target(&self, target: &str) -> Result<CheckedDeployment, Vec<Diagnostic>> {
+        self.admissions
+            .get(target)
+            .ok_or_else(|| unselected_deployment(target))?
+            .as_ref()
+            .map_err(Clone::clone)?;
+        Ok(self.source.clone())
+    }
+}
+
+impl StageSource<'_> {
+    pub fn compile_deployments(
+        self,
+        usage: Option<&mut DeclarationUsageAdvisories>,
+        timings: &mut CompileTimings,
+    ) -> Result<CheckedDeployments, Vec<Diagnostic>> {
+        let targets = self.product.deployment_targets();
+        let source = StageSource {
+            parsed: self.parsed,
+            product: ProductSourceInputs {
+                calling_targets: &targets.calling,
+                realization_targets: &targets.realization,
+                ..self.product
+            },
+        };
+        let compiled =
+            SideTablePipelineRequest::compile_stage_product(&source, None, usage, timings)?;
+        // Compilation settles demanded layouts in each target scope. A default
+        // on another row need not participate in this row's constant evaluation.
+        let admissions = targets
+            .unavailable
+            .into_iter()
+            .map(|(name, errors)| (name, Err(errors)))
+            .chain(targets.calling.iter().map(|&name| {
+                (
+                    name.to_owned(),
+                    compiled.admit_dependency_uses(&source, &[name]),
+                )
+            }))
+            .collect();
+        Ok(CheckedDeployments {
+            source: CheckedDeployment {
+                compiled: Arc::new(compiled),
+                subject: source.product.subject,
+            },
+            admissions,
+        })
     }
 }
 
@@ -362,17 +435,21 @@ pub fn review_package(
     Ok((declarations, target))
 }
 
-fn verify_deployment(source: &StageSource<'_>, target: &str) -> Result<(), Vec<Diagnostic>> {
+pub fn verify_deployment(source: &StageSource<'_>, target: &str) -> Result<(), Vec<Diagnostic>> {
     if source.product.calling_targets.contains(&target) {
         Ok(())
     } else {
-        Err(vec![
-            Diagnostic::error(format!(
-                "source program did not select deployment target `{target}`"
-            ))
-            .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
-        ])
+        Err(unselected_deployment(target))
     }
+}
+
+fn unselected_deployment(target: &str) -> Vec<Diagnostic> {
+    vec![
+        Diagnostic::error(format!(
+            "source program did not select deployment target `{target}`"
+        ))
+        .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
+    ]
 }
 
 fn publish_product(

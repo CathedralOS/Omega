@@ -20,11 +20,8 @@
 //      emission and any requested independent stage validators before releasing
 //      a `CompletedProduct`.
 //
-// Eligible standalone and Build-opened sources also route through the additive
-// side-table fast path (`compile_source_to_checked_program`, `publish_modular_psi`,
-// `Program::SideTableCheckedSource`, and `review_package_*_via_side_tables`) so
-// we avoid constructing legacy `SymbolResolvedTrees` / `TypedTrees` when no
-// unsupported target policy or pending layout work requires fallback.
+// Direct source and Build deployments share one checked product and the same
+// native preparation, supplier publication and runtime consent checks.
 //
 // Separate package review enters through `review_package_source` (or its
 // side-table twin) followed by `review_package_providers` /
@@ -102,14 +99,26 @@ pub use source_compiler::check_with_declaration_usage;
 
 /// Verify locked runtime permission consent for a prepared [`NativeProgram`]
 /// against checked [`source_compiler::RuntimePermissionDeclarations`].
-pub fn verify_runtime_consent(
-    accepted: &review_evidence::permission_acceptance::TerminalPermissionAcceptance,
+fn verify_runtime_consent(
+    accepted: Option<&review_evidence::permission_acceptance::TerminalPermissionAcceptance>,
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
     program: &native_compiler::NativeProgram,
     semantic_bindings: &[build_providers::acceptance::AcceptedSemanticBinding],
     runtime_declarations: &source_compiler::RuntimePermissionDeclarations,
 ) -> Result<(), Vec<Diagnostic>> {
     let assumptions = runtime_consent::component_assumptions(program.component_descriptions())?;
+    let Some(accepted) = accepted else {
+        if assumptions.is_empty() {
+            return Ok(());
+        }
+        return Err(assumptions.into_iter().map(|row| {
+            Diagnostic::error(format!(
+                "the consuming project has no accepted lock for the independent component assumption bound to {}",
+                row.bound_rows.join(", ")
+            ))
+            .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)
+        }).collect());
+    };
     runtime_consent::compare(
         accepted,
         subject,
@@ -126,24 +135,6 @@ fn side_table_psi_has_no_external_providers(artifact: &PublishedPsi) -> bool {
         .interfaces
         .external_providers
         .is_empty()
-}
-
-fn side_table_provider_work_ready(compiled: &SideTableCompiledProduct, target_name: &str) -> bool {
-    !compiled.provider_work.iter().any(|(target, work)| {
-        target == target_name
-            && matches!(
-                work,
-                source_compiler::compile_product::SideTableProviderWork::PrepareLayouts(_)
-            )
-    })
-}
-
-fn scratch_timings(timings: &source_compiler::CompileTimings) -> source_compiler::CompileTimings {
-    if timings.is_enabled() {
-        source_compiler::CompileTimings::enabled()
-    } else {
-        source_compiler::CompileTimings::default()
-    }
 }
 
 /// Compile an eligible standalone `StageSource` through Stages `02 -> 06` into a
@@ -655,16 +646,7 @@ pub enum Program<'a> {
         runtime_consent:
             Option<&'a review_evidence::permission_acceptance::TerminalPermissionAcceptance>,
     },
-    CheckedSource {
-        publication: source_compiler::PublishedTargetProgram,
-        suppliers: &'a dyn ComponentSuppliers,
-        runtime_consent:
-            Option<&'a review_evidence::permission_acceptance::TerminalPermissionAcceptance>,
-        target: SourceNativeTarget<'a>,
-    },
-    /// Side-table-compiled [`SideTableCompiledProduct`] admitted under
-    /// `SourceBuild` custody without constructing legacy `TypedTrees` or
-    /// `PublishedTargetProviders`.
+    /// A Build deployment admitted from the shared checked product.
     SideTableCheckedSource {
         compiled: std::sync::Arc<SideTableCompiledProduct>,
         subject: Option<semantic_vocabulary::PackageKeyIdentity>,
@@ -904,18 +886,18 @@ impl Program<'_> {
     fn profile(&self) -> target::TargetProfile {
         match self {
             Self::Psi { target, .. } | Self::ContainedPsi { target, .. } => target.profile,
-            Self::Source { target, .. }
-            | Self::CheckedSource { target, .. }
-            | Self::SideTableCheckedSource { target, .. } => target.profile,
+            Self::Source { target, .. } | Self::SideTableCheckedSource { target, .. } => {
+                target.profile
+            }
         }
     }
 
     fn application(&self) -> &target::NativeApplicationMetadata {
         match self {
             Self::Psi { target, .. } | Self::ContainedPsi { target, .. } => &target.application,
-            Self::Source { target, .. }
-            | Self::CheckedSource { target, .. }
-            | Self::SideTableCheckedSource { target, .. } => &target.settings.application,
+            Self::Source { target, .. } | Self::SideTableCheckedSource { target, .. } => {
+                &target.settings.application
+            }
         }
     }
 
@@ -936,17 +918,19 @@ impl Program<'_> {
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<native_compiler::NativeProgram, native_compiler::TargetPreparationError> {
         let extra_roots = cohort_entries.get(1..).unwrap_or(&[]);
-        match self {
-            Self::Psi { program, target } => native_compiler::prepare_saved_program_with_timings(
-                program,
-                target,
-                extra_roots,
-                timings,
-            )
-            .map_err(Into::into),
+        let (compiled, subject, suppliers, runtime_consent, target) = match self {
+            Self::Psi { program, target } => {
+                return native_compiler::prepare_saved_program_with_timings(
+                    program,
+                    target,
+                    extra_roots,
+                    timings,
+                )
+                .map_err(Into::into);
+            }
             Self::ContainedPsi { program, target } => {
-                native_compiler::prepare_contained_saved_program(program, target)
-                    .map_err(Into::into)
+                return native_compiler::prepare_contained_saved_program(program, target)
+                    .map_err(Into::into);
             }
             Self::Source {
                 source,
@@ -954,131 +938,21 @@ impl Program<'_> {
                 runtime_consent,
                 suppliers,
             } => {
-                {
-                    let mut observed_usage = declaration_usage
-                        .as_ref()
-                        .map(|_| DeclarationUsageAdvisories::default());
-                    let mut side_table_timings = scratch_timings(timings);
-                    let target_name = target.profile.target_name();
-                    if let Ok(compiled) = SideTablePipelineRequest::compile_stage_product(
-                        &source,
-                        None,
-                        observed_usage.as_mut(),
-                        &mut side_table_timings,
-                    ) && side_table_provider_work_ready(&compiled, target_name)
-                        && (source.product.reach_policy.edges.is_empty()
-                            || compiled
-                                .unsafe_services
-                                .iter()
-                                .all(|(_, atom)| atom.is_none()))
-                        && compiled
-                            .admit_dependency_uses(&source, &[target_name])
-                            .is_ok()
-                    {
-                        let native_bindings = compiled.target_native_bindings(target_name)?;
-                        let SideTableCompiledProduct {
-                            psi,
-                            advisories: compiled_advisories,
-                            runtime_declarations,
-                            behavior_exclusions,
-                            ..
-                        } = compiled;
-                        let has_publication_metadata = psi.publication_metadata().is_some();
-                        let subject = source.product.subject;
-                        if let Ok(authorized) = authorize_current_compilation(psi) {
-                            let target_copy = SourceNativeTarget {
-                                profile: target.profile,
-                                settings: NativeApplicationSettings {
-                                    application: target.settings.application.clone(),
-                                    optimizations: target.settings.optimizations,
-                                    x86_features: target.settings.x86_features,
-                                    x86_scalar_fma_provider: target
-                                        .settings
-                                        .x86_scalar_fma_provider,
-                                },
-                                isolated_execution_grant: target.isolated_execution_grant.clone(),
-                                package_permissions: target.package_permissions.clone(),
-                                semantic_bindings: std::sync::Arc::clone(&target.semantic_bindings),
-                                installation_assumptions: target.installation_assumptions.clone(),
-                            };
-                            let prepared_result = if has_publication_metadata {
-                                native_compiler::prepare_side_table_source_cohort_program_with_timings(
-                                    authorized,
-                                    &behavior_exclusions,
-                                    native_bindings,
-                                    |package, profile| suppliers.publish(package, profile),
-                                    target_copy,
-                                    extra_roots,
-                                    &mut side_table_timings,
-                                    // :RuntimeConsentClosure
-                                    // We verify independent-component assumptions even when the caller
-                                    // supplied no lock (`runtime_consent == None`): an empty assumption
-                                    // set is allowed without a lock, but any unaccepted assumption fails closed.
-                                    // @Cleanup: this consent closure is repeated in `SideTableCheckedSource` and `CheckedSource`.
-                                    |policy| {
-                                        let assumptions = runtime_consent::component_assumptions(
-                                            policy.component_descriptions(),
-                                        )?;
-                                        if let Some(accepted) = runtime_consent {
-                                            runtime_consent::compare(
-                                                accepted,
-                                                subject,
-                                                policy,
-                                                &assumptions,
-                                                &target.semantic_bindings,
-                                                &runtime_declarations,
-                                            )
-                                        } else if assumptions.is_empty() {
-                                            Ok(())
-                                        } else {
-                                            Err(assumptions
-                                                .into_iter()
-                                                .map(|row| {
-                                                    Diagnostic::error(format!(
-                                                        "the consuming project has no accepted lock for the independent component assumption bound to {}",
-                                                        row.bound_rows.join(", ")
-                                                    ))
-                                                    .with_refusal_kind(
-                                                        diagnostics::DriverRefusalKind::CompilerOrchestrationFailed,
-                                                    )
-                                                })
-                                                .collect())
-                                        }
-                                    },
-                                )
-                                .ok()
-                            } else {
-                                None
-                            };
-                            if let Some(prepared) = prepared_result {
-                                timings.extend(&side_table_timings);
-                                if let Some(out_advisories) = advisories {
-                                    out_advisories.extend(compiled_advisories);
-                                }
-                                if let (Some(target_usage), Some(observed)) =
-                                    (declaration_usage, observed_usage)
-                                {
-                                    target_usage.extend(&observed);
-                                }
-                                return Ok(prepared);
-                            }
-                        }
-                    }
+                let name = target.profile.target_name();
+                source_to_psi::verify_deployment(&source, name)?;
+                let deployment = source
+                    .compile_deployments(declaration_usage, timings)?
+                    .for_target(name)?;
+                if let Some(advisories) = advisories {
+                    advisories.extend(deployment.compiled.advisories.iter().cloned());
                 }
-                let publication = source_to_psi::compile_for_target_with_advisories(
-                    source,
-                    target.profile.target_name(),
-                    advisories,
-                    declaration_usage,
-                    timings,
-                )?;
-                Self::CheckedSource {
-                    publication,
-                    target,
-                    runtime_consent,
+                (
+                    deployment.compiled,
+                    deployment.subject,
                     suppliers,
-                }
-                .prepare_cohort(cohort_entries, None, None, timings)
+                    runtime_consent,
+                    target,
+                )
             }
             Self::SideTableCheckedSource {
                 compiled,
@@ -1086,100 +960,29 @@ impl Program<'_> {
                 suppliers,
                 runtime_consent,
                 target,
-            } => {
-                let authorized =
-                    authorize_current_compilation(std::sync::Arc::clone(&compiled.psi))?;
-                let native_bindings =
-                    compiled.target_native_bindings(target.profile.target_name())?;
-                let semantic_bindings = std::sync::Arc::clone(&target.semantic_bindings);
-                native_compiler::prepare_side_table_source_cohort_program_with_timings(
-                    authorized,
-                    &compiled.behavior_exclusions,
-                    native_bindings,
-                    |package, profile| suppliers.publish(package, profile),
-                    target,
-                    extra_roots,
-                    timings,
-                    // :RuntimeConsentClosure
-                    |policy| {
-                        let assumptions = runtime_consent::component_assumptions(
-                            policy.component_descriptions(),
-                        )?;
-                        if let Some(accepted) = runtime_consent {
-                            runtime_consent::compare(
-                                accepted,
-                                subject,
-                                policy,
-                                &assumptions,
-                                &semantic_bindings,
-                                &compiled.runtime_declarations,
-                            )
-                        } else if assumptions.is_empty() {
-                            Ok(())
-                        } else {
-                            Err(assumptions
-                                .into_iter()
-                                .map(|row| {
-                                    Diagnostic::error(format!(
-                                        "the consuming project has no accepted lock for the independent component assumption bound to {}",
-                                        row.bound_rows.join(", ")
-                                    ))
-                                    .with_refusal_kind(
-                                        diagnostics::DriverRefusalKind::CompilerOrchestrationFailed,
-                                    )
-                                })
-                                .collect())
-                        }
-                    },
+            } => (compiled, subject, suppliers, runtime_consent, target),
+        };
+        let authorized = authorize_current_compilation(std::sync::Arc::clone(&compiled.psi))?;
+        let native_bindings = compiled.target_native_bindings(target.profile.target_name())?;
+        let semantic_bindings = std::sync::Arc::clone(&target.semantic_bindings);
+        native_compiler::prepare_side_table_source_cohort_program_with_timings(
+            authorized,
+            &compiled.behavior_exclusions,
+            native_bindings,
+            |package, profile| suppliers.publish(package, profile),
+            target,
+            extra_roots,
+            timings,
+            |policy| {
+                verify_runtime_consent(
+                    runtime_consent,
+                    subject,
+                    policy,
+                    &semantic_bindings,
+                    &compiled.runtime_declarations,
                 )
-            }
-            Self::CheckedSource {
-                publication,
-                target,
-                runtime_consent,
-                suppliers,
-            } => {
-                let subject = publication.subject();
-                let consent = runtime_consent.map(|accepted| {
-                    (
-                        accepted,
-                        publication.runtime_permission_declarations().clone(),
-                        target.semantic_bindings.clone(),
-                    )
-                });
-                let (artifact, providers, exclusions) = publication.into_parts();
-                let authorized = authorize_current_compilation(artifact)?;
-                native_compiler::prepare_source_cohort_program_with_timings(
-                    authorized,
-                    providers,
-                    &exclusions,
-                    |package, profile| suppliers.publish(package, profile),
-                    target,
-                    extra_roots,
-                    timings,
-                    // :RuntimeConsentClosure
-                    |policy| {
-                        let assumptions = runtime_consent::component_assumptions(
-                            policy.component_descriptions(),
-                        )?;
-                        if let Some((accepted, declarations, bindings)) = consent {
-                            runtime_consent::compare(
-                                accepted,
-                                subject,
-                                policy,
-                                &assumptions,
-                                &bindings,
-                                &declarations,
-                            )
-                        } else if assumptions.is_empty() {
-                            Ok(())
-                        } else {
-                            Err(assumptions.into_iter().map(|row| Diagnostic::error(format!("the consuming project has no accepted lock for the independent component assumption bound to {}", row.bound_rows.join(", "))).with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed)).collect())
-                        }
-                    },
-                )
-            }
-        }
+            },
+        )
     }
 }
 
@@ -1326,7 +1129,7 @@ machine main() -> u64 { double(21u64) }
     }
 
     #[test]
-    fn compile_product_via_side_tables_matches_psi_and_routes_runtime_program() {
+    fn compiled_product_matches_psi_and_refuses_unselected_runtime_target() {
         struct NoSuppliers;
         impl ComponentSuppliers for NoSuppliers {
             fn publish(
@@ -1408,10 +1211,15 @@ machine main() -> u64 { add_one(41u64) }
             },
             CompileOptions::default(),
         );
-        // Either admits via side-table fast path or fails closed to unselected-target refusal.
-        if let Ok(output) = runtime_result {
-            assert!(matches!(output.artifact, Artifact::Runtime(_)));
-        }
+        let Err(stage_validators::NativeValidationError::Compilation(diagnostics)) = runtime_result
+        else {
+            panic!("unselected runtime target must be refused before preparation")
+        };
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].refusal_kind,
+            Some(diagnostics::DriverRefusalKind::UnselectedDeploymentTarget.into())
+        );
     }
 
     #[test]
@@ -1822,6 +1630,9 @@ machine main() -> u64 { add_one(41u64) }
 
         let mut runtime_stage = standalone_stage(source_text);
         runtime_stage.product.declaration_scope = Some(Arc::clone(&scope));
+        // This source requests Linux but has no matching profile. Preserve that
+        // row's refusal instead of retrying the standalone program.
+        runtime_stage.product.calling_targets = &["linux_x86_64"];
         let optimizations = optimization_core::OptimizationSelections::default();
         let target = SourceNativeTarget {
             profile: target::TargetProfile::LinuxX64,
@@ -1849,9 +1660,15 @@ machine main() -> u64 { add_one(41u64) }
             },
             CompileOptions::default(),
         );
-        if let Ok(output) = runtime_result {
-            assert!(matches!(output.artifact, Artifact::Runtime(_)));
-        }
+        let Err(stage_validators::NativeValidationError::Compilation(diagnostics)) = runtime_result
+        else {
+            panic!("a missing profile must be refused before preparation")
+        };
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].refusal_kind,
+            Some(diagnostics::DriverRefusalKind::UnknownTargetProfile.into())
+        );
     }
 
     #[test]
