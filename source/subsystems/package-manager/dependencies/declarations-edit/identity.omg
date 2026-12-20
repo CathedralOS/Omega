@@ -1149,11 +1149,15 @@ machine skip_ocreq_snapshots_loop(
         false -> {
             let kind_res: DecodeU32Result = read_ocreq_u32(request, cursor, limit);
             match !kind_res.ok || kind_res.value < 1u64 || kind_res.value > 3u64 {
-                true -> DecodeU32Result {
+                true ->
+                    DecodeU32Result {
                         ok: false,
                         value: 0u64,
                         next_offset: cursor,
-                        error_offset: kind_res.error_offset
+                        error_offset: match !kind_res.ok {
+                            true -> kind_res.error_offset,
+                            false -> cursor
+                        }
                     },
                 false -> {
                     let path_res: DecodeSpanResult = read_ocreq_span(request, kind_res.next_offset, limit);
@@ -1172,11 +1176,15 @@ machine skip_ocreq_snapshots_loop(
                                         true -> {
                                             let exec_res: DecodeU32Result = read_ocreq_u32(request, path_res.next_offset, limit);
                                             match !exec_res.ok || exec_res.value > 1u64 {
-                                                true -> DecodeU32Result {
+                                                true ->
+                                                    DecodeU32Result {
                                                         ok: false,
                                                         value: 0u64,
                                                         next_offset: cursor,
-                                                        error_offset: exec_res.error_offset
+                                                        error_offset: match !exec_res.ok {
+                                                            true -> exec_res.error_offset,
+                                                            false -> path_res.next_offset
+                                                        }
                                                     },
                                                 false -> {
                                                     let content_res: DecodeSpanResult = read_ocreq_span(request, exec_res.next_offset, limit);
@@ -1262,7 +1270,14 @@ machine phase3_packages_loop(
                                                 true -> {
                                                     let role_res: DecodeU32Result = read_ocreq_u32(request, after_rev, limit);
                                                     match !role_res.ok || (role_res.value != 1u64 && role_res.value != 2u64) {
-                                                        true -> fail_phase3(role_res.error_offset, total_count),
+                                                        true ->
+                                                            fail_phase3(
+                                                                match !role_res.ok {
+                                                                    true -> role_res.error_offset,
+                                                                    false -> after_rev
+                                                                },
+                                                                total_count
+                                                            ),
                                                         false -> {
                                                             let snap_cnt: DecodeU32Result = read_ocreq_u32(request, role_res.next_offset, limit);
                                                             match !snap_cnt.ok {
@@ -1371,7 +1386,11 @@ machine phase3_packages_loop(
                                                                                                                             && role_res.value != 2u64) {
                                                                                                                         true ->
                                                                                                                             fail_phase3(
-                                                                                                                                role_res.error_offset,
+                                                                                                                                match !role_res.ok {
+                                                                                                                                    true ->
+                                                                                                                                        role_res.error_offset,
+                                                                                                                                    false -> mem_res.next_offset
+                                                                                                                                },
                                                                                                                                 total_count
                                                                                                                             ),
                                                                                                                         false -> {
