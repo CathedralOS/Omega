@@ -341,3 +341,191 @@ public machine test_wired_memory_materialization_entrypoints()
     |entrypoints|::zero_bytes_loop(@mutable dst[..], 4u64, 0u64);
     assert_true(dst[0u64] == 0u8 && dst[3u64] == 0u8);
 }
+
+public machine test_materialization_atomicity_validation_and_bounds()
+    satisfies InterpreterMemoryMaterializationTests::run
+    crashes? Trap {
+    // 1. Unknown placement_kind and unknown byte_order fail closed.
+    let bogus_kind_entry: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 1u64,
+        placement_kind: 99u8,
+        offset_or_container: 0u64,
+        container_width_bits: 8u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 4u64
+    };
+    assert_true(!|fw|::scalar_fragment(bogus_kind_entry, 8u64).ok);
+
+    mutable img4: [u8; 4] = [170u8, 170u8, 170u8, 170u8];
+    let valid_frag: |fw|::ScalarFragment = |fw|::ScalarFragment {
+        container_byte_offset: 0u64,
+        container_width_bits: 8u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 4u64
+    };
+    assert_true(!|fw|::apply_fragment(@mutable img4[..], 4u64, 2u8, valid_frag, 5u64));
+    assert_true(img4[0u64] == 170u8);
+
+    // 2. claim_fragment_bits_loop is atomic when a later bit hits overlap.
+    let occ4: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable frag_bits4: [u8; 4] = [8u8, 0u8, 0u8, 0u8]; // bit 3 already set
+    let cross_frag: |fw|::ScalarFragment = |fw|::ScalarFragment {
+        container_byte_offset: 0u64,
+        container_width_bits: 8u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 5u64
+    };
+    assert_true(|mat|::claim_fragment_bits_loop(@occ4[..], @mutable frag_bits4[..], 4u64, |fw|::BYTE_ORDER_LITTLE, cross_frag, 0u64, 5u64) == |mat|::MAT_ERR_OVERLAP_FRAGMENT);
+    // Bits 0..3 must NOT have been set before failing at bit 3.
+    assert_true(frag_bits4[0u64] == 8u8);
+    // Invalid byte_order fails closed without mutating frag_bits4.
+    assert_true(|mat|::claim_fragment_bits_loop(@occ4[..], @mutable frag_bits4[..], 4u64, 7u8, cross_frag, 0u64, 2u64) == |mat|::MAT_ERR_INVALID_FRAGMENT);
+    assert_true(frag_bits4[0u64] == 8u8);
+
+    // 3. stage_at_field_offsets rejects short source/dest, duplicate overlapping offsets,
+    //    and out-of-bounds later offsets atomically without partial mutation.
+    let short_src: [u8; 3] = [11u8, 22u8, 33u8];
+    let good_offsets: [u64; 2] = [0u64, 4u64];
+    mutable dest8: [u8; 8] = [99u8, 99u8, 99u8, 99u8, 99u8, 99u8, 99u8, 99u8];
+    mutable occ8: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    assert_true(|mat|::stage_at_field_offsets(@good_offsets[..], 2u64, 2u64, @short_src[..], 0u64, 8u64, @mutable dest8[..], @mutable occ8[..], 0u64) == |mat|::MAT_ERR_BUFFER_TOO_SHORT);
+    assert_true(dest8[0u64] == 99u8 && occ8[0u64] == 0u8);
+
+    let full_src: [u8; 4] = [11u8, 22u8, 33u8, 44u8];
+    let overlapping_offsets: [u64; 2] = [0u64, 1u64];
+    assert_true(|mat|::stage_at_field_offsets(@overlapping_offsets[..], 2u64, 2u64, @full_src[..], 0u64, 8u64, @mutable dest8[..], @mutable occ8[..], 0u64) == |mat|::MAT_ERR_OVERLAP_WHOLE);
+    assert_true(dest8[0u64] == 99u8 && occ8[0u64] == 0u8);
+
+    let oob_second_offsets: [u64; 2] = [0u64, 7u64];
+    assert_true(|mat|::stage_at_field_offsets(@oob_second_offsets[..], 2u64, 2u64, @full_src[..], 0u64, 8u64, @mutable dest8[..], @mutable occ8[..], 0u64) == |mat|::MAT_ERR_OUT_OF_BOUNDS);
+    assert_true(dest8[0u64] == 99u8 && occ8[0u64] == 0u8);
+
+    // 4. stage_scalar_field is atomic when the second matching entry is invalid.
+    let e_ok: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 5u64,
+        placement_kind: |fw|::PLACEMENT_BITS,
+        offset_or_container: 0u64,
+        container_width_bits: 8u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 4u64
+    };
+    let e_oob: |fw|::LayoutEntry = |fw|::LayoutEntry {
+        field_key: 5u64,
+        placement_kind: |fw|::PLACEMENT_AT,
+        offset_or_container: 8u64,
+        container_width_bits: 0u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 0u64
+    };
+    let mixed_valid_oob: [|fw|::LayoutEntry; 2] = [e_ok, e_oob];
+    assert_true(|fc|::stage_scalar_field(@mixed_valid_oob[..], 2u64, 8u64, 5u64, 8u64, 7u64, |fw|::BYTE_ORDER_LITTLE, @mutable dest8[..]) == |mat|::MAT_ERR_INVALID_FRAGMENT);
+    assert_true(dest8[0u64] == 99u8);
+
+    // 5. decode_aggregate_field_into rejects unknown placement_kind, mismatched repeated
+    //    element_byte_size * element_count != byte_size, and out-of-bounds later offsets atomically.
+    let bad_kind_entries: [|fw|::LayoutEntry; 1] = [bogus_kind_entry];
+    let single_schema: |mat|::AggregateFieldSchema = |mat|::AggregateFieldSchema {
+        field_key: 1u64,
+        byte_size: 1u64,
+        is_repeated: false,
+        element_byte_size: 0u64,
+        element_align: 0u64,
+        element_count: 0u64
+    };
+    mutable out1: [u8; 1] = [77u8];
+    mutable scratch4: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    assert_true(|fc|::decode_aggregate_field_into(
+        @bad_kind_entries[..],
+        1u64,
+        4u64,
+        single_schema,
+        |fw|::BYTE_ORDER_LITTLE,
+        @img4[..],
+        @mutable out1[..],
+        @mutable scratch4[..]
+    ) == |mat|::MAT_ERR_INVALID_FRAGMENT);
+    assert_true(out1[0u64] == 77u8);
+
+    let rep_entries: [|fw|::LayoutEntry; 2] = [
+        |fw|::LayoutEntry {
+            field_key: 9u64,
+            placement_kind: |fw|::PLACEMENT_AT,
+            offset_or_container: 0u64,
+            container_width_bits: 0u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            width: 0u64
+        },
+        |fw|::LayoutEntry {
+            field_key: 9u64,
+            placement_kind: |fw|::PLACEMENT_AT,
+            offset_or_container: 4u64,
+            container_width_bits: 0u64,
+            destination_lsb: 0u64,
+            source_lsb: 0u64,
+            width: 0u64
+        }
+    ];
+    let src8: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
+    // Mismatched total byte_size (6 != 2 * 2) must fail instead of leaving tail bytes uninitialized.
+    let mismatched_rep_schema: |mat|::AggregateFieldSchema = |mat|::AggregateFieldSchema {
+        field_key: 9u64,
+        byte_size: 6u64,
+        is_repeated: true,
+        element_byte_size: 2u64,
+        element_align: 2u64,
+        element_count: 2u64
+    };
+    mutable out6: [u8; 6] = [88u8, 88u8, 88u8, 88u8, 88u8, 88u8];
+    assert_true(|fc|::decode_aggregate_field_into(
+        @rep_entries[..],
+        2u64,
+        8u64,
+        mismatched_rep_schema,
+        |fw|::BYTE_ORDER_LITTLE,
+        @src8[..],
+        @mutable out6[..],
+        @mutable scratch4[..]
+    ) == |mat|::MAT_ERR_INVALID_SHAPE);
+    assert_true(out6[0u64] == 88u8 && out6[5u64] == 88u8);
+
+    // Out-of-bounds second chunk (offset 4 + size 2 = 6 > layout_byte_len 5) must leave out4 untouched.
+    let exact_rep_schema: |mat|::AggregateFieldSchema = |mat|::AggregateFieldSchema {
+        field_key: 9u64,
+        byte_size: 4u64,
+        is_repeated: true,
+        element_byte_size: 2u64,
+        element_align: 2u64,
+        element_count: 2u64
+    };
+    mutable out4: [u8; 4] = [66u8, 66u8, 66u8, 66u8];
+    assert_true(|fc|::decode_aggregate_field_into(
+        @rep_entries[..],
+        2u64,
+        5u64,
+        exact_rep_schema,
+        |fw|::BYTE_ORDER_LITTLE,
+        @src8[..],
+        @mutable out4[..],
+        @mutable scratch4[..]
+    ) == |mat|::MAT_ERR_OUT_OF_BOUNDS);
+    assert_true(out4[0u64] == 66u8 && out4[1u64] == 66u8 && out4[2u64] == 66u8 && out4[3u64] == 66u8);
+
+    // Valid layout_byte_len 6 decodes cleanly.
+    assert_true(|fc|::decode_aggregate_field_into(
+        @rep_entries[..],
+        2u64,
+        6u64,
+        exact_rep_schema,
+        |fw|::BYTE_ORDER_LITTLE,
+        @src8[..],
+        @mutable out4[..],
+        @mutable scratch4[..]
+    ) == |mat|::MAT_OK);
+    assert_true(out4[0u64] == 1u8 && out4[1u64] == 2u8 && out4[2u64] == 5u8 && out4[3u64] == 6u8);
+}
