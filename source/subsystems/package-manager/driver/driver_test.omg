@@ -2540,6 +2540,73 @@ public machine test_pending_decision_edits_preserve_review_bytes()
     require_condition(!short.ok && short.accepted_count == 0u64 && short.written == 0u64);
 }
 
+machine require_invalid_root_review(
+    document: @[u8]
+)
+    crashes? Trap {
+    let digest: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable edited: [u8; 320];
+    let recovered: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(@digest, false, @digest, document, true, @mutable edited[..]);
+    require_condition(!recovered.ok && recovered.edited_bytes == 0u64);
+}
+
+public machine test_resume_requires_the_generated_root_review()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap {
+    let source: [u8; 32] = zero_value::<[u8; 32]>();
+    let baseline: |blake3|::Hash = |blake3|::hash("baseline");
+    mutable pending: [u8; 320];
+    let length: u64 = |tx_driver|::render_policy_review_document(@source, true, @baseline.bytes, @source, false, @mutable pending[..]);
+    require_condition(length == |tx_driver|::ROOT_REVIEW_BYTES);
+    let document: @[u8] = @pending[..length];
+    mutable edited: [u8; 320];
+    let accepted: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(@source, true, @baseline.bytes, document, true, @mutable edited[..]);
+    require_condition(accepted.ok && accepted.outcome == |tx_driver|::REVIEW_ALL_ACCEPTED && accepted.edited_bytes > 0u64);
+    let stale: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(@source, true, @source, document, true, @mutable edited[..]);
+    require_condition(!stale.ok && stale.edited_bytes == 0u64);
+    let short: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(@source, true, @baseline.bytes, document, true, @mutable edited[..1u64]);
+    require_condition(!short.ok && short.edited_bytes == 0u64);
+
+    mutable fixture: [u8; 320];
+    let different_comparison: u64 = |tx_driver|::render_policy_review_document(@source, false, @source, @baseline.bytes, false, @mutable fixture[..]);
+    require_condition(different_comparison > 0u64);
+    require_invalid_root_review(@fixture[..different_comparison]);
+
+    let rejected: u64 = review_with_decisions("decision root-role reject\nend\n", @mutable fixture[..]);
+    let unchanged: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(@source, false, @source, @fixture[..rejected], true, @mutable edited[..]);
+    require_condition(unchanged.ok && unchanged.outcome == |tx_driver|::REVIEW_SOME_REJECTED && unchanged.edited_bytes == 0u64);
+    let missing: u64 = review_with_decisions("end\n", @mutable fixture[..]);
+    require_invalid_root_review(@fixture[..missing]);
+    let extra: u64 = review_with_decisions("decision root-role accept\nend\nextra\n", @mutable fixture[..]);
+    require_invalid_root_review(@fixture[..extra]);
+}
+
+machine review_with_decisions(
+    decisions: @[u8],
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+    crashes? Trap {
+    let digest: [u8; 32] = zero_value::<[u8; 32]>();
+    let length: u64 = |tx_driver|::render_policy_review_document(@digest, false, @digest, @digest, false, output);
+    let original: @[u8] = "decision root-role pending\nend\n";
+    transition length < original.length {
+        true -> {
+            crash Trap;
+        },
+        false -> {
+            mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: length - original.length };
+            let status: u8 = |review_render|::writer_push(@mutable writer, output, decisions);
+            transition status == |review_render|::RENDER_OK && writer.len <= output.length {
+                true -> writer.len,
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+}
+
 public machine test_pending_decision_edits_require_a_subject_and_complete_value()
     satisfies PublicationRecoveryTests::run
     crashes? Trap {
@@ -2548,9 +2615,9 @@ public machine test_pending_decision_edits_require_a_subject_and_complete_value(
     let unchanged: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(malformed, @mutable output[..]);
     require_condition(unchanged.ok && unchanged.accepted_count == 0u64);
     require_condition(|review_render|::bytes_eq(@output[..unchanged.written], malformed));
-    require_condition(|tx_driver|::inspect_policy_review_document("omega-policy-decisions 2\ndecision accept\nend\n") == |tx_driver|::REVIEW_PARSE_ERROR);
-    require_condition(|tx_driver|::inspect_policy_review_document("omega-policy-decisions 2\ndecision  accept\nend\n") == |tx_driver|::REVIEW_PARSE_ERROR);
-    require_condition(|tx_driver|::inspect_policy_review_document("omega-policy-decisions 2\ndecision root-role accept\nend\r") == |tx_driver|::REVIEW_PARSE_ERROR);
+    require_invalid_root_review("omega-policy-decisions 2\ndecision accept\nend\n");
+    require_invalid_root_review("omega-policy-decisions 2\ndecision  accept\nend\n");
+    require_invalid_root_review("omega-policy-decisions 2\ndecision root-role accept\nend\r");
 }
 
 public machine test_transaction_driver_end_to_end_and_refusals()
@@ -2613,18 +2680,40 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     let extracted_count: u64 = |tx_driver|::extract_proposal_target_ids(@proposal_buf[0u64..built_prop.written], @mutable extracted_targets[..]);
     require_condition(extracted_count == 2u64 && extracted_targets[0u64] == linux_id && extracted_targets[1u64] == windows_id);
 
-    // 4. Policy review document render -> inspect (unresolved) -> accept_pending_decisions_in_bytes (LF & CRLF) -> inspect (all accepted).
-    let src_digest: |blake3|::Hash = |blake3|::hash(after_build);
+    // 4. Verify a saved review, apply the requested edit and resume it again.
+    let source_digest: |blake3|::Hash = |blake3|::hash(after_build);
     let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
-    mutable doc_buf: [u8; 1024];
-    let doc_len: u64 = |tx_driver|::render_policy_review_document(@src_digest.bytes, false, @zero_digest, @src_digest.bytes, false, @mutable doc_buf[..]);
-    require_condition(doc_len > 0u64);
-    require_condition(|tx_driver|::inspect_policy_review_document(@doc_buf[0u64..doc_len]) == |tx_driver|::REVIEW_UNRESOLVED);
-
-    mutable accepted_doc_buf: [u8; 1024];
-    let acc_out: |tx_driver|::AcceptDecisionsOutcome = |tx_driver|::accept_pending_decisions_in_bytes(@doc_buf[0u64..doc_len], @mutable accepted_doc_buf[..]);
-    require_condition(acc_out.ok && acc_out.accepted_count == 1u64 && acc_out.written > 0u64);
-    require_condition(|tx_driver|::inspect_policy_review_document(@accepted_doc_buf[0u64..acc_out.written]) == |tx_driver|::REVIEW_ALL_ACCEPTED);
+    mutable pending: [u8; 320];
+    let length: u64 = |tx_driver|::render_policy_review_document(@source_digest.bytes, false, @zero_digest, @source_digest.bytes, false, @mutable pending[..]);
+    require_condition(length > 0u64);
+    mutable accepted_doc_buf: [u8; 320];
+    let saved: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(
+        @source_digest.bytes,
+        false,
+        @zero_digest,
+        @pending[..length],
+        false,
+        @mutable accepted_doc_buf[..]
+    );
+    require_condition(saved.ok && saved.outcome == |tx_driver|::REVIEW_UNRESOLVED && saved.edited_bytes == 0u64);
+    let accepted: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(
+        @source_digest.bytes,
+        false,
+        @zero_digest,
+        @pending[..length],
+        true,
+        @mutable accepted_doc_buf[..]
+    );
+    require_condition(accepted.ok && accepted.outcome == |tx_driver|::REVIEW_ALL_ACCEPTED && accepted.edited_bytes > 0u64);
+    let resumed: |tx_driver|::ReviewRecovery = |tx_driver|::recover_root_review(
+        @source_digest.bytes,
+        false,
+        @zero_digest,
+        @accepted_doc_buf[..accepted.edited_bytes],
+        true,
+        @mutable pending[..]
+    );
+    require_condition(resumed.ok && resumed.outcome == |tx_driver|::REVIEW_ALL_ACCEPTED && resumed.edited_bytes == 0u64);
 
     // CRLF preservation twin (matches Rust packages.rs::tests::accept_pending_decisions_preserves_review_line_endings).
     let crlf_doc: @[u8] = "omega-policy-decisions 2\r\ndecision root-role pending\r\nend\r\n";
@@ -2632,9 +2721,7 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     require_condition(crlf_acc.ok && crlf_acc.accepted_count == 1u64);
     require_condition(|review_render|::bytes_eq(@accepted_doc_buf[0u64..crlf_acc.written], "omega-policy-decisions 2\r\ndecision root-role accept\r\nend\r\n"));
 
-    // Negative twin: rejected decision and malformed document.
-    require_condition(|tx_driver|::inspect_policy_review_document("omega-policy-decisions 2\ndecision root-role reject\nend\n") == |tx_driver|::REVIEW_SOME_REJECTED);
-    require_condition(|tx_driver|::inspect_policy_review_document("not a review doc\n") == |tx_driver|::REVIEW_PARSE_ERROR);
+    require_invalid_root_review("not a review doc\n");
 
     // 5. Canonical omega.lock v4 encoding + inspect_lockfile_v4 verification.
     mutable lock_buf: [u8; 16384];
@@ -2648,10 +2735,19 @@ public machine test_transaction_driver_end_to_end_and_refusals()
 
     // 6. Publication plan + commit-intent journal encoding: blocked when unresolved, ready + valid journal when accepted.
     mutable present_flags: [bool; 8] = [true, true, false, false, false, false, false, false];
-    mutable doc_sizes: [u64; 8] = [doc_len, doc_len, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable pending_outcomes: [u64; 8] = [
-        |tx_driver|::REVIEW_UNRESOLVED,
-        |tx_driver|::REVIEW_ALL_ACCEPTED,
+    mutable doc_sizes: [u64; 8] = [
+        length,
+        accepted.edited_bytes,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable review_outcomes: [u64; 8] = [
+        saved.outcome,
+        resumed.outcome,
         0u64,
         0u64,
         0u64,
@@ -2665,7 +2761,7 @@ public machine test_transaction_driver_end_to_end_and_refusals()
         @two_targets[..],
         @present_flags,
         @doc_sizes,
-        @pending_outcomes,
+        @review_outcomes,
         2u64,
         true,
         @proposal_buf[0u64..built_prop.written],
@@ -2680,22 +2776,14 @@ public machine test_transaction_driver_end_to_end_and_refusals()
     );
     require_condition(blocked_plan.plan_status == |tx_driver|::PLAN_DECISIONS_BLOCKED && blocked_plan.journal_written == 0u64);
 
-    mutable accepted_outcomes: [u64; 8] = [
-        |tx_driver|::REVIEW_ALL_ACCEPTED,
-        |tx_driver|::REVIEW_ALL_ACCEPTED,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
+    doc_sizes[0u64] = accepted.edited_bytes;
+    review_outcomes[0u64] = accepted.outcome;
     let ready_plan: |tx_driver|::JournalPrepareOutcome = |tx_driver|::plan_and_encode_publication_from_outcomes(
         |proposal_codec|::COMMAND_INSTALL,
         @two_targets[..],
         @present_flags,
         @doc_sizes,
-        @accepted_outcomes,
+        @review_outcomes,
         2u64,
         true,
         @proposal_buf[0u64..built_prop.written],

@@ -100,7 +100,7 @@ execute it. To follow a refusal, start at the last decision below.
 | Request | Hosted behavior | Rust counterpart |
 | --- | --- | --- |
 | `source rewrite` | [The hosted writer](commands/rewrite/commit.omg) handles one root. Verification and rename are separate operations. Durable rollback across multiple files is still missing. | [Rewrite](../../source-rust/application/src/commands/rewrite.rs) |
-| `packages install` and `packages update` | [The package handler](commands/packages/packages.omg) checks project state. Transaction execution is still pending. | [Package commands](../../source-rust/application/src/commands/packages/packages.rs) |
+| `packages install` and `packages update` | [The package handler](commands/packages/packages.omg) starts or resumes a [transaction](commands/packages/recovery.omg). The [driver](../subsystems/package-manager/driver/transactions/transaction_driver.omg) verifies the generated root-role review before publication. The full Rust change set still needs to be wired in. | [Package commands](../../source-rust/application/src/commands/packages/packages.rs) |
 
 ## Source and saved inputs
 

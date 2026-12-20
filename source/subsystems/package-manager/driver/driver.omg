@@ -18,7 +18,6 @@ use driver/planning/source_policy.omg;
 use driver/review/upgrade_compare.omg;
 use driver/transactions/publication_lifecycle.omg;
 use {package_manager_bundled_artifact_store_and_storage}/bundled_artifact_store_and_storage.omg as artifact_store;
-use {package_manager_facade}/package_manager_facade.omg as facade_policy;
 use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as local_capture;
 use {package_manager_lockfile_primitives}/wire/hex_and_canonical.omg as lock_hex;
 use {package_manager_lockfile_primitives}/roster/occurrence_roster.omg;
@@ -2123,80 +2122,33 @@ public machine verify_review_decisions(
         actual_text,
         maximum_bytes
     );
-    transition recovered.status {
-        |review_document|::DOC_OK -> {
-            mutable transaction_state: |facade_policy|::PackageCommandTransactionState = |facade_policy|::PackageCommandTransactionState {
-                command_kind: |facade_policy|::COMMAND_KIND_UPDATE,
-                status: |facade_policy|::COMMAND_STATUS_AWAITING_REVIEW,
-                has_review_pending: true
+    // Recovery owns the decision result. The caller owns the live transaction.
+    transition recovered.status == |review_document|::DOC_OK {
+        true -> {
+            let status: ReviewVerificationStatus = match |review_decision|::all_required_changes_accepted(@recovered.resolution) {
+                true -> ReviewVerificationStatus::Accepted,
+                false -> ReviewVerificationStatus::RejectedByReviewer
             };
-            match |review_decision|::all_required_changes_accepted(@recovered.resolution) {
-                true -> {
-                    let advance_status: u8 = |facade_policy|::advance_command_transaction(
-                        @mutable transaction_state,
-                        |facade_policy|::COMMAND_ADMISSION_INTERACTIVE
-                    );
-                    match advance_status == |facade_policy|::FACADE_OK && transaction_state.status == |facade_policy|::COMMAND_STATUS_COMMITTED
-                            && !transaction_state.has_review_pending {
-                        true -> ReviewVerificationSummary {
-                                status: ReviewVerificationStatus::Accepted,
-                                decision_count: recovered.resolution.decisions_len
-                            },
-                        false -> ReviewVerificationSummary {
-                                status: ReviewVerificationStatus::Failed,
-                                decision_count: 0u64
-                            }
-                    }
-                },
-                false -> {
-                    let advance_status: u8 = |facade_policy|::advance_command_transaction(@mutable transaction_state, |facade_policy|::COMMAND_ADMISSION_REJECT);
-                    match advance_status == |facade_policy|::FACADE_OK && transaction_state.status == |facade_policy|::COMMAND_STATUS_DISCARDED
-                            && !transaction_state.has_review_pending {
-                        true ->
-                            ReviewVerificationSummary {
-                                status: ReviewVerificationStatus::RejectedByReviewer,
-                                decision_count: recovered.resolution.decisions_len
-                            },
-                        false -> ReviewVerificationSummary {
-                                status: ReviewVerificationStatus::Failed,
-                                decision_count: 0u64
-                            }
-                    }
-                }
+            ReviewVerificationSummary {
+                status: status,
+                decision_count: recovered.resolution.decisions_len
             }
         },
-        |review_document|::DOC_ERR_BYTE_LIMIT -> ReviewVerificationSummary {
-                status: ReviewVerificationStatus::ByteLimitExceeded,
-                decision_count: 0u64
-            },
-        |review_document|::DOC_ERR_CHANGED_FINDINGS -> ReviewVerificationSummary {
-                status: ReviewVerificationStatus::ChangedFindings,
-                decision_count: 0u64
-            },
-        |review_document|::DOC_ERR_INVALID_DECISION -> ReviewVerificationSummary {
-                status: ReviewVerificationStatus::InvalidDecision,
-                decision_count: 0u64
-            },
-        |review_document|::DOC_ERR_UNRESOLVED_DECISION ->
-            ReviewVerificationSummary {
-                status: ReviewVerificationStatus::UnresolvedDecision,
-                decision_count: 0u64
-            },
-        |review_document|::DOC_ERR_DECISION_FAILED ->
-            match recovered.decision_error == |review_decision|::DECISION_ERR_WRONG_COMPARISON {
-                true -> ReviewVerificationSummary {
-                        status: ReviewVerificationStatus::WrongComparison,
-                        decision_count: 0u64
+        false -> {
+            let failure: ReviewVerificationStatus = match recovered.status {
+                |review_document|::DOC_ERR_BYTE_LIMIT -> ReviewVerificationStatus::ByteLimitExceeded,
+                |review_document|::DOC_ERR_CHANGED_FINDINGS -> ReviewVerificationStatus::ChangedFindings,
+                |review_document|::DOC_ERR_INVALID_DECISION -> ReviewVerificationStatus::InvalidDecision,
+                |review_document|::DOC_ERR_UNRESOLVED_DECISION -> ReviewVerificationStatus::UnresolvedDecision,
+                |review_document|::DOC_ERR_DECISION_FAILED ->
+                    match recovered.decision_error == |review_decision|::DECISION_ERR_WRONG_COMPARISON {
+                        true -> ReviewVerificationStatus::WrongComparison,
+                        false -> ReviewVerificationStatus::Failed
                     },
-                false -> ReviewVerificationSummary {
-                        status: ReviewVerificationStatus::Failed,
-                        decision_count: 0u64
-                    }
-            },
-        _ -> ReviewVerificationSummary {
-                status: ReviewVerificationStatus::Failed,
-                decision_count: 0u64
-            }
+                _ -> ReviewVerificationStatus::Failed
+            };
+            ReviewVerificationSummary { status: failure, decision_count: 0u64 }
+        }
     }
 }
 
