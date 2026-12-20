@@ -4511,50 +4511,56 @@ public machine test_policy_shift_and_combined_cast_twins()
     };
     require_ok(|policy_operators|::select(shr, wrapping_u64, trapping_u8, 1u64, @mutable typed) == wrapping_u64);
     require_ok(typed.call_targets[1] == 12u32);
+}
 
-    // Combined carrier + policy domain cast (`x as u32 + Policy`): positive and negative twins.
+public machine test_combined_carrier_and_policy_cast_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    // Combined carrier + policy domain cast (`x as u32 + Policy`): parser emits a Unit
+    // placeholder and CAST_FORM_ENTRY with after_carrier=true over the carrier cast.
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
-    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { .. };
-    tables.type_references.count = 1u64;
-    typed.type_ref_types[0] = |tside|::TYPE_U32;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Unit;
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.count = 2u64;
     typed.membership_domains[0] = 7u32;
     let combined_add: |exprs|::TableCastExpression = |exprs|::TableCastExpression {
         value: make_handle(0),
         target_type: make_handle(0),
-        form: |semantics|::CastForm {
-            tag: |semantics|::CAST_FORM_VALUE,
-            entry: |semantics|::CastEntry {
-                kind: |semantics|::CAST_ENTRY_ADD,
-                first: true,
-                after_carrier: true,
-                slice_element: false
-            },
-            ..
-        },
+        form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true, after_carrier: true, slice_element: false }),
         ..
     };
     let wrapped_u32: u32 = |policy_casts|::account(@tables, combined_add, |tside|::TYPE_U32, 0u64, 0u64, 10u64, @mutable typed);
     require_ok(|tside|::is_ok(@typed) && |tside|::type_kind(@typed.pool, wrapped_u32) == |tside|::TY_KIND_POLICY_INTEGER);
     require_ok(|tside|::type_data_a(@typed.pool, wrapped_u32) == |tside|::TYPE_U32 && |tside|::type_data_b(@typed.pool, wrapped_u32) == 7u32);
+    require_ok(typed.type_ref_types[0] == |tside|::TYPE_U32);
 
     // Negative twin: `after_carrier` with `-Policy` removal must fail closed.
     let combined_remove: |exprs|::TableCastExpression = |exprs|::TableCastExpression {
         value: make_handle(0),
         target_type: make_handle(0),
-        form: |semantics|::CastForm {
-            tag: |semantics|::CAST_FORM_VALUE,
-            entry: |semantics|::CastEntry {
-                kind: |semantics|::CAST_ENTRY_REMOVE,
-                first: true,
-                after_carrier: true,
-                slice_element: false
-            },
-            ..
-        },
+        form: |semantics|::cast_form_entry(|semantics|::CastEntry {
+            kind: |semantics|::CAST_ENTRY_REMOVE,
+            first: true,
+            after_carrier: true,
+            slice_element: false
+        }),
         ..
     };
     require_ok(|policy_casts|::account(@tables, combined_remove, |tside|::TYPE_U32, 0u64, 0u64, 10u64, @mutable typed) == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    // Negative twin: malformed non-Unit target on an `after_carrier` entry node must fail closed.
+    typed.refusal = |tside|::TypeRefusal { .. };
+    let malformed_target: |exprs|::TableCastExpression = |exprs|::TableCastExpression {
+        value: make_handle(0),
+        target_type: make_handle(1),
+        form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, first: true, after_carrier: true, slice_element: false }),
+        ..
+    };
+    require_ok(|policy_casts|::account(@tables, malformed_target, |tside|::TYPE_U32, 0u64, 0u64, 10u64, @mutable typed) == |tside|::TYPE_NONE);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
 }
 

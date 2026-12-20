@@ -805,6 +805,39 @@ public machine test_binary_expression_demands_its_deferred_candidates()
     check(symbols.machine_bodies[3] in |side|::MachineBody::Deferred);
 }
 
+public machine test_shift_expression_demands_its_deferred_candidates()
+    satisfies ImportedTypesTests::run
+    crashes? Trap {
+    let text: @[u8] = "machine halve() -> u64 { 8u64 >> 1 }";
+    let files: [|custody|::SourceFile; 1] = [file(0, 0, text.length)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 1];
+    check(|batch|::parse_selected(@files[..], text, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    let tables: @|trees|::SyntaxTreeTables = @pages[0].parsed.roots.tables;
+    check(tables.expressions.count == 3);
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    |side|::init_side_table(@mutable symbols);
+    symbols.deferred_bodies = |sources|::DeferredBodies::Installed;
+    symbols.symbol_count = 3;
+    symbols.machine_bodies[1] = |side|::MachineBody::Deferred;
+    symbols.machine_bodies[2] = |side|::MachineBody::Deferred;
+    |resolver|::index_operator(@mutable symbols, |semantics|::OP_SHIFT_RIGHT, 2);
+    |resolver|::index_operator(@mutable symbols, |semantics|::OP_SHIFT_LEFT, 3);
+    let shift: |rel|::PageHandle = |rel|::PageHandle { arena_index: 3, generation: 1 };
+    _ = |resolver|::resolve_expression(
+        text,
+        tables,
+        @pages[0].parsed.roots.signatures,
+        @pages[0].parsed.roots.parameters,
+        shift,
+        |side|::ROOT_SYMBOL,
+        @mutable symbols
+    );
+    check(|side|::is_ok(@symbols) && symbols.outstanding_bodies == 1);
+    check(symbols.machine_bodies[1] in |side|::MachineBody::Requested);
+    check(symbols.machine_bodies[2] in |side|::MachineBody::Deferred);
+}
+
 public machine test_policy_operators_select_a_unique_declared_signature()
     satisfies ImportedTypesTests::run
     crashes? Trap {

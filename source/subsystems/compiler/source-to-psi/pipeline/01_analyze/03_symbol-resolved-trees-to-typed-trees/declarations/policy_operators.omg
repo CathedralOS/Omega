@@ -29,16 +29,6 @@ machine is_shift(
     spelling == |semantics|::OP_SHIFT_LEFT || spelling == |semantics|::OP_SHIFT_RIGHT
 }
 
-machine operator_spelling(
-    operator: |exprs|::BinaryOperator
-) -> u8 {
-    match operator {
-        |exprs|::BinaryOperator::ShiftLeft -> |semantics|::OP_SHIFT_LEFT,
-        |exprs|::BinaryOperator::ShiftRight -> |semantics|::OP_SHIFT_RIGHT,
-        _ -> |exprs|::binary_spelling(operator)
-    }
-}
-
 // The ordinary signature already checked the generic binder. Retain the
 // authored domain on each operand before leaving its source page.
 public machine retain(
@@ -217,7 +207,7 @@ public machine select(
 ) -> u32 {
     let lhs: bool = |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_POLICY_INTEGER;
     let rhs: bool = |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_POLICY_INTEGER;
-    let op: u8 = operator_spelling(expression.operator);
+    let op: u8 = |exprs|::binary_spelling(expression.operator);
     let shift: bool = is_shift(op);
     transition {
         (!lhs && !rhs) || expression.policy != |numeric|::ARITH_EXACT || op == 255 || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length ->
@@ -385,7 +375,7 @@ public machine local_operands(
     left: u32,
     right: u32
 ) -> bool {
-    let op: u8 = operator_spelling(operator);
+    let op: u8 = |exprs|::binary_spelling(operator);
     transition {
         comparison(op) -> scalar(|side|::type_kind(pool, left)) && scalar(|side|::type_kind(pool, right)),
         op <= |semantics|::OP_BIT_XOR -> |side|::is_int_type(pool, left) && |side|::is_int_type(pool, right),
@@ -422,7 +412,7 @@ public machine select_local(
     right_domain: u32,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
-    let op: u8 = operator_spelling(expression.operator);
+    let op: u8 = |exprs|::binary_spelling(expression.operator);
     transition {
         left_domain == 0 || right_domain == 0 || expression.policy != |numeric|::ARITH_EXACT -> 0,
         _ -> {
