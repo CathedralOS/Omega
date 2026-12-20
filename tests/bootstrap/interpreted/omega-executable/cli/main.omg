@@ -11,6 +11,7 @@ use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/memory/run.omg as run_mod;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {route_report}/route_report.omg as report;
 use {system}/console/console.omg as stdout_svc;
 use {system}/console/stderr.omg as stderr_svc;
 use {system}/time/time_host.omg;
@@ -3833,27 +3834,13 @@ machine run_gate(
                                 false -> false,
                                 true -> {
                                     let json_slice: @[u8] = @json_raw[0..json_buffer.length];
-                                    contains_slice(json_slice, "\"observed\"") && contains_slice(json_slice, "201326592") && contains_slice(
-                                        json_slice,
-                                        @cust_hex[..]
-                                    ) && contains_slice(json_slice, @stdin_hex[..]) && contains_slice(json_slice, @obs_hex[..])
+                                    |report|::observed(json_slice, @cust_hex[..], @stdin_hex[..], @obs_hex[..])
                                 }
                             };
                             |byte_buffer|::buffer_close(move json_buffer);
                             ok
                         }
                     }
-            }
-        }
-
-        machine contains_slice(
-            haystack: @[u8],
-            needle: @[u8]
-        ) -> bool
-            reaches none {
-            match |byte_buffer|::bytes_find_from(haystack, needle, 0u64) {
-                |byte_buffer|::FindOutcome::Found { offset as _ } -> true,
-                |byte_buffer|::FindOutcome::Missing -> false
             }
         }
 

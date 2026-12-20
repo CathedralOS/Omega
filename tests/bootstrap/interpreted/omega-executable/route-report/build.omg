@@ -1,0 +1,8 @@
+use tests.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "route_report" };
+    _ = builder.tests.group::<|tests|::RouteReportTests::run>();
+}

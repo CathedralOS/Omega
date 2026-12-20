@@ -27,6 +27,7 @@ machine build(
         Build::service::<|fs_auth|::DirectoryEnumeration>(builder)
     ];
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: ".." }), @allowed[..]);
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../route-report" }));
     let compiler_cases_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../independent/cases/compiler_cases" });
     _ = |dependency|::add(builder, compiler_cases_dep, @allowed[..]);
     let gate_lib_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../gate_lib" });
