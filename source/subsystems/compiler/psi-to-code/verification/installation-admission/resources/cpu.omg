@@ -102,9 +102,9 @@ public machine with_generated_effects(
 ) -> BodyCpuEffects {
     BodyCpuEffects {
         effects: compose_state_effects(base.effects, generated),
-        generated_effects: generated,
+        generated_effects: compose_state_effects(base.generated_effects, generated),
         floating_control: base.floating_control || frame_floating,
-        opaque_control: opaque
+        opaque_control: base.opaque_control || opaque
     }
 }
 

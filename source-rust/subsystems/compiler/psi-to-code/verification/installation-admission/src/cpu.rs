@@ -54,9 +54,9 @@ impl BodyCpuEffects {
         opaque: bool,
     ) -> Self {
         self.effects = self.effects.compose(&generated);
-        self.generated_effects = generated;
+        self.generated_effects = self.generated_effects.compose(&generated);
         self.floating_control |= frame_floating;
-        self.opaque_control = opaque;
+        self.opaque_control |= opaque;
         self
     }
 
@@ -980,5 +980,36 @@ mod tests {
         let x86_effects = x86_rflags_write.finish(&model).unwrap().into_effects();
         assert_eq!(x86_effects.machine_state(), MachineStateSet::empty());
         assert_eq!(x86_effects.clobbered_state(), MachineStateSet::empty());
+    }
+
+    #[test]
+    fn with_generated_effects_composes_generated_state_and_preserves_opaque_control() {
+        let model = minimal_x86_model();
+        let base = Footprint::default().finish(&model).unwrap();
+        let first_generated = StateEffectsEvidence::new(
+            RegisterSet::new([MachineRegister::X86Rax]),
+            RegisterSet::new([MachineRegister::X86Rcx]),
+            MachineStateSet::new([MachineState::GeneralRegisters]),
+            MachineStateSet::new([MachineState::GeneralRegisters]),
+        );
+        let second_generated = StateEffectsEvidence::new(
+            RegisterSet::new([MachineRegister::X86Rdx]),
+            RegisterSet::new([MachineRegister::X86Rsi]),
+            MachineStateSet::new([MachineState::Flags]),
+            MachineStateSet::new([MachineState::Flags]),
+        );
+
+        let chained = base
+            .with_generated_effects(first_generated.clone(), false, true)
+            .with_generated_effects(second_generated.clone(), false, false);
+
+        let expected_generated = first_generated.compose(&second_generated);
+        assert_eq!(chained.generated_effects(), &expected_generated);
+        assert_eq!(chained.effects(), &expected_generated);
+        assert!(chained.opaque_control);
+        let error = chained
+            .require_without_floating_state()
+            .expect_err("subsequent non-opaque generated effects must not clear opaque_control");
+        assert!(error.to_string().contains("opaque callee"));
     }
 }

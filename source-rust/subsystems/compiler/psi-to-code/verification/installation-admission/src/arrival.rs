@@ -193,32 +193,9 @@ pub fn compose(
             None
         };
     let acks = scope.acknowledgement_entries();
-    let ack_index =
-        if acks.len() > 1 && !acks.is_sorted_by_key(|ack| (ack.application(), ack.machine())) {
-            let mut rows: Vec<((u32, semantic_vocabulary::MachineId), usize)> = acks
-                .iter()
-                .enumerate()
-                .map(|(index, ack)| ((ack.application(), ack.machine()), index))
-                .collect();
-            rows.sort_unstable();
-            Some(rows)
-        } else {
-            None
-        };
+    let ack_index = build_identity_index(acks, |ack| (ack.application(), ack.machine()));
     let fatals = scope.fatal_entries();
-    let fatal_index = if fatals.len() > 1
-        && !fatals.is_sorted_by_key(|fatal| (fatal.application(), fatal.machine()))
-    {
-        let mut rows: Vec<((u32, semantic_vocabulary::MachineId), usize)> = fatals
-            .iter()
-            .enumerate()
-            .map(|(index, fatal)| ((fatal.application(), fatal.machine()), index))
-            .collect();
-        rows.sort_unstable_by_key(|row| row.0);
-        Some(rows)
-    } else {
-        None
-    };
+    let fatal_index = build_identity_index(fatals, |fatal| (fatal.application(), fatal.machine()));
     let mut inputs = Vec::with_capacity(entries.len());
     for entry in entries {
         let (row, duplicate_req) = if let Some(indexed) = &req_index {
@@ -264,50 +241,17 @@ pub fn compose(
             ));
         }
         let key = (entry.placement.application_index, row.entry);
-        let ack_gate = if let Some(indexed) = &ack_index {
-            let ack_pos = indexed.partition_point(|row| row.0 < key);
-            indexed
-                .get(ack_pos)
-                .filter(|row| row.0 == key)
-                .map(|&(_, ack_idx)| acks[ack_idx].gate_byte_offset())
-        } else {
-            let ack_pos = acks.partition_point(|ack| (ack.application(), ack.machine()) < key);
-            acks.get(ack_pos)
-                .filter(|ack| (ack.application(), ack.machine()) == key)
-                .map(|ack| ack.gate_byte_offset())
-        };
-        let gate = if let Some(gate) = ack_gate {
-            gate
-        } else if let Some(indexed) = &fatal_index {
-            let fatal_pos = indexed.partition_point(|row| row.0 < key);
-            let Some(&(_, fatal_idx)) = indexed.get(fatal_pos).filter(|row| row.0 == key) else {
-                return Err(Error::Mismatch(
-                    "arrival entry has no admitted fatal identity",
-                ));
-            };
-            if indexed.get(fatal_pos + 1).is_some_and(|next| next.0 == key) {
-                return Err(Error::Mismatch("fatal arrival identity is duplicated"));
-            }
-            fatals[fatal_idx].gate_byte_offset()
-        } else {
-            let fatal_pos =
-                fatals.partition_point(|fatal| (fatal.application(), fatal.machine()) < key);
-            let Some(fatal) = fatals
-                .get(fatal_pos)
-                .filter(|fatal| (fatal.application(), fatal.machine()) == key)
-            else {
-                return Err(Error::Mismatch(
-                    "arrival entry has no admitted fatal identity",
-                ));
-            };
-            if fatals
-                .get(fatal_pos + 1)
-                .is_some_and(|next| (next.application(), next.machine()) == key)
-            {
-                return Err(Error::Mismatch("fatal arrival identity is duplicated"));
-            }
-            fatal.gate_byte_offset()
-        };
+        let gate = resolve_arrival_gate(
+            key,
+            acks,
+            ack_index.as_deref(),
+            |ack| (ack.application(), ack.machine()),
+            |ack| ack.gate_byte_offset(),
+            fatals,
+            fatal_index.as_deref(),
+            |fatal| (fatal.application(), fatal.machine()),
+            |fatal| fatal.gate_byte_offset(),
+        )?;
         if gate % 16 != 0 || gate / 16 > 255 {
             return Err(Error::Mismatch(
                 "arrival vector is outside its exact x86 gate",
@@ -395,6 +339,106 @@ pub fn compose(
         });
     }
     Ok(())
+}
+
+type ArrivalIdentityKey = (u32, semantic_vocabulary::MachineId);
+
+fn build_identity_index<T, F>(entries: &[T], key_of: F) -> Option<Vec<(ArrivalIdentityKey, usize)>>
+where
+    F: Fn(&T) -> ArrivalIdentityKey,
+{
+    if entries.len() > 1 && !entries.is_sorted_by_key(&key_of) {
+        let mut rows: Vec<(ArrivalIdentityKey, usize)> = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (key_of(entry), index))
+            .collect();
+        rows.sort_unstable_by_key(|row| row.0);
+        Some(rows)
+    } else {
+        None
+    }
+}
+
+fn lookup_unique_gate<T, K, G>(
+    entries: &[T],
+    indexed: Option<&[(ArrivalIdentityKey, usize)]>,
+    key: ArrivalIdentityKey,
+    key_of: K,
+    gate_of: G,
+    duplicate_error: &'static str,
+) -> Result<Option<u32>, Error>
+where
+    K: Fn(&T) -> ArrivalIdentityKey,
+    G: Fn(&T) -> u32,
+{
+    if let Some(rows) = indexed {
+        let position = rows.partition_point(|row| row.0 < key);
+        let Some(&(_, entry_index)) = rows.get(position).filter(|row| row.0 == key) else {
+            return Ok(None);
+        };
+        if rows.get(position + 1).is_some_and(|next| next.0 == key) {
+            return Err(Error::Mismatch(duplicate_error));
+        }
+        Ok(Some(gate_of(&entries[entry_index])))
+    } else {
+        let position = entries.partition_point(|entry| key_of(entry) < key);
+        let Some(entry) = entries.get(position).filter(|entry| key_of(entry) == key) else {
+            return Ok(None);
+        };
+        if entries
+            .get(position + 1)
+            .is_some_and(|next| key_of(next) == key)
+        {
+            return Err(Error::Mismatch(duplicate_error));
+        }
+        Ok(Some(gate_of(entry)))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_arrival_gate<A, F, KA, GA, KF, GF>(
+    key: ArrivalIdentityKey,
+    acks: &[A],
+    ack_index: Option<&[(ArrivalIdentityKey, usize)]>,
+    ack_key: KA,
+    ack_gate: GA,
+    fatals: &[F],
+    fatal_index: Option<&[(ArrivalIdentityKey, usize)]>,
+    fatal_key: KF,
+    fatal_gate: GF,
+) -> Result<u32, Error>
+where
+    KA: Fn(&A) -> ArrivalIdentityKey,
+    GA: Fn(&A) -> u32,
+    KF: Fn(&F) -> ArrivalIdentityKey,
+    GF: Fn(&F) -> u32,
+{
+    let resolved_ack = lookup_unique_gate(
+        acks,
+        ack_index,
+        key,
+        ack_key,
+        ack_gate,
+        "acknowledgement arrival identity is duplicated",
+    )?;
+    let resolved_fatal = lookup_unique_gate(
+        fatals,
+        fatal_index,
+        key,
+        fatal_key,
+        fatal_gate,
+        "fatal arrival identity is duplicated",
+    )?;
+    match (resolved_ack, resolved_fatal) {
+        (Some(_), Some(_)) => Err(Error::Mismatch(
+            "arrival identity is admitted as both acknowledgement and fatal",
+        )),
+        (Some(gate), None) | (None, Some(gate)) => Ok(gate),
+        (None, None) => Err(Error::Mismatch(
+            "arrival entry has no admitted fatal identity",
+        )),
+    }
 }
 
 struct SimultaneousPlacementPlan {
@@ -531,7 +575,96 @@ fn histories(
 
 #[cfg(test)]
 mod tests {
-    use super::{DomainPeakTable, Entry, SimultaneousPlacementPlan};
+    use super::{
+        ArrivalCompositionError, DomainPeakTable, Entry, SimultaneousPlacementPlan,
+        build_identity_index, resolve_arrival_gate,
+    };
+    use semantic_vocabulary::MachineId;
+
+    fn machine(raw: u64) -> MachineId {
+        MachineId::new(raw).unwrap()
+    }
+
+    #[test]
+    fn resolve_arrival_gate_rejects_duplicate_ack_fatal_and_overlap_across_orderings() {
+        let resolve = |key: (u32, MachineId),
+                       acks: &[(u32, MachineId, u32)],
+                       fatals: &[(u32, MachineId, u32)]| {
+            let ack_index = build_identity_index(acks, |row| (row.0, row.1));
+            let fatal_index = build_identity_index(fatals, |row| (row.0, row.1));
+            resolve_arrival_gate(
+                key,
+                acks,
+                ack_index.as_deref(),
+                |row| (row.0, row.1),
+                |row| row.2,
+                fatals,
+                fatal_index.as_deref(),
+                |row| (row.0, row.1),
+                |row| row.2,
+            )
+        };
+
+        // Sorted and unsorted disjoint entries resolve cleanly.
+        let acks_sorted = [(0, machine(1), 512), (1, machine(2), 528)];
+        let acks_unsorted = [(1, machine(2), 528), (0, machine(1), 512)];
+        let fatals_sorted = [(2, machine(3), 32), (3, machine(4), 48)];
+        let fatals_unsorted = [(3, machine(4), 48), (2, machine(3), 32)];
+        for (acks, fatals) in [
+            (&acks_sorted[..], &fatals_sorted[..]),
+            (&acks_unsorted[..], &fatals_unsorted[..]),
+        ] {
+            assert_eq!(resolve((0, machine(1)), acks, fatals), Ok(512));
+            assert_eq!(resolve((3, machine(4)), acks, fatals), Ok(48));
+            assert_eq!(
+                resolve((9, machine(9)), acks, fatals),
+                Err(ArrivalCompositionError::Mismatch(
+                    "arrival entry has no admitted fatal identity",
+                ))
+            );
+        }
+
+        // Duplicate acknowledgement identity fails closed whether sorted or unsorted.
+        let dup_acks_sorted = [(0, machine(1), 512), (0, machine(1), 544)];
+        let dup_acks_unsorted = [
+            (2, machine(2), 528),
+            (0, machine(1), 512),
+            (0, machine(1), 544),
+        ];
+        for acks in [&dup_acks_sorted[..], &dup_acks_unsorted[..]] {
+            assert_eq!(
+                resolve((0, machine(1)), acks, &fatals_sorted),
+                Err(ArrivalCompositionError::Mismatch(
+                    "acknowledgement arrival identity is duplicated",
+                ))
+            );
+        }
+
+        // Duplicate fatal identity fails closed whether sorted or unsorted.
+        let dup_fatals_sorted = [(2, machine(3), 32), (2, machine(3), 64)];
+        let dup_fatals_unsorted = [
+            (5, machine(5), 80),
+            (2, machine(3), 32),
+            (2, machine(3), 64),
+        ];
+        for fatals in [&dup_fatals_sorted[..], &dup_fatals_unsorted[..]] {
+            assert_eq!(
+                resolve((2, machine(3)), &acks_sorted, fatals),
+                Err(ArrivalCompositionError::Mismatch(
+                    "fatal arrival identity is duplicated",
+                ))
+            );
+        }
+
+        // Identity admitted as both acknowledgement and fatal fails closed.
+        let overlapping_fatals = [(0, machine(1), 32), (2, machine(3), 48)];
+        assert_eq!(
+            resolve((0, machine(1)), &acks_unsorted, &overlapping_fatals),
+            Err(ArrivalCompositionError::Mismatch(
+                "arrival identity is admitted as both acknowledgement and fatal",
+            ))
+        );
+    }
 
     #[test]
     fn simultaneous_placement_plan_matches_recursive_histories_across_modes() {
