@@ -234,8 +234,10 @@ public machine test_enclosing_membership_repair()
         empty
     ];
     let stopped: |fm|::MembershipRepairResult = |fm|::repair_enclosing_memberships(mixed, 3u64, 50u64, false, 8u64, 16u64);
-    assert_true(stopped.status == |fm|::MUT_MEMBERSHIP_MISMATCH && stopped.repaired_count == 1u64);
-    assert_true(stopped.owners[0u64].proj_qual_mask == 26u64 && stopped.owners[1u64].proj_qual_mask == 2u64 && stopped.owners[2u64].proj_qual_mask == 2u64);
+    assert_true(stopped.status == |fm|::MUT_MEMBERSHIP_MISMATCH && stopped.repaired_count == 0u64);
+    assert_true(stopped.owners[0u64].whole_qual_mask == 1u64 && stopped.owners[0u64].proj_qual_mask == 2u64);
+    assert_true(stopped.owners[1u64].whole_qual_mask == 1u64 && stopped.owners[1u64].proj_qual_mask == 2u64);
+    assert_true(stopped.owners[2u64].whole_qual_mask == 1u64 && stopped.owners[2u64].proj_qual_mask == 2u64);
 
     let full: [|fm|::EnclosingOwner; 8] = [
         parent_owner,
@@ -631,10 +633,14 @@ public machine test_structural_establish_mutate_unbounded_slices()
     assert_true(owners_12[11u64].whole_qual_mask == 8u64 && owners_12[11u64].proj_qual_mask == 16u64);
     assert_true(owners_12[0u64].whole_qual_mask == 1u64 && owners_12[0u64].proj_qual_mask == (2u64 | 8u64 | 16u64));
 
-    // Negative twin: non-restorable owner 10 fails closed with MUT_MEMBERSHIP_MISMATCH.
+    // Negative twin: non-restorable owner 10 fails closed transactionally with MUT_MEMBERSHIP_MISMATCH
+    // and leaves earlier matching owners (0..10) and trailing owner 11 completely untouched.
     owners_12[10u64].restorable = false;
     let rep_fail: |fm|::MembershipRepairSliceOutcome = |entry|::repair_enclosing_memberships_slice(@mutable owners_12[..], 12u64, 42u64, false, 32u64, 64u64);
-    assert_true(rep_fail.status == |fm|::MUT_MEMBERSHIP_MISMATCH && rep_fail.repaired_count == 10u64);
+    assert_true(rep_fail.status == |fm|::MUT_MEMBERSHIP_MISMATCH && rep_fail.repaired_count == 0u64 && !rep_fail.skipped_aggregate_scan);
+    assert_true(owners_12[0u64].whole_qual_mask == 1u64 && owners_12[0u64].proj_qual_mask == (2u64 | 8u64 | 16u64));
+    assert_true(owners_12[9u64].whole_qual_mask == 1u64 && owners_12[9u64].proj_qual_mask == (2u64 | 8u64 | 16u64));
+    assert_true(owners_12[11u64].whole_qual_mask == 8u64 && owners_12[11u64].proj_qual_mask == 16u64);
 }
 
 public machine test_referent_reference_paths_lockstep_and_csr_fallback()
