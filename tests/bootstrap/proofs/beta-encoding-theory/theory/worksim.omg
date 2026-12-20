@@ -1,0 +1,1984 @@
+// Exact work-counter model replaying the derivation checker's charging
+// across all 15 encoder equation batches and pinning against encoder_pinned_work.
+
+use encoder.omg;
+use encoding.omg;
+use identity.omg;
+use stepper.omg;
+use {proofs_support}/deep_stack.omg as stack_mod;
+use {proofs_support}/wire.omg as wire_mod;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const SIM_MAX_TERMS: u64 = 131072;
+const SIM_MAX_TERM_WORDS: u64 = 524288;
+const SIM_MAX_PROOFS: u64 = 131072;
+const SIM_MAX_PROOF_WORDS: u64 = 1048576;
+const SIM_GMEMO_CAP: u64 = 262144;
+const SIM_SMEMO_CAP: u64 = 4096;
+const SIM_STACK_CAP: u64 = 65536;
+
+data SimLayout [copy] {
+    overflow: bool;
+    term_count: u64;
+    term_words_used: u64;
+    proof_count: u64;
+    proof_words_used: u64;
+    smemo_gen: u32;
+
+    off_term_off: u64;
+    off_term_words: u64;
+    off_proof_off: u64;
+    off_proof_words: u64;
+    off_gmemo_hi: u64;
+    off_gmemo_lo: u64;
+    off_smemo_key_hi: u64;
+    off_smemo_key_lo: u64;
+    off_smemo_gen: u64;
+    off_stack: u64;
+    total_bytes: u64;
+}
+
+machine make_sim_layout(
+) -> SimLayout {
+    let offset_term_off: u64 = 0;
+    let offset_term_words: u64 = offset_term_off + SIM_MAX_TERMS;
+    let offset_proof_off: u64 = offset_term_words + SIM_MAX_TERM_WORDS;
+    let offset_proof_words: u64 = offset_proof_off + SIM_MAX_PROOFS;
+    let offset_gmemo_hi: u64 = offset_proof_words + SIM_MAX_PROOF_WORDS;
+    let offset_gmemo_lo: u64 = offset_gmemo_hi + SIM_GMEMO_CAP;
+    let offset_smemo_key_hi: u64 = offset_gmemo_lo + SIM_GMEMO_CAP;
+    let offset_smemo_key_lo: u64 = offset_smemo_key_hi + SIM_SMEMO_CAP;
+    let offset_smemo_gen: u64 = offset_smemo_key_lo + SIM_SMEMO_CAP;
+    let offset_stack: u64 = offset_smemo_gen + SIM_SMEMO_CAP;
+    let total_words: u64 = offset_stack + SIM_STACK_CAP;
+    SimLayout {
+        overflow: false,
+        term_count: 0,
+        term_words_used: 0,
+        proof_count: 0,
+        proof_words_used: 0,
+        smemo_gen: 1u32,
+        off_term_off: offset_term_off,
+        off_term_words: offset_term_words,
+        off_proof_off: offset_proof_off,
+        off_proof_words: offset_proof_words,
+        off_gmemo_hi: offset_gmemo_hi,
+        off_gmemo_lo: offset_gmemo_lo,
+        off_smemo_key_hi: offset_smemo_key_hi,
+        off_smemo_key_lo: offset_smemo_key_lo,
+        off_smemo_gen: offset_smemo_gen,
+        off_stack: offset_stack,
+        total_bytes: total_words * 4
+    }
+}
+
+machine sim_get2(
+    buffer: @[u8],
+    base: u64,
+    offset: u64,
+    overflow: @mutable bool
+) -> u32 {
+    transition base <= 268435455u64 && offset <= 268435455u64 {
+        false -> {
+            $overflow = true;
+            0u32
+        },
+        true -> {
+            let byte_off: u64 = (base + offset) * 4;
+            transition byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
+                false -> {
+                    $overflow = true;
+                    0u32
+                },
+                true -> {
+                    let byte0: u64 = buffer[byte_off] as u64;
+                    let byte1: u64 = buffer[byte_off + 1] as u64;
+                    let byte2: u64 = buffer[byte_off + 2] as u64;
+                    let byte3: u64 = buffer[byte_off + 3] as u64;
+                    let combined: u64 = (byte0 | (byte1 << 8) | (byte2 << 16) | (byte3 << 24)) & 0xFFFFFFFFu64;
+                    combined as u32
+                }
+            }
+        }
+    }
+}
+
+machine sim_get3(
+    buffer: @[u8],
+    base: u64,
+    offset: u64,
+    extra: u64,
+    overflow: @mutable bool
+) -> u32 {
+    transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
+        false -> {
+            $overflow = true;
+            0u32
+        },
+        true -> {
+            let byte_off: u64 = ((base + offset) + extra) * 4;
+            transition byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
+                false -> {
+                    $overflow = true;
+                    0u32
+                },
+                true -> {
+                    let byte0: u64 = buffer[byte_off] as u64;
+                    let byte1: u64 = buffer[byte_off + 1] as u64;
+                    let byte2: u64 = buffer[byte_off + 2] as u64;
+                    let byte3: u64 = buffer[byte_off + 3] as u64;
+                    let combined: u64 = (byte0 | (byte1 << 8) | (byte2 << 16) | (byte3 << 24)) & 0xFFFFFFFFu64;
+                    combined as u32
+                }
+            }
+        }
+    }
+}
+
+machine sim_set2(
+    buffer: @mutable [u8],
+    base: u64,
+    offset: u64,
+    word_value: u32,
+    overflow: @mutable bool
+) {
+    transition base <= 268435455u64 && offset <= 268435455u64 {
+        false -> {
+            $overflow = true;
+        },
+        true -> {
+            let byte_off: u64 = (base + offset) * 4;
+            transition byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
+                false -> {
+                    $overflow = true;
+                },
+                true -> {
+                    let packed_word: u64 = word_value as u64;
+                    buffer[byte_off] = (packed_word & 0xFF) as u8;
+                    buffer[byte_off + 1] = ((packed_word >> 8) & 0xFF) as u8;
+                    buffer[byte_off + 2] = ((packed_word >> 16) & 0xFF) as u8;
+                    buffer[byte_off + 3] = ((packed_word >> 24) & 0xFF) as u8;
+                }
+            }
+        }
+    }
+}
+
+machine sim_set3(
+    buffer: @mutable [u8],
+    base: u64,
+    offset: u64,
+    extra: u64,
+    word_value: u32,
+    overflow: @mutable bool
+) {
+    transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
+        false -> {
+            $overflow = true;
+        },
+        true -> {
+            let byte_off: u64 = ((base + offset) + extra) * 4;
+            transition byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
+                false -> {
+                    $overflow = true;
+                },
+                true -> {
+                    let packed_word: u64 = word_value as u64;
+                    buffer[byte_off] = (packed_word & 0xFF) as u8;
+                    buffer[byte_off + 1] = ((packed_word >> 8) & 0xFF) as u8;
+                    buffer[byte_off + 2] = ((packed_word >> 16) & 0xFF) as u8;
+                    buffer[byte_off + 3] = ((packed_word >> 24) & 0xFF) as u8;
+                }
+            }
+        }
+    }
+}
+
+machine sim_safe_u32_le(
+    buffer: @[u8],
+    offset: u64,
+    read_ok: @mutable bool
+) -> u32 {
+    transition buffer.length >= 4 && offset <= buffer.length - 4 {
+        true -> |wire_mod|::read_u32_le(buffer, offset),
+        false -> {
+            $read_ok = false;
+            0u32
+        }
+    }
+}
+
+public machine simulate_request_work(
+    catalog: @|encoding|::TheoryCatalog,
+    request: @[u8],
+    out_work: @mutable u64
+) -> bool
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let layout_init: SimLayout = make_sim_layout();
+    transition |stack_mod|::allocate_byte_arena(layout_init.total_bytes) {
+        |stack_mod|::ByteArenaOutcome::Failed -> false,
+        |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+            mutable sim_arena: |stack_mod|::ByteArena = move arena;
+            let simulator_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable sim_arena.storage);
+            mutable sim: SimLayout = layout_init;
+            let ok: bool = run_sim(catalog, request, simulator_buffer, @mutable sim, out_work);
+            |stack_mod|::release_byte_arena(move sim_arena);
+            ok
+        }
+    }
+
+    machine run_sim(
+        catalog: @|encoding|::TheoryCatalog,
+        request: @[u8],
+        simulator_buffer: @mutable [u8],
+        sim: @mutable SimLayout,
+        out_work: @mutable u64
+    ) -> bool {
+        transition request.length >= 24 {
+            false -> false,
+            true -> {
+                let theory_length: u64 = |wire_mod|::read_u32_le(request, 8) as u64;
+                let prop_len: u64 = |wire_mod|::read_u32_le(request, 12) as u64;
+                let cert_len: u64 = |wire_mod|::read_u32_le(request, 16) as u64;
+                transition theory_length <= 16777216 && prop_len <= 16777216 && cert_len <= 134217728 && prop_len >= 16 && cert_len >= 12 && (24 + theory_length) <= request.length
+                        && prop_len <= request.length - (24 + theory_length) && cert_len <= request.length - (24 + theory_length + prop_len) {
+                    false -> false,
+                    true -> {
+                        let prop_off: u64 = 24 + theory_length;
+                        let cert_off: u64 = prop_off + prop_len;
+                        mutable read_ok: bool = true;
+                        let owner_count: u64 = sim_safe_u32_le(request, prop_off + 4, @mutable read_ok) as u64;
+                        mutable prop_cursor: u64 = prop_off + 8;
+                        let ok_own: bool = match read_ok {
+                            true -> parse_terms(request, prop_off + prop_len, owner_count, 0, @mutable prop_cursor, simulator_buffer, sim),
+                            false -> false
+                        };
+                        let prop_cursor_now: u64 = prop_cursor;
+                        transition ok_own && !sim.overflow && prop_cursor_now == (prop_off + prop_len) - 8 && request.length >= 8 && prop_cursor_now <= request.length - 8
+                                && prop_cursor_now <= 268435456 {
+                            false -> false,
+                            true -> {
+                                let owner_left: u32 = sim_safe_u32_le(request, prop_cursor_now, @mutable read_ok);
+                                let owner_right: u32 = sim_safe_u32_le(request, prop_cursor_now + 4, @mutable read_ok);
+                                let wit_count: u64 = sim_safe_u32_le(request, cert_off + 4, @mutable read_ok) as u64;
+                                mutable cert_cursor: u64 = cert_off + 8;
+                                let ok_wit: bool = match read_ok {
+                                    true -> parse_terms(request, cert_off + cert_len, wit_count, 0, @mutable cert_cursor, simulator_buffer, sim),
+                                    false -> false
+                                };
+                                let cert_cursor_now: u64 = cert_cursor;
+                                transition ok_wit && read_ok && !sim.overflow && cert_cursor_now <= (cert_off + cert_len) - 4 && request.length >= 4
+                                        && cert_cursor_now <= request.length - 4 && cert_cursor_now <= 268435456 {
+                                    false -> false,
+                                    true -> {
+                                        let proof_total: u64 = sim_safe_u32_le(request, cert_cursor_now, @mutable read_ok) as u64;
+                                        cert_cursor = cert_cursor_now + 4;
+                                        let ok_proofs: bool = match read_ok {
+                                            true -> parse_proofs(request, cert_off + cert_len, proof_total, 0, @mutable cert_cursor, simulator_buffer, sim),
+                                            false -> false
+                                        };
+                                        transition ok_proofs && read_ok && !sim.overflow && cert_cursor == cert_off + cert_len && sim.proof_count >= 1 {
+                                            false -> false,
+                                            true -> compute_total_work(catalog, simulator_buffer, sim, owner_left, owner_right, out_work)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_terms(
+        req: @[u8],
+        sec_end: u64,
+        count: u64,
+        index: u64,
+        cursor: @mutable u64,
+        simulator_buffer: @mutable [u8],
+        sim: @mutable SimLayout
+    ) -> bool
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> true,
+            true -> {
+                let position: u64 = $cursor;
+                transition sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4 {
+                    false -> false,
+                    true -> {
+                        let word_count: u64 = |wire_mod|::read_u32_le(req, position) as u64;
+                        let after: u64 = position + 4;
+                        transition word_count >= 3 && word_count <= 64 && after <= 268435456 && after <= req.length && sec_end >= after && sec_end - after >= word_count * 4
+                                && sim.term_count < SIM_MAX_TERMS && sim.term_words_used <= SIM_MAX_TERM_WORDS && word_count <= SIM_MAX_TERM_WORDS - sim.term_words_used {
+                            false -> false,
+                            true -> {
+                                let base: u64 = sim.term_words_used;
+                                sim_set2(simulator_buffer, sim.off_term_off, sim.term_count, base as u32, @mutable sim.overflow);
+                                copy_words(req, after, simulator_buffer, sim.off_term_words, base, word_count, 0, @mutable sim.overflow);
+                                transition sim.overflow {
+                                    true -> false,
+                                    false -> {
+                                        sim.term_count = sim.term_count + 1;
+                                        sim.term_words_used = base + word_count;
+                                        $cursor = after + (word_count * 4);
+                                        parse_terms(req, sec_end, count, index + 1, cursor, simulator_buffer, sim)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_proofs(
+        req: @[u8],
+        sec_end: u64,
+        count: u64,
+        index: u64,
+        cursor: @mutable u64,
+        simulator_buffer: @mutable [u8],
+        sim: @mutable SimLayout
+    ) -> bool
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> true,
+            true -> {
+                let position: u64 = $cursor;
+                transition sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4 {
+                    false -> false,
+                    true -> {
+                        let word_count: u64 = |wire_mod|::read_u32_le(req, position) as u64;
+                        let after: u64 = position + 4;
+                        transition word_count >= 3 && word_count <= 64 && after <= 268435456 && after <= req.length && sec_end >= after && sec_end - after >= word_count * 4
+                                && sim.proof_count < SIM_MAX_PROOFS && sim.proof_words_used <= SIM_MAX_PROOF_WORDS && word_count <= SIM_MAX_PROOF_WORDS - sim.proof_words_used {
+                            false -> false,
+                            true -> {
+                                let base: u64 = sim.proof_words_used;
+                                sim_set2(simulator_buffer, sim.off_proof_off, sim.proof_count, base as u32, @mutable sim.overflow);
+                                copy_words(req, after, simulator_buffer, sim.off_proof_words, base, word_count, 0, @mutable sim.overflow);
+                                transition sim.overflow {
+                                    true -> false,
+                                    false -> {
+                                        sim.proof_count = sim.proof_count + 1;
+                                        sim.proof_words_used = base + word_count;
+                                        $cursor = after + (word_count * 4);
+                                        parse_proofs(req, sec_end, count, index + 1, cursor, simulator_buffer, sim)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_words(
+        req: @[u8],
+        src_byte: u64,
+        simulator_buffer: @mutable [u8],
+        dest_base: u64,
+        dest_off: u64,
+        count: u64,
+        index: u64,
+        overflow: @mutable bool
+    )
+        requires index <= count && count <= 64 && src_byte <= 268435456
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                mutable word_ok: bool = true;
+                let word_entry: u32 = sim_safe_u32_le(req, src_byte + (index * 4), @mutable word_ok);
+                match word_ok {
+                    false -> {
+                        $overflow = true;
+                    },
+                    true -> sim_set3(simulator_buffer, dest_base, dest_off, index, word_entry, overflow)
+                };
+                copy_words(req, src_byte, simulator_buffer, dest_base, dest_off, count, index + 1, overflow)
+            }
+        }
+    }
+
+    machine gmemo_contains(
+        simulator_buffer: @[u8],
+        sim: @mutable SimLayout,
+        left: u32,
+        right: u32
+    ) -> bool {
+        let mask: u64 = SIM_GMEMO_CAP - 1;
+        let hash_slot: u64 = (((left as u64) *% 11400714819323198485u64) ^ ((right as u64) *% 14029467366897019727u64)) & mask;
+        probe(simulator_buffer, sim, left, right, hash_slot, mask, 0)
+
+        machine probe(
+            simulator_buffer: @[u8],
+            sim: @mutable SimLayout,
+            left: u32,
+            right: u32,
+            slot: u64,
+            mask: u64,
+            steps: u64
+        ) -> bool
+            requires steps <= SIM_GMEMO_CAP
+            terminates by SIM_GMEMO_CAP - steps {
+            transition !sim.overflow && steps < SIM_GMEMO_CAP {
+                false -> false,
+                true -> {
+                    let hi: u32 = sim_get2(simulator_buffer, sim.off_gmemo_hi, slot, @mutable sim.overflow);
+                    transition hi == 0u32 || sim.overflow {
+                        true -> false,
+                        false -> {
+                            let lo: u32 = sim_get2(simulator_buffer, sim.off_gmemo_lo, slot, @mutable sim.overflow);
+                            transition !sim.overflow && hi == left && lo == right {
+                                true -> true,
+                                false -> probe(simulator_buffer, sim, left, right, (slot +% 1) & mask, mask, steps + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine gmemo_insert(
+        simulator_buffer: @mutable [u8],
+        sim: @mutable SimLayout,
+        left: u32,
+        right: u32
+    ) -> bool {
+        let mask: u64 = SIM_GMEMO_CAP - 1;
+        let hash_slot: u64 = (((left as u64) *% 11400714819323198485u64) ^ ((right as u64) *% 14029467366897019727u64)) & mask;
+        probe_put(simulator_buffer, sim, left, right, hash_slot, mask, 0)
+
+        machine probe_put(
+            simulator_buffer: @mutable [u8],
+            sim: @mutable SimLayout,
+            left: u32,
+            right: u32,
+            slot: u64,
+            mask: u64,
+            steps: u64
+        ) -> bool
+            requires steps <= SIM_GMEMO_CAP
+            terminates by SIM_GMEMO_CAP - steps {
+            transition !sim.overflow && steps < SIM_GMEMO_CAP {
+                false -> {
+                    sim.overflow = true;
+                    false
+                },
+                true -> {
+                    let hi: u32 = sim_get2(simulator_buffer, sim.off_gmemo_hi, slot, @mutable sim.overflow);
+                    transition sim.overflow {
+                        true -> false,
+                        false -> {
+                            transition hi == 0u32 {
+                                true -> {
+                                    sim_set2(simulator_buffer, sim.off_gmemo_hi, slot, left, @mutable sim.overflow);
+                                    sim_set2(simulator_buffer, sim.off_gmemo_lo, slot, right, @mutable sim.overflow);
+                                    !sim.overflow
+                                },
+                                false -> {
+                                    let lo: u32 = sim_get2(simulator_buffer, sim.off_gmemo_lo, slot, @mutable sim.overflow);
+                                    transition !sim.overflow && hi == left && lo == right {
+                                        true -> true,
+                                        false -> probe_put(simulator_buffer, sim, left, right, (slot +% 1) & mask, mask, steps + 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine smemo_contains(
+        simulator_buffer: @[u8],
+        sim: @mutable SimLayout,
+        row_idx: u32,
+        right: u32
+    ) -> bool {
+        let mask: u64 = SIM_SMEMO_CAP - 1;
+        let hash_slot: u64 = (((row_idx as u64) *% 11400714819323198485u64) ^ ((right as u64) *% 14029467366897019727u64)) & mask;
+        probe(simulator_buffer, sim, row_idx, right, hash_slot, mask, 0)
+
+        machine probe(
+            simulator_buffer: @[u8],
+            sim: @mutable SimLayout,
+            row_idx: u32,
+            right: u32,
+            slot: u64,
+            mask: u64,
+            steps: u64
+        ) -> bool
+            requires steps <= SIM_SMEMO_CAP
+            terminates by SIM_SMEMO_CAP - steps {
+            transition !sim.overflow && steps < SIM_SMEMO_CAP {
+                false -> false,
+                true -> {
+                    let slot_gen: u32 = sim_get2(simulator_buffer, sim.off_smemo_gen, slot, @mutable sim.overflow);
+                    transition sim.overflow || slot_gen != sim.smemo_gen {
+                        true -> false,
+                        false -> {
+                            let hi: u32 = sim_get2(simulator_buffer, sim.off_smemo_key_hi, slot, @mutable sim.overflow);
+                            let lo: u32 = sim_get2(simulator_buffer, sim.off_smemo_key_lo, slot, @mutable sim.overflow);
+                            transition !sim.overflow && hi == row_idx && lo == right {
+                                true -> true,
+                                false -> probe(simulator_buffer, sim, row_idx, right, (slot +% 1) & mask, mask, steps + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine smemo_insert(
+        simulator_buffer: @mutable [u8],
+        sim: @mutable SimLayout,
+        row_idx: u32,
+        right: u32
+    ) -> bool {
+        let mask: u64 = SIM_SMEMO_CAP - 1;
+        let hash_slot: u64 = (((row_idx as u64) *% 11400714819323198485u64) ^ ((right as u64) *% 14029467366897019727u64)) & mask;
+        probe_put(simulator_buffer, sim, row_idx, right, hash_slot, mask, 0)
+
+        machine probe_put(
+            simulator_buffer: @mutable [u8],
+            sim: @mutable SimLayout,
+            row_idx: u32,
+            right: u32,
+            slot: u64,
+            mask: u64,
+            steps: u64
+        ) -> bool
+            requires steps <= SIM_SMEMO_CAP
+            terminates by SIM_SMEMO_CAP - steps {
+            transition !sim.overflow && steps < SIM_SMEMO_CAP {
+                false -> {
+                    sim.overflow = true;
+                    false
+                },
+                true -> {
+                    let slot_gen: u32 = sim_get2(simulator_buffer, sim.off_smemo_gen, slot, @mutable sim.overflow);
+                    transition sim.overflow {
+                        true -> false,
+                        false -> {
+                            transition slot_gen != sim.smemo_gen {
+                                true -> {
+                                    sim_set2(simulator_buffer, sim.off_smemo_gen, slot, sim.smemo_gen, @mutable sim.overflow);
+                                    sim_set2(simulator_buffer, sim.off_smemo_key_hi, slot, row_idx, @mutable sim.overflow);
+                                    sim_set2(simulator_buffer, sim.off_smemo_key_lo, slot, right, @mutable sim.overflow);
+                                    !sim.overflow
+                                },
+                                false -> {
+                                    let hi: u32 = sim_get2(simulator_buffer, sim.off_smemo_key_hi, slot, @mutable sim.overflow);
+                                    let lo: u32 = sim_get2(simulator_buffer, sim.off_smemo_key_lo, slot, @mutable sim.overflow);
+                                    transition !sim.overflow && hi == row_idx && lo == right {
+                                        true -> true,
+                                        false -> probe_put(simulator_buffer, sim, row_idx, right, (slot +% 1) & mask, mask, steps + 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sim_gcmp(
+        simulator_buffer: @mutable [u8],
+        sim: @mutable SimLayout,
+        init_left: u32,
+        init_right: u32,
+        stack_base: u64,
+        out_used: @mutable u64
+    ) -> bool {
+        mutable used: u64 = 0;
+        mutable depth: u64 = 0;
+        mutable current_left: u32 = init_left;
+        mutable current_right: u32 = init_right;
+        mutable visiting: bool = true;
+        let ok: bool = gcmp_step(
+            simulator_buffer,
+            sim,
+            stack_base,
+            @mutable used,
+            @mutable depth,
+            @mutable current_left,
+            @mutable current_right,
+            @mutable visiting,
+            16777216u64
+        );
+        $out_used = used;
+        ok && !sim.overflow
+
+        machine gcmp_step(
+            simulator_buffer: @mutable [u8],
+            sim: @mutable SimLayout,
+            stack_base: u64,
+            used: @mutable u64,
+            depth: @mutable u64,
+            current_left: @mutable u32,
+            current_right: @mutable u32,
+            visiting: @mutable bool,
+            step_budget: u64
+        ) -> bool
+            terminates by step_budget {
+            transition !sim.overflow && step_budget > 0 {
+                false -> false,
+                true -> {
+                    transition $used <= 1073741824 {
+                        false -> {
+                            sim.overflow = true;
+                            false
+                        },
+                        true -> {
+                            $used = $used + 1;
+                            transition $visiting {
+                                true -> {
+                                    let left_ref: u32 = $current_left;
+                                    let right_ref: u32 = $current_right;
+                                    transition left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count {
+                                        false -> false,
+                                        true -> {
+                                            let descend: bool = left_ref != right_ref && !gmemo_contains(simulator_buffer, sim, left_ref, right_ref);
+                                            match !sim.overflow && descend {
+                                                false ->
+                                                    match sim.overflow {
+                                                        true -> false,
+                                                        false -> {
+                                                            $visiting = false;
+                                                            gcmp_step(
+                                                                simulator_buffer,
+                                                                sim,
+                                                                stack_base,
+                                                                used,
+                                                                depth,
+                                                                current_left,
+                                                                current_right,
+                                                                visiting,
+                                                                step_budget - 1
+                                                            )
+                                                        }
+                                                    },
+                                                true -> {
+                                                    let left_off: u64 = sim_get2(
+                                                        simulator_buffer,
+                                                        sim.off_term_off,
+                                                        (left_ref - 1u32) as u64,
+                                                        @mutable sim.overflow
+                                                    ) as u64;
+                                                    let right_off: u64 = sim_get2(
+                                                        simulator_buffer,
+                                                        sim.off_term_off,
+                                                        (right_ref - 1u32) as u64,
+                                                        @mutable sim.overflow
+                                                    ) as u64;
+                                                    let arity: u64 = sim_get3(simulator_buffer, sim.off_term_words, left_off, 2, @mutable sim.overflow) as u64;
+                                                    let depth_now: u64 = $depth;
+                                                    match !sim.overflow && arity > 0 {
+                                                        true -> {
+                                                            transition depth_now < 2048 {
+                                                                false -> {
+                                                                    sim.overflow = true;
+                                                                    false
+                                                                },
+                                                                true -> {
+                                                                    let frame: u64 = depth_now * 4;
+                                                                    sim_set2(simulator_buffer, stack_base, frame, left_ref, @mutable sim.overflow);
+                                                                    sim_set3(simulator_buffer, stack_base, frame, 1, right_ref, @mutable sim.overflow);
+                                                                    sim_set3(simulator_buffer, stack_base, frame, 2, 1u32, @mutable sim.overflow);
+                                                                    sim_set3(simulator_buffer, stack_base, frame, 3, arity as u32, @mutable sim.overflow);
+                                                                    $depth = depth_now + 1;
+                                                                    $current_left = sim_get3(
+                                                                        simulator_buffer,
+                                                                        sim.off_term_words,
+                                                                        left_off,
+                                                                        3,
+                                                                        @mutable sim.overflow
+                                                                    );
+                                                                    $current_right = sim_get3(
+                                                                        simulator_buffer,
+                                                                        sim.off_term_words,
+                                                                        right_off,
+                                                                        3,
+                                                                        @mutable sim.overflow
+                                                                    );
+                                                                    gcmp_step(
+                                                                        simulator_buffer,
+                                                                        sim,
+                                                                        stack_base,
+                                                                        used,
+                                                                        depth,
+                                                                        current_left,
+                                                                        current_right,
+                                                                        visiting,
+                                                                        step_budget - 1
+                                                                    )
+                                                                }
+                                                            }
+                                                        },
+                                                        false ->
+                                                            match !sim.overflow && gmemo_insert(simulator_buffer, sim, left_ref, right_ref) {
+                                                                false -> false,
+                                                                true -> {
+                                                                    $visiting = false;
+                                                                    gcmp_step(
+                                                                        simulator_buffer,
+                                                                        sim,
+                                                                        stack_base,
+                                                                        used,
+                                                                        depth,
+                                                                        current_left,
+                                                                        current_right,
+                                                                        visiting,
+                                                                        step_budget - 1
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let depth_now: u64 = $depth;
+                                    transition depth_now == 0 {
+                                        true -> true,
+                                        false -> {
+                                            transition depth_now <= 2048 {
+                                                false -> {
+                                                    sim.overflow = true;
+                                                    false
+                                                },
+                                                true -> {
+                                                    let frame: u64 = (depth_now - 1) * 4;
+                                                    let left_ref: u32 = sim_get2(simulator_buffer, stack_base, frame, @mutable sim.overflow);
+                                                    let right_ref: u32 = sim_get3(simulator_buffer, stack_base, frame, 1, @mutable sim.overflow);
+                                                    let next_idx: u64 = sim_get3(simulator_buffer, stack_base, frame, 2, @mutable sim.overflow) as u64;
+                                                    let arity: u64 = sim_get3(simulator_buffer, stack_base, frame, 3, @mutable sim.overflow) as u64;
+                                                    transition !sim.overflow && left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32
+                                                            && (right_ref as u64) <= sim.term_count {
+                                                        false -> false,
+                                                        true ->
+                                                            match next_idx < arity {
+                                                                true -> {
+                                                                    sim_set3(
+                                                                        simulator_buffer,
+                                                                        stack_base,
+                                                                        frame,
+                                                                        2,
+                                                                        (next_idx + 1) as u32,
+                                                                        @mutable sim.overflow
+                                                                    );
+                                                                    let left_off: u64 = sim_get2(
+                                                                        simulator_buffer,
+                                                                        sim.off_term_off,
+                                                                        (left_ref - 1u32) as u64,
+                                                                        @mutable sim.overflow
+                                                                    ) as u64;
+                                                                    let right_off: u64 = sim_get2(
+                                                                        simulator_buffer,
+                                                                        sim.off_term_off,
+                                                                        (right_ref - 1u32) as u64,
+                                                                        @mutable sim.overflow
+                                                                    ) as u64;
+                                                                    $current_left = sim_get3(
+                                                                        simulator_buffer,
+                                                                        sim.off_term_words,
+                                                                        left_off,
+                                                                        3 + next_idx,
+                                                                        @mutable sim.overflow
+                                                                    );
+                                                                    $current_right = sim_get3(
+                                                                        simulator_buffer,
+                                                                        sim.off_term_words,
+                                                                        right_off,
+                                                                        3 + next_idx,
+                                                                        @mutable sim.overflow
+                                                                    );
+                                                                    $visiting = true;
+                                                                    gcmp_step(
+                                                                        simulator_buffer,
+                                                                        sim,
+                                                                        stack_base,
+                                                                        used,
+                                                                        depth,
+                                                                        current_left,
+                                                                        current_right,
+                                                                        visiting,
+                                                                        step_budget - 1
+                                                                    )
+                                                                },
+                                                                false -> {
+                                                                    $depth = depth_now - 1;
+                                                                    match gmemo_insert(simulator_buffer, sim, left_ref, right_ref) {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            gcmp_step(
+                                                                                simulator_buffer,
+                                                                                sim,
+                                                                                stack_base,
+                                                                                used,
+                                                                                depth,
+                                                                                current_left,
+                                                                                current_right,
+                                                                                visiting,
+                                                                                step_budget - 1
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sim_unfold(
+        catalog: @|encoding|::TheoryCatalog,
+        simulator_buffer: @mutable [u8],
+        sim: @mutable SimLayout,
+        left: u32,
+        right: u32,
+        ordinal: u64,
+        out_charge: @mutable u64
+    ) -> bool {
+        transition left >= 1u32 && (left as u64) <= sim.term_count && right >= 1u32 && (right as u64) <= sim.term_count && ordinal >= 1 && ordinal <= 16777216 {
+            false -> false,
+            true -> {
+                let left_off: u64 = sim_get2(simulator_buffer, sim.off_term_off, (left - 1u32) as u64, @mutable sim.overflow) as u64;
+                let fn_sym: u64 = sim_get3(simulator_buffer, sim.off_term_words, left_off, 1, @mutable sim.overflow) as u64;
+                let call_argc: u64 = sim_get3(simulator_buffer, sim.off_term_words, left_off, 2, @mutable sim.overflow) as u64;
+                transition !sim.overflow && fn_sym >= 1 && (fn_sym - 1) < catalog.fn_count && (fn_sym - 1) < |encoding|::MAX_FUNCS && left_off <= 16777216 {
+                    false -> false,
+                    true -> {
+                        let function_index: u64 = fn_sym - 1;
+                        let mode: u32 = catalog.fn_mode[function_index];
+                        let selected: u64 = catalog.fn_selected[function_index] as u64;
+                        let clause_start: u64 = catalog.fn_clause_start[function_index] as u64;
+                        let fn_clauses: u64 = catalog.fn_clause_count[function_index] as u64;
+                        transition ordinal <= fn_clauses && clause_start <= |encoding|::MAX_CLAUSES && (ordinal - 1) < |encoding|::MAX_CLAUSES - clause_start {
+                            false -> {
+                                sim.overflow = true;
+                                false
+                            },
+                            true -> {
+                                let clause_idx: u64 = clause_start + (ordinal - 1);
+                                transition clause_idx < catalog.clause_count && clause_idx < |encoding|::MAX_CLAUSES && sim.smemo_gen < 0xFFFFFFFFu32 {
+                                    false -> {
+                                        sim.overflow = true;
+                                        false
+                                    },
+                                    true -> {
+                                        let tmpl_start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
+                                        let tmpl_count: u64 = catalog.clause_tmpl_count[clause_idx] as u64;
+                                        let body: u32 = catalog.clause_body[clause_idx];
+                                        mutable env: [u32; 64];
+                                        let ok_env: bool = build_env(simulator_buffer, sim, left_off, call_argc, mode, selected, @mutable env);
+                                        transition ok_env && !sim.overflow && tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start {
+                                            false -> {
+                                                sim.overflow = true;
+                                                false
+                                            },
+                                            true -> {
+                                                sim.smemo_gen = sim.smemo_gen + 1u32;
+                                                mutable charge: u64 = ordinal + tmpl_count + 1;
+                                                mutable depth: u64 = 0;
+                                                mutable current_row: u32 = body;
+                                                mutable current_right: u32 = right;
+                                                mutable visiting: bool = true;
+                                                let ok_step: bool = unfold_step(
+                                                    catalog,
+                                                    simulator_buffer,
+                                                    sim,
+                                                    tmpl_start,
+                                                    tmpl_count,
+                                                    @env,
+                                                    @mutable charge,
+                                                    @mutable depth,
+                                                    @mutable current_row,
+                                                    @mutable current_right,
+                                                    @mutable visiting,
+                                                    16777216u64
+                                                );
+                                                $out_charge = charge;
+                                                ok_step && !sim.overflow
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine build_env(
+            simulator_buffer: @[u8],
+            sim: @mutable SimLayout,
+            left_off: u64,
+            call_argc: u64,
+            mode: u32,
+            selected: u64,
+            env: @mutable [u32; 64]
+        ) -> bool
+            requires left_off <= 16777216 {
+            transition call_argc <= 64 {
+                false -> false,
+                true -> {
+                    copy_call_args(simulator_buffer, sim.off_term_words, left_off + 3, call_argc, mode, selected, 0, env, @mutable sim.overflow);
+                    match !sim.overflow && mode != 0u32 {
+                        false -> !sim.overflow,
+                        true -> {
+                            transition selected < call_argc {
+                                false -> false,
+                                true -> {
+                                    let matched_ref: u32 = sim_get3(simulator_buffer, sim.off_term_words, left_off, 3 + selected, @mutable sim.overflow);
+                                    transition !sim.overflow && matched_ref >= 1u32 && (matched_ref as u64) <= sim.term_count {
+                                        false -> false,
+                                        true -> {
+                                            let matched_off: u64 = sim_get2(
+                                                simulator_buffer,
+                                                sim.off_term_off,
+                                                (matched_ref - 1u32) as u64,
+                                                @mutable sim.overflow
+                                            ) as u64;
+                                            transition !sim.overflow && matched_off <= 16777216 {
+                                                false -> false,
+                                                true -> {
+                                                    let marity: u64 = sim_get3(simulator_buffer, sim.off_term_words, matched_off, 2, @mutable sim.overflow) as u64;
+                                                    transition !sim.overflow && marity <= 64 - call_argc {
+                                                        false -> false,
+                                                        true -> {
+                                                            copy_matched_children(
+                                                                simulator_buffer,
+                                                                sim.off_term_words,
+                                                                matched_off + 3,
+                                                                call_argc,
+                                                                marity,
+                                                                0,
+                                                                env,
+                                                                @mutable sim.overflow
+                                                            );
+                                                            !sim.overflow
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            machine copy_call_args(
+                simulator_buffer: @[u8],
+                base: u64,
+                word_off: u64,
+                argc: u64,
+                mode: u32,
+                selected: u64,
+                index: u64,
+                env: @mutable [u32; 64],
+                overflow: @mutable bool
+            )
+                requires index <= 64 && argc <= 64
+                terminates by 64 - index {
+                transition index < argc && index < 64 {
+                    false -> {},
+                    true -> {
+                        match mode == 0u32 || index != selected {
+                            true -> {
+                                env[index] = sim_get3(simulator_buffer, base, word_off, index, overflow);
+                            },
+                            false -> {}
+                        };
+                        copy_call_args(simulator_buffer, base, word_off, argc, mode, selected, index + 1, env, overflow)
+                    }
+                }
+            }
+
+            machine copy_matched_children(
+                simulator_buffer: @[u8],
+                base: u64,
+                word_off: u64,
+                env_base: u64,
+                arity: u64,
+                index: u64,
+                env: @mutable [u32; 64],
+                overflow: @mutable bool
+            )
+                requires env_base <= 64 && arity <= 64 - env_base && index <= arity
+                terminates by arity - index {
+                transition index < arity {
+                    false -> {},
+                    true -> {
+                        env[env_base + index] = sim_get3(simulator_buffer, base, word_off, index, overflow);
+                        copy_matched_children(simulator_buffer, base, word_off, env_base, arity, index + 1, env, overflow)
+                    }
+                }
+            }
+        }
+
+        machine unfold_step(
+            catalog: @|encoding|::TheoryCatalog,
+            simulator_buffer: @mutable [u8],
+            sim: @mutable SimLayout,
+            tmpl_start: u64,
+            tmpl_count: u64,
+            env: @[u32; 64],
+            charge: @mutable u64,
+            depth: @mutable u64,
+            current_row: @mutable u32,
+            current_right: @mutable u32,
+            visiting: @mutable bool,
+            step_budget: u64
+        ) -> bool
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget {
+            transition !sim.overflow && step_budget > 0 {
+                false -> false,
+                true -> {
+                    transition $charge <= 1073741824 {
+                        false -> {
+                            sim.overflow = true;
+                            false
+                        },
+                        true -> {
+                            $charge = $charge + 1;
+                            transition $visiting {
+                                true -> {
+                                    let row_idx: u32 = $current_row;
+                                    let right_ref: u32 = $current_right;
+                                    match smemo_contains(simulator_buffer, sim, row_idx, right_ref) {
+                                        true -> {
+                                            $visiting = false;
+                                            unfold_step(
+                                                catalog,
+                                                simulator_buffer,
+                                                sim,
+                                                tmpl_start,
+                                                tmpl_count,
+                                                env,
+                                                charge,
+                                                depth,
+                                                current_row,
+                                                current_right,
+                                                visiting,
+                                                step_budget - 1
+                                            )
+                                        },
+                                        false -> {
+                                            transition !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count {
+                                                false -> {
+                                                    sim.overflow = true;
+                                                    false
+                                                },
+                                                true -> {
+                                                    let template_index: u64 = tmpl_start + ((row_idx - 1u32) as u64);
+                                                    transition template_index < catalog.tmpl_count && template_index < |encoding|::MAX_TEMPLATES {
+                                                        false -> {
+                                                            sim.overflow = true;
+                                                            false
+                                                        },
+                                                        true -> {
+                                                            let t_tag: u32 = catalog.tmpl_tag[template_index];
+                                                            let t_sym: u32 = catalog.tmpl_sym[template_index];
+                                                            match t_tag == 0u32 {
+                                                                true -> {
+                                                                    let slot: u64 = t_sym as u64;
+                                                                    transition slot < 64 && sim.off_stack <= 536870911u64 - 32768 {
+                                                                        false -> {
+                                                                            sim.overflow = true;
+                                                                            false
+                                                                        },
+                                                                        true -> {
+                                                                            let bound: u32 = env[slot];
+                                                                            let gcmp_stack_base: u64 = sim.off_stack + 32768;
+                                                                            mutable gcmp_used: u64 = 0;
+                                                                            let ok_gcmp: bool = sim_gcmp(
+                                                                                simulator_buffer,
+                                                                                sim,
+                                                                                bound,
+                                                                                right_ref,
+                                                                                gcmp_stack_base,
+                                                                                @mutable gcmp_used
+                                                                            );
+                                                                            transition ok_gcmp && gcmp_used <= 1073741824 && $charge <= 1073741824 {
+                                                                                false -> {
+                                                                                    sim.overflow = true;
+                                                                                    false
+                                                                                },
+                                                                                true -> {
+                                                                                    $charge = $charge + gcmp_used;
+                                                                                    match smemo_insert(simulator_buffer, sim, row_idx, right_ref) {
+                                                                                        false -> false,
+                                                                                        true -> {
+                                                                                            $visiting = false;
+                                                                                            unfold_step(
+                                                                                                catalog,
+                                                                                                simulator_buffer,
+                                                                                                sim,
+                                                                                                tmpl_start,
+                                                                                                tmpl_count,
+                                                                                                env,
+                                                                                                charge,
+                                                                                                depth,
+                                                                                                current_row,
+                                                                                                current_right,
+                                                                                                visiting,
+                                                                                                step_budget - 1
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    let c_count: u64 = catalog.tmpl_child_count[template_index] as u64;
+                                                                    let c_start: u64 = catalog.tmpl_child_start[template_index] as u64;
+                                                                    let depth_now: u64 = $depth;
+                                                                    match c_count > 0 {
+                                                                        true -> {
+                                                                            transition right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                                                    && depth_now < 2048 && c_start < |encoding|::MAX_TEMPLATE_CHILDREN {
+                                                                                false -> {
+                                                                                    sim.overflow = true;
+                                                                                    false
+                                                                                },
+                                                                                true -> {
+                                                                                    let right_off: u64 = sim_get2(
+                                                                                        simulator_buffer,
+                                                                                        sim.off_term_off,
+                                                                                        (right_ref - 1u32) as u64,
+                                                                                        @mutable sim.overflow
+                                                                                    ) as u64;
+                                                                                    let frame: u64 = depth_now * 4;
+                                                                                    sim_set2(
+                                                                                        simulator_buffer,
+                                                                                        sim.off_stack,
+                                                                                        frame,
+                                                                                        row_idx,
+                                                                                        @mutable sim.overflow
+                                                                                    );
+                                                                                    sim_set3(
+                                                                                        simulator_buffer,
+                                                                                        sim.off_stack,
+                                                                                        frame,
+                                                                                        1,
+                                                                                        right_ref,
+                                                                                        @mutable sim.overflow
+                                                                                    );
+                                                                                    sim_set3(
+                                                                                        simulator_buffer,
+                                                                                        sim.off_stack,
+                                                                                        frame,
+                                                                                        2,
+                                                                                        1u32,
+                                                                                        @mutable sim.overflow
+                                                                                    );
+                                                                                    sim_set3(
+                                                                                        simulator_buffer,
+                                                                                        sim.off_stack,
+                                                                                        frame,
+                                                                                        3,
+                                                                                        c_count as u32,
+                                                                                        @mutable sim.overflow
+                                                                                    );
+                                                                                    $depth = depth_now + 1;
+                                                                                    $current_row = catalog.tmpl_children[c_start];
+                                                                                    $current_right = sim_get3(
+                                                                                        simulator_buffer,
+                                                                                        sim.off_term_words,
+                                                                                        right_off,
+                                                                                        3,
+                                                                                        @mutable sim.overflow
+                                                                                    );
+                                                                                    unfold_step(
+                                                                                        catalog,
+                                                                                        simulator_buffer,
+                                                                                        sim,
+                                                                                        tmpl_start,
+                                                                                        tmpl_count,
+                                                                                        env,
+                                                                                        charge,
+                                                                                        depth,
+                                                                                        current_row,
+                                                                                        current_right,
+                                                                                        visiting,
+                                                                                        step_budget - 1
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            match smemo_insert(simulator_buffer, sim, row_idx, right_ref) {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    $visiting = false;
+                                                                                    unfold_step(
+                                                                                        catalog,
+                                                                                        simulator_buffer,
+                                                                                        sim,
+                                                                                        tmpl_start,
+                                                                                        tmpl_count,
+                                                                                        env,
+                                                                                        charge,
+                                                                                        depth,
+                                                                                        current_row,
+                                                                                        current_right,
+                                                                                        visiting,
+                                                                                        step_budget - 1
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let depth_now: u64 = $depth;
+                                    transition depth_now == 0 {
+                                        true -> true,
+                                        false -> {
+                                            transition depth_now <= 2048 {
+                                                false -> {
+                                                    sim.overflow = true;
+                                                    false
+                                                },
+                                                true -> {
+                                                    let frame: u64 = (depth_now - 1) * 4;
+                                                    let row_idx: u32 = sim_get2(simulator_buffer, sim.off_stack, frame, @mutable sim.overflow);
+                                                    let right_ref: u32 = sim_get3(simulator_buffer, sim.off_stack, frame, 1, @mutable sim.overflow);
+                                                    let next_idx: u64 = sim_get3(simulator_buffer, sim.off_stack, frame, 2, @mutable sim.overflow) as u64;
+                                                    let arity: u64 = sim_get3(simulator_buffer, sim.off_stack, frame, 3, @mutable sim.overflow) as u64;
+                                                    transition !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count {
+                                                        false -> {
+                                                            sim.overflow = true;
+                                                            false
+                                                        },
+                                                        true ->
+                                                            match next_idx < arity {
+                                                                true -> {
+                                                                    sim_set3(
+                                                                        simulator_buffer,
+                                                                        sim.off_stack,
+                                                                        frame,
+                                                                        2,
+                                                                        (next_idx + 1) as u32,
+                                                                        @mutable sim.overflow
+                                                                    );
+                                                                    let template_index: u64 = tmpl_start + ((row_idx - 1u32) as u64);
+                                                                    transition template_index < catalog.tmpl_count && template_index < |encoding|::MAX_TEMPLATES {
+                                                                        false -> {
+                                                                            sim.overflow = true;
+                                                                            false
+                                                                        },
+                                                                        true -> {
+                                                                            let c_start: u64 = catalog.tmpl_child_start[template_index] as u64;
+                                                                            transition c_start < 32768 && next_idx < 32768 - c_start {
+                                                                                false -> {
+                                                                                    sim.overflow = true;
+                                                                                    false
+                                                                                },
+                                                                                true -> {
+                                                                                    let child_slot_index: u64 = c_start + next_idx;
+                                                                                    transition child_slot_index < 32768 {
+                                                                                        false -> {
+                                                                                            sim.overflow = true;
+                                                                                            false
+                                                                                        },
+                                                                                        true -> {
+                                                                                            let right_off: u64 = sim_get2(
+                                                                                                simulator_buffer,
+                                                                                                sim.off_term_off,
+                                                                                                (right_ref - 1u32) as u64,
+                                                                                                @mutable sim.overflow
+                                                                                            ) as u64;
+                                                                                            $current_row = catalog.tmpl_children[child_slot_index];
+                                                                                            $current_right = sim_get3(
+                                                                                                simulator_buffer,
+                                                                                                sim.off_term_words,
+                                                                                                right_off,
+                                                                                                3 + next_idx,
+                                                                                                @mutable sim.overflow
+                                                                                            );
+                                                                                            $visiting = true;
+                                                                                            unfold_step(
+                                                                                                catalog,
+                                                                                                simulator_buffer,
+                                                                                                sim,
+                                                                                                tmpl_start,
+                                                                                                tmpl_count,
+                                                                                                env,
+                                                                                                charge,
+                                                                                                depth,
+                                                                                                current_row,
+                                                                                                current_right,
+                                                                                                visiting,
+                                                                                                step_budget - 1
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    $depth = depth_now - 1;
+                                                                    match smemo_insert(simulator_buffer, sim, row_idx, right_ref) {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            unfold_step(
+                                                                                catalog,
+                                                                                simulator_buffer,
+                                                                                sim,
+                                                                                tmpl_start,
+                                                                                tmpl_count,
+                                                                                env,
+                                                                                charge,
+                                                                                depth,
+                                                                                current_row,
+                                                                                current_right,
+                                                                                visiting,
+                                                                                step_budget - 1
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine compute_total_work(
+        catalog: @|encoding|::TheoryCatalog,
+        simulator_buffer: @mutable [u8],
+        sim: @mutable SimLayout,
+        owner_left: u32,
+        owner_right: u32,
+        out_work: @mutable u64
+    ) -> bool {
+        transition sim.proof_count >= 1 && sim.proof_count <= 16777216 {
+            false -> false,
+            true -> {
+                let total_proofs: u64 = sim.proof_count;
+                mutable work: u64 = total_proofs + 1;
+                let ok_sum: bool = sum_proofs(catalog, simulator_buffer, sim, 0, total_proofs, @mutable work);
+                let last_off: u64 = sim_get2(simulator_buffer, sim.off_proof_off, total_proofs - 1, @mutable sim.overflow) as u64;
+                let last_left: u32 = sim_get3(simulator_buffer, sim.off_proof_words, last_off, 1, @mutable sim.overflow);
+                let last_right: u32 = sim_get3(simulator_buffer, sim.off_proof_words, last_off, 2, @mutable sim.overflow);
+                let gcmp_stack_base: u64 = sim.off_stack;
+                mutable gcmp_left: u64 = 0;
+                mutable gcmp_right: u64 = 0;
+                let ok_g1: bool = match ok_sum && !sim.overflow {
+                    true -> sim_gcmp(simulator_buffer, sim, owner_left, last_left, gcmp_stack_base, @mutable gcmp_left),
+                    false -> false
+                };
+                let ok_g2: bool = match ok_g1 {
+                    true -> sim_gcmp(simulator_buffer, sim, owner_right, last_right, gcmp_stack_base, @mutable gcmp_right),
+                    false -> false
+                };
+                let current_work: u64 = work;
+                let current_g1: u64 = gcmp_left;
+                let current_g2: u64 = gcmp_right;
+                transition ok_g2 && !sim.overflow && current_work <= 1073741824 && current_g1 <= 1073741824 && current_g2 <= 1073741824 {
+                    false -> false,
+                    true -> {
+                        $out_work = (current_work + current_g1) + current_g2;
+                        true
+                    }
+                }
+            }
+        }
+
+        machine sum_proofs(
+            catalog: @|encoding|::TheoryCatalog,
+            simulator_buffer: @mutable [u8],
+            sim: @mutable SimLayout,
+            proof_index: u64,
+            total_proofs: u64,
+            work: @mutable u64
+        ) -> bool
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index {
+            transition !sim.overflow && proof_index < total_proofs {
+                false -> !sim.overflow,
+                true -> {
+                    transition $work <= 1073741824 {
+                        false -> {
+                            sim.overflow = true;
+                            false
+                        },
+                        true -> {
+                            $work = $work + 1;
+                            let proof_off: u64 = sim_get2(simulator_buffer, sim.off_proof_off, proof_index, @mutable sim.overflow) as u64;
+                            let rule: u32 = sim_get2(simulator_buffer, sim.off_proof_words, proof_off, @mutable sim.overflow);
+                            let left_term: u32 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 1, @mutable sim.overflow);
+                            let right_term: u32 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 2, @mutable sim.overflow);
+                            let gcmp_stack_base: u64 = sim.off_stack;
+                            transition sim.overflow {
+                                true -> false,
+                                false ->
+                                    match rule {
+                                        1u32 -> {
+                                            mutable gcmp_used: u64 = 0;
+                                            let ok_g: bool = sim_gcmp(simulator_buffer, sim, left_term, right_term, gcmp_stack_base, @mutable gcmp_used);
+                                            let current_work: u64 = $work;
+                                            let current_gcmp: u64 = gcmp_used;
+                                            transition ok_g && current_gcmp <= 1073741824 && current_work <= 1073741824 {
+                                                false -> false,
+                                                true -> {
+                                                    $work = current_work + current_gcmp;
+                                                    sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
+                                                }
+                                            }
+                                        },
+                                        2u32 -> {
+                                            let premise1_raw: u32 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 3, @mutable sim.overflow);
+                                            transition !sim.overflow && premise1_raw >= 1u32 && ((premise1_raw - 1u32) as u64) < total_proofs {
+                                                false -> false,
+                                                true -> {
+                                                    let premise1_index: u64 = (premise1_raw - 1u32) as u64;
+                                                    let premise1_offset: u64 = sim_get2(
+                                                        simulator_buffer,
+                                                        sim.off_proof_off,
+                                                        premise1_index,
+                                                        @mutable sim.overflow
+                                                    ) as u64;
+                                                    let premise1_left: u32 = sim_get3(
+                                                        simulator_buffer,
+                                                        sim.off_proof_words,
+                                                        premise1_offset,
+                                                        1,
+                                                        @mutable sim.overflow
+                                                    );
+                                                    let premise1_right: u32 = sim_get3(
+                                                        simulator_buffer,
+                                                        sim.off_proof_words,
+                                                        premise1_offset,
+                                                        2,
+                                                        @mutable sim.overflow
+                                                    );
+                                                    mutable gcmp_1: u64 = 0;
+                                                    mutable gcmp_2: u64 = 0;
+                                                    let ok_g1: bool = match !sim.overflow {
+                                                        true -> sim_gcmp(simulator_buffer, sim, left_term, premise1_right, gcmp_stack_base, @mutable gcmp_1),
+                                                        false -> false
+                                                    };
+                                                    let ok_g2: bool = match ok_g1 {
+                                                        true -> sim_gcmp(simulator_buffer, sim, right_term, premise1_left, gcmp_stack_base, @mutable gcmp_2),
+                                                        false -> false
+                                                    };
+                                                    let current_work: u64 = $work;
+                                                    let current_g1: u64 = gcmp_1;
+                                                    let current_g2: u64 = gcmp_2;
+                                                    transition ok_g2 && current_g1 <= 1073741824 && current_g2 <= 1073741824 && current_work <= 1073741824 {
+                                                        false -> false,
+                                                        true -> {
+                                                            $work = (current_work + current_g1) + current_g2;
+                                                            sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        3u32 -> {
+                                            let premise1_raw: u32 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 3, @mutable sim.overflow);
+                                            let premise2_raw: u32 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 4, @mutable sim.overflow);
+                                            transition !sim.overflow && premise1_raw >= 1u32 && ((premise1_raw - 1u32) as u64) < total_proofs
+                                                    && premise2_raw >= 1u32 && ((premise2_raw - 1u32) as u64) < total_proofs {
+                                                false -> false,
+                                                true -> {
+                                                    let premise1_index: u64 = (premise1_raw - 1u32) as u64;
+                                                    let premise2_index: u64 = (premise2_raw - 1u32) as u64;
+                                                    let premise1_offset: u64 = sim_get2(
+                                                        simulator_buffer,
+                                                        sim.off_proof_off,
+                                                        premise1_index,
+                                                        @mutable sim.overflow
+                                                    ) as u64;
+                                                    let premise2_offset: u64 = sim_get2(
+                                                        simulator_buffer,
+                                                        sim.off_proof_off,
+                                                        premise2_index,
+                                                        @mutable sim.overflow
+                                                    ) as u64;
+                                                    let premise1_left: u32 = sim_get3(
+                                                        simulator_buffer,
+                                                        sim.off_proof_words,
+                                                        premise1_offset,
+                                                        1,
+                                                        @mutable sim.overflow
+                                                    );
+                                                    let premise1_right: u32 = sim_get3(
+                                                        simulator_buffer,
+                                                        sim.off_proof_words,
+                                                        premise1_offset,
+                                                        2,
+                                                        @mutable sim.overflow
+                                                    );
+                                                    let premise2_left: u32 = sim_get3(
+                                                        simulator_buffer,
+                                                        sim.off_proof_words,
+                                                        premise2_offset,
+                                                        1,
+                                                        @mutable sim.overflow
+                                                    );
+                                                    let premise2_right: u32 = sim_get3(
+                                                        simulator_buffer,
+                                                        sim.off_proof_words,
+                                                        premise2_offset,
+                                                        2,
+                                                        @mutable sim.overflow
+                                                    );
+                                                    mutable gcmp_1: u64 = 0;
+                                                    mutable gcmp_2: u64 = 0;
+                                                    mutable gcmp_3: u64 = 0;
+                                                    let ok_g1: bool = match !sim.overflow {
+                                                        true -> sim_gcmp(simulator_buffer, sim, left_term, premise1_left, gcmp_stack_base, @mutable gcmp_1),
+                                                        false -> false
+                                                    };
+                                                    let ok_g2: bool = match ok_g1 {
+                                                        true -> sim_gcmp(simulator_buffer, sim, premise1_right, premise2_left, gcmp_stack_base, @mutable gcmp_2),
+                                                        false -> false
+                                                    };
+                                                    let ok_g3: bool = match ok_g2 {
+                                                        true -> sim_gcmp(simulator_buffer, sim, right_term, premise2_right, gcmp_stack_base, @mutable gcmp_3),
+                                                        false -> false
+                                                    };
+                                                    let current_work: u64 = $work;
+                                                    let current_g1: u64 = gcmp_1;
+                                                    let current_g2: u64 = gcmp_2;
+                                                    let current_g3: u64 = gcmp_3;
+                                                    transition ok_g3 && current_g1 <= 1073741824 && current_g2 <= 1073741824 && current_g3 <= 1073741824
+                                                            && current_work <= 1073741824 {
+                                                        false -> false,
+                                                        true -> {
+                                                            $work = ((current_work + current_g1) + current_g2) + current_g3;
+                                                            sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        4u32 -> {
+                                            let premise_count: u64 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 3, @mutable sim.overflow) as u64;
+                                            transition !sim.overflow && left_term >= 1u32 && (left_term as u64) <= sim.term_count && right_term >= 1u32
+                                                    && (right_term as u64) <= sim.term_count && proof_off <= 16777216 {
+                                                false -> false,
+                                                true -> {
+                                                    let left_off: u64 = sim_get2(
+                                                        simulator_buffer,
+                                                        sim.off_term_off,
+                                                        (left_term - 1u32) as u64,
+                                                        @mutable sim.overflow
+                                                    ) as u64;
+                                                    let right_off: u64 = sim_get2(
+                                                        simulator_buffer,
+                                                        sim.off_term_off,
+                                                        (right_term - 1u32) as u64,
+                                                        @mutable sim.overflow
+                                                    ) as u64;
+                                                    let left_arity: u64 = sim_get3(simulator_buffer, sim.off_term_words, left_off, 2, @mutable sim.overflow) as u64;
+                                                    let right_arity: u64 = sim_get3(simulator_buffer, sim.off_term_words, right_off, 2, @mutable sim.overflow) as u64;
+                                                    transition !sim.overflow && left_off <= 16777216 && right_off <= 16777216 && premise_count <= left_arity
+                                                            && premise_count <= right_arity {
+                                                        false -> false,
+                                                        true -> {
+                                                            let ok_cong: bool = sum_cong_premises(
+                                                                simulator_buffer,
+                                                                sim,
+                                                                proof_off + 4,
+                                                                left_off + 3,
+                                                                right_off + 3,
+                                                                total_proofs,
+                                                                premise_count,
+                                                                0,
+                                                                work
+                                                            );
+                                                            transition ok_cong {
+                                                                false -> false,
+                                                                true -> sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        5u32 -> {
+                                            let ordinal: u64 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 3, @mutable sim.overflow) as u64;
+                                            mutable unfold_used: u64 = 0;
+                                            let ok_unfold: bool = match sim.overflow {
+                                                true -> false,
+                                                false -> sim_unfold(catalog, simulator_buffer, sim, left_term, right_term, ordinal, @mutable unfold_used)
+                                            };
+                                            let current_work: u64 = $work;
+                                            let current_unfold: u64 = unfold_used;
+                                            transition ok_unfold && current_unfold <= 1073741824 && current_work <= 1073741824 {
+                                                false -> false,
+                                                true -> {
+                                                    $work = current_work + current_unfold;
+                                                    sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
+                                                }
+                                            }
+                                        },
+                                        _ -> false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+
+            machine sum_cong_premises(
+                simulator_buffer: @mutable [u8],
+                sim: @mutable SimLayout,
+                prem_base: u64,
+                lc_base: u64,
+                rc_base: u64,
+                total_proofs: u64,
+                premise_count: u64,
+                index: u64,
+                work: @mutable u64
+            ) -> bool
+                requires index <= premise_count
+                terminates by premise_count - index {
+                transition !sim.overflow && index < premise_count {
+                    false -> !sim.overflow,
+                    true -> {
+                        let premise_raw: u32 = sim_get3(simulator_buffer, sim.off_proof_words, prem_base, index, @mutable sim.overflow);
+                        transition !sim.overflow && premise_raw >= 1u32 && ((premise_raw - 1u32) as u64) < total_proofs {
+                            false -> false,
+                            true -> {
+                                let premise_index: u64 = (premise_raw - 1u32) as u64;
+                                let premise_offset: u64 = sim_get2(simulator_buffer, sim.off_proof_off, premise_index, @mutable sim.overflow) as u64;
+                                let premise_left: u32 = sim_get3(simulator_buffer, sim.off_proof_words, premise_offset, 1, @mutable sim.overflow);
+                                let premise_right: u32 = sim_get3(simulator_buffer, sim.off_proof_words, premise_offset, 2, @mutable sim.overflow);
+                                let left_child: u32 = sim_get3(simulator_buffer, sim.off_term_words, lc_base, index, @mutable sim.overflow);
+                                let exit_code: u32 = sim_get3(simulator_buffer, sim.off_term_words, rc_base, index, @mutable sim.overflow);
+                                let gcmp_stack_base: u64 = sim.off_stack;
+                                mutable gcmp_1: u64 = 0;
+                                mutable gcmp_2: u64 = 0;
+                                let ok_g1: bool = match !sim.overflow {
+                                    true -> sim_gcmp(simulator_buffer, sim, left_child, premise_left, gcmp_stack_base, @mutable gcmp_1),
+                                    false -> false
+                                };
+                                let ok_g2: bool = match ok_g1 {
+                                    true -> sim_gcmp(simulator_buffer, sim, exit_code, premise_right, gcmp_stack_base, @mutable gcmp_2),
+                                    false -> false
+                                };
+                                let current_work: u64 = $work;
+                                let current_g1: u64 = gcmp_1;
+                                let current_g2: u64 = gcmp_2;
+                                transition ok_g2 && current_g1 <= 1073741824 && current_g2 <= 1073741824 && current_work <= 1073741824 {
+                                    false -> false,
+                                    true -> {
+                                        $work = ((current_work + 1) + current_g1) + current_g2;
+                                        sum_cong_premises(simulator_buffer, sim, prem_base, lc_base, rc_base, total_proofs, premise_count, index + 1, work)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public trait WorksimTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine run_worksim_group(
+    group_idx: u64
+)
+    requires group_idx < |encoder|::ENCODER_GROUP_COUNT
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
+    |identity|::populate_complete_theory(@mutable catalog);
+
+    transition !catalog.overflow {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            transition |stack_mod|::allocate_byte_arena(131072u64) {
+                |stack_mod|::ByteArenaOutcome::Failed -> {
+                    crash Trap;
+                },
+                |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+                    mutable definitions_arena: |stack_mod|::ByteArena = move arena;
+                    let definitions_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable definitions_arena.storage);
+                    mutable definitions_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                    |encoding|::emit_section_bytes(@catalog, definitions_slice, @mutable definitions_state);
+                    let ok_group: bool = match !definitions_state.overflow && definitions_state.length <= definitions_slice.length {
+                        true -> check_group_with_req(group_idx, @catalog, definitions_slice[0..definitions_state.length]),
+                        false -> false
+                    };
+                    |stack_mod|::release_byte_arena(move definitions_arena);
+                    transition ok_group {
+                        true -> {},
+                        false -> {
+                            crash Trap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_group_with_req(
+        group_idx: u64,
+        catalog: @|encoding|::TheoryCatalog,
+        definitions: @[u8]
+    ) -> bool
+        requires group_idx < |encoder|::ENCODER_GROUP_COUNT
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let layout_init: |stepper|::StepperLayout = |stepper|::compute_stepper_layout(32768u64, 131072u64, 65536u64, 65536u64, 524288u64, 65536u64);
+        transition layout_init.total_bytes_needed <= 268435456 {
+            false -> false,
+            true -> {
+                transition |stack_mod|::allocate_secondary_byte_arena(layout_init.total_bytes_needed) {
+                    |stack_mod|::SecondaryByteArenaOutcome::Failed -> false,
+                    |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
+                        mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
+                        let stepper_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
+                        let ok: bool = with_req_arena(group_idx, catalog, definitions, stepper_buffer, layout_init);
+                        |stack_mod|::release_secondary_byte_arena(move secondary_arena);
+                        ok
+                    }
+                }
+            }
+        }
+
+        machine with_req_arena(
+            group_idx: u64,
+            catalog: @|encoding|::TheoryCatalog,
+            definitions: @[u8],
+            stepper_buffer: @mutable [u8],
+            layout_init: |stepper|::StepperLayout
+        ) -> bool
+            requires group_idx < |encoder|::ENCODER_GROUP_COUNT
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            transition |stack_mod|::allocate_tertiary_byte_arena(2097152u64) {
+                |stack_mod|::TertiaryByteArenaOutcome::Failed -> false,
+                |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
+                    mutable tertiary_arena: |stack_mod|::TertiaryByteArena = move arena;
+                    let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
+                    let ok: bool = verify_single_group(group_idx, catalog, definitions, stepper_buffer, request_buffer, layout_init);
+                    |stack_mod|::release_tertiary_byte_arena(move tertiary_arena);
+                    ok
+                }
+            }
+        }
+
+        machine verify_single_group(
+            group_idx: u64,
+            catalog: @|encoding|::TheoryCatalog,
+            definitions: @[u8],
+            stepper_buffer: @mutable [u8],
+            request_buffer: @mutable [u8],
+            layout_init: |stepper|::StepperLayout
+        ) -> bool
+            requires group_idx < |encoder|::ENCODER_GROUP_COUNT
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            mutable layout: |stepper|::StepperLayout = layout_init;
+            |stepper|::init_fresh_stepper(@stepper_buffer[..], @mutable layout);
+            let check: |encoder|::EquationCheck = |encoder|::run_encoder_group(group_idx, catalog, stepper_buffer, @mutable layout);
+            mutable request_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+            let summary: |stepper|::EncodeSummary = |stepper|::stepper_encode_and_emit(
+                stepper_buffer,
+                @mutable layout,
+                definitions,
+                check.last_left,
+                check.last_right,
+                request_buffer,
+                @mutable request_state
+            );
+            mutable sim_work: u64 = 0;
+            let ok_sim: bool = match check.ok && summary.ok && !layout.overflow && !request_state.overflow && request_state.length <= request_buffer.length {
+                true -> simulate_request_work(catalog, request_buffer[0..request_state.length], @mutable sim_work),
+                false -> false
+            };
+            ok_sim && sim_work == |encoder|::encoder_pinned_work(group_idx)
+        }
+    }
+}
+
+public machine test_worksim_group_00()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(0);
+}
+
+public machine test_worksim_group_01()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(1);
+}
+
+public machine test_worksim_group_02()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(2);
+}
+
+public machine test_worksim_group_03()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(3);
+}
+
+public machine test_worksim_group_04()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(4);
+}
+
+public machine test_worksim_group_05()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(5);
+}
+
+public machine test_worksim_group_06()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(6);
+}
+
+public machine test_worksim_group_07()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(7);
+}
+
+public machine test_worksim_group_08()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(8);
+}
+
+public machine test_worksim_group_09()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(9);
+}
+
+public machine test_worksim_group_10()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(10);
+}
+
+public machine test_worksim_group_11()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(11);
+}
+
+public machine test_worksim_group_12()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(12);
+}
+
+public machine test_worksim_group_13()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(13);
+}
+
+public machine test_worksim_group_14()
+    satisfies WorksimTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_worksim_group(14);
+}

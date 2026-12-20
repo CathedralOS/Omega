@@ -1,0 +1,745 @@
+// Independent fixed wire identity; its bytes never become checker input.
+
+use encoding.omg;
+use {proofs_support}/deep_stack.omg as stack_mod;
+use {proofs_support}/wire.omg as wire_mod;
+use {omega}/language/core/cryptography/sha256.omg;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public const FIXED_PACKAGE_BYTES: u64 = 116900;
+
+public machine fixed_package_sha256(
+) -> @[u8] {
+    "6bbdd15abac8060a9c5718f58944f758c5c647c1aae827d92f61231b01c3987c"
+}
+
+public machine populate_partial_records(
+    catalog: @mutable |encoding|::TheoryCatalog
+) {
+    |encoding|::reset_catalog(catalog);
+    catalog.sort_count = 8u32;
+
+    add_repeated_ctors(catalog, |encoding|::BYTE, 256);
+    add_repeated_ctors(catalog, |encoding|::BOOL, 2);
+    add_repeated_ctors(catalog, |encoding|::NIBBLE, 16);
+    |encoding|::add_ctor0(catalog, |encoding|::HEXRESULT);
+    |encoding|::add_ctor1(catalog, |encoding|::HEXRESULT, |encoding|::NIBBLE);
+    |encoding|::add_ctor8_same(catalog, |encoding|::WORD, |encoding|::BYTE);
+    |encoding|::add_ctor0(catalog, |encoding|::BYTELIST);
+    |encoding|::add_ctor2(catalog, |encoding|::BYTELIST, |encoding|::BYTE, |encoding|::BYTELIST);
+    |encoding|::add_ctor0(catalog, |encoding|::WORDRESULT);
+    |encoding|::add_ctor1(catalog, |encoding|::WORDRESULT, |encoding|::WORD);
+    add_repeated_ctors(catalog, |encoding|::ORDERING, 3);
+
+    // Functions 1..3: SOURCE_BYTES, SEPARATORS, COMMENT_ENDS.
+    add_boolean_table_function(catalog, 0);
+    add_boolean_table_function(catalog, 1);
+    add_boolean_table_function(catalog, 2);
+
+    // Function 4: hex_digit(Byte) -> HexResult.
+    add_hex_digit_function(catalog);
+
+    // Functions 5..20: nibble pair helpers high in 0..15.
+    add_nibble_high_functions(catalog, 0);
+
+    // Function 21: join_nibbles(Nibble, Nibble) -> Byte.
+    add_join_nibbles_function(catalog);
+
+    // Functions 22..23: high_nibble, low_nibble.
+    add_nibble_split_function(catalog, true);
+    add_nibble_split_function(catalog, false);
+
+    // Function 24: word_bytes(Word) -> ByteList.
+    add_word_bytes_function(catalog);
+
+    // Function 25: byte_inc(Byte) -> Byte.
+    add_byte_inc_function(catalog);
+
+    // Function 26: is_max_byte(Byte) -> Bool.
+    add_is_max_byte_function(catalog);
+
+    // Function 27: byte_choose(Bool, WordResult, WordResult) -> WordResult.
+    add_byte_choose_function(catalog);
+
+    // Functions 28..35: byte-level successor helpers for positions 7 down to 0.
+    add_word_succ_position_functions(catalog, 7);
+
+    // Function 36: word_succ(Word) -> WordResult.
+    add_word_succ_function(catalog);
+
+    // Functions 37..52: left_nibble_compare(Nibble) -> Ordering for left in 0..15.
+    add_nibble_left_compare_functions(catalog, 0);
+
+    // Function 53: nibble_compare(Nibble, Nibble) -> Ordering.
+    add_nibble_compare_function(catalog);
+
+    // Function 54: combine_ordering(Ordering, Ordering) -> Ordering.
+    add_combine_ordering_function(catalog);
+
+    // Function 55: byte_compare(Byte, Byte) -> Ordering.
+    add_byte_compare_function(catalog);
+
+    // Function 56: word_bytes_compare(Byte x8, Word) -> Ordering.
+    add_word_bytes_compare_function(catalog);
+
+    // Function 57: word_compare(Word, Word) -> Ordering.
+    add_word_compare_function(catalog);
+
+    machine add_repeated_ctors(
+        catalog: @mutable |encoding|::TheoryCatalog,
+        sort_id: u32,
+        count: u64
+    )
+        terminates by count {
+        transition count > 0 {
+            false -> {},
+            true -> {
+                |encoding|::add_ctor0(catalog, sort_id);
+                add_repeated_ctors(catalog, sort_id, count - 1)
+            }
+        }
+    }
+
+    machine is_table_admitted(
+        table_kind: u64,
+        byte_value: u64
+    ) -> bool {
+        match table_kind {
+            0 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || (byte_value >= 32 && byte_value <= 126),
+            1 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || byte_value == 32 || byte_value == 44,
+            2 -> byte_value == 10 || byte_value == 13,
+            _ -> false
+        }
+    }
+
+    machine add_boolean_table_function(
+        catalog: @mutable |encoding|::TheoryCatalog,
+        table_kind: u64
+    ) {
+        let args: [u32; 1] = [|encoding|::BYTE];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::BOOL, @args[..], 1u32, 0u32);
+        add_bool_clauses(catalog, function_index, table_kind, 0);
+
+        machine add_bool_clauses(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            function_index: u64,
+            table_kind: u64,
+            byte_value: u64
+        )
+            requires byte_value <= 256
+            terminates by 256 - byte_value {
+            transition byte_value < 256 {
+                false -> {},
+                true -> {
+                    let admitted: u32 = match is_table_admitted(table_kind, byte_value) {
+                        true -> 1u32,
+                        false -> 0u32
+                    };
+                    |encoding|::add_const_clause(catalog, function_index, (byte_value as u32) + 1u32, |encoding|::FALSE_CTOR + admitted);
+                    add_bool_clauses(catalog, function_index, table_kind, byte_value + 1)
+                }
+            }
+        }
+    }
+
+    machine hex_nibble_or_none(
+        byte_value: u64
+    ) -> u64 {
+        transition byte_value >= 48 && byte_value <= 57 {
+            true -> byte_value - 48,
+            false -> {
+                transition byte_value >= 97 && byte_value <= 102 {
+                    true -> (byte_value - 97) + 10,
+                    false -> 99
+                }
+            }
+        }
+    }
+
+    machine add_hex_digit_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 1] = [|encoding|::BYTE];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::HEXRESULT, @args[..], 1u32, 0u32);
+        add_hex_clauses(catalog, function_index, 0);
+
+        machine add_hex_clauses(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            function_index: u64,
+            byte_value: u64
+        )
+            requires byte_value <= 256
+            terminates by 256 - byte_value {
+            transition byte_value < 256 {
+                false -> {},
+                true -> {
+                    let nibble: u64 = hex_nibble_or_none(byte_value);
+                    let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, (byte_value as u32) + 1u32);
+                    match nibble < 16 {
+                        true -> {
+                            let r1: u32 = |encoding|::row_const(catalog, clause_idx, 259u32 + (nibble as u32));
+                            let r2: u32 = |encoding|::row_capp1(catalog, clause_idx, |encoding|::HEX_CTOR, r1);
+                            |encoding|::finish_clause(catalog, clause_idx, r2);
+                        },
+                        false -> {
+                            let r1: u32 = |encoding|::row_const(catalog, clause_idx, |encoding|::NO_HEX);
+                            |encoding|::finish_clause(catalog, clause_idx, r1);
+                        }
+                    };
+                    add_hex_clauses(catalog, function_index, byte_value + 1)
+                }
+            }
+        }
+    }
+
+    machine add_nibble_high_functions(
+        catalog: @mutable |encoding|::TheoryCatalog,
+        high: u64
+    )
+        requires high <= 16
+        terminates by 16 - high {
+        transition high < 16 {
+            false -> {},
+            true -> {
+                let args: [u32; 1] = [|encoding|::NIBBLE];
+                let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::BYTE, @args[..], 1u32, 0u32);
+                add_nibble_low_clauses(catalog, function_index, high, 0);
+                add_nibble_high_functions(catalog, high + 1)
+            }
+        }
+
+        machine add_nibble_low_clauses(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            function_index: u64,
+            high: u64,
+            low: u64
+        )
+            requires high < 16 && low <= 16
+            terminates by 16 - low {
+            transition low < 16 {
+                false -> {},
+                true -> {
+                    |encoding|::add_const_clause(catalog, function_index, 259u32 + (low as u32), ((16 * high) + low + 1) as u32);
+                    add_nibble_low_clauses(catalog, function_index, high, low + 1)
+                }
+            }
+        }
+    }
+
+    machine add_join_nibbles_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 2] = [|encoding|::NIBBLE, |encoding|::NIBBLE];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::BYTE, @args[..], 1u32, 0u32);
+        add_join_clauses(catalog, function_index, 0);
+
+        machine add_join_clauses(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            function_index: u64,
+            high: u64
+        )
+            requires high <= 16
+            terminates by 16 - high {
+            transition high < 16 {
+                false -> {},
+                true -> {
+                    let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, 259u32 + (high as u32));
+                    let r1: u32 = |encoding|::row_var(catalog, clause_idx, 1u32);
+                    let r2: u32 = |encoding|::row_fapp1(catalog, clause_idx, 5u32 + (high as u32), r1);
+                    |encoding|::finish_clause(catalog, clause_idx, r2);
+                    add_join_clauses(catalog, function_index, high + 1)
+                }
+            }
+        }
+    }
+
+    machine add_nibble_split_function(
+        catalog: @mutable |encoding|::TheoryCatalog,
+        high_half: bool
+    ) {
+        let args: [u32; 1] = [|encoding|::BYTE];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::NIBBLE, @args[..], 1u32, 0u32);
+        add_split_clauses(catalog, function_index, high_half, 0);
+
+        machine add_split_clauses(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            function_index: u64,
+            high_half: bool,
+            byte_value: u64
+        )
+            requires byte_value <= 256
+            terminates by 256 - byte_value {
+            transition byte_value < 256 {
+                false -> {},
+                true -> {
+                    let nibble: u64 = match high_half {
+                        true -> byte_value / 16,
+                        false -> byte_value % 16
+                    };
+                    |encoding|::add_const_clause(catalog, function_index, (byte_value as u32) + 1u32, 259u32 + (nibble as u32));
+                    add_split_clauses(catalog, function_index, high_half, byte_value + 1)
+                }
+            }
+        }
+    }
+
+    machine add_word_bytes_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 1] = [|encoding|::WORD];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::BYTELIST, @args[..], 1u32, 0u32);
+        let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, |encoding|::WORD_C);
+        push_var_range(catalog, clause_idx, 1, 9);
+        let nil_row: u32 = |encoding|::row_const(catalog, clause_idx, |encoding|::NIL);
+        let final_row: u32 = push_cons_chain(catalog, clause_idx, 0, nil_row);
+        |encoding|::finish_clause(catalog, clause_idx, final_row);
+
+        machine push_cons_chain(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            clause_idx: u64,
+            position: u64,
+            last_row: u32
+        ) -> u32
+            requires position <= 8
+            terminates by 8 - position {
+            transition position < 8 {
+                false -> last_row,
+                true -> {
+                    let next_row: u32 = |encoding|::row_capp2(catalog, clause_idx, |encoding|::CONS, (8 - position) as u32, (9 + position) as u32);
+                    push_cons_chain(catalog, clause_idx, position + 1, next_row)
+                }
+            }
+        }
+    }
+
+    machine add_byte_inc_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 1] = [|encoding|::BYTE];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::BYTE, @args[..], 1u32, 0u32);
+        add_inc_clauses(catalog, function_index, 0);
+
+        machine add_inc_clauses(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            function_index: u64,
+            byte_value: u64
+        )
+            requires byte_value <= 256
+            terminates by 256 - byte_value {
+            transition byte_value < 256 {
+                false -> {},
+                true -> {
+                    |encoding|::add_const_clause(catalog, function_index, (byte_value as u32) + 1u32, (((byte_value + 1) % 256) + 1) as u32);
+                    add_inc_clauses(catalog, function_index, byte_value + 1)
+                }
+            }
+        }
+    }
+
+    machine add_is_max_byte_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 1] = [|encoding|::BYTE];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::BOOL, @args[..], 1u32, 0u32);
+        add_max_clauses(catalog, function_index, 0);
+
+        machine add_max_clauses(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            function_index: u64,
+            byte_value: u64
+        )
+            requires byte_value <= 256
+            terminates by 256 - byte_value {
+            transition byte_value < 256 {
+                false -> {},
+                true -> {
+                    let is_max: u32 = match byte_value == 255 {
+                        true -> 1u32,
+                        false -> 0u32
+                    };
+                    |encoding|::add_const_clause(catalog, function_index, (byte_value as u32) + 1u32, |encoding|::FALSE_CTOR + is_max);
+                    add_max_clauses(catalog, function_index, byte_value + 1)
+                }
+            }
+        }
+    }
+
+    machine add_byte_choose_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 3] = [
+            |encoding|::BOOL,
+            |encoding|::WORDRESULT,
+            |encoding|::WORDRESULT
+        ];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::WORDRESULT, @args[..], 1u32, 0u32);
+        |encoding|::add_var_clause(catalog, function_index, |encoding|::FALSE_CTOR, 1u32);
+        |encoding|::add_var_clause(catalog, function_index, |encoding|::TRUE_CTOR, 2u32);
+    }
+
+    machine add_word_succ_position_functions(
+        catalog: @mutable |encoding|::TheoryCatalog,
+        position: u64
+    )
+        requires position <= 7
+        terminates by position + 1 {
+        let args: [u32; 8] = [
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE
+        ];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::WORDRESULT, @args[..], 0u32, 0u32);
+        let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, 0u32);
+        push_var_range(catalog, clause_idx, 0, 8);
+        let is_max_row: u32 = |encoding|::row_fapp1(catalog, clause_idx, |encoding|::F_IS_MAX_BYTE, (position as u32) + 1u32);
+        let inc_row: u32 = |encoding|::row_fapp1(catalog, clause_idx, |encoding|::F_BYTE_INCREMENT, (position as u32) + 1u32);
+        mutable children: [u32; 8] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32];
+        children[position] = inc_row;
+        let word_row: u32 = |encoding|::row_push(catalog, clause_idx, 1u32, |encoding|::WORD_C, @children[..]);
+        let wrapped_row: u32 = |encoding|::row_capp1(catalog, clause_idx, |encoding|::WORDVALUE, word_row);
+        let body_row: u32 = match position == 7 {
+            true -> {
+                let overflow_row: u32 = |encoding|::row_const(catalog, clause_idx, |encoding|::OVERFLOW);
+                |encoding|::row_fapp3(catalog, clause_idx, |encoding|::F_BYTE_CHOOSE, is_max_row, wrapped_row, overflow_row)
+            },
+            false -> {
+                let zero_byte_row: u32 = |encoding|::row_const(catalog, clause_idx, 1u32);
+                children[position] = zero_byte_row;
+                let next_succ_row: u32 = |encoding|::row_push(catalog, clause_idx, 2u32, (34 - position) as u32, @children[..]);
+                |encoding|::row_fapp3(catalog, clause_idx, |encoding|::F_BYTE_CHOOSE, is_max_row, wrapped_row, next_succ_row)
+            }
+        };
+        |encoding|::finish_clause(catalog, clause_idx, body_row);
+        transition position > 0 {
+            false -> {},
+            true -> add_word_succ_position_functions(catalog, position - 1)
+        }
+    }
+
+    machine add_word_succ_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 1] = [|encoding|::WORD];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::WORDRESULT, @args[..], 1u32, 0u32);
+        let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, |encoding|::WORD_C);
+        push_var_range(catalog, clause_idx, 1, 9);
+        let children: [u32; 8] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32];
+        let body: u32 = |encoding|::row_push(catalog, clause_idx, 2u32, 35u32, @children[..]);
+        |encoding|::finish_clause(catalog, clause_idx, body);
+    }
+
+    machine add_nibble_left_compare_functions(
+        catalog: @mutable |encoding|::TheoryCatalog,
+        left: u64
+    )
+        requires left <= 16
+        terminates by 16 - left {
+        transition left < 16 {
+            false -> {},
+            true -> {
+                let args: [u32; 1] = [|encoding|::NIBBLE];
+                let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::ORDERING, @args[..], 1u32, 0u32);
+                add_right_clauses(catalog, function_index, left, 0);
+                add_nibble_left_compare_functions(catalog, left + 1)
+            }
+        }
+
+        machine add_right_clauses(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            function_index: u64,
+            left: u64,
+            right: u64
+        )
+            requires right <= 16
+            terminates by 16 - right {
+            transition right < 16 {
+                false -> {},
+                true -> {
+                    let ordering: u32 = match left < right {
+                        true -> |encoding|::LESS,
+                        false ->
+                            match left == right {
+                                true -> |encoding|::EQUAL,
+                                false -> |encoding|::GREATER
+                            }
+                    };
+                    |encoding|::add_const_clause(catalog, function_index, 259u32 + (right as u32), ordering);
+                    add_right_clauses(catalog, function_index, left, right + 1)
+                }
+            }
+        }
+    }
+
+    machine add_nibble_compare_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 2] = [|encoding|::NIBBLE, |encoding|::NIBBLE];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::ORDERING, @args[..], 1u32, 0u32);
+        add_nibble_clauses(catalog, function_index, 0);
+
+        machine add_nibble_clauses(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            function_index: u64,
+            left: u64
+        )
+            requires left <= 16
+            terminates by 16 - left {
+            transition left < 16 {
+                false -> {},
+                true -> {
+                    let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, 259u32 + (left as u32));
+                    let r1: u32 = |encoding|::row_var(catalog, clause_idx, 1u32);
+                    let r2: u32 = |encoding|::row_fapp1(catalog, clause_idx, 37u32 + (left as u32), r1);
+                    |encoding|::finish_clause(catalog, clause_idx, r2);
+                    add_nibble_clauses(catalog, function_index, left + 1)
+                }
+            }
+        }
+    }
+
+    machine add_combine_ordering_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 2] = [|encoding|::ORDERING, |encoding|::ORDERING];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::ORDERING, @args[..], 1u32, 0u32);
+        |encoding|::add_const_clause(catalog, function_index, |encoding|::LESS, |encoding|::LESS);
+        |encoding|::add_var_clause(catalog, function_index, |encoding|::EQUAL, 1u32);
+        |encoding|::add_const_clause(catalog, function_index, |encoding|::GREATER, |encoding|::GREATER);
+    }
+
+    machine add_byte_compare_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 2] = [|encoding|::BYTE, |encoding|::BYTE];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::ORDERING, @args[..], 0u32, 0u32);
+        let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, 0u32);
+        let r1: u32 = |encoding|::row_var(catalog, clause_idx, 0u32);
+        let r2: u32 = |encoding|::row_var(catalog, clause_idx, 1u32);
+        let r3: u32 = |encoding|::row_fapp1(catalog, clause_idx, |encoding|::F_HIGH_NIBBLE, r1);
+        let r4: u32 = |encoding|::row_fapp1(catalog, clause_idx, |encoding|::F_HIGH_NIBBLE, r2);
+        let r5: u32 = |encoding|::row_fapp2(catalog, clause_idx, 53u32, r3, r4);
+        let r6: u32 = |encoding|::row_fapp1(catalog, clause_idx, |encoding|::F_LOW_NIBBLE, r1);
+        let r7: u32 = |encoding|::row_fapp1(catalog, clause_idx, |encoding|::F_LOW_NIBBLE, r2);
+        let r8: u32 = |encoding|::row_fapp2(catalog, clause_idx, 53u32, r6, r7);
+        let r9: u32 = |encoding|::row_fapp2(catalog, clause_idx, 54u32, r5, r8);
+        |encoding|::finish_clause(catalog, clause_idx, r9);
+    }
+
+    machine add_word_bytes_compare_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 9] = [
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::BYTE,
+            |encoding|::WORD
+        ];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::ORDERING, @args[..], 1u32, 8u32);
+        let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, |encoding|::WORD_C);
+        push_var_range(catalog, clause_idx, 0, 8);
+        push_var_range(catalog, clause_idx, 9, 17);
+        let first_cmp: u32 = |encoding|::row_fapp2(catalog, clause_idx, |encoding|::F_BYTE_COMPARE, 1u32, 9u32);
+        let final_cmp: u32 = combine_positions(catalog, clause_idx, 1, first_cmp);
+        |encoding|::finish_clause(catalog, clause_idx, final_cmp);
+
+        machine combine_positions(
+            catalog: @mutable |encoding|::TheoryCatalog,
+            clause_idx: u64,
+            position: u64,
+            last_row: u32
+        ) -> u32
+            requires position >= 1 && position <= 8
+            terminates by 8 - position {
+            transition position < 8 {
+                false -> last_row,
+                true -> {
+                    let cmp_row: u32 = |encoding|::row_fapp2(catalog, clause_idx, |encoding|::F_BYTE_COMPARE, (position + 1) as u32, (position + 9) as u32);
+                    let comb_row: u32 = |encoding|::row_fapp2(catalog, clause_idx, 54u32, cmp_row, last_row);
+                    combine_positions(catalog, clause_idx, position + 1, comb_row)
+                }
+            }
+        }
+    }
+
+    machine add_word_compare_function(
+        catalog: @mutable |encoding|::TheoryCatalog
+    ) {
+        let args: [u32; 2] = [|encoding|::WORD, |encoding|::WORD];
+        let function_index: u64 = |encoding|::begin_function(catalog, |encoding|::ORDERING, @args[..], 1u32, 0u32);
+        let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, |encoding|::WORD_C);
+        push_var_range(catalog, clause_idx, 2, 10);
+        let r9: u32 = |encoding|::row_var(catalog, clause_idx, 1u32);
+        let children: [u32; 9] = [1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32, r9];
+        let body: u32 = |encoding|::row_push(catalog, clause_idx, 2u32, 56u32, @children[..]);
+        |encoding|::finish_clause(catalog, clause_idx, body);
+    }
+
+    machine push_var_range(
+        catalog: @mutable |encoding|::TheoryCatalog,
+        clause_idx: u64,
+        start: u64,
+        end: u64
+    )
+        requires start <= end && end <= 64
+        terminates by end - start {
+        transition start < end {
+            false -> {},
+            true -> {
+                _ = |encoding|::row_var(catalog, clause_idx, start as u32);
+                push_var_range(catalog, clause_idx, start + 1, end)
+            }
+        }
+    }
+}
+
+public machine populate_complete_theory(
+    catalog: @mutable |encoding|::TheoryCatalog
+) {
+    populate_partial_records(catalog);
+    |encoding|::add_new_constructors(catalog);
+    |encoding|::add_new_functions(catalog);
+    catalog.sort_count = 18u32;
+}
+
+public machine build_complete_theory(
+    catalog: @mutable |encoding|::TheoryCatalog,
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    populate_complete_theory(catalog);
+    |encoding|::emit_section_bytes(catalog, buffer, state);
+}
+
+public trait IdentityTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+public machine test_fixed_identity()
+    satisfies IdentityTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |stack_mod|::allocate_byte_arena(262144u64) {
+        |stack_mod|::ByteArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+            mutable live: |stack_mod|::ByteArena = move arena;
+            let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live.storage);
+            mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
+            mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+            build_complete_theory(@mutable catalog, buffer, @mutable state);
+            let ok_emit: bool = !catalog.overflow && !state.overflow && state.length == FIXED_PACKAGE_BYTES && state.length <= buffer.length;
+            mutable hex_out: [u8; 64];
+            let ok_sha: bool = match ok_emit {
+                false -> false,
+                true -> compute_sha256_hex(buffer[0..FIXED_PACKAGE_BYTES], @mutable hex_out)
+            };
+            |stack_mod|::release_byte_arena(move live);
+            transition ok_sha && slices_equal(@hex_out[..], fixed_package_sha256()) {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+
+    machine compute_sha256_hex(
+        bytes: @[u8],
+        out_hex: @mutable [u8; 64]
+    ) -> bool {
+        transition bytes.length <= 2305843009213693951u64 {
+            false -> false,
+            true -> {
+                mutable digest_state: |sha256|::Sha256;
+                |sha256|::digest_slice(@mutable digest_state, bytes);
+                transition digest_state.bad {
+                    true -> false,
+                    false -> {
+                        encode_hex(@digest_state.out32, out_hex, 0);
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_hex(
+        digest: @[u8; 32],
+        out_hex: @mutable [u8; 64],
+        index: u64
+    )
+        requires index <= 32
+        terminates by 32 - index {
+        transition index < 32 {
+            false -> {},
+            true -> {
+                let digits: [u8; 16] = [
+                    48u8,
+                    49u8,
+                    50u8,
+                    51u8,
+                    52u8,
+                    53u8,
+                    54u8,
+                    55u8,
+                    56u8,
+                    57u8,
+                    97u8,
+                    98u8,
+                    99u8,
+                    100u8,
+                    101u8,
+                    102u8
+                ];
+                let byte_value: u64 = digest[index] as u64;
+                out_hex[index * 2] = digits[(byte_value >> 4) & 15];
+                out_hex[index * 2 + 1] = digits[byte_value & 15];
+                encode_hex(digest, out_hex, index + 1)
+            }
+        }
+    }
+
+    machine slices_equal(
+        left: @[u8],
+        right: @[u8]
+    ) -> bool {
+        transition left.length == right.length {
+            false -> false,
+            true -> eq_step(left, right, 0)
+        }
+
+        machine eq_step(
+            left: @[u8],
+            right: @[u8],
+            index: u64
+        ) -> bool
+            requires left.length == right.length && index <= left.length
+            terminates by left.length - index {
+            transition index < left.length {
+                false -> true,
+                true -> {
+                    transition left[index] == right[index] {
+                        false -> false,
+                        true -> eq_step(left, right, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}

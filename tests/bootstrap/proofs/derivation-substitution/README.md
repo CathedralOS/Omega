@@ -1,14 +1,15 @@
 # Checked template substitution gate
 
 Run `sh tests/bootstrap/proofs/derivation-substitution/run.sh` from the repository
-root on macOS arm64, Linux x86-64, or Windows x64 (Git Bash). Python 3 and the
-selected checked-in Alpha seed are required; macOS also requires `codesign`.
+root on macOS arm64, Linux x86-64, or Windows x64 (Git Bash). An `omega`
+compiler binary (`OMEGA_BIN` or `target/release/omega`) and the selected
+checked-in Alpha seed are required; macOS also requires `codesign`.
 Providing a portable entry point does not imply Windows runtime validation.
 
 This gate tests [SUBSTITUTION.md](../checker/SUBSTITUTION.md) on top of
 [COMPARISON.md](../checker/COMPARISON.md). It assembles the production checker
 once; each diagnostic concatenates `diagnostic.gamma`, one `entries/<name>.gamma`
-file, and that closure. `source.tsv` pins each composition in `fixtures.py`
+file, and that closure. `source.tsv` pins each composition in `fixtures/fixtures.omg`
 order. Gate-local prefix files are pinned in
 `tests/bootstrap/proofs/sources_env.sh` and verified by
 `require_derivation_substitution_prefixes_identity` before packing:

@@ -1,0 +1,712 @@
+// Beta encoding theory finite-vector evaluator gate and shared preparation.
+
+use {beta_encoding_theory_fixtures}/fixtures.omg as fix_mod;
+use {beta_encoding_theory_fixtures}/identity.omg;
+use {proofs_support}/deep_stack.omg as stack_mod;
+use {proofs_support}/derivation_gate.omg as gate_mod;
+use {proofs_support}/wire.omg as wire_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data PreparedGateDynamic {
+    case Failed;
+    case Ok(eval_path: |stack_mod|::DynamicBuffer, checker: |stack_mod|::DynamicBuffer, definitions: |stack_mod|::DynamicBuffer);
+}
+
+public machine release_prepared_gate(
+    prep: PreparedGateDynamic
+)
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match move prep {
+        PreparedGateDynamic::Failed -> {},
+        PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
+            |stack_mod|::release_dynamic_buffer(move eval_path);
+            |stack_mod|::release_dynamic_buffer(move checker);
+            |stack_mod|::release_dynamic_buffer(move definitions);
+        }
+    }
+}
+
+public machine console_write_u64(
+    value: u64
+)
+    reaches |proc_auth|::StandardOutput {
+    mutable digits_buffer: [u8; 32];
+    mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+    |gate_mod|::write_u64_decimal(value, @mutable digits_buffer[..], @mutable state);
+    match !state.overflow && state.length <= 32 {
+        true -> |console|::Console::write(@digits_buffer[0..state.length]),
+        false -> {}
+    };
+}
+
+public machine console_write_millis(
+    millis: u64
+)
+    reaches |proc_auth|::StandardOutput {
+    mutable digits_buffer: [u8; 32];
+    mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+    |gate_mod|::write_millis_seconds(millis, @mutable digits_buffer[..], @mutable state);
+    match !state.overflow && state.length <= 32 {
+        true -> |console|::Console::write(@digits_buffer[0..state.length]),
+        false -> {}
+    };
+}
+
+machine verify_theory_tsv(
+    defs: @[u8],
+    tsv_bytes: @[u8]
+) -> bool
+    reaches |proc_auth|::StandardError {
+    let line0_end: u64 = find_eol(tsv_bytes, 0);
+    transition |gate_mod|::slices_equal(tsv_bytes[0..line0_end], "bytes\tsha256") {
+        false -> {
+            |stderr|::ErrorConsole::write_line("Beta encoding theory: wrong identity header in theory.tsv");
+            false
+        },
+        true -> {
+            let line1_start: u64 = skip_eol(tsv_bytes, line0_end);
+            transition line1_start < tsv_bytes.length {
+                false -> {
+                    |stderr|::ErrorConsole::write_line("Beta encoding theory: expected one identity in theory.tsv");
+                    false
+                },
+                true -> {
+                    let line1_end: u64 = find_eol(tsv_bytes, line1_start);
+                    let rest: u64 = skip_eol(tsv_bytes, line1_end);
+                    transition rest < tsv_bytes.length {
+                        true -> {
+                            |stderr|::ErrorConsole::write_line("Beta encoding theory: expected one identity in theory.tsv");
+                            false
+                        },
+                        false -> check_row(defs, tsv_bytes[line1_start..line1_end])
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_row(
+        defs: @[u8],
+        row: @[u8]
+    ) -> bool
+        reaches |proc_auth|::StandardError {
+        let tab: u64 = find_tab_byte(row, 0);
+        transition tab < row.length {
+            false -> false,
+            true -> {
+                mutable want_bytes: u64 = 0;
+                let parsed_ok: bool = |gate_mod|::parse_u64_decimal(row[0..tab], @mutable want_bytes);
+                let want_sha: @[u8] = row[(tab + 1)..row.length];
+                mutable got_sha: [u8; 64];
+                let hashed_ok: bool = |gate_mod|::sha256_hex(defs, @mutable got_sha);
+                transition parsed_ok && hashed_ok && defs.length == want_bytes && |gate_mod|::slices_equal(@got_sha[..], want_sha) {
+                    true -> true,
+                    false -> {
+                        |stderr|::ErrorConsole::write_line("Beta encoding theory: emitted package identity changed");
+                        false
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_eol(
+        data: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= data.length
+        ensures result >= position && result <= data.length
+        terminates by data.length - position {
+        transition position < data.length {
+            false -> position,
+            true ->
+                match data [position] == 10u8 || data [position] == 13u8 {
+                    true -> position,
+                    false -> find_eol(data, position + 1)
+                }
+        }
+    }
+
+    machine skip_eol(
+        data: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= data.length
+        ensures result >= position && result <= data.length {
+        transition position < data.length {
+            false -> position,
+            true ->
+                match data [position] == 13u8 {
+                    true ->
+                        match position + 1 < data.length && data [position + 1] == 10u8 {
+                            true -> position + 2,
+                            false -> position + 1
+                        },
+                    false ->
+                        match data [position] == 10u8 {
+                            true -> position + 1,
+                            false -> position
+                        }
+                }
+        }
+    }
+
+    machine find_tab_byte(
+        data: @[u8],
+        position: u64
+    ) -> u64
+        requires position <= data.length
+        ensures result >= position && result <= data.length
+        terminates by data.length - position {
+        transition position < data.length {
+            false -> position,
+            true ->
+                match data [position] == 9u8 {
+                    true -> position,
+                    false -> find_tab_byte(data, position + 1)
+                }
+        }
+    }
+}
+
+machine read_joined_file_dynamic(
+    dir: @[u8],
+    name: @[u8]
+) -> |stack_mod|::DynamicBufferOutcome
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
+    transition |gate_mod|::join_path2_dynamic(dir, name) {
+        |stack_mod|::DynamicBufferOutcome::Failed -> |stack_mod|::DynamicBufferOutcome::Failed,
+        |stack_mod|::DynamicBufferOutcome::Ok { buffer as path_buffer } -> blocks? |gate_mod|::read_file_from_dynamic_path(move path_buffer)
+    }
+}
+
+public machine prepare_and_emit_dynamic(
+    prepared_dir: @[u8],
+    gate_dir: @[u8],
+    checking_dir: @[u8],
+    run_producer_checks: bool
+) -> PreparedGateDynamic
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition |gate_mod|::join_path2_dynamic(prepared_dir, "evaluator") {
+        |stack_mod|::DynamicBufferOutcome::Failed -> PreparedGateDynamic::Failed,
+        |stack_mod|::DynamicBufferOutcome::Ok { buffer as eval_buffer } -> {
+            mutable live_eval: |stack_mod|::DynamicBuffer = move eval_buffer;
+            transition blocks? read_joined_file_dynamic(prepared_dir, "producer.gamma") {
+                |stack_mod|::DynamicBufferOutcome::Failed -> {
+                    |stack_mod|::release_dynamic_buffer(move live_eval);
+                    PreparedGateDynamic::Failed
+                },
+                |stack_mod|::DynamicBufferOutcome::Ok { buffer as prod_buffer } -> {
+                    mutable live_prod: |stack_mod|::DynamicBuffer = move prod_buffer;
+                    transition blocks? read_joined_file_dynamic(prepared_dir, "checker.gamma") {
+                        |stack_mod|::DynamicBufferOutcome::Failed -> {
+                            |stack_mod|::release_dynamic_buffer(move live_prod);
+                            |stack_mod|::release_dynamic_buffer(move live_eval);
+                            PreparedGateDynamic::Failed
+                        },
+                        |stack_mod|::DynamicBufferOutcome::Ok { buffer as chk_buffer } -> {
+                            mutable live_chk: |stack_mod|::DynamicBuffer = move chk_buffer;
+                            blocks? prepare_tsvs(gate_dir, checking_dir, move live_eval, move live_prod, move live_chk, run_producer_checks)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine prepare_tsvs(
+        gate_dir: @[u8],
+        checking_dir: @[u8],
+        eval_buffer: |stack_mod|::DynamicBuffer,
+        prod_buffer: |stack_mod|::DynamicBuffer,
+        chk_buffer: |stack_mod|::DynamicBuffer,
+        run_producer_checks: bool
+    ) -> PreparedGateDynamic
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        mutable live_eval: |stack_mod|::DynamicBuffer = move eval_buffer;
+        mutable live_prod: |stack_mod|::DynamicBuffer = move prod_buffer;
+        mutable live_chk: |stack_mod|::DynamicBuffer = move chk_buffer;
+        transition blocks? read_joined_file_dynamic(gate_dir, "source.tsv") {
+            |stack_mod|::DynamicBufferOutcome::Failed -> {
+                |stack_mod|::release_dynamic_buffer(move live_chk);
+                |stack_mod|::release_dynamic_buffer(move live_prod);
+                |stack_mod|::release_dynamic_buffer(move live_eval);
+                PreparedGateDynamic::Failed
+            },
+            |stack_mod|::DynamicBufferOutcome::Ok { buffer as g_tsv_buffer } -> {
+                mutable live_g_tsv: |stack_mod|::DynamicBuffer = move g_tsv_buffer;
+                transition blocks? read_joined_file_dynamic(checking_dir, "source.tsv") {
+                    |stack_mod|::DynamicBufferOutcome::Failed -> {
+                        |stack_mod|::release_dynamic_buffer(move live_g_tsv);
+                        |stack_mod|::release_dynamic_buffer(move live_chk);
+                        |stack_mod|::release_dynamic_buffer(move live_prod);
+                        |stack_mod|::release_dynamic_buffer(move live_eval);
+                        PreparedGateDynamic::Failed
+                    },
+                    |stack_mod|::DynamicBufferOutcome::Ok { buffer as c_tsv_buffer } -> {
+                        mutable live_c_tsv: |stack_mod|::DynamicBuffer = move c_tsv_buffer;
+                        transition blocks? read_joined_file_dynamic(gate_dir, "theory.tsv") {
+                            |stack_mod|::DynamicBufferOutcome::Failed -> {
+                                |stack_mod|::release_dynamic_buffer(move live_c_tsv);
+                                |stack_mod|::release_dynamic_buffer(move live_g_tsv);
+                                |stack_mod|::release_dynamic_buffer(move live_chk);
+                                |stack_mod|::release_dynamic_buffer(move live_prod);
+                                |stack_mod|::release_dynamic_buffer(move live_eval);
+                                PreparedGateDynamic::Failed
+                            },
+                            |stack_mod|::DynamicBufferOutcome::Ok { buffer as t_tsv_buffer } -> {
+                                mutable live_t_tsv: |stack_mod|::DynamicBuffer = move t_tsv_buffer;
+                                let defs_outcome: |stack_mod|::DynamicBufferOutcome = blocks? run_emit_from_bufs(
+                                    @live_eval,
+                                    @live_prod,
+                                    @live_chk,
+                                    @live_g_tsv,
+                                    @live_c_tsv,
+                                    @live_t_tsv,
+                                    run_producer_checks
+                                );
+                                |stack_mod|::release_dynamic_buffer(move live_t_tsv);
+                                |stack_mod|::release_dynamic_buffer(move live_c_tsv);
+                                |stack_mod|::release_dynamic_buffer(move live_g_tsv);
+                                |stack_mod|::release_dynamic_buffer(move live_prod);
+                                transition defs_outcome {
+                                    |stack_mod|::DynamicBufferOutcome::Failed -> {
+                                        |stack_mod|::release_dynamic_buffer(move live_chk);
+                                        |stack_mod|::release_dynamic_buffer(move live_eval);
+                                        PreparedGateDynamic::Failed
+                                    },
+                                    |stack_mod|::DynamicBufferOutcome::Ok { buffer as definitions_buffer } ->
+                                        PreparedGateDynamic::Ok {
+                                            eval_path: move live_eval,
+                                            checker: move live_chk,
+                                            definitions: move definitions_buffer
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_emit_from_bufs(
+        live_eval: @|stack_mod|::DynamicBuffer,
+        live_prod: @|stack_mod|::DynamicBuffer,
+        live_chk: @|stack_mod|::DynamicBuffer,
+        live_g_tsv: @|stack_mod|::DynamicBuffer,
+        live_c_tsv: @|stack_mod|::DynamicBuffer,
+        live_t_tsv: @|stack_mod|::DynamicBuffer,
+        run_producer_checks: bool
+    ) -> |stack_mod|::DynamicBufferOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let eval_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_eval.arena.storage);
+        let prod_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_prod.arena.storage);
+        let chk_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_chk.arena.storage);
+        let g_tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_g_tsv.arena.storage);
+        let c_tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_c_tsv.arena.storage);
+        let t_tsv_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_t_tsv.arena.storage);
+        transition live_eval.length > 0 && live_eval.length <= eval_slice.length && live_prod.length > 0 && live_prod.length <= prod_slice.length
+                && live_chk.length > 0 && live_chk.length <= chk_slice.length && live_g_tsv.length <= g_tsv_slice.length && live_c_tsv.length <= c_tsv_slice.length
+                && live_t_tsv.length <= t_tsv_slice.length {
+            false -> |stack_mod|::DynamicBufferOutcome::Failed,
+            true ->
+                blocks? emit_and_verify_dynamic(
+                    eval_slice[0..live_eval.length],
+                    prod_slice[0..live_prod.length],
+                    chk_slice[0..live_chk.length],
+                    g_tsv_slice[0..live_g_tsv.length],
+                    c_tsv_slice[0..live_c_tsv.length],
+                    t_tsv_slice[0..live_t_tsv.length],
+                    run_producer_checks
+                )
+        }
+    }
+
+    machine emit_and_verify_dynamic(
+        eval_path: @[u8],
+        prod_slice: @[u8],
+        chk_slice: @[u8],
+        g_tsv: @[u8],
+        c_tsv: @[u8],
+        t_tsv: @[u8],
+        run_producer_checks: bool
+    ) -> |stack_mod|::DynamicBufferOutcome
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let ok_chk_tsv: bool = |gate_mod|::verify_single_source_tsv("Beta encoding theory checker", chk_slice, c_tsv);
+        let ok_ptsv: bool = ok_chk_tsv && |gate_mod|::verify_single_source_tsv("Beta encoding theory producer", prod_slice, g_tsv);
+        transition ok_ptsv {
+            false -> |stack_mod|::DynamicBufferOutcome::Failed,
+            true -> {
+                let empty_req: [u8; 0] = [];
+                transition blocks? |gate_mod|::invoke_evaluator_framed_dynamic(eval_path, prod_slice, @empty_req[..], 600u64) {
+                    |gate_mod|::EvaluatorDynamicResult::Failed -> {
+                        |stderr|::ErrorConsole::write_line("Beta encoding theory: emitter failed");
+                        |stack_mod|::DynamicBufferOutcome::Failed
+                    },
+                    |gate_mod|::EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis } -> {
+                        mutable live_defs: |stack_mod|::DynamicBuffer = move stdout_buffer;
+                        mutable live_err: |stack_mod|::DynamicBuffer = move stderr_buffer;
+                        let err_len: u64 = live_err.length;
+                        |stack_mod|::release_dynamic_buffer(move live_err);
+                        transition ok && !timed_out && exited && exit_code == 0 && err_len == 0 && live_defs.length == |identity|::FIXED_PACKAGE_BYTES {
+                            false -> {
+                                |stderr|::ErrorConsole::write_line("Beta encoding theory: emitter failed");
+                                |stack_mod|::release_dynamic_buffer(move live_defs);
+                                |stack_mod|::DynamicBufferOutcome::Failed
+                            },
+                            true -> {
+                                transition blocks? verify_emitted_defs(eval_path, prod_slice, t_tsv, run_producer_checks, elapsed_millis, @live_defs) {
+                                    true -> |stack_mod|::DynamicBufferOutcome::Ok { buffer: move live_defs },
+                                    false -> {
+                                        |stack_mod|::release_dynamic_buffer(move live_defs);
+                                        |stack_mod|::DynamicBufferOutcome::Failed
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_emitted_defs(
+        eval_path: @[u8],
+        prod_slice: @[u8],
+        t_tsv: @[u8],
+        run_producer_checks: bool,
+        elapsed_millis: u64,
+        definitions_buffer: @|stack_mod|::DynamicBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let defs_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions_buffer.arena.storage);
+        transition definitions_buffer.length <= defs_slice.length {
+            false -> false,
+            true -> {
+                let valid_defs: @[u8] = defs_slice[0..definitions_buffer.length];
+                mutable emit_sha: [u8; 64];
+                let ok_sha: bool = |gate_mod|::sha256_hex(valid_defs, @mutable emit_sha);
+                let ok_id: bool = ok_sha && |gate_mod|::slices_equal(@emit_sha[..], |identity|::fixed_package_sha256()) && verify_theory_tsv(valid_defs, t_tsv);
+                transition ok_id {
+                    false -> false,
+                    true -> {
+                        |console|::Console::write("Beta encoding theory emitted: bytes=");
+                        console_write_u64(valid_defs.length);
+                        |console|::Console::write(" sha256=");
+                        |console|::Console::write(@emit_sha[..]);
+                        |console|::Console::write(", ");
+                        console_write_millis(elapsed_millis);
+                        |console|::Console::write_line("s");
+                        match run_producer_checks {
+                            false -> true,
+                            true -> blocks? check_producer_behavior(eval_path, prod_slice, valid_defs)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_producer_behavior(
+        eval_path: @[u8],
+        prod_slice: @[u8],
+        defs_slice: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let empty_req: [u8; 0] = [];
+        let ok_rep: bool = match blocks? |gate_mod|::invoke_evaluator_framed_dynamic(eval_path, prod_slice, @empty_req[..], 600u64) {
+            |gate_mod|::EvaluatorDynamicResult::Failed -> false,
+            |gate_mod|::EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis as _ } -> {
+                mutable live_out: |stack_mod|::DynamicBuffer = move stdout_buffer;
+                mutable live_err: |stack_mod|::DynamicBuffer = move stderr_buffer;
+                let out_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_out.arena.storage);
+                let matched: bool = ok && !timed_out && exited && exit_code == 0 && live_err.length == 0 && live_out.length == defs_slice.length
+                    && live_out.length <= out_slice.length && |gate_mod|::slices_equal(out_slice[0..live_out.length], defs_slice);
+                |stack_mod|::release_dynamic_buffer(move live_err);
+                |stack_mod|::release_dynamic_buffer(move live_out);
+                matched
+            }
+        };
+        transition ok_rep {
+            false -> {
+                |stderr|::ErrorConsole::write_line("Beta encoding theory repeat_emit mismatch");
+                false
+            },
+            true -> {
+                let nul_req: [u8; 1] = [0u8];
+                let space_req: [u8; 1] = [32u8];
+                let prefix_req: [u8; 4] = [71u8, 84u8, 72u8, 49u8];
+                let ok0: bool = blocks? check_producer_refusal(eval_path, prod_slice, "nul", @nul_req[..]);
+                let ok1: bool = ok0 && blocks? check_producer_refusal(eval_path, prod_slice, "space", @space_req[..]);
+                ok1 && blocks? check_producer_refusal(eval_path, prod_slice, "theory_prefix", @prefix_req[..])
+            }
+        }
+    }
+
+    machine check_producer_refusal(
+        eval_path: @[u8],
+        prod_slice: @[u8],
+        name: @[u8],
+        request: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition blocks? |gate_mod|::invoke_evaluator_framed_dynamic(eval_path, prod_slice, request, 600u64) {
+            |gate_mod|::EvaluatorDynamicResult::Failed -> {
+                |stderr|::ErrorConsole::write("Beta encoding theory producer_input_");
+                |stderr|::ErrorConsole::write(name);
+                |stderr|::ErrorConsole::write_line(": evaluator spawn failed");
+                false
+            },
+            |gate_mod|::EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis } -> {
+                mutable live_out: |stack_mod|::DynamicBuffer = move stdout_buffer;
+                mutable live_err: |stack_mod|::DynamicBuffer = move stderr_buffer;
+                let ok_refusal: bool = ok && !timed_out && exited && exit_code == 1 && live_out.length == 0 && live_err.length == 0;
+                |stack_mod|::release_dynamic_buffer(move live_err);
+                |stack_mod|::release_dynamic_buffer(move live_out);
+                transition ok_refusal {
+                    false -> {
+                        |stderr|::ErrorConsole::write("Beta encoding theory producer_input_");
+                        |stderr|::ErrorConsole::write(name);
+                        |stderr|::ErrorConsole::write_line(": expected status=1, empty stdout/stderr");
+                        false
+                    },
+                    true -> {
+                        |console|::Console::write("Beta encoding theory producer_input_");
+                        |console|::Console::write(name);
+                        |console|::Console::write(": exact status=1, empty stdout/stderr, ");
+                        console_write_millis(elapsed_millis);
+                        |console|::Console::write_line("s");
+                        true
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine run_gate_vectors(
+    prepared_dir: @[u8],
+    gate_dir: @[u8],
+    checking_dir: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition blocks? prepare_and_emit_dynamic(prepared_dir, gate_dir, checking_dir, true) {
+        PreparedGateDynamic::Failed -> 1,
+        PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
+            mutable live_eval: |stack_mod|::DynamicBuffer = move eval_path;
+            mutable live_chk: |stack_mod|::DynamicBuffer = move checker;
+            mutable live_defs: |stack_mod|::DynamicBuffer = move definitions;
+            let exit_code: i32 = blocks? invoke_cases_from_bufs(@live_eval, @live_chk, @live_defs);
+            |stack_mod|::release_dynamic_buffer(move live_defs);
+            |stack_mod|::release_dynamic_buffer(move live_chk);
+            |stack_mod|::release_dynamic_buffer(move live_eval);
+            exit_code
+        }
+    }
+
+    machine invoke_cases_from_bufs(
+        eval_buffer: @|stack_mod|::DynamicBuffer,
+        chk_buffer: @|stack_mod|::DynamicBuffer,
+        definitions_buffer: @|stack_mod|::DynamicBuffer
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let eval_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@eval_buffer.arena.storage);
+        let chk_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@chk_buffer.arena.storage);
+        let defs_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions_buffer.arena.storage);
+        transition eval_buffer.length <= eval_slice.length && chk_buffer.length <= chk_slice.length && definitions_buffer.length <= defs_slice.length {
+            true -> blocks? run_cases_with_arena(eval_slice[0..eval_buffer.length], chk_slice[0..chk_buffer.length], defs_slice[0..definitions_buffer.length]),
+            false -> 1
+        }
+    }
+
+    machine run_cases_with_arena(
+        eval_path: @[u8],
+        checker: @[u8],
+        defs: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition |stack_mod|::allocate_tertiary_byte_arena(4194304u64) {
+            |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
+            |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
+                let ok: bool = blocks? case_loop(0, eval_path, checker, defs, move arena);
+                match ok {
+                    false -> 1,
+                    true -> {
+                        |console|::Console::write_line("Beta encoding theory: two identical emissions, three empty-output producer refusals, 203 exact checker diagnostics; 1024 lexical truths, 256 joins, 512 splits, 256 composed roundtrips, 13 word emissions, 512 byte counter helper equations, 19 checked word successors, 256 nibble comparisons, 12 byte comparisons, 30 word comparisons, 198 encoder equations over functions 58..107 including tiny end-to-end encodes and seven encoder-range rejections; no artifact admission");
+                        0
+                    }
+                }
+            }
+        }
+    }
+
+    machine case_loop(
+        index: u64,
+        eval_path: @[u8],
+        checker: @[u8],
+        defs: @[u8],
+        request_arena: |stack_mod|::TertiaryByteArena
+    ) -> bool
+        requires index <= |fix_mod|::TOTAL_CASES
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        mutable live_req_arena: |stack_mod|::TertiaryByteArena = move request_arena;
+        transition index < |fix_mod|::TOTAL_CASES {
+            false -> {
+                |stack_mod|::release_tertiary_byte_arena(move live_req_arena);
+                true
+            },
+            true -> {
+                mutable expected_buffer: [u8; 128];
+                mutable request_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable live_req_arena.storage);
+                let name: @[u8] = |fix_mod|::build_case(index, defs, request_buffer, @mutable request_state, @mutable expected_buffer[..], @mutable exp_state);
+                transition request_state.overflow {
+                    true -> {
+                        let next_cap: u64 = match live_req_arena.capacity <= 0x7FFFFFFFFFFFFFFFu64 {
+                            true -> live_req_arena.capacity * 2,
+                            false -> 0
+                        };
+                        transition next_cap > live_req_arena.capacity {
+                            false -> {
+                                |stack_mod|::release_tertiary_byte_arena(move live_req_arena);
+                                |stderr|::ErrorConsole::write("Beta encoding theory ");
+                                |stderr|::ErrorConsole::write(name);
+                                |stderr|::ErrorConsole::write_line(": fixture serialization overflow");
+                                false
+                            },
+                            true -> {
+                                transition |stack_mod|::grow_tertiary_byte_arena(move live_req_arena, 0u64, next_cap) {
+                                    |stack_mod|::TertiaryByteArenaOutcome::Failed -> {
+                                        |stderr|::ErrorConsole::write("Beta encoding theory ");
+                                        |stderr|::ErrorConsole::write(name);
+                                        |stderr|::ErrorConsole::write_line(": fixture arena grow failed");
+                                        false
+                                    },
+                                    |stack_mod|::TertiaryByteArenaOutcome::Ok { arena as grown_arena } ->
+                                        blocks? case_loop(index, eval_path, checker, defs, move grown_arena)
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        transition !exp_state.overflow && request_state.length <= live_req_arena.capacity && exp_state.length <= 128 {
+                            false -> {
+                                |stack_mod|::release_tertiary_byte_arena(move live_req_arena);
+                                |stderr|::ErrorConsole::write("Beta encoding theory ");
+                                |stderr|::ErrorConsole::write(name);
+                                |stderr|::ErrorConsole::write_line(": fixture serialization overflow");
+                                false
+                            },
+                            true -> {
+                                let ok: bool = blocks? verify_case_from_arena(
+                                    name,
+                                    eval_path,
+                                    checker,
+                                    @live_req_arena,
+                                    request_state.length,
+                                    @expected_buffer[0..exp_state.length]
+                                );
+                                transition ok {
+                                    false -> {
+                                        |stack_mod|::release_tertiary_byte_arena(move live_req_arena);
+                                        false
+                                    },
+                                    true -> blocks? case_loop(index + 1, eval_path, checker, defs, move live_req_arena)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine verify_case_from_arena(
+            name: @[u8],
+            eval_path: @[u8],
+            checker: @[u8],
+            request_arena: @|stack_mod|::TertiaryByteArena,
+            request_length: u64,
+            exp_slice: @[u8]
+        ) -> bool
+            blocks?
+            terminates?
+            crashes? Trap
+            crashes? Abort
+            reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+            let request_readonly: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@request_arena.storage);
+            transition request_length <= request_readonly.length {
+                true ->
+                    blocks? |gate_mod|::verify_and_log_case_dynamic(
+                        "Beta encoding theory",
+                        "checker",
+                        name,
+                        eval_path,
+                        checker,
+                        request_readonly[0..request_length],
+                        exp_slice,
+                        600u64
+                    ),
+                false -> false
+            }
+        }
+    }
+}

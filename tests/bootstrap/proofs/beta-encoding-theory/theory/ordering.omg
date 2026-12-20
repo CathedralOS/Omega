@@ -1,0 +1,51 @@
+// Finite unsigned comparison diagnostics grouped by the compared vocabulary.
+
+use ordering_bytes.omg;
+use ordering_nibbles.omg;
+use ordering_words.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const ORDERING_CASE_COUNT: u64 = 75;
+
+public machine ordering_case_name(
+    index: u64
+) -> @[u8] {
+    transition index < |ordering_nibbles|::ORDERING_NIBBLES_CASE_COUNT {
+        true -> |ordering_nibbles|::ordering_nibbles_case_name(index),
+        false -> {
+            let after_n: u64 = index - |ordering_nibbles|::ORDERING_NIBBLES_CASE_COUNT;
+            transition after_n < |ordering_bytes|::ORDERING_BYTES_CASE_COUNT {
+                true -> |ordering_bytes|::ordering_bytes_case_name(after_n),
+                false -> |ordering_words|::ordering_words_case_name(after_n - |ordering_bytes|::ORDERING_BYTES_CASE_COUNT)
+            }
+        }
+    }
+}
+
+public machine build_ordering_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    transition index < |ordering_nibbles|::ORDERING_NIBBLES_CASE_COUNT {
+        true -> |ordering_nibbles|::build_ordering_nibbles_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state),
+        false -> {
+            let after_n: u64 = index - |ordering_nibbles|::ORDERING_NIBBLES_CASE_COUNT;
+            transition after_n < |ordering_bytes|::ORDERING_BYTES_CASE_COUNT {
+                true -> |ordering_bytes|::build_ordering_bytes_case(after_n, definitions, request_buffer, request_state, expected_buffer, expected_state),
+                false ->
+                    |ordering_words|::build_ordering_words_case(
+                        after_n - |ordering_bytes|::ORDERING_BYTES_CASE_COUNT,
+                        definitions,
+                        request_buffer,
+                        request_state,
+                        expected_buffer,
+                        expected_state
+                    )
+            }
+        }
+    }
+}

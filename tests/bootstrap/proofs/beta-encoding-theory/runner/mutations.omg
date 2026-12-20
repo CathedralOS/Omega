@@ -1,0 +1,2728 @@
+// Full-subject mutation controls over the 135,485,028-byte Beta certificate.
+
+use full_subject.omg as full_mod;
+use gate.omg as runner_gate;
+use {beta_encoding_theory_fixtures}/encoding.omg;
+use {beta_encoding_theory_fixtures}/identity.omg;
+use {proofs_support}/deep_stack.omg as stack_mod;
+use {proofs_support}/derivation_gate.omg as gate_mod;
+use {proofs_support}/wire.omg as wire_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const MUT_PHYSICAL: u64 = 6;
+const MUT_CLAUSE: u64 = 10;
+const MUT_DERIVATION: u64 = 12;
+
+const OFF_RULE: u64 = 4;
+const OFF_LEFT: u64 = 8;
+const OFF_RIGHT: u64 = 12;
+const OFF_FIELD: u64 = 16;
+const OFF_FIELD2: u64 = 20;
+const OFF_SYMBOL: u64 = 8;
+const OFF_ARGC: u64 = 12;
+
+const UNFOLD_SCAN_LIMIT: u64 = 300000;
+
+const MUT_ARENA_BYTES: u64 = 57600000;
+
+const MUT_OFF_OWNER: u64 = 0;
+const MUT_OFF_WITNESS: u64 = 32768;
+const MUT_OFF_PROOF: u64 = 2232768;
+const MUT_OFF_HASH_LO: u64 = 5532768;
+const MUT_OFF_HASH_HI: u64 = 7782768;
+const MUT_OFF_HASH_DONE: u64 = 10032768;
+const MUT_OFF_STACK: u64 = 12282768;
+
+const MUT_MAX_OWNERS: u64 = 32768;
+const MUT_MAX_WITNESSES: u64 = 2200000;
+const MUT_MAX_PROOFS: u64 = 3300000;
+const MUT_MAX_TOTAL_TERMS: u64 = 2250000;
+const MUT_STACK_WORDS: u64 = 2117232;
+
+data MutLayout [copy] {
+    ok: bool;
+    request_length: u64;
+    theory_off: u64;
+    theory_bytes: u64;
+    owner_off: u64;
+    owner_count: u64;
+    roots_off: u64;
+    left_ref: u32;
+    right_ref: u32;
+    cert_off: u64;
+    cert_bytes: u64;
+    witness_count: u64;
+    proof_count_off: u64;
+    proof_count: u64;
+    last_end: u64;
+}
+
+data MutPatchSpec [copy] {
+    ok: bool;
+    kind: u64; // 0 = checked, 1 = patch_word, 2 = extend
+    patch_off: u64;
+    patch_val: u32;
+    extra_count: u64;
+    extra_w0: u32;
+    extra_w1: u32;
+    extra_w2: u32;
+    extra_w3: u32;
+    exp_tag: u8;
+    exp_code: u64;
+    exp_coord: u64;
+}
+
+public machine run_mutations_self_test(
+    git_exe: @[u8],
+    repo_root: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    transition blocks? |full_mod|::load_historical_blobs_dynamic(git_exe, repo_root) {
+        |full_mod|::HistoricalBlobsDynamic::Failed -> 1,
+        |full_mod|::HistoricalBlobsDynamic::Ok { source_buffer, tape_buffer } -> {
+            mutable live_blobs: |full_mod|::HistoricalBlobsDynamic = |full_mod|::HistoricalBlobsDynamic::Ok {
+                source_buffer: move source_buffer,
+                tape_buffer: move tape_buffer
+            };
+            transition |stack_mod|::allocate_byte_arena(|identity|::FIXED_PACKAGE_BYTES + 4096) {
+                |stack_mod|::ByteArenaOutcome::Failed -> {
+                    |full_mod|::release_historical_blobs(move live_blobs);
+                    1
+                },
+                |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+                    mutable live_defs: |stack_mod|::ByteArena = move arena;
+                    let definitions_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live_defs.storage);
+                    mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
+                    mutable defs_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                    |identity|::build_complete_theory(@mutable catalog, definitions_buffer, @mutable defs_state);
+                    let inner_rc: i32 = blocks? run_built_defs(@catalog, definitions_buffer, defs_state, @live_blobs);
+                    |stack_mod|::release_byte_arena(move live_defs);
+                    |full_mod|::release_historical_blobs(move live_blobs);
+                    inner_rc
+                }
+            }
+        }
+    }
+
+    machine run_built_defs(
+        catalog: @|encoding|::TheoryCatalog,
+        definitions_buffer: @[u8],
+        defs_state: |wire_mod|::ByteBufferState,
+        blobs: @|full_mod|::HistoricalBlobsDynamic
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition !catalog.overflow && !defs_state.overflow && defs_state.length == |identity|::FIXED_PACKAGE_BYTES && defs_state.length <= definitions_buffer.length {
+            false -> 1,
+            true -> blocks? run_with_loaded_blobs(catalog, definitions_buffer[0..|identity|::FIXED_PACKAGE_BYTES], blobs, false, "", "")
+        }
+    }
+}
+
+public machine run_mutations_live(
+    prepared_dir: @[u8],
+    gate_dir: @[u8],
+    checking_dir: @[u8],
+    git_exe: @[u8],
+    repo_root: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    transition blocks? |runner_gate|::prepare_and_emit_dynamic(prepared_dir, gate_dir, checking_dir, false) {
+        |runner_gate|::PreparedGateDynamic::Failed -> 1,
+        |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
+            mutable live_prep: |runner_gate|::PreparedGateDynamic = |runner_gate|::PreparedGateDynamic::Ok {
+                eval_path: move eval_path,
+                checker: move checker,
+                definitions: move definitions
+            };
+            let exit_code: i32 = match blocks? |full_mod|::load_historical_blobs_dynamic(git_exe, repo_root) {
+                |full_mod|::HistoricalBlobsDynamic::Failed -> 1,
+                |full_mod|::HistoricalBlobsDynamic::Ok { source_buffer, tape_buffer } -> {
+                    mutable live_blobs: |full_mod|::HistoricalBlobsDynamic = |full_mod|::HistoricalBlobsDynamic::Ok {
+                        source_buffer: move source_buffer,
+                        tape_buffer: move tape_buffer
+                    };
+                    let inner_rc: i32 = blocks? run_with_live_catalog(@live_prep, @live_blobs);
+                    |full_mod|::release_historical_blobs(move live_blobs);
+                    inner_rc
+                }
+            };
+            |runner_gate|::release_prepared_gate(move live_prep);
+            exit_code
+        }
+    }
+
+    machine run_with_live_catalog(
+        prep: @|runner_gate|::PreparedGateDynamic,
+        blobs: @|full_mod|::HistoricalBlobsDynamic
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
+        |identity|::populate_complete_theory(@mutable catalog);
+        transition catalog.overflow {
+            true -> 1,
+            false -> blocks? run_live_loaded(@catalog, prep, blobs)
+        }
+    }
+
+    machine run_live_loaded(
+        catalog: @|encoding|::TheoryCatalog,
+        prep: @|runner_gate|::PreparedGateDynamic,
+        blobs: @|full_mod|::HistoricalBlobsDynamic
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        match prep {
+            |runner_gate|::PreparedGateDynamic::Failed -> 1,
+            |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
+                let eval_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@eval_path.arena.storage);
+                let chk_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@checker.arena.storage);
+                let defs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions.arena.storage);
+                transition eval_path.length <= eval_raw.length && checker.length <= chk_raw.length && definitions.length <= defs_raw.length {
+                    false -> 1,
+                    true ->
+                        blocks? run_with_loaded_blobs(
+                            catalog,
+                            defs_raw[0..definitions.length],
+                            blobs,
+                            true,
+                            eval_raw[0..eval_path.length],
+                            chk_raw[0..checker.length]
+                        )
+                }
+            }
+        }
+    }
+}
+
+machine run_with_loaded_blobs(
+    catalog: @|encoding|::TheoryCatalog,
+    defs: @[u8],
+    blobs: @|full_mod|::HistoricalBlobsDynamic,
+    live_mode: bool,
+    eval_path: @[u8],
+    checker: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    match blobs {
+        |full_mod|::HistoricalBlobsDynamic::Failed -> 1,
+        |full_mod|::HistoricalBlobsDynamic::Ok { source_buffer, tape_buffer } -> {
+            let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@source_buffer.arena.storage);
+            let tape_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@tape_buffer.arena.storage);
+            transition source_buffer.length <= src_raw.length && tape_buffer.length <= tape_raw.length {
+                false -> 1,
+                true ->
+                    blocks? run_mut_with_arenas(catalog, defs, src_raw[0..source_buffer.length], tape_raw[0..tape_buffer.length], live_mode, eval_path, checker)
+            }
+        }
+    }
+}
+
+machine run_mut_with_arenas(
+    catalog: @|encoding|::TheoryCatalog,
+    defs: @[u8],
+    src: @[u8],
+    tape: @[u8],
+    live_mode: bool,
+    eval_path: @[u8],
+    checker: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+    transition |stack_mod|::allocate_tertiary_byte_arena(|full_mod|::FULL_SUBJECT_TERTIARY_BYTES) {
+        |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
+        |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
+            mutable tertiary_arena: |stack_mod|::TertiaryByteArena = move arena;
+            let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
+            let sum: |full_mod|::FullSubjectSummary = |full_mod|::build_full_subject_request(catalog, defs, src, tape, request_buffer, false);
+            let exit_code: i32 = blocks? dispatch_after_build(catalog, request_buffer, sum, live_mode, eval_path, checker);
+            |stack_mod|::release_tertiary_byte_arena(move tertiary_arena);
+            exit_code
+        }
+    }
+
+    machine dispatch_after_build(
+        catalog: @|encoding|::TheoryCatalog,
+        request_buffer: @mutable [u8],
+        sum: |full_mod|::FullSubjectSummary,
+        live_mode: bool,
+        eval_path: @[u8],
+        checker: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition sum.ok && sum.request_bytes == |full_mod|::FULL_SUBJECT_REQUEST_BYTES && sum.request_bytes <= request_buffer.length {
+            false -> 1,
+            true -> blocks? run_after_build(catalog, request_buffer, sum.request_bytes, live_mode, eval_path, checker)
+        }
+    }
+
+    machine run_after_build(
+        catalog: @|encoding|::TheoryCatalog,
+        request_buffer: @mutable [u8],
+        request_length: u64,
+        live_mode: bool,
+        eval_path: @[u8],
+        checker: @[u8]
+    ) -> i32
+        requires request_length <= request_buffer.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition |stack_mod|::allocate_secondary_byte_arena(MUT_ARENA_BYTES) {
+            |stack_mod|::SecondaryByteArenaOutcome::Failed -> 1,
+            |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
+                mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
+                let index_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
+                let ok: bool = blocks? execute_mutations(catalog, request_buffer, request_length, index_buffer, live_mode, eval_path, checker);
+                |stack_mod|::release_secondary_byte_arena(move secondary_arena);
+                match ok {
+                    true -> 0,
+                    false -> 1
+                }
+            }
+        }
+    }
+
+    machine execute_mutations(
+        catalog: @|encoding|::TheoryCatalog,
+        request_buffer: @mutable [u8],
+        request_length: u64,
+        index_buffer: @mutable [u8],
+        live_mode: bool,
+        eval_path: @[u8],
+        checker: @[u8]
+    ) -> bool
+        requires request_length <= request_buffer.length
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let mut_layout: MutLayout = parse_mut_layout(request_buffer, request_length, index_buffer);
+        transition mut_layout.ok && mut_layout.request_length <= request_buffer.length && mut_layout.request_length >= 24 && mut_layout.proof_count <= MUT_MAX_PROOFS
+                && mut_layout.owner_count <= MUT_MAX_OWNERS && mut_layout.witness_count <= MUT_MAX_WITNESSES && mut_layout.request_length <= 0xFFFFFFFFu64
+                && mut_layout.last_end <= 0xFFFFFFFFu64 && mut_layout.roots_off <= 0xFFFFFFFFu64 {
+            false -> {
+                |stderr|::ErrorConsole::write_line("mutations: failed to parse request layout");
+                false
+            },
+            true -> {
+                mutable zero_overflow: bool = false;
+                zero_idx_words(index_buffer, MUT_OFF_HASH_DONE, 0, MUT_MAX_TOTAL_TERMS, @mutable zero_overflow);
+                mutable specs: [MutPatchSpec; 18];
+                let built_ok: bool = !zero_overflow && build_18_specs(catalog, request_buffer, index_buffer, mut_layout, @mutable specs);
+                transition built_ok {
+                    false -> {
+                        |stderr|::ErrorConsole::write_line("mutations: failed to construct mutation vector");
+                        false
+                    },
+                    true -> blocks? apply_loop(0, request_buffer, mut_layout, @specs, live_mode, eval_path, checker)
+                }
+            }
+        }
+    }
+
+    machine apply_loop(
+        index: u64,
+        request_buffer: @mutable [u8],
+        mut_layout: MutLayout,
+        specs: @[MutPatchSpec; 18],
+        live_mode: bool,
+        eval_path: @[u8],
+        checker: @[u8]
+    ) -> bool
+        requires index <= 18 && mut_layout.request_length <= request_buffer.length && mut_layout.request_length >= 24
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition index < 18 {
+            false -> {
+                match live_mode {
+                    true -> |console|::Console::write_line("mutations: 18 vectors passed; checker verdicts only"),
+                    false ->
+                        |console|::Console::write_line("mutations self-test: 18 vectors constructed over 135485028-byte request; checker verdicts require the evaluator hosts")
+                };
+                true
+            },
+            true -> {
+                let spec: MutPatchSpec = specs[index];
+                let ok_one: bool = blocks? run_one_mutation(index, spec, request_buffer, mut_layout, live_mode, eval_path, checker);
+                transition ok_one {
+                    false -> false,
+                    true -> blocks? apply_loop(index + 1, request_buffer, mut_layout, specs, live_mode, eval_path, checker)
+                }
+            }
+        }
+    }
+
+    machine vector_name(
+        index: u64
+    ) -> @[u8] {
+        match index {
+            0 -> "unmutated_certificate_checks",
+            1 -> "theory_identity_clause_body",
+            2 -> "source_stream_instance_root",
+            3 -> "tape_stream_instance_root",
+            4 -> "rule_tag_unknown",
+            5 -> "clause_ordinal_zero",
+            6 -> "clause_ordinal_wrong_case",
+            7 -> "substitution_sibling_environment",
+            8 -> "premise_wrong_row",
+            9 -> "premise_self_reference",
+            10 -> "term_arity_count",
+            11 -> "partition_joint_witness_boundary",
+            12 -> "endpoint_claimed_left",
+            13 -> "endpoint_claimed_right",
+            14 -> "final_root_left_selection",
+            15 -> "final_root_right_selection",
+            16 -> "valid_prefix_trailing_bad_row",
+            17 -> "valid_prefix_extent_escape",
+            _ -> ""
+        }
+    }
+
+    machine run_one_mutation(
+        index: u64,
+        spec: MutPatchSpec,
+        request_buffer: @mutable [u8],
+        mut_layout: MutLayout,
+        live_mode: bool,
+        eval_path: @[u8],
+        checker: @[u8]
+    ) -> bool
+        requires mut_layout.request_length <= request_buffer.length && mut_layout.request_length >= 24
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let name: @[u8] = vector_name(index);
+        transition spec.ok {
+            false -> false,
+            true ->
+                match spec.kind {
+                    0 -> blocks? check_mutation_slice(name, spec, request_buffer[0..mut_layout.request_length], live_mode, eval_path, checker),
+                    1 -> {
+                        transition mut_layout.request_length >= 4 && spec.patch_off <= mut_layout.request_length - 4 {
+                            false -> false,
+                            true -> {
+                                let saved: u32 = |wire_mod|::read_u32_le(request_buffer, spec.patch_off);
+                                transition saved != spec.patch_val && |wire_mod|::patch_u32_le(request_buffer, spec.patch_off, spec.patch_val) {
+                                    false -> false,
+                                    true -> {
+                                        let ok_run: bool = blocks? check_mutation_slice(
+                                            name,
+                                            spec,
+                                            request_buffer[0..mut_layout.request_length],
+                                            live_mode,
+                                            eval_path,
+                                            checker
+                                        );
+                                        let ok_rest: bool = |wire_mod|::patch_u32_le(request_buffer, spec.patch_off, saved);
+                                        ok_run && ok_rest
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    2 -> {
+                        let extra_bytes: u64 = match spec.extra_count <= 16 {
+                            true -> spec.extra_count * 4,
+                            false -> 0
+                        };
+                        let total_len: u64 = match mut_layout.request_length <= 139000000 && extra_bytes >= 4 && extra_bytes <= 64 {
+                            true -> mut_layout.request_length + extra_bytes,
+                            false -> 0
+                        };
+                        transition total_len > mut_layout.request_length && total_len <= request_buffer.length && mut_layout.proof_count_off <= mut_layout.request_length - 4
+                                && mut_layout.cert_bytes <= 0xFFFFFFFFu64 - extra_bytes && mut_layout.proof_count < 0xFFFFFFFFu64 {
+                            false -> false,
+                            true -> {
+                                let saved_cert_bytes: u32 = |wire_mod|::read_u32_le(request_buffer, 16u64);
+                                let saved_proof_cnt: u32 = |wire_mod|::read_u32_le(request_buffer, mut_layout.proof_count_off);
+                                let new_cb: u32 = (mut_layout.cert_bytes + extra_bytes) as u32;
+                                let new_pc: u32 = (mut_layout.proof_count + 1) as u32;
+                                let patched_cert: bool = |wire_mod|::patch_u32_le(request_buffer, 16u64, new_cb);
+                                let patched_proofs: bool = |wire_mod|::patch_u32_le(request_buffer, mut_layout.proof_count_off, new_pc);
+                                let patched_word0: bool = |wire_mod|::patch_u32_le(request_buffer, mut_layout.request_length, spec.extra_w0);
+                                let patched_word1: bool = match spec.extra_count >= 2 {
+                                    true -> |wire_mod|::patch_u32_le(request_buffer, mut_layout.request_length + 4, spec.extra_w1),
+                                    false -> true
+                                };
+                                let patched_word2: bool = match spec.extra_count >= 3 {
+                                    true -> |wire_mod|::patch_u32_le(request_buffer, mut_layout.request_length + 8, spec.extra_w2),
+                                    false -> true
+                                };
+                                let patched_word3: bool = match spec.extra_count >= 4 {
+                                    true -> |wire_mod|::patch_u32_le(request_buffer, mut_layout.request_length + 12, spec.extra_w3),
+                                    false -> true
+                                };
+                                transition patched_cert && patched_proofs && patched_word0 && patched_word1 && patched_word2 && patched_word3 {
+                                    false -> false,
+                                    true -> {
+                                        let ok_run: bool = blocks? check_mutation_slice(name, spec, request_buffer[0..total_len], live_mode, eval_path, checker);
+                                        let restored_cert: bool = |wire_mod|::patch_u32_le(request_buffer, 16u64, saved_cert_bytes);
+                                        let restored_proofs: bool = |wire_mod|::patch_u32_le(request_buffer, mut_layout.proof_count_off, saved_proof_cnt);
+                                        ok_run && restored_cert && restored_proofs
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+
+    machine check_mutation_slice(
+        name: @[u8],
+        spec: MutPatchSpec,
+        req: @[u8],
+        live_mode: bool,
+        eval_path: @[u8],
+        checker: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        let magic: [u8; 8] = [0x47u8, 0x44u8, 0x52u8, 0x45u8, 0x51u8, 0x01u8, 0x00u8, 0x00u8];
+        transition req.length >= 24 && |gate_mod|::slices_equal(req[0..8], @magic[..]) {
+            false -> false,
+            true ->
+                match live_mode {
+                    false -> {
+                        match spec.exp_tag == 0x07u8 {
+                            true -> true,
+                            false -> spec.exp_coord > 0 && spec.exp_coord < req.length
+                        }
+                    },
+                    true ->
+                        match spec.exp_tag == 0x07u8 {
+                            true -> {
+                                mutable head_buffer: [u8; 9];
+                                mutable head_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                                |wire_mod|::push_byte(@mutable head_buffer[..], @mutable head_state, 0x07u8);
+                                |wire_mod|::push_u64_le(@mutable head_buffer[..], @mutable head_state, spec.exp_code);
+                                transition blocks? |gate_mod|::invoke_evaluator_framed_dynamic(eval_path, checker, req, 900u64) {
+                                    |gate_mod|::EvaluatorDynamicResult::Failed -> {
+                                        |stderr|::ErrorConsole::write("mutations ");
+                                        |stderr|::ErrorConsole::write(name);
+                                        |stderr|::ErrorConsole::write_line(": evaluator failed");
+                                        false
+                                    },
+                                    |gate_mod|::EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis } -> {
+                                        mutable live_out: |stack_mod|::DynamicBuffer = move stdout_buffer;
+                                        mutable live_err: |stack_mod|::DynamicBuffer = move stderr_buffer;
+                                        let passed: bool = check_live_mut_out(
+                                            name,
+                                            spec.exp_code,
+                                            elapsed_millis,
+                                            ok,
+                                            timed_out,
+                                            exited,
+                                            exit_code,
+                                            @head_buffer[..],
+                                            !head_state.overflow && head_state.length == 9,
+                                            @live_out,
+                                            @live_err
+                                        );
+                                        |stack_mod|::release_dynamic_buffer(move live_err);
+                                        |stack_mod|::release_dynamic_buffer(move live_out);
+                                        passed
+                                    }
+                                }
+                            },
+                            false -> {
+                                mutable expected_buffer: [u8; 64];
+                                mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                                |wire_mod|::push_failure_expectation(
+                                    @mutable expected_buffer[..],
+                                    @mutable exp_state,
+                                    0x01u8,
+                                    spec.exp_code,
+                                    spec.exp_coord,
+                                    0u64,
+                                    0u64
+                                );
+                                transition !exp_state.overflow && exp_state.length == 33 {
+                                    false -> false,
+                                    true ->
+                                        blocks? |gate_mod|::verify_and_log_case_dynamic(
+                                            "mutations",
+                                            "checker",
+                                            name,
+                                            eval_path,
+                                            checker,
+                                            req,
+                                            @expected_buffer[0..33],
+                                            900u64
+                                        )
+                                }
+                            }
+                        }
+                }
+        }
+
+        machine check_live_mut_out(
+            name: @[u8],
+            exp_code: u64,
+            elapsed_millis: u64,
+            ok: bool,
+            timed_out: bool,
+            exited: bool,
+            exit_code: u32,
+            head_buffer: @[u8],
+            head_ok: bool,
+            live_out: @|stack_mod|::DynamicBuffer,
+            live_err: @|stack_mod|::DynamicBuffer
+        ) -> bool
+            requires head_buffer.length == 9
+            reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
+            let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_out.arena.storage);
+            transition ok && !timed_out && exited && exit_code == 0 && live_err.length == 0 && live_out.length == 17 && live_out.length <= out_raw.length
+                    && head_ok && |gate_mod|::slices_equal(out_raw[0..9], head_buffer) {
+                false -> {
+                    |stderr|::ErrorConsole::write("mutations ");
+                    |stderr|::ErrorConsole::write(name);
+                    |stderr|::ErrorConsole::write_line(": expected Checked(3182974)");
+                    false
+                },
+                true -> {
+                    let work: u64 = read_u64_le_slice(out_raw[0..17], 9);
+                    |console|::Console::write("mutations ");
+                    |console|::Console::write(name);
+                    |console|::Console::write(": Checked rows=");
+                    |runner_gate|::console_write_u64(exp_code);
+                    |console|::Console::write(" work=");
+                    |runner_gate|::console_write_u64(work);
+                    |console|::Console::write(" (");
+                    |runner_gate|::console_write_millis(elapsed_millis);
+                    |console|::Console::write_line("s)");
+                    true
+                }
+            }
+        }
+    }
+
+    machine read_u64_le_slice(
+        buffer: @[u8],
+        offset: u64
+    ) -> u64
+        requires buffer.length >= 8 && offset <= buffer.length - 8 {
+        let lo: u64 = (|wire_mod|::read_u32_le(buffer, offset)) as u64;
+        let hi: u64 = (|wire_mod|::read_u32_le(buffer, offset + 4)) as u64;
+        lo | (hi << 32)
+    }
+
+    machine parse_mut_layout(
+        req: @[u8],
+        request_length: u64,
+        index_buffer: @mutable [u8]
+    ) -> MutLayout
+        requires request_length <= req.length {
+        transition request_length >= 24 && index_buffer.length >= MUT_ARENA_BYTES {
+            false -> MutLayout { .. },
+            true -> {
+                let theory_off: u64 = 24;
+                let theory_bytes: u64 = (|wire_mod|::read_u32_le(req, 8)) as u64;
+                let prop_bytes: u64 = (|wire_mod|::read_u32_le(req, 12)) as u64;
+                let cert_bytes: u64 = (|wire_mod|::read_u32_le(req, 16)) as u64;
+                transition theory_bytes >= 12 && theory_bytes <= 1048576 && prop_bytes >= 16 && prop_bytes <= 8388608 && cert_bytes >= 12 && cert_bytes <= 136314880
+                        && (theory_off + theory_bytes + prop_bytes + cert_bytes == request_length) {
+                    false -> MutLayout { .. },
+                    true -> {
+                        let owner_off: u64 = theory_off + theory_bytes;
+                        let cert_off: u64 = owner_off + prop_bytes;
+                        let owner_count: u64 = (req_word(req, owner_off + 4)) as u64;
+                        transition owner_count >= 1 && owner_count <= MUT_MAX_OWNERS && owner_off + 8 <= request_length {
+                            false -> MutLayout { .. },
+                            true -> {
+                                let roots_off: u64 = walk_records(req, owner_off + 8, owner_count, 0, index_buffer, MUT_OFF_OWNER, request_length);
+                                transition roots_off <= request_length && request_length - roots_off >= 8 && roots_off + 8 == cert_off && cert_off + 8 <= request_length {
+                                    false -> MutLayout { .. },
+                                    true -> {
+                                        let left_ref: u32 = req_word(req, roots_off);
+                                        let right_ref: u32 = req_word(req, roots_off + 4);
+                                        let witness_count: u64 = (req_word(req, cert_off + 4)) as u64;
+                                        transition witness_count <= MUT_MAX_WITNESSES {
+                                            false -> MutLayout { .. },
+                                            true -> {
+                                                let proof_count_off: u64 = walk_records(
+                                                    req,
+                                                    cert_off + 8,
+                                                    witness_count,
+                                                    0,
+                                                    index_buffer,
+                                                    MUT_OFF_WITNESS,
+                                                    request_length
+                                                );
+                                                transition proof_count_off > 0 && proof_count_off <= request_length && request_length - proof_count_off >= 4 {
+                                                    false -> MutLayout { .. },
+                                                    true -> {
+                                                        let proof_count: u64 = (req_word(req, proof_count_off)) as u64;
+                                                        transition proof_count >= 2 && proof_count <= MUT_MAX_PROOFS {
+                                                            false -> MutLayout { .. },
+                                                            true -> {
+                                                                let last_end: u64 = walk_records(
+                                                                    req,
+                                                                    proof_count_off + 4,
+                                                                    proof_count,
+                                                                    0,
+                                                                    index_buffer,
+                                                                    MUT_OFF_PROOF,
+                                                                    request_length
+                                                                );
+                                                                transition last_end == request_length {
+                                                                    false -> MutLayout { .. },
+                                                                    true ->
+                                                                        MutLayout {
+                                                                            ok: true,
+                                                                            request_length: request_length,
+                                                                            theory_off: theory_off,
+                                                                            theory_bytes: theory_bytes,
+                                                                            owner_off: owner_off,
+                                                                            owner_count: owner_count,
+                                                                            roots_off: roots_off,
+                                                                            left_ref: left_ref,
+                                                                            right_ref: right_ref,
+                                                                            cert_off: cert_off,
+                                                                            cert_bytes: cert_bytes,
+                                                                            witness_count: witness_count,
+                                                                            proof_count_off: proof_count_off,
+                                                                            proof_count: proof_count,
+                                                                            last_end: last_end
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine walk_records(
+            req: @[u8],
+            position: u64,
+            count: u64,
+            index: u64,
+            index_buffer: @mutable [u8],
+            base_word: u64,
+            limit: u64
+        ) -> u64
+            requires index <= count && limit <= req.length
+            terminates by count - index {
+            transition index < count {
+                false -> position,
+                true -> {
+                    transition limit >= 4 && position <= limit - 4 && position <= 0xFFFFFFFFu64 {
+                        false -> 0,
+                        true -> {
+                            mutable write_overflow: bool = false;
+                            mut_set2(index_buffer, base_word, index, position as u32, @mutable write_overflow);
+                            let rlen: u64 = (|wire_mod|::read_u32_le(req, position)) as u64;
+                            transition !write_overflow && rlen <= 256 && 4 + (rlen * 4) <= limit - position {
+                                false -> 0,
+                                true -> walk_records(req, position + 4 + (rlen * 4), count, index + 1, index_buffer, base_word, limit)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_18_specs(
+        catalog: @|encoding|::TheoryCatalog,
+        req: @[u8],
+        index_buffer: @mutable [u8],
+        mut_layout: MutLayout,
+        specs: @mutable [MutPatchSpec; 18]
+    ) -> bool
+        requires mut_layout.proof_count <= MUT_MAX_PROOFS
+            && mut_layout.owner_count <= MUT_MAX_OWNERS
+            && mut_layout.witness_count <= MUT_MAX_WITNESSES
+            && mut_layout.request_length <= 0xFFFFFFFFu64
+            && mut_layout.last_end <= 0xFFFFFFFFu64
+            && mut_layout.roots_off <= 0xFFFFFFFFu64 {
+        let total_p: u64 = mut_layout.proof_count;
+        let last_idx: u64 = match total_p >= 1 {
+            true -> total_p - 1,
+            false -> 0
+        };
+        let last_poff: u64 = proof_off(index_buffer, last_idx);
+
+        // 0: unmutated_certificate_checks
+        specs[0] = MutPatchSpec {
+            ok: true,
+            kind: 0,
+            patch_off: 0,
+            patch_val: 0u32,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x07u8,
+            exp_code: total_p,
+            exp_coord: 0
+        };
+
+        // 1: theory_identity_clause_body
+        specs[1] = find_clause_body_mutation(catalog, req, index_buffer, mut_layout);
+
+        // 2 & 3: source_stream_instance_root & tape_stream_instance_root
+        let first_unfold: u64 = find_first_rule(req, index_buffer, total_p, 5u32, 0);
+        let last_unfold: u64 = find_last_rule(req, index_buffer, total_p, 5u32);
+        specs[2] = build_instance_root_mutation(catalog, req, index_buffer, mut_layout, first_unfold);
+        specs[3] = build_instance_root_mutation(catalog, req, index_buffer, mut_layout, last_unfold);
+
+        // 4: rule_tag_unknown
+        let first_trans: u64 = find_first_rule(req, index_buffer, total_p, 3u32, 0);
+        let transitivity_offset: u64 = proof_off(index_buffer, first_trans);
+        specs[4] = MutPatchSpec {
+            ok: first_trans < total_p,
+            kind: 1,
+            patch_off: transitivity_offset + OFF_RULE,
+            patch_val: 9u32,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_PHYSICAL,
+            exp_coord: transitivity_offset + OFF_RULE
+        };
+
+        // 5: clause_ordinal_zero
+        let first_unfold_offset: u64 = proof_off(index_buffer, first_unfold);
+        specs[5] = MutPatchSpec {
+            ok: first_unfold < total_p,
+            kind: 1,
+            patch_off: first_unfold_offset + OFF_FIELD,
+            patch_val: 0u32,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_CLAUSE,
+            exp_coord: first_unfold_offset + OFF_FIELD
+        };
+
+        // 6: clause_ordinal_wrong_case
+        specs[6] = find_wrong_case_mutation(catalog, req, index_buffer, mut_layout);
+
+        // 7: substitution_sibling_environment
+        specs[7] = find_substitution_mutation(catalog, req, index_buffer, mut_layout);
+
+        // 8: premise_wrong_row
+        let claimed_left: u32 = req_word(req, transitivity_offset + OFF_LEFT);
+        let wrong_prem_1based: u32 = find_diff_left_row(req, index_buffer, first_trans, claimed_left, 0);
+        specs[8] = MutPatchSpec {
+            ok: first_trans < total_p && wrong_prem_1based >= 1u32,
+            kind: 1,
+            patch_off: transitivity_offset + OFF_FIELD,
+            patch_val: wrong_prem_1based,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_DERIVATION,
+            exp_coord: transitivity_offset + OFF_LEFT
+        };
+
+        // 9: premise_self_reference
+        let self_prem_1based: u32 = (first_trans + 1) as u32;
+        specs[9] = MutPatchSpec {
+            ok: first_trans < total_p && self_prem_1based >= 1u32,
+            kind: 1,
+            patch_off: transitivity_offset + OFF_FIELD2,
+            patch_val: self_prem_1based,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_DERIVATION,
+            exp_coord: transitivity_offset + OFF_FIELD2
+        };
+
+        // 10: term_arity_count
+        let owner_zero_offset: u64 = term_off(index_buffer, mut_layout, 1u32);
+        let own0_argc: u32 = req_word(req, owner_zero_offset + OFF_ARGC);
+        let own0_next_argc: u32 = match own0_argc < 0xFFFFFFFFu32 {
+            true -> own0_argc + 1u32,
+            false -> 0u32
+        };
+        specs[10] = MutPatchSpec {
+            ok: owner_zero_offset > 0 && own0_argc < 0xFFFFFFFFu32,
+            kind: 1,
+            patch_off: owner_zero_offset + OFF_ARGC,
+            patch_val: own0_next_argc,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_PHYSICAL,
+            exp_coord: owner_zero_offset + OFF_ARGC
+        };
+
+        // 11: partition_joint_witness_boundary
+        let wit1_ref: u32 = (mut_layout.owner_count + 1) as u32;
+        specs[11] = MutPatchSpec {
+            ok: wit1_ref >= 1u32 && last_poff > 0,
+            kind: 1,
+            patch_off: last_poff + OFF_RIGHT,
+            patch_val: wit1_ref,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_DERIVATION,
+            exp_coord: last_poff + OFF_RIGHT
+        };
+
+        // 12: endpoint_claimed_left
+        let left_sort: u32 = term_sort_of(catalog, req, index_buffer, mut_layout, claimed_left);
+        let wrong_left_ref: u32 = find_same_sort_other(catalog, req, index_buffer, mut_layout, claimed_left, left_sort);
+        specs[12] = MutPatchSpec {
+            ok: first_trans < total_p && wrong_left_ref >= 1u32,
+            kind: 1,
+            patch_off: transitivity_offset + OFF_LEFT,
+            patch_val: wrong_left_ref,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_DERIVATION,
+            exp_coord: transitivity_offset + OFF_LEFT
+        };
+
+        // 13: endpoint_claimed_right
+        let second_trans: u64 = match first_trans < total_p {
+            true -> find_first_rule(req, index_buffer, total_p, 3u32, first_trans + 1),
+            false -> total_p
+        };
+        let second_off: u64 = proof_off(index_buffer, second_trans);
+        let second_right: u32 = req_word(req, second_off + OFF_RIGHT);
+        let right_sort: u32 = term_sort_of(catalog, req, index_buffer, mut_layout, second_right);
+        let wrong_right_ref: u32 = find_same_sort_other(catalog, req, index_buffer, mut_layout, second_right, right_sort);
+        specs[13] = MutPatchSpec {
+            ok: second_trans < total_p && wrong_right_ref >= 1u32,
+            kind: 1,
+            patch_off: second_off + OFF_RIGHT,
+            patch_val: wrong_right_ref,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_DERIVATION,
+            exp_coord: second_off + OFF_RIGHT
+        };
+
+        // 14 & 15: final_root_left_selection & final_root_right_selection
+        specs[14] = MutPatchSpec {
+            ok: last_poff > 0,
+            kind: 1,
+            patch_off: mut_layout.roots_off,
+            patch_val: mut_layout.right_ref,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_DERIVATION,
+            exp_coord: last_poff + OFF_LEFT
+        };
+        specs[15] = MutPatchSpec {
+            ok: last_poff > 0,
+            kind: 1,
+            patch_off: mut_layout.roots_off + 4,
+            patch_val: mut_layout.left_ref,
+            extra_count: 0,
+            extra_w0: 0u32,
+            extra_w1: 0u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_DERIVATION,
+            exp_coord: last_poff + OFF_RIGHT
+        };
+
+        // 16: valid_prefix_trailing_bad_row
+        specs[16] = MutPatchSpec {
+            ok: true,
+            kind: 2,
+            patch_off: 0,
+            patch_val: 0u32,
+            extra_count: 4,
+            extra_w0: 3u32,
+            extra_w1: 1u32,
+            extra_w2: 1u32,
+            extra_w3: 2u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_DERIVATION,
+            exp_coord: mut_layout.last_end + OFF_RIGHT
+        };
+
+        // 17: valid_prefix_extent_escape
+        specs[17] = MutPatchSpec {
+            ok: true,
+            kind: 2,
+            patch_off: 0,
+            patch_val: 0u32,
+            extra_count: 2,
+            extra_w0: 99u32,
+            extra_w1: 7u32,
+            extra_w2: 0u32,
+            extra_w3: 0u32,
+            exp_tag: 0x01u8,
+            exp_code: MUT_PHYSICAL,
+            exp_coord: mut_layout.last_end
+        };
+
+        all_specs_ok(specs, 0)
+    }
+
+    machine all_specs_ok(
+        specs: @[MutPatchSpec; 18],
+        index: u64
+    ) -> bool
+        requires index <= 18
+        terminates by 18 - index {
+        transition index < 18 {
+            false -> true,
+            true ->
+                match specs[index].ok {
+                    false -> false,
+                    true -> all_specs_ok(specs, index + 1)
+                }
+        }
+    }
+
+    machine find_clause_body_mutation(
+        catalog: @|encoding|::TheoryCatalog,
+        req: @[u8],
+        index_buffer: @mutable [u8],
+        mut_layout: MutLayout
+    ) -> MutPatchSpec {
+        let limit: u64 = match mut_layout.proof_count < UNFOLD_SCAN_LIMIT {
+            true -> mut_layout.proof_count,
+            false -> UNFOLD_SCAN_LIMIT
+        };
+        scan_unfolds(catalog, req, index_buffer, mut_layout, 0, limit)
+
+        machine scan_unfolds(
+            catalog: @|encoding|::TheoryCatalog,
+            req: @[u8],
+            index_buffer: @mutable [u8],
+            mut_layout: MutLayout,
+            index: u64,
+            limit: u64
+        ) -> MutPatchSpec
+            requires index <= limit
+            terminates by limit - index {
+            transition index < limit {
+                false -> MutPatchSpec { .. },
+                true -> {
+                    let proof_offset: u64 = proof_off(index_buffer, index);
+                    let rule: u32 = req_word(req, proof_offset + OFF_RULE);
+                    match rule == 5u32 {
+                        false -> scan_unfolds(catalog, req, index_buffer, mut_layout, index + 1, limit),
+                        true -> {
+                            let left_ref: u32 = req_word(req, proof_offset + OFF_LEFT);
+                            let left_offset: u64 = term_off(index_buffer, mut_layout, left_ref);
+                            let sym: u32 = req_word(req, left_offset + OFF_SYMBOL);
+                            let ordinal: u64 = req_word(req, proof_offset + OFF_FIELD) as u64;
+                            let rep: u32 = check_clause_for_spare(catalog, req, index_buffer, mut_layout, left_offset, sym, ordinal);
+                            transition rep >= 1u32 {
+                                false -> scan_unfolds(catalog, req, index_buffer, mut_layout, index + 1, limit),
+                                true -> {
+                                    let body_off: u64 = find_theory_body_offset(req, mut_layout.theory_off, mut_layout.theory_bytes, sym, ordinal);
+                                    transition body_off > 0 && body_off <= 0xFFFFFFFFu64 && mut_layout.theory_off <= 0xFFFFFFFFu64 {
+                                        false -> MutPatchSpec { .. },
+                                        true ->
+                                            MutPatchSpec {
+                                                ok: true,
+                                                kind: 1,
+                                                patch_off: mut_layout.theory_off + body_off,
+                                                patch_val: rep,
+                                                extra_count: 0,
+                                                extra_w0: 0u32,
+                                                extra_w1: 0u32,
+                                                extra_w2: 0u32,
+                                                extra_w3: 0u32,
+                                                exp_tag: 0x01u8,
+                                                exp_code: MUT_DERIVATION,
+                                                exp_coord: proof_offset + OFF_RIGHT
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_clause_for_spare(
+            catalog: @|encoding|::TheoryCatalog,
+            req: @[u8],
+            index_buffer: @mutable [u8],
+            mut_layout: MutLayout,
+            left_offset: u64,
+            fn_sym: u32,
+            ordinal: u64
+        ) -> u32 {
+            transition fn_sym >= 1u32 && ((fn_sym - 1u32) as u64) < catalog.fn_count && ((fn_sym - 1u32) as u64) < |encoding|::MAX_FUNCS && ordinal >= 1 {
+                false -> 0u32,
+                true -> {
+                    let function_index: u64 = (fn_sym - 1u32) as u64;
+                    let c_start: u64 = catalog.fn_clause_start[function_index] as u64;
+                    let c_count: u64 = catalog.fn_clause_count[function_index] as u64;
+                    transition ordinal <= c_count && c_start <= 3200 && (ordinal - 1) < 3200 - c_start {
+                        false -> 0u32,
+                        true -> {
+                            let clause_idx: u64 = c_start + (ordinal - 1);
+                            transition clause_idx < 3200 {
+                                false -> 0u32,
+                                true -> {
+                                    let t_start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
+                                    let t_count: u64 = catalog.clause_tmpl_count[clause_idx] as u64;
+                                    let body: u64 = catalog.clause_body[clause_idx] as u64;
+                                    transition t_count >= 2 && t_count <= 256 && t_start <= |encoding|::MAX_TEMPLATES && t_count <= |encoding|::MAX_TEMPLATES - t_start
+                                            && body >= 1 && body <= t_count {
+                                        false -> 0u32,
+                                        true -> {
+                                            mutable env_lo: [u64; 64];
+                                            mutable env_hi: [u64; 64];
+                                            let env_ok: bool = build_clause_env_hashes(
+                                                catalog,
+                                                req,
+                                                index_buffer,
+                                                mut_layout,
+                                                function_index,
+                                                left_offset,
+                                                @mutable env_lo[..],
+                                                @mutable env_hi[..]
+                                            );
+                                            transition env_ok {
+                                                false -> 0u32,
+                                                true -> {
+                                                    mutable tmpl_lo: [u64; 256];
+                                                    mutable tmpl_hi: [u64; 256];
+                                                    let eval_ok: bool = eval_tmpl_hashes(
+                                                        catalog,
+                                                        t_start,
+                                                        t_count,
+                                                        0,
+                                                        @env_lo[..],
+                                                        @env_hi[..],
+                                                        @mutable tmpl_lo[..],
+                                                        @mutable tmpl_hi[..]
+                                                    );
+                                                    let body_idx: u64 = body - 1;
+                                                    transition eval_ok && body_idx < 256 {
+                                                        false -> 0u32,
+                                                        true -> {
+                                                            let orig_lo: u64 = tmpl_lo[body_idx];
+                                                            let orig_hi: u64 = tmpl_hi[body_idx];
+                                                            find_diff_tmpl(@tmpl_lo[..], @tmpl_hi[..], t_count, body, orig_lo, orig_hi, 0)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_diff_tmpl(
+            t_lo: @[u64],
+            t_hi: @[u64],
+            t_count: u64,
+            body: u64,
+            orig_lo: u64,
+            orig_hi: u64,
+            index: u64
+        ) -> u32
+            requires index <= t_count && t_count <= 256 && t_count <= t_lo.length && t_count <= t_hi.length
+            terminates by t_count - index {
+            transition index < t_count {
+                false -> 0u32,
+                true ->
+                    match index + 1 != body && (t_lo[index] != orig_lo || t_hi[index] != orig_hi) {
+                        true -> (index + 1) as u32,
+                        false -> find_diff_tmpl(t_lo, t_hi, t_count, body, orig_lo, orig_hi, index + 1)
+                    }
+            }
+        }
+
+        machine find_theory_body_offset(
+            req: @[u8],
+            theory_off: u64,
+            theory_bytes: u64,
+            target_fn: u32,
+            target_ord: u64
+        ) -> u64 {
+            transition theory_bytes >= 12 && theory_bytes <= 1048576 && target_fn >= 1u32 && theory_off <= req.length && theory_bytes <= req.length - theory_off {
+                false -> 0,
+                true -> {
+                    let th: @[u8] = req[theory_off..(theory_off + theory_bytes)];
+                    let ctor_count: u64 = req_word(th, 8) as u64;
+                    let after_ctors: u64 = skip_gth1_records(th, 12, ctor_count, 0);
+                    transition after_ctors > 0 && after_ctors <= th.length && th.length - after_ctors >= 4 {
+                        false -> 0,
+                        true -> {
+                            let fn_count: u64 = req_word(th, after_ctors) as u64;
+                            transition ((target_fn - 1u32) as u64) < fn_count {
+                                false -> 0,
+                                true -> {
+                                    let function_offset: u64 = skip_gth1_records(th, after_ctors + 4, (target_fn - 1u32) as u64, 0);
+                                    transition function_offset > 0 && function_offset <= th.length && th.length - function_offset >= 12 {
+                                        false -> 0,
+                                        true -> {
+                                            let argc: u64 = req_word(th, function_offset + 8) as u64;
+                                            transition argc <= 256 {
+                                                false -> 0,
+                                                true -> {
+                                                    let child_clause_offset: u64 = function_offset + 4 + (4 * (4 + argc));
+                                                    transition child_clause_offset <= th.length && th.length - child_clause_offset >= 4 {
+                                                        false -> 0,
+                                                        true -> {
+                                                            let c_count: u64 = req_word(th, child_clause_offset) as u64;
+                                                            transition target_ord >= 1 && target_ord <= c_count {
+                                                                false -> 0,
+                                                                true -> {
+                                                                    let congruence_offset: u64 = skip_gth1_records(
+                                                                        th,
+                                                                        child_clause_offset + 4,
+                                                                        target_ord - 1,
+                                                                        0
+                                                                    );
+                                                                    transition congruence_offset > 0 && congruence_offset <= th.length && th.length - congruence_offset >= 4 {
+                                                                        false -> 0,
+                                                                        true -> {
+                                                                            let clen: u64 = req_word(th, congruence_offset) as u64;
+                                                                            transition clen >= 1 && clen <= 262144 {
+                                                                                false -> 0,
+                                                                                true -> {
+                                                                                    let body_off: u64 = congruence_offset + (4 * clen);
+                                                                                    match body_off <= th.length && th.length - body_off >= 4 {
+                                                                                        true -> body_off,
+                                                                                        false -> 0
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine skip_gth1_records(
+            th: @[u8],
+            position: u64,
+            count: u64,
+            index: u64
+        ) -> u64
+            requires position <= th.length && th.length <= 1048576 && index <= count
+            ensures result <= th.length && result <= 1048576
+            terminates by count - index {
+            transition index < count {
+                false -> position,
+                true -> {
+                    transition th.length >= 4 && position <= th.length - 4 {
+                        false -> 0,
+                        true -> {
+                            let rlen: u64 = req_word(th, position) as u64;
+                            transition rlen <= 262144 && 4 + (rlen * 4) <= th.length - position {
+                                false -> 0,
+                                true -> skip_gth1_records(th, position + 4 + (rlen * 4), count, index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_wrong_case_mutation(
+        catalog: @|encoding|::TheoryCatalog,
+        req: @[u8],
+        index_buffer: @[u8],
+        mut_layout: MutLayout
+    ) -> MutPatchSpec {
+        let limit: u64 = match mut_layout.proof_count < UNFOLD_SCAN_LIMIT {
+            true -> mut_layout.proof_count,
+            false -> UNFOLD_SCAN_LIMIT
+        };
+        scan(catalog, req, index_buffer, mut_layout, 0, limit)
+
+        machine scan(
+            catalog: @|encoding|::TheoryCatalog,
+            req: @[u8],
+            index_buffer: @[u8],
+            mut_layout: MutLayout,
+            index: u64,
+            limit: u64
+        ) -> MutPatchSpec
+            requires index <= limit
+            terminates by limit - index {
+            transition index < limit {
+                false -> MutPatchSpec { .. },
+                true -> {
+                    let proof_offset: u64 = proof_off(index_buffer, index);
+                    let rule: u32 = req_word(req, proof_offset + OFF_RULE);
+                    match rule == 5u32 {
+                        false -> scan(catalog, req, index_buffer, mut_layout, index + 1, limit),
+                        true -> {
+                            let left_ref: u32 = req_word(req, proof_offset + OFF_LEFT);
+                            let left_offset: u64 = term_off(index_buffer, mut_layout, left_ref);
+                            let fn_sym: u32 = req_word(req, left_offset + OFF_SYMBOL);
+                            let ordinal: u64 = req_word(req, proof_offset + OFF_FIELD) as u64;
+                            let rep_ord: u32 = check_wrong_case(catalog, fn_sym, ordinal);
+                            transition rep_ord >= 1u32 {
+                                true ->
+                                    MutPatchSpec {
+                                        ok: true,
+                                        kind: 1,
+                                        patch_off: proof_offset + OFF_FIELD,
+                                        patch_val: rep_ord,
+                                        extra_count: 0,
+                                        extra_w0: 0u32,
+                                        extra_w1: 0u32,
+                                        extra_w2: 0u32,
+                                        extra_w3: 0u32,
+                                        exp_tag: 0x01u8,
+                                        exp_code: MUT_CLAUSE,
+                                        exp_coord: proof_offset + OFF_FIELD
+                                    },
+                                false -> scan(catalog, req, index_buffer, mut_layout, index + 1, limit)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_wrong_case(
+            catalog: @|encoding|::TheoryCatalog,
+            fn_sym: u32,
+            ordinal: u64
+        ) -> u32 {
+            transition fn_sym >= 1u32 && ((fn_sym - 1u32) as u64) < catalog.fn_count && ((fn_sym - 1u32) as u64) < |encoding|::MAX_FUNCS && ordinal >= 1 {
+                false -> 0u32,
+                true -> {
+                    let function_index: u64 = (fn_sym - 1u32) as u64;
+                    let mode: u32 = catalog.fn_mode[function_index];
+                    let c_start: u64 = catalog.fn_clause_start[function_index] as u64;
+                    let c_count: u64 = catalog.fn_clause_count[function_index] as u64;
+                    transition mode == 1u32 && c_count > 1 && ordinal <= c_count && c_start <= 3200 && c_count <= 3200 - c_start {
+                        false -> 0u32,
+                        true -> {
+                            let rep_ord: u64 = (ordinal % c_count) + 1;
+                            let orig_idx: u64 = c_start + (ordinal - 1);
+                            let rep_idx: u64 = c_start + (rep_ord - 1);
+                            transition orig_idx < 3200 && rep_idx < 3200 {
+                                false -> 0u32,
+                                true -> {
+                                    let orig_ctor: u32 = catalog.clause_ctor[orig_idx];
+                                    let rep_ctor: u32 = catalog.clause_ctor[rep_idx];
+                                    match rep_ctor != orig_ctor && rep_ord <= 0xFFFFFFFFu64 {
+                                        true -> rep_ord as u32,
+                                        false -> 0u32
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_substitution_mutation(
+        catalog: @|encoding|::TheoryCatalog,
+        req: @[u8],
+        index_buffer: @mutable [u8],
+        mut_layout: MutLayout
+    ) -> MutPatchSpec {
+        let limit: u64 = match mut_layout.proof_count < UNFOLD_SCAN_LIMIT {
+            true -> mut_layout.proof_count,
+            false -> UNFOLD_SCAN_LIMIT
+        };
+        mutable unfold_rows: [u64; 400];
+        let u_count: u64 = collect_first_400_unfolds(req, index_buffer, limit, 0, 0, @mutable unfold_rows);
+        scan_pairs(catalog, req, index_buffer, mut_layout, 0, limit, @unfold_rows, u_count)
+
+        machine collect_first_400_unfolds(
+            req: @[u8],
+            index_buffer: @[u8],
+            limit: u64,
+            index: u64,
+            collected: u64,
+            out: @mutable [u64; 400]
+        ) -> u64
+            requires index <= limit && collected <= 400
+            ensures result <= 400
+            terminates by limit - index {
+            transition index < limit && collected < 400 {
+                false -> collected,
+                true -> {
+                    let proof_offset: u64 = proof_off(index_buffer, index);
+                    match req_word(req, proof_offset + OFF_RULE) == 5u32 {
+                        true -> {
+                            out[collected] = index;
+                            collect_first_400_unfolds(req, index_buffer, limit, index + 1, collected + 1, out)
+                        },
+                        false -> collect_first_400_unfolds(req, index_buffer, limit, index + 1, collected, out)
+                    }
+                }
+            }
+        }
+
+        machine scan_pairs(
+            catalog: @|encoding|::TheoryCatalog,
+            req: @[u8],
+            index_buffer: @mutable [u8],
+            mut_layout: MutLayout,
+            index: u64,
+            limit: u64,
+            unfold_rows: @[u64; 400],
+            u_count: u64
+        ) -> MutPatchSpec
+            requires index <= limit && u_count <= 400
+            terminates by limit - index {
+            transition index < limit {
+                false -> MutPatchSpec { .. },
+                true -> {
+                    let proof_offset: u64 = proof_off(index_buffer, index);
+                    match req_word(req, proof_offset + OFF_RULE) == 5u32 {
+                        false -> scan_pairs(catalog, req, index_buffer, mut_layout, index + 1, limit, unfold_rows, u_count),
+                        true -> {
+                            let left_ref: u32 = req_word(req, proof_offset + OFF_LEFT);
+                            let left_offset: u64 = term_off(index_buffer, mut_layout, left_ref);
+                            let fn_sym: u32 = req_word(req, left_offset + OFF_SYMBOL);
+                            let ordinal: u64 = req_word(req, proof_offset + OFF_FIELD) as u64;
+                            let cand_ref: u32 = find_sibling_cand(
+                                catalog,
+                                req,
+                                index_buffer,
+                                mut_layout,
+                                index,
+                                left_offset,
+                                fn_sym,
+                                ordinal,
+                                unfold_rows,
+                                u_count
+                            );
+                            transition cand_ref >= 1u32 {
+                                true ->
+                                    MutPatchSpec {
+                                        ok: true,
+                                        kind: 1,
+                                        patch_off: proof_offset + OFF_LEFT,
+                                        patch_val: cand_ref,
+                                        extra_count: 0,
+                                        extra_w0: 0u32,
+                                        extra_w1: 0u32,
+                                        extra_w2: 0u32,
+                                        extra_w3: 0u32,
+                                        exp_tag: 0x01u8,
+                                        exp_code: MUT_DERIVATION,
+                                        exp_coord: proof_offset + OFF_RIGHT
+                                    },
+                                false -> scan_pairs(catalog, req, index_buffer, mut_layout, index + 1, limit, unfold_rows, u_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_sibling_cand(
+            catalog: @|encoding|::TheoryCatalog,
+            req: @[u8],
+            index_buffer: @mutable [u8],
+            mut_layout: MutLayout,
+            current_idx: u64,
+            left_offset: u64,
+            fn_sym: u32,
+            ordinal: u64,
+            unfold_rows: @[u64; 400],
+            u_count: u64
+        ) -> u32
+            requires u_count <= 400 {
+            transition fn_sym >= 1u32 && ((fn_sym - 1u32) as u64) < catalog.fn_count && ((fn_sym - 1u32) as u64) < |encoding|::MAX_FUNCS && ordinal >= 1 {
+                false -> 0u32,
+                true -> {
+                    let function_index: u64 = (fn_sym - 1u32) as u64;
+                    let mode: u32 = catalog.fn_mode[function_index];
+                    let selected: u64 = catalog.fn_selected[function_index] as u64;
+                    let c_start: u64 = catalog.fn_clause_start[function_index] as u64;
+                    let c_count: u64 = catalog.fn_clause_count[function_index] as u64;
+                    transition ordinal <= c_count && c_start <= 3200 && (ordinal - 1) < 3200 - c_start {
+                        false -> 0u32,
+                        true -> {
+                            let clause_idx: u64 = c_start + (ordinal - 1);
+                            transition clause_idx < 3200 {
+                                false -> 0u32,
+                                true -> {
+                                    let clause_ctor: u32 = catalog.clause_ctor[clause_idx];
+                                    let t_start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
+                                    let t_count: u64 = catalog.clause_tmpl_count[clause_idx] as u64;
+                                    let body: u64 = catalog.clause_body[clause_idx] as u64;
+                                    transition t_count >= 1 && t_count <= 256 && t_start <= |encoding|::MAX_TEMPLATES && t_count <= |encoding|::MAX_TEMPLATES - t_start
+                                            && body >= 1 && body <= t_count {
+                                        false -> 0u32,
+                                        true -> {
+                                            mutable env_lo: [u64; 64];
+                                            mutable env_hi: [u64; 64];
+                                            let env_ok: bool = build_clause_env_hashes(
+                                                catalog,
+                                                req,
+                                                index_buffer,
+                                                mut_layout,
+                                                function_index,
+                                                left_offset,
+                                                @mutable env_lo[..],
+                                                @mutable env_hi[..]
+                                            );
+                                            transition env_ok {
+                                                false -> 0u32,
+                                                true -> {
+                                                    mutable tmpl_lo: [u64; 256];
+                                                    mutable tmpl_hi: [u64; 256];
+                                                    let eval_ok: bool = eval_tmpl_hashes(
+                                                        catalog,
+                                                        t_start,
+                                                        t_count,
+                                                        0,
+                                                        @env_lo[..],
+                                                        @env_hi[..],
+                                                        @mutable tmpl_lo[..],
+                                                        @mutable tmpl_hi[..]
+                                                    );
+                                                    let body_idx: u64 = body - 1;
+                                                    transition eval_ok && body_idx < 256 {
+                                                        false -> 0u32,
+                                                        true -> {
+                                                            let orig_lo: u64 = tmpl_lo[body_idx];
+                                                            let orig_hi: u64 = tmpl_hi[body_idx];
+                                                            check_siblings(
+                                                                catalog,
+                                                                req,
+                                                                index_buffer,
+                                                                mut_layout,
+                                                                current_idx,
+                                                                function_index,
+                                                                fn_sym,
+                                                                mode,
+                                                                selected,
+                                                                clause_ctor,
+                                                                t_start,
+                                                                t_count,
+                                                                body,
+                                                                orig_lo,
+                                                                orig_hi,
+                                                                unfold_rows,
+                                                                u_count,
+                                                                0
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine check_siblings(
+            catalog: @|encoding|::TheoryCatalog,
+            req: @[u8],
+            index_buffer: @mutable [u8],
+            mut_layout: MutLayout,
+            current_idx: u64,
+            function_index: u64,
+            fn_sym: u32,
+            mode: u32,
+            selected: u64,
+            clause_ctor: u32,
+            t_start: u64,
+            t_count: u64,
+            body: u64,
+            orig_lo: u64,
+            orig_hi: u64,
+            unfold_rows: @[u64; 400],
+            u_count: u64,
+            position: u64
+        ) -> u32
+            requires function_index < |encoding|::MAX_FUNCS
+                && u_count <= 400
+                && position <= u_count
+                && t_count >= 1
+                && t_count <= 256
+                && t_start <= |encoding|::MAX_TEMPLATES
+                && t_count <= |encoding|::MAX_TEMPLATES - t_start
+                && body >= 1
+                && body <= t_count
+            terminates by u_count - position {
+            transition position < u_count {
+                false -> 0u32,
+                true -> {
+                    let other_idx: u64 = unfold_rows[position];
+                    match other_idx == current_idx {
+                        true ->
+                            check_siblings(
+                                catalog,
+                                req,
+                                index_buffer,
+                                mut_layout,
+                                current_idx,
+                                function_index,
+                                fn_sym,
+                                mode,
+                                selected,
+                                clause_ctor,
+                                t_start,
+                                t_count,
+                                body,
+                                orig_lo,
+                                orig_hi,
+                                unfold_rows,
+                                u_count,
+                                position + 1
+                            ),
+                        false -> {
+                            let o_poff: u64 = proof_off(index_buffer, other_idx);
+                            let cand_ref: u32 = req_word(req, o_poff + OFF_LEFT);
+                            let congruence_offset: u64 = term_off(index_buffer, mut_layout, cand_ref);
+                            let c_tag: u32 = req_word(req, congruence_offset + 4);
+                            let c_sym: u32 = req_word(req, congruence_offset + OFF_SYMBOL);
+                            let c_argc: u64 = req_word(req, congruence_offset + OFF_ARGC) as u64;
+                            let sel_ok: bool = match mode == 1u32 {
+                                false -> true,
+                                true ->
+                                    match selected < c_argc && selected < 32 {
+                                        false -> false,
+                                        true -> {
+                                            let sel_ref: u32 = req_word(req, congruence_offset + 16 + (selected * 4));
+                                            let selected_offset: u64 = term_off(index_buffer, mut_layout, sel_ref);
+                                            req_word(req, selected_offset + OFF_SYMBOL) == clause_ctor
+                                        }
+                                    }
+                            };
+                            match c_tag == 2u32 && c_sym == fn_sym && sel_ok {
+                                false ->
+                                    check_siblings(
+                                        catalog,
+                                        req,
+                                        index_buffer,
+                                        mut_layout,
+                                        current_idx,
+                                        function_index,
+                                        fn_sym,
+                                        mode,
+                                        selected,
+                                        clause_ctor,
+                                        t_start,
+                                        t_count,
+                                        body,
+                                        orig_lo,
+                                        orig_hi,
+                                        unfold_rows,
+                                        u_count,
+                                        position + 1
+                                    ),
+                                true -> {
+                                    mutable env_lo: [u64; 64];
+                                    mutable env_hi: [u64; 64];
+                                    let env_ok: bool = build_clause_env_hashes(
+                                        catalog,
+                                        req,
+                                        index_buffer,
+                                        mut_layout,
+                                        function_index,
+                                        congruence_offset,
+                                        @mutable env_lo[..],
+                                        @mutable env_hi[..]
+                                    );
+                                    match env_ok {
+                                        false ->
+                                            check_siblings(
+                                                catalog,
+                                                req,
+                                                index_buffer,
+                                                mut_layout,
+                                                current_idx,
+                                                function_index,
+                                                fn_sym,
+                                                mode,
+                                                selected,
+                                                clause_ctor,
+                                                t_start,
+                                                t_count,
+                                                body,
+                                                orig_lo,
+                                                orig_hi,
+                                                unfold_rows,
+                                                u_count,
+                                                position + 1
+                                            ),
+                                        true -> {
+                                            mutable tmpl_lo: [u64; 256];
+                                            mutable tmpl_hi: [u64; 256];
+                                            let eval_ok: bool = eval_tmpl_hashes(
+                                                catalog,
+                                                t_start,
+                                                t_count,
+                                                0,
+                                                @env_lo[..],
+                                                @env_hi[..],
+                                                @mutable tmpl_lo[..],
+                                                @mutable tmpl_hi[..]
+                                            );
+                                            match eval_ok && (tmpl_lo[body - 1] != orig_lo || tmpl_hi[body - 1] != orig_hi) {
+                                                true -> cand_ref,
+                                                false ->
+                                                    match eval_ok {
+                                                        false -> 0u32,
+                                                        true ->
+                                                            check_siblings(
+                                                                catalog,
+                                                                req,
+                                                                index_buffer,
+                                                                mut_layout,
+                                                                current_idx,
+                                                                function_index,
+                                                                fn_sym,
+                                                                mode,
+                                                                selected,
+                                                                clause_ctor,
+                                                                t_start,
+                                                                t_count,
+                                                                body,
+                                                                orig_lo,
+                                                                orig_hi,
+                                                                unfold_rows,
+                                                                u_count,
+                                                                position + 1
+                                                            )
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_instance_root_mutation(
+        catalog: @|encoding|::TheoryCatalog,
+        req: @[u8],
+        index_buffer: @[u8],
+        mut_layout: MutLayout,
+        row_idx: u64
+    ) -> MutPatchSpec {
+        transition row_idx < mut_layout.proof_count {
+            false -> MutPatchSpec { .. },
+            true -> {
+                let proof_offset: u64 = proof_off(index_buffer, row_idx);
+                let right_ref: u32 = req_word(req, proof_offset + OFF_RIGHT);
+                let right_offset: u64 = term_off(index_buffer, mut_layout, right_ref);
+                let r_tag: u32 = req_word(req, right_offset + 4);
+                let r_sym: u32 = req_word(req, right_offset + OFF_SYMBOL);
+                let r_argc: u32 = req_word(req, right_offset + OFF_ARGC);
+                let rep_sym: u32 = find_alternative_symbol(catalog, r_tag, r_sym, r_argc);
+                transition right_offset > 0 && rep_sym >= 1u32 {
+                    false -> MutPatchSpec { .. },
+                    true -> {
+                        mutable cite_idx: u64 = 0;
+                        mutable cite_field: u64 = 0;
+                        let found_cite: bool = find_first_citing_row(
+                            req,
+                            index_buffer,
+                            mut_layout.proof_count,
+                            right_ref,
+                            0,
+                            @mutable cite_idx,
+                            @mutable cite_field
+                        );
+                        transition found_cite && cite_idx < mut_layout.proof_count && cite_field <= 64 {
+                            false -> MutPatchSpec { .. },
+                            true -> {
+                                let cite_poff: u64 = proof_off(index_buffer, cite_idx);
+                                MutPatchSpec {
+                                    ok: true,
+                                    kind: 1,
+                                    patch_off: right_offset + OFF_SYMBOL,
+                                    patch_val: rep_sym,
+                                    extra_count: 0,
+                                    extra_w0: 0u32,
+                                    extra_w1: 0u32,
+                                    extra_w2: 0u32,
+                                    extra_w3: 0u32,
+                                    exp_tag: 0x01u8,
+                                    exp_code: MUT_DERIVATION,
+                                    exp_coord: cite_poff + cite_field
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_alternative_symbol(
+            catalog: @|encoding|::TheoryCatalog,
+            tag: u32,
+            symbol: u32,
+            argc: u32
+        ) -> u32 {
+            transition symbol >= 1u32 && (tag == 1u32 || tag == 2u32) {
+                false -> 0u32,
+                true -> {
+                    let count: u64 = match tag == 1u32 {
+                        true -> catalog.ctor_count,
+                        false -> catalog.fn_count
+                    };
+                    let want_sort: u32 = match tag == 1u32 {
+                        true ->
+                            match ((symbol - 1u32) as u64) < |encoding|::MAX_CTORS {
+                                true -> catalog.ctor_sort[(symbol - 1u32) as u64],
+                                false -> 0u32
+                            },
+                        false ->
+                            match ((symbol - 1u32) as u64) < |encoding|::MAX_FUNCS {
+                                true -> catalog.fn_result[(symbol - 1u32) as u64],
+                                false -> 0u32
+                            }
+                    };
+                    transition count <= 512 {
+                        true -> search_alt(catalog, tag, symbol, argc, want_sort, count, 0, 0u32),
+                        false -> 0u32
+                    }
+                }
+            }
+
+            machine search_alt(
+                catalog: @|encoding|::TheoryCatalog,
+                tag: u32,
+                symbol: u32,
+                argc: u32,
+                want_sort: u32,
+                count: u64,
+                index: u64,
+                fallback: u32
+            ) -> u32
+                requires index <= count && count <= 512
+                terminates by count - index {
+                transition index < count {
+                    false -> fallback,
+                    true -> {
+                        let cand_id: u32 = (index + 1) as u32;
+                        let cand_argc: u32 = match tag == 1u32 {
+                            true -> catalog.ctor_arity[index],
+                            false ->
+                                match index < |encoding|::MAX_FUNCS {
+                                    true -> catalog.fn_argc[index],
+                                    false -> 999u32
+                                }
+                        };
+                        let cand_sort: u32 = match tag == 1u32 {
+                            true -> catalog.ctor_sort[index],
+                            false ->
+                                match index < |encoding|::MAX_FUNCS {
+                                    true -> catalog.fn_result[index],
+                                    false -> 0u32
+                                }
+                        };
+                        match cand_id != symbol && cand_argc == argc {
+                            false -> search_alt(catalog, tag, symbol, argc, want_sort, count, index + 1, fallback),
+                            true ->
+                                match cand_sort != want_sort {
+                                    true -> cand_id,
+                                    false -> search_alt(catalog, tag, symbol, argc, want_sort, count, index + 1, cand_id)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_first_citing_row(
+            req: @[u8],
+            index_buffer: @[u8],
+            total: u64,
+            target_ref: u32,
+            index: u64,
+            out_idx: @mutable u64,
+            out_field: @mutable u64
+        ) -> bool
+            requires index <= total
+            terminates by total - index {
+            transition index < total {
+                false -> false,
+                true -> {
+                    let proof_offset: u64 = proof_off(index_buffer, index);
+                    match req_word(req, proof_offset + OFF_RIGHT) == target_ref {
+                        true -> {
+                            $out_idx = index;
+                            $out_field = OFF_RIGHT;
+                            true
+                        },
+                        false ->
+                            match req_word(req, proof_offset + OFF_LEFT) == target_ref {
+                                true -> {
+                                    $out_idx = index;
+                                    $out_field = OFF_LEFT;
+                                    true
+                                },
+                                false -> find_first_citing_row(req, index_buffer, total, target_ref, index + 1, out_idx, out_field)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_clause_env_hashes(
+        catalog: @|encoding|::TheoryCatalog,
+        req: @[u8],
+        index_buffer: @mutable [u8],
+        mut_layout: MutLayout,
+        function_index: u64,
+        app_off: u64,
+        env_lo: @mutable [u64],
+        env_hi: @mutable [u64]
+    ) -> bool
+        requires function_index < |encoding|::MAX_FUNCS && env_lo.length >= 64 && env_hi.length >= 64 {
+        let mode: u32 = catalog.fn_mode[function_index];
+        let selected: u64 = catalog.fn_selected[function_index] as u64;
+        transition app_off > 0 && app_off <= 0xFFFFFFFFu64 {
+            false -> false,
+            true -> {
+                let argc: u64 = req_word(req, app_off + OFF_ARGC) as u64;
+                transition argc <= 32 {
+                    false -> false,
+                    true ->
+                        match mode == 0u32 {
+                            true -> copy_arg_hashes(req, index_buffer, mut_layout, app_off + 16, argc, 999u64, 0, env_lo, env_hi),
+                            false -> {
+                                transition selected < argc {
+                                    false -> false,
+                                    true -> {
+                                        let ok_args: bool = copy_arg_hashes(req, index_buffer, mut_layout, app_off + 16, argc, selected, 0, env_lo, env_hi);
+                                        let sel_ref: u32 = req_word(req, app_off + 16 + (selected * 4));
+                                        let selected_offset: u64 = term_off(index_buffer, mut_layout, sel_ref);
+                                        transition ok_args && selected_offset > 0 && selected_offset <= 0xFFFFFFFFu64 {
+                                            false -> false,
+                                            true -> {
+                                                let c_argc: u64 = req_word(req, selected_offset + OFF_ARGC) as u64;
+                                                transition argc + c_argc <= 64 {
+                                                    false -> false,
+                                                    true ->
+                                                        copy_sel_child_hashes(
+                                                            req,
+                                                            index_buffer,
+                                                            mut_layout,
+                                                            selected_offset + 16,
+                                                            argc,
+                                                            c_argc,
+                                                            0,
+                                                            env_lo,
+                                                            env_hi
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+
+        machine copy_arg_hashes(
+            req: @[u8],
+            index_buffer: @mutable [u8],
+            mut_layout: MutLayout,
+            base_off: u64,
+            argc: u64,
+            skip: u64,
+            index: u64,
+            env_lo: @mutable [u64],
+            env_hi: @mutable [u64]
+        ) -> bool
+            requires base_off <= 0x100000010u64 && argc <= 32 && index <= argc && env_lo.length >= 64 && env_hi.length >= 64
+            terminates by argc - index {
+            transition index < argc {
+                false -> true,
+                true -> {
+                    match index == skip {
+                        true -> {
+                            env_lo[index] = 0;
+                            env_hi[index] = 0;
+                            copy_arg_hashes(req, index_buffer, mut_layout, base_off, argc, skip, index + 1, env_lo, env_hi)
+                        },
+                        false -> {
+                            let cref: u32 = req_word(req, base_off + (index * 4));
+                            let ok_h: bool = ensure_ground_hash(req, index_buffer, mut_layout, cref);
+                            transition ok_h && cref >= 1u32 && (cref as u64) <= MUT_MAX_TOTAL_TERMS {
+                                false -> false,
+                                true -> {
+                                    env_lo[index] = mut_get(index_buffer, MUT_OFF_HASH_LO, (cref - 1u32) as u64) as u64;
+                                    env_hi[index] = mut_get(index_buffer, MUT_OFF_HASH_HI, (cref - 1u32) as u64) as u64;
+                                    copy_arg_hashes(req, index_buffer, mut_layout, base_off, argc, skip, index + 1, env_lo, env_hi)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine copy_sel_child_hashes(
+            req: @[u8],
+            index_buffer: @mutable [u8],
+            mut_layout: MutLayout,
+            base_off: u64,
+            env_base: u64,
+            c_argc: u64,
+            index: u64,
+            env_lo: @mutable [u64],
+            env_hi: @mutable [u64]
+        ) -> bool
+            requires base_off <= 0x100000010u64
+                && env_base <= 64
+                && c_argc <= 64
+                && c_argc <= 64 - env_base
+                && index <= c_argc
+                && env_lo.length >= 64
+                && env_hi.length >= 64
+            terminates by c_argc - index {
+            transition index < c_argc {
+                false -> true,
+                true -> {
+                    let cref: u32 = req_word(req, base_off + (index * 4));
+                    let ok_h: bool = ensure_ground_hash(req, index_buffer, mut_layout, cref);
+                    transition ok_h && cref >= 1u32 && (cref as u64) <= MUT_MAX_TOTAL_TERMS {
+                        false -> false,
+                        true -> {
+                            env_lo[env_base + index] = mut_get(index_buffer, MUT_OFF_HASH_LO, (cref - 1u32) as u64) as u64;
+                            env_hi[env_base + index] = mut_get(index_buffer, MUT_OFF_HASH_HI, (cref - 1u32) as u64) as u64;
+                            copy_sel_child_hashes(req, index_buffer, mut_layout, base_off, env_base, c_argc, index + 1, env_lo, env_hi)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine eval_tmpl_hashes(
+        catalog: @|encoding|::TheoryCatalog,
+        t_start: u64,
+        t_count: u64,
+        offset: u64,
+        env_lo: @[u64],
+        env_hi: @[u64],
+        tmpl_lo: @mutable [u64],
+        tmpl_hi: @mutable [u64]
+    ) -> bool
+        requires offset <= t_count
+            && t_count <= 256
+            && t_start <= |encoding|::MAX_TEMPLATES
+            && t_count <= |encoding|::MAX_TEMPLATES - t_start
+            && env_lo.length >= 64
+            && env_hi.length >= 64
+            && tmpl_lo.length >= 256
+            && tmpl_hi.length >= 256
+        terminates by t_count - offset {
+        transition offset < t_count {
+            false -> true,
+            true -> {
+                let ti: u64 = t_start + offset;
+                let tag: u32 = catalog.tmpl_tag[ti];
+                let sym: u32 = catalog.tmpl_sym[ti];
+                match tag == 0u32 {
+                    true -> {
+                        let slot: u64 = sym as u64;
+                        transition slot < 64 {
+                            true -> {
+                                tmpl_lo[offset] = env_lo[slot];
+                                tmpl_hi[offset] = env_hi[slot];
+                                eval_tmpl_hashes(catalog, t_start, t_count, offset + 1, env_lo, env_hi, tmpl_lo, tmpl_hi)
+                            },
+                            false -> false
+                        }
+                    },
+                    false -> {
+                        let cs: u64 = catalog.tmpl_child_start[ti] as u64;
+                        let cc: u64 = catalog.tmpl_child_count[ti] as u64;
+                        let head_hash: u64 = mix_tuple_head(tag, sym, cc);
+                        mutable mix_overflow: bool = false;
+                        let mixed_hash: u64 = mix_tmpl_children(catalog, cs, cc, 0, offset, tmpl_lo, tmpl_hi, head_hash, @mutable mix_overflow);
+                        transition mix_overflow {
+                            true -> false,
+                            false -> {
+                                tmpl_lo[offset] = mixed_hash & 0xFFFFFFFFu64;
+                                tmpl_hi[offset] = (mixed_hash >> 32) & 0xFFFFFFFFu64;
+                                eval_tmpl_hashes(catalog, t_start, t_count, offset + 1, env_lo, env_hi, tmpl_lo, tmpl_hi)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine mix_tmpl_children(
+            catalog: @|encoding|::TheoryCatalog,
+            cs: u64,
+            cc: u64,
+            index: u64,
+            built_count: u64,
+            tmpl_lo: @[u64],
+            tmpl_hi: @[u64],
+            acc: u64,
+            overflow: @mutable bool
+        ) -> u64
+            requires index <= cc && built_count <= 256 && tmpl_lo.length >= 256 && tmpl_hi.length >= 256
+            terminates by cc - index {
+            transition index < cc {
+                false -> acc,
+                true -> {
+                    transition cs <= |encoding|::MAX_TEMPLATE_CHILDREN && index < |encoding|::MAX_TEMPLATE_CHILDREN - cs {
+                        false -> {
+                            $overflow = true;
+                            0
+                        },
+                        true -> {
+                            let ref_id: u64 = catalog.tmpl_children[cs + index] as u64;
+                            transition ref_id >= 1 && ref_id <= built_count && ref_id <= 256 {
+                                false -> {
+                                    $overflow = true;
+                                    0
+                                },
+                                true -> {
+                                    let next_acc: u64 = mix64_pair(acc, tmpl_lo[ref_id - 1], tmpl_hi[ref_id - 1]);
+                                    mix_tmpl_children(catalog, cs, cc, index + 1, built_count, tmpl_lo, tmpl_hi, next_acc, overflow)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine ensure_ground_hash(
+        req: @[u8],
+        index_buffer: @mutable [u8],
+        mut_layout: MutLayout,
+        root_ref: u32
+    ) -> bool {
+        transition mut_layout.owner_count <= MUT_MAX_OWNERS && mut_layout.witness_count <= MUT_MAX_WITNESSES && root_ref >= 1u32 && (root_ref as u64) <= mut_layout.owner_count + mut_layout.witness_count
+                && (root_ref as u64) <= MUT_MAX_TOTAL_TERMS {
+            false -> false,
+            true -> {
+                mutable hash_overflow: bool = false;
+                let already_done: u32 = mut_get_checked(index_buffer, MUT_OFF_HASH_DONE, (root_ref - 1u32) as u64, @mutable hash_overflow);
+                transition !hash_overflow && already_done == 1u32 {
+                    true -> true,
+                    false -> {
+                        transition hash_overflow {
+                            true -> false,
+                            false -> {
+                                mut_set2(index_buffer, MUT_OFF_STACK, 0, root_ref, @mutable hash_overflow);
+                                let dfs_ok: bool = !hash_overflow && dfs_hash(req, index_buffer, mut_layout, 1, 16777216u64, @mutable hash_overflow);
+                                dfs_ok && !hash_overflow
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine dfs_hash(
+            req: @[u8],
+            index_buffer: @mutable [u8],
+            mut_layout: MutLayout,
+            sp: u64,
+            budget: u64,
+            overflow: @mutable bool
+        ) -> bool
+            terminates by budget {
+            transition budget > 0 && !$overflow {
+                false -> false,
+                true -> {
+                    transition sp > 0 {
+                        false -> true,
+                        true -> {
+                            let current_term: u32 = mut_get_checked(index_buffer, MUT_OFF_STACK, sp - 1, overflow);
+                            transition !$overflow && current_term >= 1u32 && (current_term as u64) <= MUT_MAX_TOTAL_TERMS {
+                                false -> false,
+                                true -> {
+                                    let current_term_idx: u64 = (current_term - 1u32) as u64;
+                                    let done_flag: u32 = mut_get_checked(index_buffer, MUT_OFF_HASH_DONE, current_term_idx, overflow);
+                                    transition $overflow {
+                                        true -> false,
+                                        false ->
+                                            match done_flag == 1u32 {
+                                                true -> dfs_hash(req, index_buffer, mut_layout, sp - 1, budget - 1, overflow),
+                                                false -> {
+                                                    let toff: u64 = term_off(index_buffer, mut_layout, current_term);
+                                                    let tag: u32 = req_word(req, toff + 4);
+                                                    let sym: u32 = req_word(req, toff + OFF_SYMBOL);
+                                                    let argc: u64 = req_word(req, toff + OFF_ARGC) as u64;
+                                                    transition toff > 0 && argc <= 32 {
+                                                        false -> false,
+                                                        true -> {
+                                                            let missing_child: u32 = find_undone_child(req, index_buffer, toff + 16, argc, 0, overflow);
+                                                            transition $overflow {
+                                                                true -> false,
+                                                                false ->
+                                                                    match missing_child != 0u32 {
+                                                                        true -> {
+                                                                            transition sp < MUT_STACK_WORDS {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    mut_set2(index_buffer, MUT_OFF_STACK, sp, missing_child, overflow);
+                                                                                    dfs_hash(req, index_buffer, mut_layout, sp + 1, budget - 1, overflow)
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            let head_hash: u64 = mix_tuple_head(tag, sym, argc);
+                                                                            let mixed_hash: u64 = hash_done_children(
+                                                                                req,
+                                                                                index_buffer,
+                                                                                toff + 16,
+                                                                                argc,
+                                                                                0,
+                                                                                head_hash,
+                                                                                overflow
+                                                                            );
+                                                                            mut_set2(
+                                                                                index_buffer,
+                                                                                MUT_OFF_HASH_LO,
+                                                                                current_term_idx,
+                                                                                (mixed_hash & 0xFFFFFFFFu64) as u32,
+                                                                                overflow
+                                                                            );
+                                                                            mut_set2(
+                                                                                index_buffer,
+                                                                                MUT_OFF_HASH_HI,
+                                                                                current_term_idx,
+                                                                                ((mixed_hash >> 32) & 0xFFFFFFFFu64) as u32,
+                                                                                overflow
+                                                                            );
+                                                                            mut_set2(index_buffer, MUT_OFF_HASH_DONE, current_term_idx, 1u32, overflow);
+                                                                            dfs_hash(req, index_buffer, mut_layout, sp - 1, budget - 1, overflow)
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_undone_child(
+            req: @[u8],
+            index_buffer: @[u8],
+            base_off: u64,
+            argc: u64,
+            index: u64,
+            overflow: @mutable bool
+        ) -> u32
+            requires base_off <= 0x100000010u64 && argc <= 64 && index <= argc
+            terminates by argc - index {
+            transition index < argc && !$overflow {
+                false -> 0u32,
+                true -> {
+                    let cref: u32 = req_word(req, base_off + (index * 4));
+                    transition cref >= 1u32 && (cref as u64) <= MUT_MAX_TOTAL_TERMS {
+                        false -> {
+                            $overflow = true;
+                            0u32
+                        },
+                        true -> {
+                            let done_flag: u32 = mut_get_checked(index_buffer, MUT_OFF_HASH_DONE, (cref - 1u32) as u64, overflow);
+                            transition !$overflow && done_flag != 1u32 {
+                                true -> cref,
+                                false -> find_undone_child(req, index_buffer, base_off, argc, index + 1, overflow)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine hash_done_children(
+            req: @[u8],
+            index_buffer: @[u8],
+            base_off: u64,
+            argc: u64,
+            index: u64,
+            acc: u64,
+            overflow: @mutable bool
+        ) -> u64
+            requires base_off <= 0x100000010u64 && argc <= 64 && index <= argc
+            terminates by argc - index {
+            transition index < argc && !$overflow {
+                false -> acc,
+                true -> {
+                    let cref: u32 = req_word(req, base_off + (index * 4));
+                    transition cref >= 1u32 && (cref as u64) <= MUT_MAX_TOTAL_TERMS {
+                        false -> {
+                            $overflow = true;
+                            acc
+                        },
+                        true -> {
+                            let child_term_idx: u64 = (cref - 1u32) as u64;
+                            let low_val: u64 = mut_get_checked(index_buffer, MUT_OFF_HASH_LO, child_term_idx, overflow) as u64;
+                            let high_val: u64 = mut_get_checked(index_buffer, MUT_OFF_HASH_HI, child_term_idx, overflow) as u64;
+                            let next_acc: u64 = mix64_pair(acc, low_val, high_val);
+                            hash_done_children(req, index_buffer, base_off, argc, index + 1, next_acc, overflow)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine mix_tuple_head(
+        tag: u32,
+        sym: u32,
+        argc: u64
+    ) -> u64 {
+        let head_hash0: u64 = mix64_u32(14695981039346656037u64, tag);
+        let head_hash1: u64 = mix64_u32(head_hash0, sym);
+        let argc32: u32 = match argc <= 0xFFFFFFFFu64 {
+            true -> argc as u32,
+            false -> 0u32
+        };
+        mix64_u32(head_hash1, argc32)
+    }
+
+    machine mix64_u32(
+        hash_acc: u64,
+        word_value: u32
+    ) -> u64 {
+        let word_u64: u64 = word_value as u64;
+        let step0: u64 = (hash_acc ^ (word_u64 & 0xFFu64)) *% 1099511628211u64;
+        let step1: u64 = (step0 ^ ((word_u64 >> 8) & 0xFFu64)) *% 1099511628211u64;
+        let step2: u64 = (step1 ^ ((word_u64 >> 16) & 0xFFu64)) *% 1099511628211u64;
+        (step2 ^ ((word_u64 >> 24) & 0xFFu64)) *% 1099511628211u64
+    }
+
+    machine mix64_pair(
+        hash_acc: u64,
+        low_word: u64,
+        high_word: u64
+    ) -> u64 {
+        let step0: u64 = mix64_u32(hash_acc, (low_word & 0xFFFFFFFFu64) as u32);
+        let step1: u64 = mix64_u32(step0, ((low_word >> 32) & 0xFFFFFFFFu64) as u32);
+        let step2: u64 = mix64_u32(step1, (high_word & 0xFFFFFFFFu64) as u32);
+        mix64_u32(step2, ((high_word >> 32) & 0xFFFFFFFFu64) as u32)
+    }
+
+    machine find_first_rule(
+        req: @[u8],
+        index_buffer: @[u8],
+        total: u64,
+        want_rule: u32,
+        index: u64
+    ) -> u64
+        requires index <= total
+        ensures result <= total
+        terminates by total - index {
+        transition index < total {
+            false -> total,
+            true -> {
+                let proof_offset: u64 = proof_off(index_buffer, index);
+                match req_word(req, proof_offset + OFF_RULE) == want_rule {
+                    true -> index,
+                    false -> find_first_rule(req, index_buffer, total, want_rule, index + 1)
+                }
+            }
+        }
+    }
+
+    machine find_last_rule(
+        req: @[u8],
+        index_buffer: @[u8],
+        total: u64,
+        want_rule: u32
+    ) -> u64 {
+        step_back(req, index_buffer, total, want_rule, total)
+
+        machine step_back(
+            req: @[u8],
+            index_buffer: @[u8],
+            total: u64,
+            want_rule: u32,
+            remaining_rows: u64
+        ) -> u64
+            requires remaining_rows <= total
+            terminates by remaining_rows {
+            transition remaining_rows == 0 {
+                true -> total,
+                false -> {
+                    let row_index: u64 = remaining_rows - 1;
+                    let proof_offset: u64 = proof_off(index_buffer, row_index);
+                    match req_word(req, proof_offset + OFF_RULE) == want_rule {
+                        true -> row_index,
+                        false -> step_back(req, index_buffer, total, want_rule, row_index)
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_diff_left_row(
+        req: @[u8],
+        index_buffer: @[u8],
+        limit: u64,
+        claimed_left: u32,
+        index: u64
+    ) -> u32
+        requires index <= limit
+        terminates by limit - index {
+        transition index < limit {
+            false -> 0u32,
+            true -> {
+                let proof_offset: u64 = proof_off(index_buffer, index);
+                match req_word(req, proof_offset + OFF_LEFT) != claimed_left && index + 1 <= 0xFFFFFFFFu64 {
+                    true -> (index + 1) as u32,
+                    false -> find_diff_left_row(req, index_buffer, limit, claimed_left, index + 1)
+                }
+            }
+        }
+    }
+
+    machine term_sort_of(
+        catalog: @|encoding|::TheoryCatalog,
+        req: @[u8],
+        index_buffer: @[u8],
+        mut_layout: MutLayout,
+        term_ref: u32
+    ) -> u32 {
+        let toff: u64 = term_off(index_buffer, mut_layout, term_ref);
+        transition toff > 0 {
+            false -> 0u32,
+            true -> {
+                let tag: u32 = req_word(req, toff + 4);
+                let sym: u32 = req_word(req, toff + OFF_SYMBOL);
+                transition sym >= 1u32 {
+                    false -> 0u32,
+                    true -> {
+                        let sidx: u64 = (sym - 1u32) as u64;
+                        match tag == 1u32 {
+                            true ->
+                                match sidx < |encoding|::MAX_CTORS {
+                                    true -> catalog.ctor_sort[sidx],
+                                    false -> 0u32
+                                },
+                            false ->
+                                match sidx < |encoding|::MAX_FUNCS {
+                                    true -> catalog.fn_result[sidx],
+                                    false -> 0u32
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_same_sort_other(
+        catalog: @|encoding|::TheoryCatalog,
+        req: @[u8],
+        index_buffer: @[u8],
+        mut_layout: MutLayout,
+        avoid_ref: u32,
+        want_sort: u32
+    ) -> u32 {
+        transition mut_layout.owner_count <= MUT_MAX_OWNERS && mut_layout.witness_count <= MUT_MAX_WITNESSES {
+            false -> 0u32,
+            true -> {
+                let total: u64 = mut_layout.owner_count + mut_layout.witness_count;
+                transition total >= 1 && total <= 0xFFFFFFFFu64 {
+                    true -> scan_terms(catalog, req, index_buffer, mut_layout, avoid_ref, want_sort, total, 1),
+                    false -> 0u32
+                }
+            }
+        }
+
+        machine scan_terms(
+            catalog: @|encoding|::TheoryCatalog,
+            req: @[u8],
+            index_buffer: @[u8],
+            mut_layout: MutLayout,
+            avoid_ref: u32,
+            want_sort: u32,
+            total: u64,
+            current_ref: u64
+        ) -> u32
+            requires current_ref >= 1 && current_ref <= total && total <= 0xFFFFFFFFu64
+            terminates by total - current_ref {
+            transition current_ref < total {
+                false -> 0u32,
+                true -> {
+                    let ref_u32: u32 = current_ref as u32;
+                    match ref_u32 != avoid_ref && term_sort_of(catalog, req, index_buffer, mut_layout, ref_u32) == want_sort {
+                        true -> ref_u32,
+                        false -> scan_terms(catalog, req, index_buffer, mut_layout, avoid_ref, want_sort, total, current_ref + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine req_word(
+        req: @[u8],
+        offset: u64
+    ) -> u32 {
+        transition req.length >= 4 && offset <= req.length - 4 {
+            true -> |wire_mod|::read_u32_le(req, offset),
+            false -> 0u32
+        }
+    }
+
+    machine proof_off(
+        index_buffer: @[u8],
+        index: u64
+    ) -> u64
+        ensures result <= 0xFFFFFFFFu64 {
+        mut_get(index_buffer, MUT_OFF_PROOF, index) as u64
+    }
+
+    machine term_off(
+        index_buffer: @[u8],
+        mut_layout: MutLayout,
+        term_ref: u32
+    ) -> u64
+        ensures result <= 0xFFFFFFFFu64 {
+        transition term_ref >= 1u32 {
+            false -> 0,
+            true -> {
+                let term_ref_u64: u64 = term_ref as u64;
+                match term_ref_u64 <= mut_layout.owner_count {
+                    true -> mut_get(index_buffer, MUT_OFF_OWNER, term_ref_u64 - 1) as u64,
+                    false -> {
+                        let witness_index: u64 = term_ref_u64 - mut_layout.owner_count - 1;
+                        match witness_index < mut_layout.witness_count {
+                            true -> mut_get(index_buffer, MUT_OFF_WITNESS, witness_index) as u64,
+                            false -> 0
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine mut_get(
+        buffer: @[u8],
+        base: u64,
+        offset: u64
+    ) -> u32 {
+        transition base <= 536870911u64 && offset <= 536870911u64 {
+            false -> 0u32,
+            true -> {
+                let word_idx: u64 = base + offset;
+                transition word_idx <= 536870911u64 {
+                    false -> 0u32,
+                    true -> {
+                        let body_offset: u64 = word_idx * 4;
+                        transition buffer.length >= 4 && body_offset <= buffer.length - 4 {
+                            true -> |wire_mod|::read_u32_le(buffer, body_offset),
+                            false -> 0u32
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine mut_get_checked(
+        buffer: @[u8],
+        base: u64,
+        offset: u64,
+        overflow: @mutable bool
+    ) -> u32 {
+        transition base <= 536870911u64 && offset <= 536870911u64 {
+            false -> {
+                $overflow = true;
+                0u32
+            },
+            true -> {
+                let word_idx: u64 = base + offset;
+                transition word_idx <= 536870911u64 {
+                    false -> {
+                        $overflow = true;
+                        0u32
+                    },
+                    true -> {
+                        let body_offset: u64 = word_idx * 4;
+                        transition buffer.length >= 4 && body_offset <= buffer.length - 4 {
+                            true -> |wire_mod|::read_u32_le(buffer, body_offset),
+                            false -> {
+                                $overflow = true;
+                                0u32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine mut_set2(
+        buffer: @mutable [u8],
+        base: u64,
+        offset: u64,
+        value: u32,
+        overflow: @mutable bool
+    ) {
+        transition base <= 536870911u64 && offset <= 536870911u64 {
+            false -> {
+                $overflow = true;
+            },
+            true -> {
+                let word_idx: u64 = base + offset;
+                transition word_idx <= 536870911u64 {
+                    false -> {
+                        $overflow = true;
+                    },
+                    true -> {
+                        match |wire_mod|::patch_u32_le(buffer, word_idx * 4, value) {
+                            true -> {},
+                            false -> {
+                                $overflow = true;
+                            }
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    machine zero_idx_words(
+        buffer: @mutable [u8],
+        base: u64,
+        index: u64,
+        count: u64,
+        overflow: @mutable bool
+    )
+        requires index <= count
+        terminates by count - index {
+        transition index < count && !$overflow {
+            false -> {},
+            true -> {
+                mut_set2(buffer, base, index, 0u32, overflow);
+                zero_idx_words(buffer, base, index + 1, count, overflow)
+            }
+        }
+    }
+}

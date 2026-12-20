@@ -1,0 +1,391 @@
+// Literal byte comparison examples distinguishing nibble priority and unsigned ordering.
+
+use literal_rows.omg;
+use ordering_proofs.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const ORDERING_BYTES_CASE_COUNT: u64 = 22;
+
+public machine ordering_bytes_case_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "ordering_byte_zero_equal",
+        1 -> "ordering_byte_maximum_equal",
+        2 -> "ordering_byte_varied_equal",
+        3 -> "ordering_byte_zero_maximum",
+        4 -> "ordering_byte_maximum_zero",
+        5 -> "ordering_byte_high_dominates_less",
+        6 -> "ordering_byte_high_dominates_less_wrong_answer",
+        7 -> "ordering_byte_high_dominates_less_missing_normalization",
+        8 -> "ordering_byte_high_dominates_less_swapped_premises",
+        9 -> "ordering_byte_high_dominates_less_missing_congruence",
+        10 -> "ordering_byte_high_dominates_less_wrong_owner_root",
+        11 -> "ordering_byte_high_dominates_greater",
+        12 -> "ordering_byte_low_fallback_less",
+        13 -> "ordering_byte_low_fallback_greater",
+        14 -> "ordering_byte_unsigned_high_bit",
+        15 -> "ordering_byte_unsigned_high_bit_wrong_answer",
+        16 -> "ordering_byte_unsigned_high_bit_missing_normalization",
+        17 -> "ordering_byte_unsigned_high_bit_swapped_premises",
+        18 -> "ordering_byte_unsigned_high_bit_missing_congruence",
+        19 -> "ordering_byte_unsigned_high_bit_wrong_owner_root",
+        20 -> "ordering_byte_below_high_bit",
+        21 -> "ordering_byte_adjacent_maximum",
+        _ -> ""
+    }
+}
+
+machine byte_case_left(
+    base_idx: u64
+) -> u64 {
+    match base_idx {
+        0 -> 0,
+        1 -> 255,
+        2 -> 165,
+        3 -> 0,
+        4 -> 255,
+        5 -> 31,
+        6 -> 32,
+        7 -> 160,
+        8 -> 175,
+        9 -> 128,
+        10 -> 127,
+        11 -> 254,
+        _ -> 0
+    }
+}
+
+machine byte_case_right(
+    base_idx: u64
+) -> u64 {
+    match base_idx {
+        0 -> 0,
+        1 -> 255,
+        2 -> 165,
+        3 -> 255,
+        4 -> 0,
+        5 -> 32,
+        6 -> 31,
+        7 -> 175,
+        8 -> 160,
+        9 -> 127,
+        10 -> 128,
+        11 -> 255,
+        _ -> 0
+    }
+}
+
+machine byte_case_expected_kind(
+    base_idx: u64
+) -> u64 {
+    match base_idx {
+        0 -> 1,
+        1 -> 1,
+        2 -> 1,
+        3 -> 0,
+        4 -> 2,
+        5 -> 0,
+        6 -> 2,
+        7 -> 0,
+        8 -> 2,
+        9 -> 2,
+        10 -> 0,
+        11 -> 0,
+        _ -> 1
+    }
+}
+
+public machine build_ordering_bytes_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    transition index < ORDERING_BYTES_CASE_COUNT {
+        false -> {
+            request_state.overflow = true;
+            expected_state.overflow = true;
+        },
+        true -> run_valid_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state)
+    }
+
+    machine run_valid_case(
+        index: u64,
+        definitions: @[u8],
+        request_buffer: @mutable [u8],
+        request_state: @mutable |wire_mod|::ByteBufferState,
+        expected_buffer: @mutable [u8],
+        expected_state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires index < ORDERING_BYTES_CASE_COUNT {
+        let base_idx: u64 = match index {
+            0 -> 0,
+            1 -> 1,
+            2 -> 2,
+            3 -> 3,
+            4 -> 4,
+            5 -> 5,
+            6 -> 5,
+            7 -> 5,
+            8 -> 5,
+            9 -> 5,
+            10 -> 5,
+            11 -> 6,
+            12 -> 7,
+            13 -> 8,
+            14 -> 9,
+            15 -> 9,
+            16 -> 9,
+            17 -> 9,
+            18 -> 9,
+            19 -> 9,
+            20 -> 10,
+            _ -> 11
+        };
+        let mut_kind: u64 = match index >= 6 && index <= 10 {
+            true -> index - 5,
+            false ->
+                match index >= 15 && index <= 19 {
+                    true -> index - 14,
+                    false -> 0
+                }
+        };
+
+        let left: u64 = byte_case_left(base_idx);
+        let right: u64 = byte_case_right(base_idx);
+        let expected: u64 = byte_case_expected_kind(base_idx);
+        transition left < 256 && right < 256 {
+            false -> {
+                request_state.overflow = true;
+                expected_state.overflow = true;
+            },
+            true -> {
+                mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
+                |literal_rows|::reset_literal_rows(@mutable rows);
+                let markers: |ordering_proofs|::ByteMarkers = |ordering_proofs|::append_byte_rows(@mutable rows, left, right);
+                let result_term: u32 = |literal_rows|::intern_term0(@mutable rows, 1u32, |ordering_proofs|::ordering_ctor(expected));
+
+                match mut_kind {
+                    0 ->
+                        |ordering_proofs|::emit_diagnostic_envelope(
+                            definitions,
+                            @rows,
+                            markers.call_term,
+                            result_term,
+                            markers.work,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        ),
+                    1 -> {
+                        let wrong_kind: u64 = match expected == 0 {
+                            true -> 2,
+                            false -> 0
+                        };
+                        let wrong: u32 = |literal_rows|::intern_term0(@mutable rows, 1u32, |ordering_proofs|::ordering_ctor(wrong_kind));
+                        let rep: [u32; 4] = [
+                            5u32,
+                            markers.normalized,
+                            wrong,
+                            |ordering_proofs|::choice_clause(markers.high_order)
+                        ];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.call_term,
+                            result_term,
+                            markers.selection as u64,
+                            @rep[..],
+                            12u64,
+                            12u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    2 -> {
+                        let rep: [u32; 4] = [
+                            5u32,
+                            markers.choice,
+                            result_term,
+                            |ordering_proofs|::choice_clause(markers.high_order)
+                        ];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.call_term,
+                            result_term,
+                            markers.selection as u64,
+                            @rep[..],
+                            16u64,
+                            10u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    3 -> {
+                        let rep: [u32; 6] = [
+                            4u32,
+                            markers.choice,
+                            markers.normalized,
+                            2u32,
+                            markers.low_proof,
+                            markers.high_proof
+                        ];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.call_term,
+                            result_term,
+                            markers.congruence as u64,
+                            @rep[..],
+                            20u64,
+                            12u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    4 -> {
+                        let rep: [u32; 3] = [1u32, markers.choice, markers.normalized];
+                        |ordering_proofs|::emit_mutated_envelope(
+                            definitions,
+                            @mutable rows,
+                            markers.call_term,
+                            result_term,
+                            markers.congruence as u64,
+                            @rep[..],
+                            12u64,
+                            12u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    5 -> {
+                        let wrong_kind: u64 = match expected == 0 {
+                            true -> 2,
+                            false -> 0
+                        };
+                        let wrong: u32 = |literal_rows|::intern_term0(@mutable rows, 1u32, |ordering_proofs|::ordering_ctor(wrong_kind));
+                        // Keep final proof unchanged, fail at proof_start + prefix_bytes(final - 1) + 12.
+                        emit_wrong_owner_envelope(
+                            definitions,
+                            @rows,
+                            markers.call_term,
+                            wrong,
+                            markers.final_proof as u64,
+                            request_buffer,
+                            request_state,
+                            expected_buffer,
+                            expected_state
+                        );
+                    },
+                    _ -> {
+                        request_state.overflow = true;
+                        expected_state.overflow = true;
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_wrong_owner_envelope(
+        definitions: @[u8],
+        rows: @|literal_rows|::LiteralRows,
+        left_root: u32,
+        right_root: u32,
+        final_1based: u64,
+        request_buffer: @mutable [u8],
+        request_state: @mutable |wire_mod|::ByteBufferState,
+        expected_buffer: @mutable [u8],
+        expected_state: @mutable |wire_mod|::ByteBufferState
+    ) {
+        let prefix_bytes: u64 = sum_prefix_before(rows, final_1based, 0, 0);
+        let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+        let theory_start: u64 = request_state.length;
+        |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+        let theory_bytes: u64 = match request_state.length >= theory_start {
+            true -> request_state.length - theory_start,
+            false -> {
+                request_state.overflow = true;
+                0
+            }
+        };
+
+        let prop_start: u64 = request_state.length;
+        |literal_rows|::write_terms_into_proposition(rows, left_root, right_root, request_buffer, request_state);
+        let prop_bytes: u64 = match request_state.length >= prop_start {
+            true -> request_state.length - prop_start,
+            false -> {
+                request_state.overflow = true;
+                0
+            }
+        };
+
+        let cert_start: u64 = request_state.length;
+        |literal_rows|::write_plain_proofs_into_certificate(rows, request_buffer, request_state);
+        let cert_bytes: u64 = match request_state.length >= cert_start {
+            true -> request_state.length - cert_start,
+            false -> {
+                request_state.overflow = true;
+                0
+            }
+        };
+
+        let definitions_ok: bool = definitions.length <= 16777216;
+        let prop_ok: bool = prop_bytes <= 16777216;
+        let prefix_ok: bool = prefix_bytes <= 16777216;
+        let definitions_bytes: u64 = match definitions_ok {
+            true -> definitions.length,
+            false -> 0
+        };
+        let bounded_prop_bytes: u64 = match prop_ok {
+            true -> prop_bytes,
+            false -> 0
+        };
+        let bounded_prefix_bytes: u64 = match prefix_ok {
+            true -> prefix_bytes,
+            false -> 0
+        };
+        let coordinate: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12 + bounded_prefix_bytes + 12;
+        |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+
+        transition !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && prefix_ok {
+            false -> {
+                request_state.overflow = true;
+                expected_state.overflow = true;
+            },
+            true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, coordinate, 0u64, 0u64)
+        }
+
+        machine sum_prefix_before(
+            rows: @|literal_rows|::LiteralRows,
+            final_1based: u64,
+            position: u64,
+            accum: u64
+        ) -> u64
+            requires position <= |literal_rows|::LIT_MAX_PROOFS
+            terminates by |literal_rows|::LIT_MAX_PROOFS - position {
+            transition final_1based >= 1 && position < final_1based - 1 && position < rows.proof_count && position < |literal_rows|::LIT_MAX_PROOFS {
+                false -> accum,
+                true -> {
+                    let words: u64 = rows.proof_lengths[position] as u64;
+                    transition words <= 4096 && accum <= 16777216 {
+                        false -> 0xFFFFFFFFFFFFFFFFu64,
+                        true -> sum_prefix_before(rows, final_1based, position + 1, accum + 4 + (words * 4))
+                    }
+                }
+            }
+        }
+    }
+}

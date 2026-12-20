@@ -212,10 +212,10 @@ operand dispatch, counted emission, and
 `encode(Source, source_limit, output_limit)` returning `RInvalid`, `RExhausted`,
 or `RSuccess`. Every clause uses ordinary constructor matching with backward
 dependencies and no input reads.
-`tests/bootstrap/proofs/beta-encoding-theory/emit_gamma.py` generates
-`definitions/encoding/` from
-`tests/bootstrap/proofs/beta-encoding-theory/encoding.py` using checked-in
-literal emitters, matching the independent package byte-for-byte.
+`tests/bootstrap/proofs/beta-encoding-theory/runner/main.omg --emit-gamma`
+(`theory/emit_gamma.omg`) generates `definitions/encoding/` from
+`tests/bootstrap/proofs/beta-encoding-theory/theory/encoding.omg` using
+checked-in literal emitters, matching the independent package byte-for-byte.
 
 A complete theory is not a complete certificate: the owner must still fix the
 raw source and tape, reconstruct the proposition, and verify an explicit proof

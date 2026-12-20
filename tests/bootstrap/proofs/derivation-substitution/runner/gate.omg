@@ -1,0 +1,327 @@
+// Compose exact whole sources and compare authored diagnostic bytes.
+
+use {derivation_substitution_fixtures}/fixtures.omg as fixtures_mod;
+use {proofs_support}/deep_stack.omg as stack_mod;
+use {proofs_support}/derivation_gate.omg as gate_mod;
+use {proofs_support}/wire.omg as wire_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine main()
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+    match |gate_mod|::read_argument_dynamic(1u64) {
+        |gate_mod|::ArgumentDynamicOutcome::Ok { buffer as temp_buffer } -> {
+            mutable live_temp: |stack_mod|::DynamicBuffer = move temp_buffer;
+            match |gate_mod|::read_argument_dynamic(2u64) {
+                |gate_mod|::ArgumentDynamicOutcome::Ok { buffer as gate_buffer } -> {
+                    mutable live_gate: |stack_mod|::DynamicBuffer = move gate_buffer;
+                    let temp_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_temp.arena.storage);
+                    let gate_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_gate.arena.storage);
+                    let exit_code: i32 = match |gate_mod|::check_no_extra_argument(3u64) {
+                        false -> {
+                            |stderr|::ErrorConsole::write_line("usage: derivation_substitution_gate PREPARED_DIRECTORY [GATE_DIRECTORY]");
+                            2
+                        },
+                        true ->
+                            match live_temp.length > 0 && live_temp.length <= temp_slice.length && live_gate.length > 0 && live_gate.length <= gate_slice.length {
+                                true -> blocks? run_gate(temp_slice[0..live_temp.length], gate_slice[0..live_gate.length]),
+                                false -> 2
+                            }
+                    };
+                    |stack_mod|::release_dynamic_buffer(move live_gate);
+                    |stack_mod|::release_dynamic_buffer(move live_temp);
+                    |proc_exit|::ProcessExit::exit_process(exit_code);
+                },
+                |gate_mod|::ArgumentDynamicOutcome::End -> {
+                    let temp_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_temp.arena.storage);
+                    let exit_code: i32 = match live_temp.length > 0 && live_temp.length <= temp_slice.length {
+                        true -> blocks? run_gate(temp_slice[0..live_temp.length], "tests/bootstrap/proofs/derivation-substitution"),
+                        false -> 2
+                    };
+                    |stack_mod|::release_dynamic_buffer(move live_temp);
+                    |proc_exit|::ProcessExit::exit_process(exit_code);
+                },
+                |gate_mod|::ArgumentDynamicOutcome::Failed -> {
+                    |stack_mod|::release_dynamic_buffer(move live_temp);
+                    |stderr|::ErrorConsole::write_line("usage: derivation_substitution_gate PREPARED_DIRECTORY [GATE_DIRECTORY]");
+                    |proc_exit|::ProcessExit::exit_process(2);
+                }
+            }
+        },
+        |gate_mod|::ArgumentDynamicOutcome::End -> {
+            |stderr|::ErrorConsole::write_line("usage: derivation_substitution_gate PREPARED_DIRECTORY [GATE_DIRECTORY]");
+            |proc_exit|::ProcessExit::exit_process(2);
+        },
+        |gate_mod|::ArgumentDynamicOutcome::Failed -> {
+            |stderr|::ErrorConsole::write_line("usage: derivation_substitution_gate PREPARED_DIRECTORY [GATE_DIRECTORY]");
+            |proc_exit|::ProcessExit::exit_process(2);
+        }
+    }
+}
+
+machine run_gate(
+    temp_dir: @[u8],
+    gate_dir: @[u8]
+) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+    match |gate_mod|::join_path2_dynamic(temp_dir, "implementation.gamma") {
+        |stack_mod|::DynamicBufferOutcome::Failed -> 1,
+        |stack_mod|::DynamicBufferOutcome::Ok { buffer as impl_buffer } -> {
+            mutable live_impl: |stack_mod|::DynamicBuffer = move impl_buffer;
+            match |gate_mod|::join_path2_dynamic(temp_dir, "evaluator") {
+                |stack_mod|::DynamicBufferOutcome::Failed -> {
+                    |stack_mod|::release_dynamic_buffer(move live_impl);
+                    1
+                },
+                |stack_mod|::DynamicBufferOutcome::Ok { buffer as eval_buffer } -> {
+                    mutable live_eval: |stack_mod|::DynamicBuffer = move eval_buffer;
+                    let impl_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_impl.arena.storage);
+                    let eval_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_eval.arena.storage);
+                    let exit_code: i32 = match live_impl.length > 0 && live_impl.length <= impl_slice.length && live_eval.length > 0 && live_eval.length <= eval_slice.length {
+                        false -> 1,
+                        true -> {
+                            let expected_entries: [@[u8]; 9] = [
+                                |fixtures_mod|::entry_name(0),
+                                |fixtures_mod|::entry_name(1),
+                                |fixtures_mod|::entry_name(2),
+                                |fixtures_mod|::entry_name(3),
+                                |fixtures_mod|::entry_name(4),
+                                |fixtures_mod|::entry_name(5),
+                                |fixtures_mod|::entry_name(6),
+                                |fixtures_mod|::entry_name(7),
+                                |fixtures_mod|::entry_name(8)
+                            ];
+                            mutable entry_offsets: [u64; 9];
+                            mutable entry_lengths: [u64; 9];
+                            match blocks? |gate_mod|::prepare_entry_sources_dynamic(
+                                    "Derivation substitution",
+                                    gate_dir,
+                                    impl_slice[0..live_impl.length],
+                                    @expected_entries[..],
+                                    @mutable entry_offsets[..],
+                                    @mutable entry_lengths[..]
+                                ) {
+                                |gate_mod|::PreparedEntriesDynamicOutcome::Failed -> 1,
+                                |gate_mod|::PreparedEntriesDynamicOutcome::Ok { entries_arena as allocated_entries } -> {
+                                    mutable entries_arena: |stack_mod|::ByteArena = move allocated_entries;
+                                    let entries_ro: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@entries_arena.storage);
+                                    let code: i32 = blocks? run_with_request_arena(
+                                        eval_slice[0..live_eval.length],
+                                        entries_ro,
+                                        @entry_offsets[..],
+                                        @entry_lengths[..]
+                                    );
+                                    |stack_mod|::release_byte_arena(move entries_arena);
+                                    code
+                                }
+                            }
+                        }
+                    };
+                    |stack_mod|::release_dynamic_buffer(move live_eval);
+                    |stack_mod|::release_dynamic_buffer(move live_impl);
+                    exit_code
+                }
+            }
+        }
+    }
+
+    machine run_with_request_arena(
+        evaluator_path: @[u8],
+        entries_ro: @[u8],
+        entry_offsets: @[u64],
+        entry_lengths: @[u64]
+    ) -> i32
+        requires entry_offsets.length == 9 && entry_lengths.length == 9
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition |stack_mod|::allocate_secondary_byte_arena(65536u64) {
+            |stack_mod|::SecondaryByteArenaOutcome::Failed -> 1,
+            |stack_mod|::SecondaryByteArenaOutcome::Ok { arena as allocated_request } -> {
+                let cases_ok: bool = blocks? run_cases_loop(0u64, evaluator_path, entries_ro, entry_offsets, entry_lengths, move allocated_request);
+                match cases_ok {
+                    false -> 1,
+                    true -> {
+                        |console|::Console::write_line("Derivation substitution: 59 exact diagnostic vectors passed; no proof verdicts");
+                        0
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_cases_loop(
+        index: u64,
+        evaluator_path: @[u8],
+        entries_buffer: @[u8],
+        entry_offsets: @[u64],
+        entry_lengths: @[u64],
+        req_arena: |stack_mod|::SecondaryByteArena
+    ) -> bool
+        requires index <= |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 9 && entry_lengths.length == 9
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        transition index < |fixtures_mod|::TOTAL_CASES {
+            false -> {
+                |stack_mod|::release_secondary_byte_arena(move req_arena);
+                true
+            },
+            true -> blocks? build_and_invoke_case(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, move req_arena)
+        }
+    }
+
+    machine build_and_invoke_case(
+        index: u64,
+        evaluator_path: @[u8],
+        entries_buffer: @[u8],
+        entry_offsets: @[u64],
+        entry_lengths: @[u64],
+        req_arena: |stack_mod|::SecondaryByteArena
+    ) -> bool
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 9 && entry_lengths.length == 9
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        mutable live_req_arena: |stack_mod|::SecondaryByteArena = move req_arena;
+        let current_cap: u64 = live_req_arena.capacity;
+        let req_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable live_req_arena.storage);
+        mutable exp_buffer: [u8; 128];
+        mutable req_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+        mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+        mutable entry_index: u64 = 99;
+        mutable timeout_secs: u64 = 60;
+        let name: @[u8] = |fixtures_mod|::build_case_by_index(
+            index,
+            req_buffer,
+            @mutable req_state,
+            @mutable exp_buffer[..],
+            @mutable exp_state,
+            @mutable entry_index,
+            @mutable timeout_secs
+        );
+        transition req_state.overflow {
+            true -> {
+                let next_cap: u64 = match current_cap <= 0x7FFFFFFFFFFFFFFFu64 && current_cap > 0 {
+                    true -> current_cap * 2,
+                    false -> 0
+                };
+                transition next_cap > current_cap {
+                    false -> {
+                        |stack_mod|::release_secondary_byte_arena(move live_req_arena);
+                        false
+                    },
+                    true -> {
+                        transition |stack_mod|::grow_secondary_byte_arena(move live_req_arena, 0, next_cap) {
+                            |stack_mod|::SecondaryByteArenaOutcome::Failed -> false,
+                            |stack_mod|::SecondaryByteArenaOutcome::Ok { arena as grown_req } ->
+                                blocks? build_and_invoke_case(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, move grown_req)
+                        }
+                    }
+                }
+            },
+            false -> {
+                transition !exp_state.overflow && req_state.length <= req_buffer.length && exp_state.length <= 128 && entry_index < 9 {
+                    false -> {
+                        |stack_mod|::release_secondary_byte_arena(move live_req_arena);
+                        false
+                    },
+                    true -> {
+                        let source_off: u64 = entry_offsets[entry_index];
+                        let source_len: u64 = entry_lengths[entry_index];
+                        transition source_off <= entries_buffer.length {
+                            false -> {
+                                |stack_mod|::release_secondary_byte_arena(move live_req_arena);
+                                false
+                            },
+                            true -> {
+                                transition source_len <= entries_buffer.length - source_off {
+                                    false -> {
+                                        |stack_mod|::release_secondary_byte_arena(move live_req_arena);
+                                        false
+                                    },
+                                    true -> {
+                                        let ok_case: bool = blocks? invoke_case_slice(
+                                            name,
+                                            evaluator_path,
+                                            entries_buffer,
+                                            source_off,
+                                            source_len,
+                                            req_buffer[0..req_state.length],
+                                            @exp_buffer[0..exp_state.length],
+                                            timeout_secs
+                                        );
+                                        match ok_case {
+                                            false -> {
+                                                |stack_mod|::release_secondary_byte_arena(move live_req_arena);
+                                                false
+                                            },
+                                            true ->
+                                                blocks? run_cases_loop(
+                                                    index + 1,
+                                                    evaluator_path,
+                                                    entries_buffer,
+                                                    entry_offsets,
+                                                    entry_lengths,
+                                                    move live_req_arena
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine invoke_case_slice(
+        name: @[u8],
+        evaluator_path: @[u8],
+        entries_buffer: @[u8],
+        source_off: u64,
+        source_len: u64,
+        request_slice: @[u8],
+        expected_slice: @[u8],
+        timeout_secs: u64
+    ) -> bool
+        requires source_off <= entries_buffer.length && source_len <= entries_buffer.length - source_off
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        blocks? |gate_mod|::verify_and_log_case_dynamic(
+            "Derivation substitution",
+            "comparison",
+            name,
+            evaluator_path,
+            entries_buffer[source_off..(source_off + source_len)],
+            request_slice,
+            expected_slice,
+            timeout_secs
+        )
+    }
+}

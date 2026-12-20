@@ -1,0 +1,385 @@
+// Structural syntax differs from definitional equality and proof validity.
+
+use comparison_wire.omg as cw;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const CASE_COUNT: u64 = 14;
+
+public machine case_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "same_identity",
+        1 -> "distinct_equal_nullary",
+        2 -> "same_identity_composite_shortcut",
+        3 -> "constructor_head_mismatch",
+        4 -> "different_nullary_symbols",
+        5 -> "tag_precedes_same_symbol",
+        6 -> "different_functions_with_equal_bodies",
+        7 -> "identity_application_does_not_reduce",
+        8 -> "format_unfolding_is_not_structural_equality",
+        9 -> "ordered_children_first_mismatch",
+        10 -> "same_head_false_suffix",
+        11 -> "ordered_equal_children",
+        12 -> "two_node_separate_encodings",
+        13 -> "proof_premises_still_unchecked",
+        _ -> ""
+    }
+}
+
+public machine build_case(
+    index: u64,
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buf: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) -> u64 {
+    match index {
+        0 -> {
+            |cw|::push_nat_one_zero_vector(request_buf, request_state, 1u32, 1u32);
+            |cw|::push_compared(expected_buf, expected_state, 1u64, 2u64);
+        },
+        1 -> {
+            build_two_zeros(request_buf, request_state);
+            |cw|::push_compared(expected_buf, expected_state, 1u64, 2u64);
+        },
+        2 -> {
+            build_zero_succ(request_buf, request_state, 2u32, 2u32);
+            |cw|::push_compared(expected_buf, expected_state, 1u64, 2u64);
+        },
+        3 -> {
+            build_zero_succ(request_buf, request_state, 1u32, 2u32);
+            |cw|::push_compared(expected_buf, expected_state, 0u64, 1u64);
+        },
+        4 -> {
+            build_different_nullaries(request_buf, request_state);
+            |cw|::push_compared(expected_buf, expected_state, 0u64, 1u64);
+        },
+        5 -> {
+            build_tag_precedes(request_buf, request_state);
+            |cw|::push_compared(expected_buf, expected_state, 0u64, 1u64);
+        },
+        6 -> {
+            build_different_functions(request_buf, request_state);
+            |cw|::push_compared(expected_buf, expected_state, 0u64, 1u64);
+        },
+        7 -> {
+            build_identity_app(request_buf, request_state);
+            |cw|::push_compared(expected_buf, expected_state, 0u64, 1u64);
+        },
+        8 -> {
+            |wire_mod|::push_format_example_envelope(request_buf, request_state);
+            |cw|::push_compared(expected_buf, expected_state, 0u64, 1u64);
+        },
+        9 -> {
+            build_branching_case(request_buf, request_state, 0);
+            |cw|::push_compared(expected_buf, expected_state, 0u64, 2u64);
+        },
+        10 -> {
+            build_branching_case(request_buf, request_state, 1);
+            |cw|::push_compared(expected_buf, expected_state, 0u64, 4u64);
+        },
+        11 -> {
+            build_branching_case(request_buf, request_state, 2);
+            |cw|::push_compared(expected_buf, expected_state, 1u64, 6u64);
+        },
+        12 -> {
+            build_two_node_separate(request_buf, request_state);
+            |cw|::push_compared(expected_buf, expected_state, 1u64, 4u64);
+        },
+        13 -> {
+            build_proof_premises_unchecked(request_buf, request_state);
+            |cw|::push_compared(expected_buf, expected_state, 1u64, 2u64);
+        },
+        _ -> {}
+    };
+    |cw|::ENTRY_ROOT
+}
+
+machine build_two_zeros(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |cw|::push_nat_theory(request_buf, request_state);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_zero_term(request_buf, request_state);
+    |cw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |wire_mod|::push_certificate_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine build_zero_succ(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    left: u32,
+    right: u32
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |cw|::push_nat_theory(request_buf, request_state);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_record4(request_buf, request_state, 1u32, 2u32, 1u32, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, left);
+    |wire_mod|::push_u32_le(request_buf, request_state, right);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |wire_mod|::push_certificate_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine build_different_nullaries(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_theory_header(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |wire_mod|::push_record2(request_buf, request_state, 1u32, 0u32);
+    |wire_mod|::push_record2(request_buf, request_state, 1u32, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_record3(request_buf, request_state, 1u32, 2u32, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |wire_mod|::push_certificate_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine build_tag_precedes(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_theory_header(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_nat_constructors(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |cw|::push_constant_function(request_buf, request_state);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_record3(request_buf, request_state, 2u32, 1u32, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |wire_mod|::push_certificate_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine build_different_functions(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_theory_header(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_nat_constructors(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_constant_function(request_buf, request_state);
+    |cw|::push_constant_function(request_buf, request_state);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |wire_mod|::push_record3(request_buf, request_state, 2u32, 1u32, 0u32);
+    |wire_mod|::push_record3(request_buf, request_state, 2u32, 2u32, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |wire_mod|::push_certificate_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine build_identity_app(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_theory_header(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_nat_constructors(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |cw|::push_identity_function(request_buf, request_state);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_record4(request_buf, request_state, 2u32, 1u32, 1u32, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |wire_mod|::push_certificate_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine build_branching_case(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    variant: u64
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_theory_header(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 4u32);
+    |cw|::push_nat_constructors(request_buf, request_state);
+    |wire_mod|::push_record2(request_buf, request_state, 1u32, 0u32);
+    |wire_mod|::push_record4(request_buf, request_state, 1u32, 2u32, 1u32, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 4u32);
+    |cw|::push_zero_term(request_buf, request_state);
+    match variant {
+        0 -> {
+            |wire_mod|::push_record3(request_buf, request_state, 1u32, 3u32, 0u32);
+            |wire_mod|::push_record5(request_buf, request_state, 1u32, 4u32, 2u32, 1u32, 2u32);
+            |wire_mod|::push_record5(request_buf, request_state, 1u32, 4u32, 2u32, 2u32, 1u32);
+        },
+        1 -> {
+            |wire_mod|::push_record3(request_buf, request_state, 1u32, 3u32, 0u32);
+            |wire_mod|::push_record5(request_buf, request_state, 1u32, 4u32, 2u32, 1u32, 1u32);
+            |wire_mod|::push_record5(request_buf, request_state, 1u32, 4u32, 2u32, 1u32, 2u32);
+        },
+        _ -> {
+            |cw|::push_zero_term(request_buf, request_state);
+            |wire_mod|::push_record5(request_buf, request_state, 1u32, 4u32, 2u32, 1u32, 2u32);
+            |wire_mod|::push_record5(request_buf, request_state, 1u32, 4u32, 2u32, 2u32, 1u32);
+        }
+    };
+    |wire_mod|::push_u32_le(request_buf, request_state, 3u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 4u32);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |wire_mod|::push_certificate_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine build_two_node_separate(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |cw|::push_nat_theory(request_buf, request_state);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 4u32);
+    |cw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_record4(request_buf, request_state, 1u32, 2u32, 1u32, 1u32);
+    |cw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_record4(request_buf, request_state, 1u32, 2u32, 1u32, 3u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 4u32);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |wire_mod|::push_certificate_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine build_proof_premises_unchecked(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |cw|::push_nat_theory(request_buf, request_state);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |cw|::push_zero_term(request_buf, request_state);
+    |cw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |wire_mod|::push_certificate_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_record4(request_buf, request_state, 2u32, 0u32, 99u32, 999u32);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine span_from(
+    current: u64,
+    start: u64
+) -> u64 {
+    match current >= start {
+        true -> current - start,
+        false -> 0
+    }
+}

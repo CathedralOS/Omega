@@ -1,0 +1,392 @@
+// Bulk reservations share the comparison counter and preserve exact requests.
+
+use substitution_wire.omg as sw;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const CASE_COUNT: u64 = 21;
+
+public machine case_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "invalid_bulk_amount_0",
+        1 -> "invalid_bulk_amount_-1",
+        2 -> "invalid_bulk_amount_2147483648",
+        3 -> "invalid_bulk_amount_-9223372036854775808",
+        4 -> "small_bulk",
+        5 -> "exact_bulk",
+        6 -> "adjacent_bulk",
+        7 -> "maximum_valid_amount",
+        8 -> "bulk_requested_exceeds_u31",
+        9 -> "invalid_amount_before_exhaustion_1",
+        10 -> "invalid_amount_before_exhaustion_2",
+        11 -> "invalid_amount_before_exhaustion_3",
+        12 -> "positive_amount_after_exhaustion",
+        13 -> "exact_unfold_then_adjacent",
+        14 -> "after_variable_before_terminal_resume",
+        15 -> "template_index_bulk_refuses_exact_sum",
+        16 -> "clause_reservation_owns_coordinate",
+        17 -> "invalid_left_before_exhausted_unfold",
+        18 -> "invalid_right_before_exhausted_unfold",
+        19 -> "46484_deep_template",
+        20 -> "shared_template_ground_dags",
+        _ -> ""
+    }
+}
+
+public machine build_case(
+    index: u64,
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buf: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState,
+    out_timeout_secs: @mutable u64
+) -> u64 {
+    $out_timeout_secs = 60u64;
+    match index {
+        0 -> {
+            build_eight_zeros(request_buf, request_state, 1u32, 1u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 11u64, 1u8, 0u64, 0u64);
+            |sw|::ENTRY_BULK
+        },
+        1 -> {
+            build_eight_zeros(request_buf, request_state, 2u32, 1u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 11u64, 1u8, 0u64, 0u64);
+            |sw|::ENTRY_BULK
+        },
+        2 -> {
+            build_eight_zeros(request_buf, request_state, 3u32, 1u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 11u64, 1u8, 0u64, 0u64);
+            |sw|::ENTRY_BULK
+        },
+        3 -> {
+            build_eight_zeros(request_buf, request_state, 8u32, 1u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 11u64, 1u8, 0u64, 0u64);
+            |sw|::ENTRY_BULK
+        },
+        4 -> {
+            build_eight_zeros(request_buf, request_state, 7u32, 1u32);
+            |sw|::push_compared(expected_buf, expected_state, 1u64, 1u64);
+            |sw|::ENTRY_BULK
+        },
+        5 -> {
+            build_eight_zeros(request_buf, request_state, 5u32, 1u32);
+            |sw|::push_compared(expected_buf, expected_state, 1u64, 67108864u64);
+            |sw|::ENTRY_BULK
+        },
+        6 -> {
+            build_eight_zeros(request_buf, request_state, 6u32, 1u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 4u64, 2u8, 67108864u64, 67108865u64);
+            |sw|::ENTRY_BULK
+        },
+        7 -> {
+            build_eight_zeros(request_buf, request_state, 4u32, 1u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 4u64, 2u8, 67108864u64, 2147483647u64);
+            |sw|::ENTRY_BULK
+        },
+        8 -> {
+            build_eight_zeros(request_buf, request_state, 4u32, 3u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 4u64, 2u8, 67108864u64, 2147483648u64);
+            |sw|::ENTRY_BULK
+        },
+        9 -> {
+            build_eight_zeros(request_buf, request_state, 1u32, 2u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 11u64, 1u8, 0u64, 0u64);
+            |sw|::ENTRY_BULK
+        },
+        10 -> {
+            build_eight_zeros(request_buf, request_state, 2u32, 2u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 11u64, 1u8, 0u64, 0u64);
+            |sw|::ENTRY_BULK
+        },
+        11 -> {
+            build_eight_zeros(request_buf, request_state, 3u32, 2u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 11u64, 1u8, 0u64, 0u64);
+            |sw|::ENTRY_BULK
+        },
+        12 -> {
+            build_eight_zeros(request_buf, request_state, 7u32, 2u32);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 4u64, 2u8, 67108864u64, 67108865u64);
+            |sw|::ENTRY_BULK
+        },
+        13 -> {
+            build_budget_owners(request_buf, request_state, 1u32);
+            |sw|::push_compared(expected_buf, expected_state, 1u64, 67108864u64);
+            |sw|::push_failure(expected_buf, expected_state, 907u64, 4u64, 2u8, 67108864u64, 67108865u64);
+            |sw|::ENTRY_BUDGET
+        },
+        14 -> {
+            build_budget_owners(request_buf, request_state, 2u32);
+            |sw|::push_failure(expected_buf, expected_state, 901u64, 4u64, 2u8, 67108864u64, 67108865u64);
+            |sw|::ENTRY_BUDGET
+        },
+        15 -> {
+            build_budget_owners(request_buf, request_state, 3u32);
+            |sw|::push_failure(expected_buf, expected_state, 901u64, 4u64, 2u8, 67108864u64, 67108866u64);
+            |sw|::ENTRY_BUDGET
+        },
+        16 -> {
+            build_budget_owners(request_buf, request_state, 4u32);
+            |sw|::push_failure(expected_buf, expected_state, 903u64, 4u64, 2u8, 67108864u64, 67108865u64);
+            |sw|::ENTRY_BUDGET
+        },
+        17 -> {
+            build_budget_owners(request_buf, request_state, 5u32);
+            |sw|::push_failure(expected_buf, expected_state, 901u64, 9u64, 1u8, 0u64, 0u64);
+            |sw|::ENTRY_BUDGET
+        },
+        18 -> {
+            build_budget_owners(request_buf, request_state, 6u32);
+            |sw|::push_failure(expected_buf, expected_state, 902u64, 9u64, 1u8, 0u64, 0u64);
+            |sw|::ENTRY_BUDGET
+        },
+        19 -> {
+            $out_timeout_secs = 600u64;
+            build_deep_template(request_buf, request_state, 46484u32);
+            |sw|::push_compared(expected_buf, expected_state, 1u64, 139456u64);
+            |sw|::ENTRY_ROOT
+        },
+        20 -> {
+            $out_timeout_secs = 600u64;
+            build_shared_template_dags(request_buf, request_state, 1024u32);
+            |sw|::push_compared(expected_buf, expected_state, 1u64, 5122u64);
+            |sw|::ENTRY_ROOT
+        },
+        _ -> |sw|::ENTRY_ROOT
+    }
+}
+
+machine span_from(
+    current: u64,
+    start: u64
+) -> u64 {
+    match current >= start {
+        true -> current - start,
+        false -> 0
+    }
+}
+
+machine build_eight_zeros(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    left: u32,
+    right: u32
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |sw|::push_default_theory(request_buf, request_state);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 8u32);
+    push_n_zeros(request_buf, request_state, 8);
+    |wire_mod|::push_u32_le(request_buf, request_state, left);
+    |wire_mod|::push_u32_le(request_buf, request_state, right);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |sw|::push_empty_certificate(request_buf, request_state);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+
+    machine push_n_zeros(
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState,
+        remaining: u64
+    )
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                |sw|::push_zero_term(buffer, state);
+                push_n_zeros(buffer, state, remaining - 1)
+            }
+        }
+    }
+}
+
+machine build_budget_owners(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    right: u32
+) {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |sw|::push_default_theory(request_buf, request_state);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 6u32);
+    |sw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_record4(request_buf, request_state, 2u32, 1u32, 1u32, 1u32);
+    |sw|::push_zero_term(request_buf, request_state);
+    |sw|::push_zero_term(request_buf, request_state);
+    |sw|::push_zero_term(request_buf, request_state);
+    |sw|::push_zero_term(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, right);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |sw|::push_empty_certificate(request_buf, request_state);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+}
+
+machine build_deep_template(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    count: u32
+)
+    requires count >= 1u32 && count <= 1000000u32 {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_theory_header(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 2u32);
+    |sw|::push_nat_constructors(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    let function_start: u64 = |wire_mod|::begin_length_prefixed(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    let clause_start: u64 = |wire_mod|::begin_length_prefixed(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, count);
+    |wire_mod|::push_record2(request_buf, request_state, 0u32, 0u32);
+    push_unary_rows(request_buf, request_state, count);
+    |wire_mod|::push_u32_le(request_buf, request_state, count);
+    |wire_mod|::end_nested_record(request_buf, request_state, clause_start);
+    |wire_mod|::end_nested_record(request_buf, request_state, function_start);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, count + 1u32);
+    |sw|::push_zero_term(request_buf, request_state);
+    push_unary_rows(request_buf, request_state, count);
+    |wire_mod|::push_record4(request_buf, request_state, 2u32, 1u32, 1u32, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, count + 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, count);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |sw|::push_empty_certificate(request_buf, request_state);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+
+    machine push_unary_rows(
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState,
+        count: u32
+    )
+        requires count >= 1u32 && count <= 1000000u32 {
+        outer(buffer, state, 1u32, count);
+
+        machine outer(
+            buffer: @mutable [u8],
+            state: @mutable |wire_mod|::ByteBufferState,
+            start: u32,
+            count: u32
+        )
+            requires start >= 1u32 && start <= count && count <= 1000000u32
+            terminates by count - start {
+            transition start < count {
+                false -> {},
+                true -> {
+                    let remaining: u32 = count - start;
+                    let chunk: u32 = match remaining > 256u32 {
+                        true -> 256u32,
+                        false -> remaining
+                    };
+                    inner(buffer, state, start, start + chunk);
+                    outer(buffer, state, start + chunk, count)
+                }
+            }
+        }
+
+        machine inner(
+            buffer: @mutable [u8],
+            state: @mutable |wire_mod|::ByteBufferState,
+            index: u32,
+            end: u32
+        )
+            requires index <= end && end <= 1000000u32
+            terminates by end - index {
+            transition index < end {
+                false -> {},
+                true -> {
+                    |wire_mod|::push_record4(buffer, state, 1u32, 2u32, 1u32, index);
+                    inner(buffer, state, index + 1u32, end)
+                }
+            }
+        }
+    }
+}
+
+machine build_shared_template_dags(
+    request_buf: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    count: u32
+)
+    requires count >= 1u32 && count <= 1000000u32 {
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_theory_header(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 3u32);
+    |sw|::push_nat_constructors(request_buf, request_state);
+    |wire_mod|::push_record4(request_buf, request_state, 1u32, 2u32, 1u32, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    let function_start: u64 = |wire_mod|::begin_length_prefixed(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, 1u32);
+    let clause_start: u64 = |wire_mod|::begin_length_prefixed(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, 0u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, count);
+    |wire_mod|::push_record2(request_buf, request_state, 0u32, 0u32);
+    push_binary_rows(request_buf, request_state, 1u32, count);
+    |wire_mod|::push_u32_le(request_buf, request_state, count);
+    |wire_mod|::end_nested_record(request_buf, request_state, clause_start);
+    |wire_mod|::end_nested_record(request_buf, request_state, function_start);
+    let theory_bytes: u64 = span_from(request_state.length, theory_start);
+
+    let proposition_start: u64 = request_state.length;
+    |wire_mod|::push_proposition_header(request_buf, request_state);
+    |wire_mod|::push_u32_le(request_buf, request_state, count + 1u32);
+    |sw|::push_zero_term(request_buf, request_state);
+    push_binary_rows(request_buf, request_state, 1u32, count);
+    |wire_mod|::push_record4(request_buf, request_state, 2u32, 1u32, 1u32, 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, count + 1u32);
+    |wire_mod|::push_u32_le(request_buf, request_state, count);
+    let proposition_bytes: u64 = span_from(request_state.length, proposition_start);
+
+    let certificate_start: u64 = request_state.length;
+    |sw|::push_empty_certificate(request_buf, request_state);
+    let certificate_bytes: u64 = span_from(request_state.length, certificate_start);
+    |wire_mod|::finish_envelope(request_buf, request_state, envelope_start, theory_bytes, proposition_bytes, certificate_bytes);
+
+    machine push_binary_rows(
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState,
+        index: u32,
+        count: u32
+    )
+        requires index >= 1u32 && index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                |wire_mod|::push_record5(buffer, state, 1u32, 3u32, 2u32, index, index);
+                push_binary_rows(buffer, state, index + 1u32, count)
+            }
+        }
+    }
+}

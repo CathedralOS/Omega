@@ -1,0 +1,3414 @@
+// Generic formed-theory stepper: parses GTH1, interns ground DAG nodes,
+// evaluates & emits explicit proofs iteratively inside a single OS-page arena.
+
+use encoding.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const STEPPER_U32_NONE: u32 = 0xFFFFFFFFu32;
+
+public data StepperLayout [copy] {
+    overflow: bool;
+    max_nodes: u64;
+    max_child_words: u64;
+    hash_cap: u64;
+    max_proofs: u64;
+    max_proof_words: u64;
+    max_stack_words: u64;
+
+    node_count: u64;
+    child_words_used: u64;
+    proof_count: u64;
+    proof_words_used: u64;
+
+    off_node_tag: u64;
+    off_node_sym: u64;
+    off_node_sort: u64;
+    off_node_flags: u64;
+    off_node_child_off: u64;
+    off_node_arity: u64;
+    off_node_ref: u64;
+    off_eval_memo: u64;
+    off_proof_value: u64;
+    off_proof_row: u64;
+    off_refl_row: u64;
+    off_child_words: u64;
+    off_hash_slots: u64;
+    off_proof_off: u64;
+    off_proof_len: u64;
+    off_proof_words: u64;
+    off_stack_words: u64;
+    total_bytes_needed: u64;
+}
+
+public data ProveResult [copy] {
+    ok: bool;
+    value_node: u32;
+    proof_row: u32;
+}
+
+public data EncodeSummary [copy] {
+    ok: bool;
+    owner_terms: u64;
+    witness_terms: u64;
+    left_ref: u32;
+    right_ref: u32;
+    proof_rows: u64;
+    owner_bytes: u64;
+    certificate_bytes: u64;
+    reflexivity: u64;
+    symmetry: u64;
+    transitivity: u64;
+    congruence: u64;
+    unfolding: u64;
+}
+
+public machine compute_stepper_layout(
+    max_nodes: u64,
+    max_child_words: u64,
+    hash_cap: u64,
+    max_proofs: u64,
+    max_proof_words: u64,
+    max_stack_words: u64
+) -> StepperLayout
+    requires max_nodes <= 8388608
+        && max_child_words <= 33554432
+        && hash_cap >= 16
+        && hash_cap <= 16777216
+        && max_proofs <= 8388608
+        && max_proof_words <= 67108864
+        && max_stack_words <= 16777216 {
+    let offset_node_tag: u64 = 0;
+    let offset_node_sym: u64 = offset_node_tag + max_nodes;
+    let offset_node_sort: u64 = offset_node_sym + max_nodes;
+    let offset_node_flags: u64 = offset_node_sort + max_nodes;
+    let offset_node_child_off: u64 = offset_node_flags + max_nodes;
+    let offset_node_arity: u64 = offset_node_child_off + max_nodes;
+    let offset_node_ref: u64 = offset_node_arity + max_nodes;
+    let offset_eval_memo: u64 = offset_node_ref + max_nodes;
+    let offset_proof_value: u64 = offset_eval_memo + max_nodes;
+    let offset_proof_row: u64 = offset_proof_value + max_nodes;
+    let offset_refl_row: u64 = offset_proof_row + max_nodes;
+    let offset_child_words: u64 = offset_refl_row + max_nodes;
+    let offset_hash_slots: u64 = offset_child_words + max_child_words;
+    let offset_proof_off: u64 = offset_hash_slots + hash_cap;
+    let offset_proof_len: u64 = offset_proof_off + max_proofs;
+    let offset_proof_words: u64 = offset_proof_len + max_proofs;
+    let offset_stack_words: u64 = offset_proof_words + max_proof_words;
+    let total_words: u64 = offset_stack_words + max_stack_words;
+    StepperLayout {
+        overflow: false,
+        max_nodes: max_nodes,
+        max_child_words: max_child_words,
+        hash_cap: hash_cap,
+        max_proofs: max_proofs,
+        max_proof_words: max_proof_words,
+        max_stack_words: max_stack_words,
+        node_count: 0,
+        child_words_used: 0,
+        proof_count: 0,
+        proof_words_used: 0,
+        off_node_tag: offset_node_tag,
+        off_node_sym: offset_node_sym,
+        off_node_sort: offset_node_sort,
+        off_node_flags: offset_node_flags,
+        off_node_child_off: offset_node_child_off,
+        off_node_arity: offset_node_arity,
+        off_node_ref: offset_node_ref,
+        off_eval_memo: offset_eval_memo,
+        off_proof_value: offset_proof_value,
+        off_proof_row: offset_proof_row,
+        off_refl_row: offset_refl_row,
+        off_child_words: offset_child_words,
+        off_hash_slots: offset_hash_slots,
+        off_proof_off: offset_proof_off,
+        off_proof_len: offset_proof_len,
+        off_proof_words: offset_proof_words,
+        off_stack_words: offset_stack_words,
+        total_bytes_needed: total_words * 4
+    }
+}
+
+public machine init_fresh_stepper(
+    arena_buffer: @[u8],
+    layout: @mutable StepperLayout
+) {
+    layout.overflow = arena_buffer.length < layout.total_bytes_needed;
+    layout.node_count = 0;
+    layout.child_words_used = 0;
+    layout.proof_count = 0;
+    layout.proof_words_used = 0;
+}
+
+public machine reset_stepper(
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout
+) {
+    layout.overflow = arena_buffer.length < layout.total_bytes_needed;
+    layout.node_count = 0;
+    layout.child_words_used = 0;
+    layout.proof_count = 0;
+    layout.proof_words_used = 0;
+    transition !layout.overflow && layout.off_hash_slots <= 268435456 && layout.hash_cap <= 16777216 {
+        false -> {
+            layout.overflow = true;
+        },
+        true -> clear_hash(arena_buffer, layout.off_hash_slots, 0, layout.hash_cap, @mutable layout.overflow)
+    }
+
+    machine clear_hash(
+        arena_buffer: @mutable [u8],
+        base_word: u64,
+        index: u64,
+        hash_cap: u64,
+        overflow: @mutable bool
+    )
+        requires base_word <= 268435456 && hash_cap <= 16777216 && index <= hash_cap
+        terminates by hash_cap - index {
+        transition index < hash_cap {
+            false -> {},
+            true -> {
+                arena_set2(arena_buffer, base_word, index, 0u32, overflow);
+                clear_hash(arena_buffer, base_word, index + 1, hash_cap, overflow)
+            }
+        }
+    }
+}
+
+machine arena_get2(
+    arena_buffer: @[u8],
+    base: u64,
+    offset: u64,
+    overflow: @mutable bool
+) -> u32 {
+    transition base <= 268435455u64 && offset <= 268435455u64 {
+        false -> {
+            $overflow = true;
+            0u32
+        },
+        true -> {
+            let byte_off: u64 = (base + offset) * 4;
+            transition byte_off <= 2147483644u64 && byte_off < arena_buffer.length && byte_off + 1 < arena_buffer.length && byte_off + 2 < arena_buffer.length
+                    && byte_off + 3 < arena_buffer.length {
+                false -> {
+                    $overflow = true;
+                    0u32
+                },
+                true -> {
+                    let byte0: u64 = arena_buffer[byte_off] as u64;
+                    let byte1: u64 = arena_buffer[byte_off + 1] as u64;
+                    let byte2: u64 = arena_buffer[byte_off + 2] as u64;
+                    let byte3: u64 = arena_buffer[byte_off + 3] as u64;
+                    let combined: u64 = (byte0 | (byte1 << 8) | (byte2 << 16) | (byte3 << 24)) & 0xFFFFFFFFu64;
+                    combined as u32
+                }
+            }
+        }
+    }
+}
+
+machine arena_get3(
+    arena_buffer: @[u8],
+    base: u64,
+    offset: u64,
+    extra: u64,
+    overflow: @mutable bool
+) -> u32 {
+    transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
+        false -> {
+            $overflow = true;
+            0u32
+        },
+        true -> {
+            let byte_off: u64 = ((base + offset) + extra) * 4;
+            transition byte_off <= 2147483644u64 && byte_off < arena_buffer.length && byte_off + 1 < arena_buffer.length && byte_off + 2 < arena_buffer.length
+                    && byte_off + 3 < arena_buffer.length {
+                false -> {
+                    $overflow = true;
+                    0u32
+                },
+                true -> {
+                    let byte0: u64 = arena_buffer[byte_off] as u64;
+                    let byte1: u64 = arena_buffer[byte_off + 1] as u64;
+                    let byte2: u64 = arena_buffer[byte_off + 2] as u64;
+                    let byte3: u64 = arena_buffer[byte_off + 3] as u64;
+                    let combined: u64 = (byte0 | (byte1 << 8) | (byte2 << 16) | (byte3 << 24)) & 0xFFFFFFFFu64;
+                    combined as u32
+                }
+            }
+        }
+    }
+}
+
+machine arena_set2(
+    arena_buffer: @mutable [u8],
+    base: u64,
+    offset: u64,
+    value: u32,
+    overflow: @mutable bool
+) {
+    transition base <= 268435455u64 && offset <= 268435455u64 {
+        false -> {
+            $overflow = true;
+        },
+        true -> {
+            let byte_off: u64 = (base + offset) * 4;
+            transition byte_off <= 2147483644u64 && byte_off < arena_buffer.length && byte_off + 1 < arena_buffer.length && byte_off + 2 < arena_buffer.length
+                    && byte_off + 3 < arena_buffer.length {
+                false -> {
+                    $overflow = true;
+                },
+                true -> {
+                    let packed_word: u64 = value as u64;
+                    arena_buffer[byte_off] = (packed_word & 0xFF) as u8;
+                    arena_buffer[byte_off + 1] = ((packed_word >> 8) & 0xFF) as u8;
+                    arena_buffer[byte_off + 2] = ((packed_word >> 16) & 0xFF) as u8;
+                    arena_buffer[byte_off + 3] = ((packed_word >> 24) & 0xFF) as u8;
+                }
+            }
+        }
+    }
+}
+
+machine arena_set3(
+    arena_buffer: @mutable [u8],
+    base: u64,
+    offset: u64,
+    extra: u64,
+    value: u32,
+    overflow: @mutable bool
+) {
+    transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
+        false -> {
+            $overflow = true;
+        },
+        true -> {
+            let byte_off: u64 = ((base + offset) + extra) * 4;
+            transition byte_off <= 2147483644u64 && byte_off < arena_buffer.length && byte_off + 1 < arena_buffer.length && byte_off + 2 < arena_buffer.length
+                    && byte_off + 3 < arena_buffer.length {
+                false -> {
+                    $overflow = true;
+                },
+                true -> {
+                    let packed_word: u64 = value as u64;
+                    arena_buffer[byte_off] = (packed_word & 0xFF) as u8;
+                    arena_buffer[byte_off + 1] = ((packed_word >> 8) & 0xFF) as u8;
+                    arena_buffer[byte_off + 2] = ((packed_word >> 16) & 0xFF) as u8;
+                    arena_buffer[byte_off + 3] = ((packed_word >> 24) & 0xFF) as u8;
+                }
+            }
+        }
+    }
+}
+
+machine safe_u32_le(
+    data: @[u8],
+    offset: u64,
+    read_ok: @mutable bool
+) -> u32 {
+    transition data.length >= 4 && offset <= data.length - 4 {
+        true -> |wire_mod|::read_u32_le(data, offset),
+        false -> {
+            $read_ok = false;
+            0u32
+        }
+    }
+}
+
+public machine parse_gth1(
+    data: @[u8],
+    catalog: @mutable |encoding|::TheoryCatalog
+) -> bool {
+    |encoding|::reset_catalog(catalog);
+    mutable parse_ok: bool = true;
+    transition data.length >= 12 {
+        false -> false,
+        true -> {
+            let magic: u32 = |wire_mod|::read_u32_le(data, 0);
+            transition magic == 0x31485447u32 {
+                false -> false,
+                true -> {
+                    catalog.sort_count = |wire_mod|::read_u32_le(data, 4);
+                    let ctor_count: u64 = |wire_mod|::read_u32_le(data, 8) as u64;
+                    mutable position: u64 = 12;
+                    let ok_ctors: bool = match ctor_count <= |encoding|::MAX_CTORS {
+                        true -> parse_ctors(data, ctor_count, 0, @mutable position, catalog, @mutable parse_ok),
+                        false -> false
+                    };
+                    transition ok_ctors && parse_ok && data.length >= 4 && position <= data.length - 4 && position <= 16777216 {
+                        false -> false,
+                        true -> {
+                            let parse_pos: u64 = position;
+                            transition parse_pos <= data.length - 4 && parse_pos <= 16777216 {
+                                false -> false,
+                                true -> {
+                                    let fn_count: u64 = safe_u32_le(data, parse_pos, @mutable parse_ok) as u64;
+                                    position = parse_pos + 4;
+                                    let ok_fns: bool = match parse_ok && fn_count <= |encoding|::MAX_FUNCS {
+                                        true -> parse_fns(data, fn_count, 0, @mutable position, catalog, @mutable parse_ok),
+                                        false -> false
+                                    };
+                                    ok_fns && parse_ok && !catalog.overflow && position == data.length
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_ctors(
+        data: @[u8],
+        count: u64,
+        index: u64,
+        position: @mutable u64,
+        catalog: @mutable |encoding|::TheoryCatalog,
+        read_ok: @mutable bool
+    ) -> bool
+        requires index <= count && count <= |encoding|::MAX_CTORS
+        terminates by count - index {
+        transition index < count {
+            false -> true,
+            true -> {
+                let cursor_pos: u64 = $position;
+                transition data.length >= 4 && cursor_pos <= data.length - 4 && cursor_pos <= 16777216 {
+                    false -> false,
+                    true -> {
+                        let rec_words: u64 = safe_u32_le(data, cursor_pos, read_ok) as u64;
+                        let after_len: u64 = cursor_pos + 4;
+                        transition $read_ok && rec_words >= 2 && rec_words <= 64 && after_len <= data.length && (rec_words * 4) <= data.length - after_len {
+                            false -> false,
+                            true -> {
+                                let rec_end: u64 = after_len + (rec_words * 4);
+                                let sort_id: u32 = safe_u32_le(data, after_len, read_ok);
+                                let arity: u64 = safe_u32_le(data, after_len + 4, read_ok) as u64;
+                                let arg_off: u64 = after_len + 8;
+                                transition $read_ok && rec_words == 2 + arity && arity <= 32 && arg_off <= 33554432 && arg_off <= data.length
+                                        && (arity * 4) <= data.length - arg_off {
+                                    false -> false,
+                                    true -> {
+                                        mutable args: [u32; 32];
+                                        read_u32_array(data, arg_off, arity, 0, @mutable args, read_ok);
+                                        |encoding|::add_constructor(catalog, sort_id, @args[0..arity]);
+                                        $position = rec_end;
+                                        parse_ctors(data, count, index + 1, position, catalog, read_ok)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_fns(
+        data: @[u8],
+        count: u64,
+        index: u64,
+        position: @mutable u64,
+        catalog: @mutable |encoding|::TheoryCatalog,
+        read_ok: @mutable bool
+    ) -> bool
+        requires index <= count && count <= |encoding|::MAX_FUNCS
+        terminates by count - index {
+        transition index < count {
+            false -> true,
+            true -> {
+                let cursor_pos: u64 = $position;
+                transition data.length >= 4 && cursor_pos <= data.length - 4 && cursor_pos <= 16777216 {
+                    false -> false,
+                    true -> {
+                        let fn_words: u64 = safe_u32_le(data, cursor_pos, read_ok) as u64;
+                        let after_len: u64 = cursor_pos + 4;
+                        transition $read_ok && fn_words >= 5 && fn_words <= 65536 && after_len <= data.length && (fn_words * 4) <= data.length - after_len {
+                            false -> false,
+                            true -> {
+                                let fn_end: u64 = after_len + (fn_words * 4);
+                                let result_sort: u32 = safe_u32_le(data, after_len, read_ok);
+                                let argc: u64 = safe_u32_le(data, after_len + 4, read_ok) as u64;
+                                let arg_off: u64 = after_len + 8;
+                                transition $read_ok && argc <= 32 && fn_words >= 5 + argc && arg_off <= 33554432 && arg_off <= data.length && (argc * 4) <= data.length - arg_off {
+                                    false -> false,
+                                    true -> {
+                                        mutable args: [u32; 32];
+                                        read_u32_array(data, arg_off, argc, 0, @mutable args, read_ok);
+                                        let meta_off: u64 = arg_off + (argc * 4);
+                                        transition $read_ok && fn_end <= data.length && meta_off <= fn_end && fn_end - meta_off >= 12 {
+                                            false -> false,
+                                            true -> {
+                                                let mode: u32 = safe_u32_le(data, meta_off, read_ok);
+                                                let selected: u32 = safe_u32_le(data, meta_off + 4, read_ok);
+                                                let clause_count: u64 = safe_u32_le(data, meta_off + 8, read_ok) as u64;
+                                                let function_index: u64 = |encoding|::begin_function(catalog, result_sort, @args[0..argc], mode, selected);
+                                                mutable cursor: u64 = meta_off + 12;
+                                                let ok_c: bool = match $read_ok && clause_count <= 2048 {
+                                                    true -> parse_clauses(data, fn_end, clause_count, 0, @mutable cursor, catalog, function_index, read_ok),
+                                                    false -> false
+                                                };
+                                                transition ok_c && $read_ok && cursor == fn_end {
+                                                    false -> false,
+                                                    true -> {
+                                                        $position = fn_end;
+                                                        parse_fns(data, count, index + 1, position, catalog, read_ok)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_clauses(
+        data: @[u8],
+        fn_end: u64,
+        count: u64,
+        index: u64,
+        cursor: @mutable u64,
+        catalog: @mutable |encoding|::TheoryCatalog,
+        function_index: u64,
+        read_ok: @mutable bool
+    ) -> bool
+        requires index <= count && count <= 2048 && fn_end <= data.length
+        terminates by count - index {
+        transition index < count {
+            false -> true,
+            true -> {
+                let cursor_pos: u64 = $cursor;
+                transition fn_end >= 4 && cursor_pos <= fn_end - 4 && cursor_pos <= 16777216 {
+                    false -> false,
+                    true -> {
+                        let c_words: u64 = safe_u32_le(data, cursor_pos, read_ok) as u64;
+                        let after_len: u64 = cursor_pos + 4;
+                        transition $read_ok && c_words >= 3 && c_words <= 8192 && after_len <= fn_end && (c_words * 4) <= fn_end - after_len {
+                            false -> false,
+                            true -> {
+                                let c_end: u64 = after_len + (c_words * 4);
+                                let ctor: u32 = safe_u32_le(data, after_len, read_ok);
+                                let tmpl_count: u64 = safe_u32_le(data, after_len + 4, read_ok) as u64;
+                                let clause_idx: u64 = |encoding|::begin_clause(catalog, function_index, ctor);
+                                mutable inner: u64 = after_len + 8;
+                                let ok_t: bool = match $read_ok && tmpl_count <= 512 && c_end <=
+                                data.length {
+                                    true -> parse_tmpls(data, c_end, tmpl_count, 0, @mutable inner, catalog, clause_idx, read_ok), false -> false
+                                }
+                                ;
+                                transition ok_t && $read_ok && c_end >= 4 && inner <= c_end - 4 && inner == c_end - 4 {
+                                    false -> false,
+                                    true -> {
+                                        let body: u32 = safe_u32_le(data, inner, read_ok);
+                                        |encoding|::finish_clause(catalog, clause_idx, body);
+                                        $cursor = c_end;
+                                        parse_clauses(data, fn_end, count, index + 1, cursor, catalog, function_index, read_ok)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_tmpls(
+        data: @[u8],
+        c_end: u64,
+        count: u64,
+        index: u64,
+        inner: @mutable u64,
+        catalog: @mutable |encoding|::TheoryCatalog,
+        clause_idx: u64,
+        read_ok: @mutable bool
+    ) -> bool
+        requires index <= count && count <= 512 && c_end <= data.length
+        terminates by count - index {
+        transition index < count {
+            false -> true,
+            true -> {
+                let cursor_pos: u64 = $inner;
+                transition c_end >= 4 && cursor_pos <= c_end - 4 && cursor_pos <= 16777216 {
+                    false -> false,
+                    true -> {
+                        let t_words: u64 = safe_u32_le(data, cursor_pos, read_ok) as u64;
+                        let after_len: u64 = cursor_pos + 4;
+                        transition $read_ok && t_words >= 2 && t_words <= 64 && after_len <= c_end && (t_words * 4) <= c_end - after_len {
+                            false -> false,
+                            true -> {
+                                let t_end: u64 = after_len + (t_words * 4);
+                                let tag: u32 = safe_u32_le(data, after_len, read_ok);
+                                let sym: u32 = safe_u32_le(data, after_len + 4, read_ok);
+                                match tag == 0u32 {
+                                    true -> {
+                                        transition $read_ok && t_words == 2 {
+                                            false -> false,
+                                            true -> {
+                                                _ = |encoding|::row_var(catalog, clause_idx, sym);
+                                                $inner = t_end;
+                                                parse_tmpls(data, c_end, count, index + 1, inner, catalog, clause_idx, read_ok)
+                                            }
+                                        }
+                                    },
+                                    false -> {
+                                        transition $read_ok && t_words >= 3 && c_end - after_len >= 12 {
+                                            false -> false,
+                                            true -> {
+                                                let arity: u64 = safe_u32_le(data, after_len + 8, read_ok) as u64;
+                                                let arg_off: u64 = after_len + 12;
+                                                transition $read_ok && t_words == 3 + arity && arity <= 32 && arg_off <= 33554432 && arg_off <= data.length
+                                                        && (arity * 4) <= data.length - arg_off {
+                                                    false -> false,
+                                                    true -> {
+                                                        mutable children: [u32; 32];
+                                                        read_u32_array(data, arg_off, arity, 0, @mutable children, read_ok);
+                                                        _ = |encoding|::row_push(catalog, clause_idx, tag, sym, @children[0..arity]);
+                                                        $inner = t_end;
+                                                        parse_tmpls(data, c_end, count, index + 1, inner, catalog, clause_idx, read_ok)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_u32_array(
+        data: @[u8],
+        base: u64,
+        count: u64,
+        index: u64,
+        out: @mutable [u32; 32],
+        read_ok: @mutable bool
+    )
+        requires count <= 32 && index <= count && base <= 33554432
+        terminates by count - index {
+        transition index < count {
+            false -> {},
+            true -> {
+                out[index] = safe_u32_le(data, base + (index * 4), read_ok);
+                read_u32_array(data, base, count, index + 1, out, read_ok)
+            }
+        }
+    }
+}
+
+machine mix_fnv(
+    hash: u64,
+    word: u32
+) -> u64 {
+    let word_u64: u64 = word as u64;
+    let h0: u64 = (hash ^ (word_u64 & 0xFFu64)) *% 1099511628211u64;
+    let h1: u64 = (h0 ^ ((word_u64 >> 8) & 0xFFu64)) *% 1099511628211u64;
+    let h2: u64 = (h1 ^ ((word_u64 >> 16) & 0xFFu64)) *% 1099511628211u64;
+    (h2 ^ ((word_u64 >> 24) & 0xFFu64)) *% 1099511628211u64
+}
+
+public machine stepper_intern(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    tag: u32,
+    symbol: u32,
+    children: @[u32]
+) -> u32 {
+    transition !layout.overflow && layout.hash_cap >= 1 && children.length <= 32 && symbol >= 1 && (tag == 1u32 || tag == 2u32) {
+        false -> {
+            layout.overflow = true;
+            0u32
+        },
+        true -> {
+            let sym_idx: u64 = (symbol - 1u32) as u64;
+            let valid_sig: bool = match tag == 1u32 {
+                true -> sym_idx < catalog.ctor_count && sym_idx < |encoding|::MAX_CTORS && (catalog.ctor_arity[sym_idx] as u64) == children.length,
+                false -> sym_idx < catalog.fn_count && sym_idx < |encoding|::MAX_FUNCS && (catalog.fn_argc[sym_idx] as u64) == children.length
+            };
+            transition valid_sig {
+                false -> {
+                    layout.overflow = true;
+                    0u32
+                },
+                true -> {
+                    let h_init: u64 = mix_fnv(mix_fnv(mix_fnv(14695981039346656037u64, tag), symbol), children.length as u32);
+                    let term_hash: u64 = hash_children(h_init, children, 0);
+                    let mask: u64 = layout.hash_cap - 1;
+                    let slot: u64 = term_hash & mask;
+                    let existing: u32 = probe_node(arena_buffer, layout, tag, symbol, children, slot, mask, 0);
+                    transition !layout.overflow && existing != 0u32 {
+                        true -> existing,
+                        false ->
+                            match layout.overflow {
+                                true -> 0u32,
+                                false -> insert_new_node(catalog, arena_buffer, layout, tag, symbol, sym_idx, children, slot, mask)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_children(
+        running_hash: u64,
+        children: @[u32],
+        index: u64
+    ) -> u64
+        requires index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
+            false -> running_hash,
+            true -> hash_children(mix_fnv(running_hash, children[index]), children, index + 1)
+        }
+    }
+
+    machine probe_node(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        tag: u32,
+        symbol: u32,
+        children: @[u32],
+        slot: u64,
+        mask: u64,
+        probes: u64
+    ) -> u32
+        requires probes <= layout.hash_cap
+        terminates by layout.hash_cap - probes {
+        transition !layout.overflow && probes < layout.hash_cap {
+            false -> 0u32,
+            true -> {
+                let candidate: u32 = arena_get2(arena_buffer, layout.off_hash_slots, slot, @mutable layout.overflow);
+                transition candidate == 0u32 || layout.overflow {
+                    true -> 0u32,
+                    false -> {
+                        let node_idx: u64 = (candidate - 1u32) as u64;
+                        let cand_tag: u32 = arena_get2(arena_buffer, layout.off_node_tag, node_idx, @mutable layout.overflow);
+                        let cand_sym: u32 = arena_get2(arena_buffer, layout.off_node_sym, node_idx, @mutable layout.overflow);
+                        let cand_arity: u64 = arena_get2(arena_buffer, layout.off_node_arity, node_idx, @mutable layout.overflow) as u64;
+                        let cand_child_off: u64 = arena_get2(arena_buffer, layout.off_node_child_off, node_idx, @mutable layout.overflow) as u64;
+                        let eq: bool = !layout.overflow && cand_tag == tag && cand_sym == symbol && cand_arity == children.length && children_equal(
+                            arena_buffer,
+                            layout.off_child_words,
+                            cand_child_off,
+                            children,
+                            0,
+                            @mutable layout.overflow
+                        );
+                        transition eq {
+                            true -> candidate,
+                            false -> probe_node(arena_buffer, layout, tag, symbol, children, (slot +% 1) & mask, mask, probes + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine children_equal(
+        arena_buffer: @[u8],
+        base_word: u64,
+        child_off: u64,
+        children: @[u32],
+        index: u64,
+        overflow: @mutable bool
+    ) -> bool
+        requires index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
+            false -> true,
+            true -> {
+                transition arena_get3(arena_buffer, base_word, child_off, index, overflow) == children[index] && !$overflow {
+                    false -> false,
+                    true -> children_equal(arena_buffer, base_word, child_off, children, index + 1, overflow)
+                }
+            }
+        }
+    }
+
+    machine insert_new_node(
+        catalog: @|encoding|::TheoryCatalog,
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        tag: u32,
+        symbol: u32,
+        sym_idx: u64,
+        children: @[u32],
+        slot: u64,
+        mask: u64
+    ) -> u32
+        requires sym_idx < 512 && children.length <= 32 {
+        let sym_in_bounds: bool = match tag == 1u32 {
+            true -> sym_idx < |encoding|::MAX_CTORS,
+            false -> sym_idx < |encoding|::MAX_FUNCS
+        };
+        transition sym_in_bounds && layout.max_nodes <= 16777216 && layout.max_child_words <= 67108864 && layout.node_count < layout.max_nodes
+                && layout.child_words_used <= layout.max_child_words && children.length <= layout.max_child_words - layout.child_words_used {
+            false -> {
+                layout.overflow = true;
+                0u32
+            },
+            true -> {
+                let result_sort: u32 = match tag == 1u32 {
+                    true -> catalog.ctor_sort[sym_idx],
+                    false -> catalog.fn_result[sym_idx]
+                };
+                let arg_start: u64 = match tag == 1u32 {
+                    true -> catalog.ctor_arg_start[sym_idx] as u64,
+                    false -> catalog.fn_arg_start[sym_idx] as u64
+                };
+                let sorts_ok: bool = check_sorts(catalog, arena_buffer, layout, tag, arg_start, children, 0);
+                transition sorts_ok && !layout.overflow {
+                    false -> {
+                        layout.overflow = true;
+                        0u32
+                    },
+                    true -> {
+                        let node_idx: u64 = layout.node_count;
+                        let child_base: u64 = layout.child_words_used;
+                        let is_value_node: bool = match tag == 1u32 {
+                            true -> all_children_values(arena_buffer, layout, children, 0),
+                            false -> false
+                        };
+                        write_children(arena_buffer, layout.off_child_words, child_base, children, 0, @mutable layout.overflow);
+                        arena_set2(arena_buffer, layout.off_node_tag, node_idx, tag, @mutable layout.overflow);
+                        arena_set2(arena_buffer, layout.off_node_sym, node_idx, symbol, @mutable layout.overflow);
+                        arena_set2(arena_buffer, layout.off_node_sort, node_idx, result_sort, @mutable layout.overflow);
+                        arena_set2(
+                            arena_buffer,
+                            layout.off_node_flags,
+                            node_idx,
+                            match is_value_node {
+                                true -> 1u32,
+                                false -> 0u32
+                            },
+                            @mutable layout.overflow
+                        );
+                        arena_set2(arena_buffer, layout.off_node_child_off, node_idx, child_base as u32, @mutable layout.overflow);
+                        arena_set2(arena_buffer, layout.off_node_arity, node_idx, children.length as u32, @mutable layout.overflow);
+                        arena_set2(arena_buffer, layout.off_node_ref, node_idx, 0u32, @mutable layout.overflow);
+                        arena_set2(arena_buffer, layout.off_eval_memo, node_idx, 0u32, @mutable layout.overflow);
+                        arena_set2(arena_buffer, layout.off_proof_value, node_idx, 0u32, @mutable layout.overflow);
+                        arena_set2(arena_buffer, layout.off_proof_row, node_idx, 0u32, @mutable layout.overflow);
+                        arena_set2(arena_buffer, layout.off_refl_row, node_idx, 0u32, @mutable layout.overflow);
+                        let id: u32 = (node_idx + 1) as u32;
+                        layout.node_count = node_idx + 1;
+                        layout.child_words_used = child_base + children.length;
+                        store_slot(arena_buffer, layout, slot, mask, id, 0);
+                        match layout.overflow {
+                            true -> 0u32,
+                            false -> id
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_sorts(
+        catalog: @|encoding|::TheoryCatalog,
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        tag: u32,
+        arg_start: u64,
+        children: @[u32],
+        index: u64
+    ) -> bool
+        requires index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
+            false -> true,
+            true -> {
+                let child_node: u32 = children[index];
+                transition child_node >= 1u32 && (child_node as u64) <= layout.node_count {
+                    false -> false,
+                    true -> {
+                        let actual_sort: u32 = arena_get2(arena_buffer, layout.off_node_sort, (child_node - 1u32) as u64, @mutable layout.overflow);
+                        let want_ok: bool = !layout.overflow && index <= 32 && arg_start <= 2048 && match tag == 1u32 {
+                            true -> arg_start + index < |encoding|::MAX_CTOR_ARGS && catalog.ctor_args[arg_start + index] == actual_sort,
+                            false -> arg_start + index < |encoding|::MAX_FN_ARGS && catalog.fn_args[arg_start + index] == actual_sort
+                        };
+                        transition want_ok {
+                            false -> false,
+                            true -> check_sorts(catalog, arena_buffer, layout, tag, arg_start, children, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_children_values(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        children: @[u32],
+        index: u64
+    ) -> bool
+        requires index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
+            false -> true,
+            true -> {
+                let child_node: u32 = children[index];
+                let flags: u32 = match child_node >= 1u32 {
+                    true -> arena_get2(arena_buffer, layout.off_node_flags, (child_node - 1u32) as u64, @mutable layout.overflow),
+                    false -> 0u32
+                };
+                transition child_node >= 1u32 && !layout.overflow && (flags & 1u32) != 0u32 {
+                    false -> false,
+                    true -> all_children_values(arena_buffer, layout, children, index + 1)
+                }
+            }
+        }
+    }
+
+    machine write_children(
+        arena_buffer: @mutable [u8],
+        base_word: u64,
+        child_base: u64,
+        children: @[u32],
+        index: u64,
+        overflow: @mutable bool
+    )
+        requires index <= children.length
+        terminates by children.length - index {
+        transition index < children.length {
+            false -> {},
+            true -> {
+                arena_set3(arena_buffer, base_word, child_base, index, children[index], overflow);
+                write_children(arena_buffer, base_word, child_base, children, index + 1, overflow)
+            }
+        }
+    }
+
+    machine store_slot(
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        slot: u64,
+        mask: u64,
+        id: u32,
+        probes: u64
+    )
+        requires probes <= layout.hash_cap
+        terminates by layout.hash_cap - probes {
+        transition !layout.overflow && probes < layout.hash_cap {
+            false -> {
+                layout.overflow = true;
+            },
+            true -> {
+                let existing: u32 = arena_get2(arena_buffer, layout.off_hash_slots, slot, @mutable layout.overflow);
+                transition !layout.overflow {
+                    false -> {},
+                    true -> {
+                        transition existing == 0u32 {
+                            true -> arena_set2(arena_buffer, layout.off_hash_slots, slot, id, @mutable layout.overflow),
+                            false -> store_slot(arena_buffer, layout, (slot +% 1) & mask, mask, id, probes + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine stepper_c0(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    ctor: u32
+) -> u32 {
+    let empty: [u32; 0] = [];
+    stepper_intern(catalog, arena_buffer, layout, 1u32, ctor, @empty[..])
+}
+
+public machine stepper_c1(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    ctor: u32,
+    c0: u32
+) -> u32 {
+    let args: [u32; 1] = [c0];
+    stepper_intern(catalog, arena_buffer, layout, 1u32, ctor, @args[..])
+}
+
+public machine stepper_c2(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    ctor: u32,
+    c0: u32,
+    c1: u32
+) -> u32 {
+    let args: [u32; 2] = [c0, c1];
+    stepper_intern(catalog, arena_buffer, layout, 1u32, ctor, @args[..])
+}
+
+public machine stepper_c6(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    ctor: u32,
+    c0: u32,
+    c1: u32,
+    c2: u32,
+    c3: u32,
+    c4: u32,
+    c5: u32
+) -> u32 {
+    let args: [u32; 6] = [c0, c1, c2, c3, c4, c5];
+    stepper_intern(catalog, arena_buffer, layout, 1u32, ctor, @args[..])
+}
+
+public machine stepper_f1(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    fn_sym: u32,
+    a0: u32
+) -> u32 {
+    let args: [u32; 1] = [a0];
+    stepper_intern(catalog, arena_buffer, layout, 2u32, fn_sym, @args[..])
+}
+
+public machine stepper_f2(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32
+) -> u32 {
+    let args: [u32; 2] = [a0, a1];
+    stepper_intern(catalog, arena_buffer, layout, 2u32, fn_sym, @args[..])
+}
+
+public machine stepper_f3(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32
+) -> u32 {
+    let args: [u32; 3] = [a0, a1, a2];
+    stepper_intern(catalog, arena_buffer, layout, 2u32, fn_sym, @args[..])
+}
+
+public machine stepper_f4(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32
+) -> u32 {
+    let args: [u32; 4] = [a0, a1, a2, a3];
+    stepper_intern(catalog, arena_buffer, layout, 2u32, fn_sym, @args[..])
+}
+
+public machine stepper_f6(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32,
+    a4: u32,
+    a5: u32
+) -> u32 {
+    let args: [u32; 6] = [a0, a1, a2, a3, a4, a5];
+    stepper_intern(catalog, arena_buffer, layout, 2u32, fn_sym, @args[..])
+}
+
+public machine stepper_f7(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32,
+    a4: u32,
+    a5: u32,
+    a6: u32
+) -> u32 {
+    let args: [u32; 7] = [a0, a1, a2, a3, a4, a5, a6];
+    stepper_intern(catalog, arena_buffer, layout, 2u32, fn_sym, @args[..])
+}
+
+public machine stepper_f9(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    fn_sym: u32,
+    a0: u32,
+    a1: u32,
+    a2: u32,
+    a3: u32,
+    a4: u32,
+    a5: u32,
+    a6: u32,
+    a7: u32,
+    a8: u32
+) -> u32 {
+    let args: [u32; 9] = [a0, a1, a2, a3, a4, a5, a6, a7, a8];
+    stepper_intern(catalog, arena_buffer, layout, 2u32, fn_sym, @args[..])
+}
+
+public machine stepper_byte(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    byte_value: u64
+) -> u32 {
+    stepper_c0(catalog, arena_buffer, layout, ((byte_value & 0xFFu64) + 1) as u32)
+}
+
+public machine stepper_word(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    word_value: u64
+) -> u32 {
+    let b0: u32 = stepper_byte(catalog, arena_buffer, layout, word_value & 0xFFu64);
+    let b1: u32 = stepper_byte(catalog, arena_buffer, layout, (word_value >> 8) & 0xFFu64);
+    let b2: u32 = stepper_byte(catalog, arena_buffer, layout, (word_value >> 16) & 0xFFu64);
+    let b3: u32 = stepper_byte(catalog, arena_buffer, layout, (word_value >> 24) & 0xFFu64);
+    let b4: u32 = stepper_byte(catalog, arena_buffer, layout, (word_value >> 32) & 0xFFu64);
+    let b5: u32 = stepper_byte(catalog, arena_buffer, layout, (word_value >> 40) & 0xFFu64);
+    let b6: u32 = stepper_byte(catalog, arena_buffer, layout, (word_value >> 48) & 0xFFu64);
+    let b7: u32 = stepper_byte(catalog, arena_buffer, layout, (word_value >> 56) & 0xFFu64);
+    let bytes: [u32; 8] = [b0, b1, b2, b3, b4, b5, b6, b7];
+    stepper_intern(catalog, arena_buffer, layout, 1u32, |encoding|::WORD_C, @bytes[..])
+}
+
+public machine stepper_byte_list(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    values: @[u8]
+) -> u32 {
+    let nil_node: u32 = stepper_c0(catalog, arena_buffer, layout, |encoding|::NIL);
+    fold_rev(catalog, arena_buffer, layout, values, values.length, nil_node)
+
+    machine fold_rev(
+        catalog: @|encoding|::TheoryCatalog,
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        values: @[u8],
+        remaining: u64,
+        tail: u32
+    ) -> u32
+        requires remaining <= values.length
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> tail,
+            true -> {
+                let byte_node: u32 = stepper_byte(catalog, arena_buffer, layout, values[remaining - 1] as u64);
+                let next: u32 = stepper_c2(catalog, arena_buffer, layout, |encoding|::CONS, byte_node, tail);
+                fold_rev(catalog, arena_buffer, layout, values, remaining - 1, next)
+            }
+        }
+    }
+}
+
+public machine stepper_source(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    data: @[u8]
+) -> u32 {
+    let empty_node: u32 = stepper_c0(catalog, arena_buffer, layout, |encoding|::S_EMPTY);
+    fold_rev(catalog, arena_buffer, layout, data, data.length, empty_node)
+
+    machine fold_rev(
+        catalog: @|encoding|::TheoryCatalog,
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        data: @[u8],
+        remaining: u64,
+        tail: u32
+    ) -> u32
+        requires remaining <= data.length
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> tail,
+            true -> {
+                let byte_node: u32 = stepper_byte(catalog, arena_buffer, layout, data [remaining - 1] as u64);
+                let leaf: u32 = stepper_c1(catalog, arena_buffer, layout, |encoding|::S_LEAF, byte_node);
+                let next: u32 = stepper_c2(catalog, arena_buffer, layout, |encoding|::S_JOIN, leaf, tail);
+                fold_rev(catalog, arena_buffer, layout, data, remaining - 1, next)
+            }
+        }
+    }
+}
+
+machine stepper_proof(
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    rule: u32,
+    left: u32,
+    right: u32,
+    fields: @[u32]
+) -> u32 {
+    transition !layout.overflow && fields.length <= 1024 && layout.max_proofs <= 16777216 && layout.max_proof_words <= 134217728 && layout.proof_count < layout.max_proofs
+            && layout.proof_words_used <= layout.max_proof_words && (3 + fields.length) <= layout.max_proof_words - layout.proof_words_used {
+        false -> {
+            layout.overflow = true;
+            0u32
+        },
+        true -> {
+            let word_len: u64 = 3 + fields.length;
+            let proof_index: u64 = layout.proof_count;
+            let base: u64 = layout.proof_words_used;
+            arena_set2(arena_buffer, layout.off_proof_off, proof_index, base as u32, @mutable layout.overflow);
+            arena_set2(arena_buffer, layout.off_proof_len, proof_index, word_len as u32, @mutable layout.overflow);
+            arena_set2(arena_buffer, layout.off_proof_words, base, rule, @mutable layout.overflow);
+            arena_set3(arena_buffer, layout.off_proof_words, base, 1, left, @mutable layout.overflow);
+            arena_set3(arena_buffer, layout.off_proof_words, base, 2, right, @mutable layout.overflow);
+            copy_fields(arena_buffer, layout.off_proof_words, base + 3, fields, 0, @mutable layout.overflow);
+            layout.proof_count = proof_index + 1;
+            layout.proof_words_used = base + word_len;
+            match layout.overflow {
+                true -> 0u32,
+                false -> (proof_index + 1) as u32
+            }
+        }
+    }
+
+    machine copy_fields(
+        arena_buffer: @mutable [u8],
+        base_word: u64,
+        word_off: u64,
+        fields: @[u32],
+        index: u64,
+        overflow: @mutable bool
+    )
+        requires index <= fields.length
+        terminates by fields.length - index {
+        transition index < fields.length {
+            false -> {},
+            true -> {
+                arena_set3(arena_buffer, base_word, word_off, index, fields[index], overflow);
+                copy_fields(arena_buffer, base_word, word_off, fields, index + 1, overflow)
+            }
+        }
+    }
+}
+
+machine stepper_same(
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    node: u32
+) -> u32 {
+    transition node >= 1u32 && (node as u64) <= layout.node_count {
+        false -> {
+            layout.overflow = true;
+            0u32
+        },
+        true -> {
+            let index: u64 = (node - 1u32) as u64;
+            let cached: u32 = arena_get2(arena_buffer, layout.off_refl_row, index, @mutable layout.overflow);
+            transition !layout.overflow && cached != 0u32 {
+                true -> cached,
+                false ->
+                    match layout.overflow {
+                        true -> 0u32,
+                        false -> {
+                            let empty: [u32; 0] = [];
+                            let row: u32 = stepper_proof(arena_buffer, layout, 1u32, node, node, @empty[..]);
+                            arena_set2(arena_buffer, layout.off_refl_row, index, row, @mutable layout.overflow);
+                            row
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine stepper_unfold(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    fn_sym: u32,
+    args: @[u32]
+) -> u32 {
+    transition fn_sym >= 1u32 && ((fn_sym - 1u32) as u64) < catalog.fn_count && ((fn_sym - 1u32) as u64) < |encoding|::MAX_FUNCS && layout.max_stack_words >= 1 {
+        false -> 0u32,
+        true -> stepper_unfold_impl(catalog, arena_buffer, layout, (fn_sym - 1u32) as u64, args)
+    }
+}
+
+machine stepper_unfold_impl(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    function_index: u64,
+    args: @[u32]
+) -> u32
+    requires function_index < |encoding|::MAX_FUNCS && layout.max_stack_words >= 1 {
+    let mode: u32 = catalog.fn_mode[function_index];
+    let selected: u64 = catalog.fn_selected[function_index] as u64;
+    let clause_start: u64 = catalog.fn_clause_start[function_index] as u64;
+    let clause_count: u64 = catalog.fn_clause_count[function_index] as u64;
+    mutable env: [u32; 64];
+    mutable clause_meta: [u64; 2];
+    clause_meta[0] = 0;
+    clause_meta[1] = 0;
+    let ok_clause: bool = match mode == 0u32 {
+        true -> unfold_mode0(args, clause_start, clause_count, @mutable env[..], @mutable clause_meta[..]),
+        false -> unfold_mode1(catalog, arena_buffer, layout, args, selected, clause_start, clause_count, @mutable env[..], @mutable clause_meta[..])
+    };
+    let chosen_clause: u64 = clause_meta[0];
+    let ord_u64: u64 = clause_meta[1];
+    transition ok_clause && chosen_clause < |encoding|::MAX_CLAUSES && ord_u64 <= 0xFFFFFFFFu64 {
+        false -> 0u32,
+        true -> {
+            let ordinal: u32 = ord_u64 as u32;
+            let tmpl_start: u64 = catalog.clause_tmpl_start[chosen_clause] as u64;
+            let tmpl_count: u64 = catalog.clause_tmpl_count[chosen_clause] as u64;
+            let body: u64 = catalog.clause_body[chosen_clause] as u64;
+            transition tmpl_count <= 256 && tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start && body >= 1
+                    && body <= tmpl_count && body <= 256 {
+                false -> 0u32,
+                true -> {
+                    mutable built: [u32; 256];
+                    let inst_ok: bool = unfold_instantiate_tmpls(catalog, arena_buffer, layout, tmpl_start, tmpl_count, 0, @env[..], @mutable built[..]);
+                    transition inst_ok && !layout.overflow && layout.max_stack_words >= 1 {
+                        false -> 0u32,
+                        true -> {
+                            arena_set2(arena_buffer, layout.off_stack_words, layout.max_stack_words - 1, ordinal, @mutable layout.overflow);
+                            built[body - 1]
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unfold_mode0(
+    args: @[u32],
+    clause_start: u64,
+    clause_count: u64,
+    env: @mutable [u32],
+    clause_meta: @mutable [u64]
+) -> bool
+    requires env.length >= 64 && clause_meta.length >= 2 {
+    transition clause_count >= 1 && args.length <= 64 {
+        false -> false,
+        true -> {
+            unfold_copy_args_all(args, 0, env);
+            clause_meta[0] = clause_start;
+            clause_meta[1] = 1;
+            true
+        }
+    }
+}
+
+machine unfold_mode1(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @[u8],
+    layout: @mutable StepperLayout,
+    args: @[u32],
+    selected: u64,
+    clause_start: u64,
+    clause_count: u64,
+    env: @mutable [u32],
+    clause_meta: @mutable [u64]
+) -> bool
+    requires env.length >= 64 && clause_meta.length >= 2 {
+    transition selected < args.length && args.length <= 32 {
+        false -> false,
+        true -> {
+            let chosen: u32 = args[selected];
+            transition chosen >= 1u32 && (chosen as u64) <= layout.node_count {
+                false -> false,
+                true -> {
+                    let chosen_idx: u64 = (chosen - 1u32) as u64;
+                    let chosen_tag: u32 = arena_get2(arena_buffer, layout.off_node_tag, chosen_idx, @mutable layout.overflow);
+                    let ctor: u32 = arena_get2(arena_buffer, layout.off_node_sym, chosen_idx, @mutable layout.overflow);
+                    let chosen_arity: u64 = arena_get2(arena_buffer, layout.off_node_arity, chosen_idx, @mutable layout.overflow) as u64;
+                    let child_offset: u64 = arena_get2(arena_buffer, layout.off_node_child_off, chosen_idx, @mutable layout.overflow) as u64;
+                    transition !layout.overflow && chosen_tag == 1u32 && args.length + chosen_arity <= 64 && clause_start <= |encoding|::MAX_CLAUSES
+                            && clause_count <= |encoding|::MAX_CLAUSES - clause_start {
+                        false -> false,
+                        true -> {
+                            unfold_copy_args_except(args, selected, 0, env);
+                            unfold_copy_chosen_children(
+                                arena_buffer,
+                                layout.off_child_words,
+                                child_offset,
+                                args.length,
+                                chosen_arity,
+                                0,
+                                env,
+                                @mutable layout.overflow
+                            );
+                            let ord_found: u64 = unfold_find_clause_ordinal(catalog, clause_start, clause_count, ctor, 0);
+                            transition !layout.overflow && ord_found >= 1 && ord_found <= clause_count && clause_count <= |encoding|::MAX_CLAUSES {
+                                false -> false,
+                                true -> {
+                                    clause_meta[0] = clause_start + (ord_found - 1);
+                                    clause_meta[1] = ord_found;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unfold_copy_args_all(
+    args: @[u32],
+    index: u64,
+    env: @mutable [u32]
+)
+    requires args.length <= 64 && env.length >= 64 && index <= args.length
+    terminates by args.length - index {
+    transition index < args.length {
+        false -> {},
+        true -> {
+            env[index] = args[index];
+            unfold_copy_args_all(args, index + 1, env)
+        }
+    }
+}
+
+machine unfold_copy_args_except(
+    args: @[u32],
+    selected: u64,
+    index: u64,
+    env: @mutable [u32]
+)
+    requires args.length <= 64 && env.length >= 64 && index <= args.length
+    terminates by args.length - index {
+    transition index < args.length {
+        false -> {},
+        true -> {
+            match index != selected {
+                true -> {
+                    env[index] = args[index];
+                },
+                false -> {}
+            };
+            unfold_copy_args_except(args, selected, index + 1, env)
+        }
+    }
+}
+
+machine unfold_copy_chosen_children(
+    arena_buffer: @[u8],
+    base_word: u64,
+    child_offset: u64,
+    env_base: u64,
+    arity: u64,
+    index: u64,
+    env: @mutable [u32],
+    overflow: @mutable bool
+)
+    requires env.length >= 64 && env_base <= 64 && arity <= 64 - env_base && index <= arity
+    terminates by arity - index {
+    transition index < arity {
+        false -> {},
+        true -> {
+            env[env_base + index] = arena_get3(arena_buffer, base_word, child_offset, index, overflow);
+            unfold_copy_chosen_children(arena_buffer, base_word, child_offset, env_base, arity, index + 1, env, overflow)
+        }
+    }
+}
+
+machine unfold_find_clause_ordinal(
+    catalog: @|encoding|::TheoryCatalog,
+    clause_start: u64,
+    clause_count: u64,
+    ctor: u32,
+    offset: u64
+) -> u64
+    requires offset <= clause_count && clause_start <= |encoding|::MAX_CLAUSES && clause_count <= |encoding|::MAX_CLAUSES - clause_start
+    terminates by clause_count - offset {
+    transition offset < clause_count {
+        false -> 0,
+        true -> {
+            transition catalog.clause_ctor[clause_start + offset] == ctor {
+                true -> offset + 1,
+                false -> unfold_find_clause_ordinal(catalog, clause_start, clause_count, ctor, offset + 1)
+            }
+        }
+    }
+}
+
+machine unfold_instantiate_tmpls(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    tmpl_start: u64,
+    tmpl_count: u64,
+    offset: u64,
+    env: @[u32],
+    built: @mutable [u32]
+) -> bool
+    requires env.length >= 64
+        && built.length >= 256
+        && offset <= tmpl_count
+        && tmpl_count <= 256
+        && tmpl_start <= |encoding|::MAX_TEMPLATES
+        && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+    terminates by tmpl_count - offset {
+    transition offset < tmpl_count {
+        false -> true,
+        true -> {
+            let template_index: u64 = tmpl_start + offset;
+            let tag: u32 = catalog.tmpl_tag[template_index];
+            let sym: u32 = catalog.tmpl_sym[template_index];
+            match tag == 0u32 {
+                true -> {
+                    let slot: u64 = sym as u64;
+                    transition slot < 64 {
+                        false -> false,
+                        true -> {
+                            built[offset] = env[slot];
+                            unfold_instantiate_tmpls(catalog, arena_buffer, layout, tmpl_start, tmpl_count, offset + 1, env, built)
+                        }
+                    }
+                },
+                false -> {
+                    let c_start: u64 = catalog.tmpl_child_start[template_index] as u64;
+                    let c_count: u64 = catalog.tmpl_child_count[template_index] as u64;
+                    transition c_count <= 32 && c_start <= |encoding|::MAX_TEMPLATE_CHILDREN && c_count <= |encoding|::MAX_TEMPLATE_CHILDREN - c_start {
+                        false -> false,
+                        true -> {
+                            mutable args: [u32; 32];
+                            let resolved_ok: bool = unfold_resolve_children(catalog, c_start, c_count, 0, offset, built, @mutable args[..]);
+                            transition resolved_ok {
+                                false -> false,
+                                true -> {
+                                    let node_id: u32 = stepper_intern(catalog, arena_buffer, layout, tag, sym, @args[0..c_count]);
+                                    transition node_id != 0u32 {
+                                        false -> false,
+                                        true -> {
+                                            built[offset] = node_id;
+                                            unfold_instantiate_tmpls(catalog, arena_buffer, layout, tmpl_start, tmpl_count, offset + 1, env, built)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unfold_resolve_children(
+    catalog: @|encoding|::TheoryCatalog,
+    c_start: u64,
+    c_count: u64,
+    index: u64,
+    built_count: u64,
+    built: @[u32],
+    out_args: @mutable [u32]
+) -> bool
+    requires built.length >= 256
+        && out_args.length >= 32
+        && index <= c_count
+        && c_count <= 32
+        && c_start <= |encoding|::MAX_TEMPLATE_CHILDREN
+        && c_count <= |encoding|::MAX_TEMPLATE_CHILDREN - c_start
+        && built_count <= 256
+    terminates by c_count - index {
+    transition index < c_count {
+        false -> true,
+        true -> {
+            let ref_id: u64 = catalog.tmpl_children[c_start + index] as u64;
+            transition ref_id >= 1 && ref_id <= built_count && ref_id <= 256 {
+                false -> false,
+                true -> {
+                    out_args[index] = built[ref_id - 1];
+                    unfold_resolve_children(catalog, c_start, c_count, index + 1, built_count, built, out_args)
+                }
+            }
+        }
+    }
+}
+
+public machine stepper_prove(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    root_node: u32
+) -> ProveResult {
+    transition !layout.overflow && root_node >= 1u32 && (root_node as u64) <= layout.node_count {
+        false -> ProveResult { ok: false, value_node: 0u32, proof_row: 0u32 },
+        true -> run_prove_loop(catalog, arena_buffer, layout, root_node)
+    }
+
+    machine run_prove_loop(
+        catalog: @|encoding|::TheoryCatalog,
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        root_node: u32
+    ) -> ProveResult {
+        mutable sp: u64 = 0;
+        mutable top_frame: u64 = STEPPER_U32_NONE as u64;
+        mutable current_node: u32 = root_node;
+        mutable has_ret: bool = false;
+        mutable returned_node: u32 = 0u32;
+        mutable returned_row: u32 = 0u32;
+        let ok: bool = step_loop(
+            catalog,
+            arena_buffer,
+            layout,
+            @mutable sp,
+            @mutable top_frame,
+            @mutable current_node,
+            @mutable has_ret,
+            @mutable returned_node,
+            @mutable returned_row,
+            134217728u64
+        );
+        match ok && !layout.overflow {
+            true -> ProveResult { ok: true, value_node: returned_node, proof_row: returned_row },
+            false -> ProveResult { ok: false, value_node: 0u32, proof_row: 0u32 }
+        }
+    }
+
+    machine step_loop(
+        catalog: @|encoding|::TheoryCatalog,
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        sp: @mutable u64,
+        top_frame: @mutable u64,
+        current_node: @mutable u32,
+        has_ret: @mutable bool,
+        returned_node: @mutable u32,
+        returned_row: @mutable u32,
+        step_budget: u64
+    ) -> bool
+        terminates by step_budget {
+        transition step_budget > 0 && !layout.overflow {
+            false -> false,
+            true -> {
+                transition !$has_ret {
+                    true -> {
+                        let active_node: u32 = $current_node;
+                        transition active_node >= 1u32 && (active_node as u64) <= layout.node_count {
+                            false -> false,
+                            true -> {
+                                let node_idx: u64 = (active_node - 1u32) as u64;
+                                let memo_node: u32 = arena_get2(arena_buffer, layout.off_proof_value, node_idx, @mutable layout.overflow);
+                                match !layout.overflow && memo_node != 0u32 {
+                                    true -> {
+                                        $returned_node = memo_node;
+                                        $returned_row = arena_get2(arena_buffer, layout.off_proof_row, node_idx, @mutable layout.overflow);
+                                        $has_ret = true;
+                                        step_loop(
+                                            catalog,
+                                            arena_buffer,
+                                            layout,
+                                            sp,
+                                            top_frame,
+                                            current_node,
+                                            has_ret,
+                                            returned_node,
+                                            returned_row,
+                                            step_budget - 1
+                                        )
+                                    },
+                                    false ->
+                                        match layout.overflow {
+                                            true -> false,
+                                            false -> {
+                                                let flags: u32 = arena_get2(arena_buffer, layout.off_node_flags, node_idx, @mutable layout.overflow);
+                                                match !layout.overflow && (flags & 1u32) != 0u32 {
+                                                    true -> {
+                                                        let row: u32 = stepper_same(arena_buffer, layout, active_node);
+                                                        arena_set2(arena_buffer, layout.off_proof_value, node_idx, active_node, @mutable layout.overflow);
+                                                        arena_set2(arena_buffer, layout.off_proof_row, node_idx, row, @mutable layout.overflow);
+                                                        $returned_node = active_node;
+                                                        $returned_row = row;
+                                                        $has_ret = true;
+                                                        step_loop(
+                                                            catalog,
+                                                            arena_buffer,
+                                                            layout,
+                                                            sp,
+                                                            top_frame,
+                                                            current_node,
+                                                            has_ret,
+                                                            returned_node,
+                                                            returned_row,
+                                                            step_budget - 1
+                                                        )
+                                                    },
+                                                    false -> {
+                                                        let tag: u32 = arena_get2(arena_buffer, layout.off_node_tag, node_idx, @mutable layout.overflow);
+                                                        let sym: u32 = arena_get2(arena_buffer, layout.off_node_sym, node_idx, @mutable layout.overflow);
+                                                        let arity: u64 = arena_get2(arena_buffer, layout.off_node_arity, node_idx, @mutable layout.overflow) as u64;
+                                                        let child_offset: u64 = arena_get2(
+                                                            arena_buffer,
+                                                            layout.off_node_child_off,
+                                                            node_idx,
+                                                            @mutable layout.overflow
+                                                        ) as u64;
+                                                        let all_values: bool = match tag == 2u32 {
+                                                            true -> check_all_values(arena_buffer, layout, child_offset, arity, 0),
+                                                            false -> false
+                                                        };
+                                                        match !layout.overflow && tag == 2u32 && all_values {
+                                                            true -> {
+                                                                transition arity <= 32 && layout.max_stack_words >= 1 {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        mutable args: [u32; 32];
+                                                                        load_words(
+                                                                            arena_buffer,
+                                                                            layout.off_child_words,
+                                                                            child_offset,
+                                                                            arity,
+                                                                            0,
+                                                                            @mutable args,
+                                                                            @mutable layout.overflow
+                                                                        );
+                                                                        let inst: u32 = stepper_unfold(catalog, arena_buffer, layout, sym, @args[0..arity]);
+                                                                        let stack_cap: u64 = layout.max_stack_words;
+                                                                        transition stack_cap >= 1 {
+                                                                            false -> false,
+                                                                            true -> {
+                                                                                let ordinal: u32 = arena_get2(
+                                                                                    arena_buffer,
+                                                                                    layout.off_stack_words,
+                                                                                    stack_cap - 1,
+                                                                                    @mutable layout.overflow
+                                                                                );
+                                                                                transition !layout.overflow && inst >= 1u32 && (inst as u64) <= layout.node_count {
+                                                                                    false -> false,
+                                                                                    true -> {
+                                                                                        let u_fields: [u32; 1] = [ordinal];
+                                                                                        let u_row: u32 = stepper_proof(
+                                                                                            arena_buffer,
+                                                                                            layout,
+                                                                                            5u32,
+                                                                                            active_node,
+                                                                                            inst,
+                                                                                            @u_fields[..]
+                                                                                        );
+                                                                                        let instance_flags: u32 = arena_get2(
+                                                                                            arena_buffer,
+                                                                                            layout.off_node_flags,
+                                                                                            (inst - 1u32) as u64,
+                                                                                            @mutable layout.overflow
+                                                                                        );
+                                                                                        let instance_is_value: bool = !layout.overflow && (instance_flags & 1u32) != 0u32;
+                                                                                        match instance_is_value {
+                                                                                            true -> {
+                                                                                                arena_set2(
+                                                                                                    arena_buffer,
+                                                                                                    layout.off_proof_value,
+                                                                                                    node_idx,
+                                                                                                    inst,
+                                                                                                    @mutable layout.overflow
+                                                                                                );
+                                                                                                arena_set2(
+                                                                                                    arena_buffer,
+                                                                                                    layout.off_proof_row,
+                                                                                                    node_idx,
+                                                                                                    u_row,
+                                                                                                    @mutable layout.overflow
+                                                                                                );
+                                                                                                $returned_node = inst;
+                                                                                                $returned_row = u_row;
+                                                                                                $has_ret = true;
+                                                                                                step_loop(
+                                                                                                    catalog,
+                                                                                                    arena_buffer,
+                                                                                                    layout,
+                                                                                                    sp,
+                                                                                                    top_frame,
+                                                                                                    current_node,
+                                                                                                    has_ret,
+                                                                                                    returned_node,
+                                                                                                    returned_row,
+                                                                                                    step_budget - 1
+                                                                                                )
+                                                                                            },
+                                                                                            false -> {
+                                                                                                let pushed: bool = push_body_frame(
+                                                                                                    arena_buffer,
+                                                                                                    layout,
+                                                                                                    sp,
+                                                                                                    top_frame,
+                                                                                                    active_node,
+                                                                                                    active_node,
+                                                                                                    0u32,
+                                                                                                    u_row
+                                                                                                );
+                                                                                                transition pushed {
+                                                                                                    false -> false,
+                                                                                                    true -> {
+                                                                                                        $current_node = inst;
+                                                                                                        $has_ret = false;
+                                                                                                        step_loop(
+                                                                                                            catalog,
+                                                                                                            arena_buffer,
+                                                                                                            layout,
+                                                                                                            sp,
+                                                                                                            top_frame,
+                                                                                                            current_node,
+                                                                                                            has_ret,
+                                                                                                            returned_node,
+                                                                                                            returned_row,
+                                                                                                            step_budget - 1
+                                                                                                        )
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            false -> {
+                                                                // Push CHILDREN frame (needs >= 1 child since 0-arity tag 1 is already a value, 0-arity tag 2 had all_values=true).
+                                                                transition !layout.overflow && arity >= 1 && arity <= 32 {
+                                                                    false -> false,
+                                                                    true -> {
+                                                                        let pushed: bool = push_children_frame(
+                                                                            arena_buffer,
+                                                                            layout,
+                                                                            sp,
+                                                                            top_frame,
+                                                                            active_node,
+                                                                            arity
+                                                                        );
+                                                                        transition pushed {
+                                                                            false -> false,
+                                                                            true -> {
+                                                                                $current_node = arena_get2(
+                                                                                    arena_buffer,
+                                                                                    layout.off_child_words,
+                                                                                    child_offset,
+                                                                                    @mutable layout.overflow
+                                                                                );
+                                                                                $has_ret = false;
+                                                                                step_loop(
+                                                                                    catalog,
+                                                                                    arena_buffer,
+                                                                                    layout,
+                                                                                    sp,
+                                                                                    top_frame,
+                                                                                    current_node,
+                                                                                    has_ret,
+                                                                                    returned_node,
+                                                                                    returned_row,
+                                                                                    step_budget - 1
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    false -> {
+                        let fp: u64 = $top_frame;
+                        transition fp == (STEPPER_U32_NONE as u64) {
+                            true -> true,
+                            false -> {
+                                let phase: u32 = arena_get3(arena_buffer, layout.off_stack_words, fp, 1, @mutable layout.overflow);
+                                let node: u32 = arena_get3(arena_buffer, layout.off_stack_words, fp, 2, @mutable layout.overflow);
+                                transition !layout.overflow && node >= 1u32 && (node as u64) <= layout.node_count {
+                                    false -> false,
+                                    true -> {
+                                        let node_idx: u64 = (node - 1u32) as u64;
+                                        match phase == 0u32 {
+                                            true -> {
+                                                let cidx: u64 = arena_get3(arena_buffer, layout.off_stack_words, fp, 3, @mutable layout.overflow) as u64;
+                                                let arity: u64 = arena_get3(arena_buffer, layout.off_stack_words, fp, 4, @mutable layout.overflow) as u64;
+                                                transition !layout.overflow && cidx < arity && arity <= 32 && fp <= 16777216 {
+                                                    false -> false,
+                                                    true -> {
+                                                        arena_set3(arena_buffer, layout.off_stack_words, fp, 8 + cidx, $returned_node, @mutable layout.overflow);
+                                                        arena_set3(
+                                                            arena_buffer,
+                                                            layout.off_stack_words,
+                                                            fp,
+                                                            8 + arity + cidx,
+                                                            $returned_row,
+                                                            @mutable layout.overflow
+                                                        );
+                                                        let next_cidx: u64 = cidx + 1;
+                                                        arena_set3(arena_buffer, layout.off_stack_words, fp, 3, next_cidx as u32, @mutable layout.overflow);
+                                                        match next_cidx < arity {
+                                                            true -> {
+                                                                let child_offset: u64 = arena_get2(
+                                                                    arena_buffer,
+                                                                    layout.off_node_child_off,
+                                                                    node_idx,
+                                                                    @mutable layout.overflow
+                                                                ) as u64;
+                                                                $current_node = arena_get3(
+                                                                    arena_buffer,
+                                                                    layout.off_child_words,
+                                                                    child_offset,
+                                                                    next_cidx,
+                                                                    @mutable layout.overflow
+                                                                );
+                                                                $has_ret = false;
+                                                                step_loop(
+                                                                    catalog,
+                                                                    arena_buffer,
+                                                                    layout,
+                                                                    sp,
+                                                                    top_frame,
+                                                                    current_node,
+                                                                    has_ret,
+                                                                    returned_node,
+                                                                    returned_row,
+                                                                    step_budget - 1
+                                                                )
+                                                            },
+                                                            false -> {
+                                                                mutable values: [u32; 32];
+                                                                mutable cong_fields: [u32; 33];
+                                                                cong_fields[0] = arity as u32;
+                                                                load_words(
+                                                                    arena_buffer,
+                                                                    layout.off_stack_words,
+                                                                    fp + 8,
+                                                                    arity,
+                                                                    0,
+                                                                    @mutable values,
+                                                                    @mutable layout.overflow
+                                                                );
+                                                                load_cong_premises(
+                                                                    arena_buffer,
+                                                                    layout.off_stack_words,
+                                                                    fp + 8 + arity,
+                                                                    arity,
+                                                                    0,
+                                                                    @mutable cong_fields,
+                                                                    @mutable layout.overflow
+                                                                );
+                                                                let ntag: u32 = arena_get2(
+                                                                    arena_buffer,
+                                                                    layout.off_node_tag,
+                                                                    node_idx,
+                                                                    @mutable layout.overflow
+                                                                );
+                                                                let nsym: u32 = arena_get2(
+                                                                    arena_buffer,
+                                                                    layout.off_node_sym,
+                                                                    node_idx,
+                                                                    @mutable layout.overflow
+                                                                );
+                                                                let normalized: u32 = stepper_intern(
+                                                                    catalog,
+                                                                    arena_buffer,
+                                                                    layout,
+                                                                    ntag,
+                                                                    nsym,
+                                                                    @values[0..arity]
+                                                                );
+                                                                let cong_row: u32 = stepper_proof(
+                                                                    arena_buffer,
+                                                                    layout,
+                                                                    4u32,
+                                                                    node,
+                                                                    normalized,
+                                                                    @cong_fields[0..(1 + arity)]
+                                                                );
+                                                                match ntag == 1u32 {
+                                                                    true -> {
+                                                                        arena_set2(
+                                                                            arena_buffer,
+                                                                            layout.off_proof_value,
+                                                                            node_idx,
+                                                                            normalized,
+                                                                            @mutable layout.overflow
+                                                                        );
+                                                                        arena_set2(
+                                                                            arena_buffer,
+                                                                            layout.off_proof_row,
+                                                                            node_idx,
+                                                                            cong_row,
+                                                                            @mutable layout.overflow
+                                                                        );
+                                                                        let prev_fp: u64 = arena_get2(
+                                                                            arena_buffer,
+                                                                            layout.off_stack_words,
+                                                                            fp,
+                                                                            @mutable layout.overflow
+                                                                        ) as u64;
+                                                                        $sp = fp;
+                                                                        $top_frame = prev_fp;
+                                                                        $returned_node = normalized;
+                                                                        $returned_row = cong_row;
+                                                                        $has_ret = true;
+                                                                        step_loop(
+                                                                            catalog,
+                                                                            arena_buffer,
+                                                                            layout,
+                                                                            sp,
+                                                                            top_frame,
+                                                                            current_node,
+                                                                            has_ret,
+                                                                            returned_node,
+                                                                            returned_row,
+                                                                            step_budget - 1
+                                                                        )
+                                                                    },
+                                                                    false -> {
+                                                                        let inst: u32 = stepper_unfold(catalog, arena_buffer, layout, nsym, @values[0..arity]);
+                                                                        transition layout.max_stack_words >= 1 {
+                                                                            false -> false,
+                                                                            true -> {
+                                                                                let ordinal: u32 = arena_get2(
+                                                                                    arena_buffer,
+                                                                                    layout.off_stack_words,
+                                                                                    layout.max_stack_words - 1,
+                                                                                    @mutable layout.overflow
+                                                                                );
+                                                                                transition !layout.overflow && inst >= 1u32 && (inst as u64) <= layout.node_count {
+                                                                                    false -> false,
+                                                                                    true -> {
+                                                                                        let u_fields: [u32; 1] = [ordinal];
+                                                                                        let u_row: u32 = stepper_proof(
+                                                                                            arena_buffer,
+                                                                                            layout,
+                                                                                            5u32,
+                                                                                            normalized,
+                                                                                            inst,
+                                                                                            @u_fields[..]
+                                                                                        );
+                                                                                        let instance_flags: u32 = arena_get2(
+                                                                                            arena_buffer,
+                                                                                            layout.off_node_flags,
+                                                                                            (inst - 1u32) as u64,
+                                                                                            @mutable layout.overflow
+                                                                                        );
+                                                                                        let instance_is_value: bool = !layout.overflow && (instance_flags & 1u32) != 0u32;
+                                                                                        match instance_is_value {
+                                                                                            true -> {
+                                                                                                let t_fields: [u32; 2] = [cong_row, u_row];
+                                                                                                let final_row: u32 = stepper_proof(
+                                                                                                    arena_buffer,
+                                                                                                    layout,
+                                                                                                    3u32,
+                                                                                                    node,
+                                                                                                    inst,
+                                                                                                    @t_fields[..]
+                                                                                                );
+                                                                                                arena_set2(
+                                                                                                    arena_buffer,
+                                                                                                    layout.off_proof_value,
+                                                                                                    node_idx,
+                                                                                                    inst,
+                                                                                                    @mutable layout.overflow
+                                                                                                );
+                                                                                                arena_set2(
+                                                                                                    arena_buffer,
+                                                                                                    layout.off_proof_row,
+                                                                                                    node_idx,
+                                                                                                    final_row,
+                                                                                                    @mutable layout.overflow
+                                                                                                );
+                                                                                                let prev_fp: u64 = arena_get2(
+                                                                                                    arena_buffer,
+                                                                                                    layout.off_stack_words,
+                                                                                                    fp,
+                                                                                                    @mutable layout.overflow
+                                                                                                ) as u64;
+                                                                                                $sp = fp;
+                                                                                                $top_frame = prev_fp;
+                                                                                                $returned_node = inst;
+                                                                                                $returned_row = final_row;
+                                                                                                $has_ret = true;
+                                                                                                step_loop(
+                                                                                                    catalog,
+                                                                                                    arena_buffer,
+                                                                                                    layout,
+                                                                                                    sp,
+                                                                                                    top_frame,
+                                                                                                    current_node,
+                                                                                                    has_ret,
+                                                                                                    returned_node,
+                                                                                                    returned_row,
+                                                                                                    step_budget - 1
+                                                                                                )
+                                                                                            },
+                                                                                            false -> {
+                                                                                                arena_set3(
+                                                                                                    arena_buffer,
+                                                                                                    layout.off_stack_words,
+                                                                                                    fp,
+                                                                                                    1,
+                                                                                                    1u32,
+                                                                                                    @mutable layout.overflow
+                                                                                                );
+                                                                                                arena_set3(
+                                                                                                    arena_buffer,
+                                                                                                    layout.off_stack_words,
+                                                                                                    fp,
+                                                                                                    5,
+                                                                                                    normalized,
+                                                                                                    @mutable layout.overflow
+                                                                                                );
+                                                                                                arena_set3(
+                                                                                                    arena_buffer,
+                                                                                                    layout.off_stack_words,
+                                                                                                    fp,
+                                                                                                    6,
+                                                                                                    cong_row,
+                                                                                                    @mutable layout.overflow
+                                                                                                );
+                                                                                                arena_set3(
+                                                                                                    arena_buffer,
+                                                                                                    layout.off_stack_words,
+                                                                                                    fp,
+                                                                                                    7,
+                                                                                                    u_row,
+                                                                                                    @mutable layout.overflow
+                                                                                                );
+                                                                                                $current_node = inst;
+                                                                                                $has_ret = false;
+                                                                                                step_loop(
+                                                                                                    catalog,
+                                                                                                    arena_buffer,
+                                                                                                    layout,
+                                                                                                    sp,
+                                                                                                    top_frame,
+                                                                                                    current_node,
+                                                                                                    has_ret,
+                                                                                                    returned_node,
+                                                                                                    returned_row,
+                                                                                                    step_budget - 1
+                                                                                                )
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                let normalized: u32 = arena_get3(arena_buffer, layout.off_stack_words, fp, 5, @mutable layout.overflow);
+                                                let cong_row: u32 = arena_get3(arena_buffer, layout.off_stack_words, fp, 6, @mutable layout.overflow);
+                                                let u_row: u32 = arena_get3(arena_buffer, layout.off_stack_words, fp, 7, @mutable layout.overflow);
+                                                let returned_value_now: u32 = $returned_node;
+                                                let returned_row_now: u32 = $returned_row;
+                                                let c_fields: [u32; 2] = [u_row, returned_row_now];
+                                                let chain: u32 = stepper_proof(arena_buffer, layout, 3u32, normalized, returned_value_now, @c_fields[..]);
+                                                let final_row: u32 = match cong_row == 0u32 {
+                                                    true -> chain,
+                                                    false -> {
+                                                        let o_fields: [u32; 2] = [cong_row, chain];
+                                                        stepper_proof(arena_buffer, layout, 3u32, node, returned_value_now, @o_fields[..])
+                                                    }
+                                                };
+                                                arena_set2(arena_buffer, layout.off_proof_value, node_idx, returned_value_now, @mutable layout.overflow);
+                                                arena_set2(arena_buffer, layout.off_proof_row, node_idx, final_row, @mutable layout.overflow);
+                                                let prev_fp: u64 = arena_get2(arena_buffer, layout.off_stack_words, fp, @mutable layout.overflow) as u64;
+                                                $sp = fp;
+                                                $top_frame = prev_fp;
+                                                $returned_row = final_row;
+                                                $has_ret = true;
+                                                step_loop(
+                                                    catalog,
+                                                    arena_buffer,
+                                                    layout,
+                                                    sp,
+                                                    top_frame,
+                                                    current_node,
+                                                    has_ret,
+                                                    returned_node,
+                                                    returned_row,
+                                                    step_budget - 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_all_values(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        child_offset: u64,
+        arity: u64,
+        index: u64
+    ) -> bool
+        requires index <= arity
+        terminates by arity - index {
+        transition index < arity {
+            false -> true,
+            true -> {
+                let child_node: u32 = arena_get3(arena_buffer, layout.off_child_words, child_offset, index, @mutable layout.overflow);
+                let flags: u32 = match child_node >= 1u32 {
+                    true -> arena_get2(arena_buffer, layout.off_node_flags, (child_node - 1u32) as u64, @mutable layout.overflow),
+                    false -> 0u32
+                };
+                let is_value_node: bool = !layout.overflow && child_node >= 1u32 && (flags & 1u32) != 0u32;
+                transition is_value_node {
+                    false -> false,
+                    true -> check_all_values(arena_buffer, layout, child_offset, arity, index + 1)
+                }
+            }
+        }
+    }
+
+    machine load_words(
+        arena_buffer: @[u8],
+        base_word: u64,
+        word_off: u64,
+        arity: u64,
+        index: u64,
+        out: @mutable [u32; 32],
+        overflow: @mutable bool
+    )
+        requires arity <= 32 && index <= arity
+        terminates by arity - index {
+        transition index < arity {
+            false -> {},
+            true -> {
+                out[index] = arena_get3(arena_buffer, base_word, word_off, index, overflow);
+                load_words(arena_buffer, base_word, word_off, arity, index + 1, out, overflow)
+            }
+        }
+    }
+
+    machine load_cong_premises(
+        arena_buffer: @[u8],
+        base_word: u64,
+        word_off: u64,
+        arity: u64,
+        index: u64,
+        out: @mutable [u32; 33],
+        overflow: @mutable bool
+    )
+        requires arity <= 32 && index <= arity
+        terminates by arity - index {
+        transition index < arity {
+            false -> {},
+            true -> {
+                out[1 + index] = arena_get3(arena_buffer, base_word, word_off, index, overflow);
+                load_cong_premises(arena_buffer, base_word, word_off, arity, index + 1, out, overflow)
+            }
+        }
+    }
+
+    machine push_children_frame(
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        sp: @mutable u64,
+        top_frame: @mutable u64,
+        node: u32,
+        arity: u64
+    ) -> bool
+        requires arity <= 32 {
+        let frame_words: u64 = 8 + (2 * arity);
+        let stack_pos: u64 = $sp;
+        let prev_top: u64 = $top_frame;
+        transition stack_pos <= layout.max_stack_words && frame_words <= layout.max_stack_words - stack_pos && stack_pos <= 16777216 && prev_top <= 0xFFFFFFFFu64 {
+            false -> false,
+            true -> {
+                arena_set2(arena_buffer, layout.off_stack_words, stack_pos, prev_top as u32, @mutable layout.overflow);
+                arena_set3(arena_buffer, layout.off_stack_words, stack_pos, 1, 0u32, @mutable layout.overflow);
+                arena_set3(arena_buffer, layout.off_stack_words, stack_pos, 2, node, @mutable layout.overflow);
+                arena_set3(arena_buffer, layout.off_stack_words, stack_pos, 3, 0u32, @mutable layout.overflow);
+                arena_set3(arena_buffer, layout.off_stack_words, stack_pos, 4, arity as u32, @mutable layout.overflow);
+                $top_frame = stack_pos;
+                $sp = stack_pos + frame_words;
+                !layout.overflow
+            }
+        }
+    }
+
+    machine push_body_frame(
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        sp: @mutable u64,
+        top_frame: @mutable u64,
+        node: u32,
+        normalized: u32,
+        cong_row: u32,
+        u_row: u32
+    ) -> bool {
+        let stack_pos: u64 = $sp;
+        let prev_top: u64 = $top_frame;
+        transition stack_pos <= layout.max_stack_words && 8 <= layout.max_stack_words - stack_pos && stack_pos <= 16777216 && prev_top <= 0xFFFFFFFFu64 {
+            false -> false,
+            true -> {
+                arena_set2(arena_buffer, layout.off_stack_words, stack_pos, prev_top as u32, @mutable layout.overflow);
+                arena_set3(arena_buffer, layout.off_stack_words, stack_pos, 1, 1u32, @mutable layout.overflow);
+                arena_set3(arena_buffer, layout.off_stack_words, stack_pos, 2, node, @mutable layout.overflow);
+                arena_set3(arena_buffer, layout.off_stack_words, stack_pos, 5, normalized, @mutable layout.overflow);
+                arena_set3(arena_buffer, layout.off_stack_words, stack_pos, 6, cong_row, @mutable layout.overflow);
+                arena_set3(arena_buffer, layout.off_stack_words, stack_pos, 7, u_row, @mutable layout.overflow);
+                $top_frame = stack_pos;
+                $sp = stack_pos + 8;
+                !layout.overflow
+            }
+        }
+    }
+}
+
+public machine stepper_encode_and_emit(
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    definitions: @[u8],
+    left_root: u32,
+    right_root: u32,
+    out_buffer: @mutable [u8],
+    out_state: @mutable |wire_mod|::ByteBufferState
+) -> EncodeSummary {
+    let ok_closure: bool = compute_closure(arena_buffer, layout, left_root, right_root);
+    transition !layout.overflow && ok_closure && left_root >= 1u32 && (left_root as u64) <= layout.node_count && right_root >= 1u32 && (right_root as u64) <= layout.node_count {
+        false -> {
+            out_state.overflow = true;
+            EncodeSummary { .. }
+        },
+        true -> {
+            mutable owner_terms: u64 = 0;
+            mutable witness_terms: u64 = 0;
+            assign_refs(arena_buffer, layout, 0, @mutable owner_terms, @mutable witness_terms);
+            let left_ref: u32 = arena_get2(arena_buffer, layout.off_node_ref, (left_root - 1u32) as u64, @mutable layout.overflow);
+            let right_ref: u32 = arena_get2(arena_buffer, layout.off_node_ref, (right_root - 1u32) as u64, @mutable layout.overflow);
+            let total_proofs: u64 = layout.proof_count;
+            transition !layout.overflow && owner_terms <= 0xFFFFFFFFu64 && witness_terms <= 0xFFFFFFFFu64 && total_proofs <= 0xFFFFFFFFu64 {
+                false -> {
+                    out_state.overflow = true;
+                    EncodeSummary { .. }
+                },
+                true -> {
+                    let env_start: u64 = |wire_mod|::begin_envelope(out_buffer, out_state);
+                    let theory_start: u64 = out_state.length;
+                    |wire_mod|::push_bytes(out_buffer, out_state, definitions);
+                    let theory_bytes: u64 = span_len(out_state.length, theory_start, out_state);
+
+                    let prop_start: u64 = out_state.length;
+                    |wire_mod|::push_proposition_header(out_buffer, out_state);
+                    |wire_mod|::push_u32_le(out_buffer, out_state, owner_terms as u32);
+                    let total_nodes: u64 = layout.node_count;
+                    emit_terms_filtered(arena_buffer, layout, total_nodes, true, 0, out_buffer, out_state);
+                    |wire_mod|::push_u32_le(out_buffer, out_state, left_ref);
+                    |wire_mod|::push_u32_le(out_buffer, out_state, right_ref);
+                    let prop_bytes: u64 = span_len(out_state.length, prop_start, out_state);
+
+                    let cert_start: u64 = out_state.length;
+                    |wire_mod|::push_certificate_header(out_buffer, out_state);
+                    |wire_mod|::push_u32_le(out_buffer, out_state, witness_terms as u32);
+                    emit_terms_filtered(arena_buffer, layout, total_nodes, false, 0, out_buffer, out_state);
+                    |wire_mod|::push_u32_le(out_buffer, out_state, total_proofs as u32);
+                    mutable rule_counts: [u64; 6] = [0, 0, 0, 0, 0, 0];
+                    emit_proof_rows(arena_buffer, layout, 0, @mutable rule_counts, out_buffer, out_state);
+                    let cert_bytes: u64 = span_len(out_state.length, cert_start, out_state);
+
+                    |wire_mod|::finish_envelope(out_buffer, out_state, env_start, theory_bytes, prop_bytes, cert_bytes);
+
+                    EncodeSummary {
+                        ok: !out_state.overflow && !layout.overflow,
+                        owner_terms: owner_terms,
+                        witness_terms: witness_terms,
+                        left_ref: left_ref,
+                        right_ref: right_ref,
+                        proof_rows: layout.proof_count,
+                        owner_bytes: prop_bytes,
+                        certificate_bytes: cert_bytes,
+                        reflexivity: rule_counts[1],
+                        symmetry: rule_counts[2],
+                        transitivity: rule_counts[3],
+                        congruence: rule_counts[4],
+                        unfolding: rule_counts[5]
+                    }
+                }
+            }
+        }
+    }
+
+    machine span_len(
+        end: u64,
+        start: u64,
+        out_state: @mutable |wire_mod|::ByteBufferState
+    ) -> u64 {
+        transition end >= start {
+            true -> end - start,
+            false -> {
+                out_state.overflow = true;
+                0
+            }
+        }
+    }
+
+    machine compute_closure(
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        left_root: u32,
+        right_root: u32
+    ) -> bool {
+        clear_owner_flags(arena_buffer, layout, 0);
+        transition !layout.overflow && layout.max_stack_words >= 2 && layout.max_nodes <= 16777216 {
+            false -> false,
+            true -> {
+                arena_set2(arena_buffer, layout.off_stack_words, 0, left_root, @mutable layout.overflow);
+                arena_set2(arena_buffer, layout.off_stack_words, 1, right_root, @mutable layout.overflow);
+                dfs_loop(arena_buffer, layout, 2, (layout.max_nodes * 64) + 16)
+            }
+        }
+
+        machine clear_owner_flags(
+            arena_buffer: @mutable [u8],
+            layout: @mutable StepperLayout,
+            index: u64
+        )
+            requires index <= layout.node_count
+            terminates by layout.node_count - index {
+            transition index < layout.node_count {
+                false -> {},
+                true -> {
+                    let node_flags: u32 = arena_get2(arena_buffer, layout.off_node_flags, index, @mutable layout.overflow);
+                    arena_set2(arena_buffer, layout.off_node_flags, index, node_flags & 1u32, @mutable layout.overflow);
+                    clear_owner_flags(arena_buffer, layout, index + 1)
+                }
+            }
+        }
+
+        machine dfs_loop(
+            arena_buffer: @mutable [u8],
+            layout: @mutable StepperLayout,
+            sp: u64,
+            step_budget: u64
+        ) -> bool
+            terminates by step_budget {
+            transition !layout.overflow && step_budget > 0 {
+                false -> false,
+                true -> {
+                    transition sp > 0 {
+                        false -> true,
+                        true -> {
+                            let active_node: u32 = arena_get2(arena_buffer, layout.off_stack_words, sp - 1, @mutable layout.overflow);
+                            let next_sp: u64 = sp - 1;
+                            transition !layout.overflow && active_node >= 1u32 && (active_node as u64) <= layout.node_count {
+                                false -> false,
+                                true -> {
+                                    let index: u64 = (active_node - 1u32) as u64;
+                                    let node_flags: u32 = arena_get2(arena_buffer, layout.off_node_flags, index, @mutable layout.overflow);
+                                    match (node_flags & 2u32) != 0u32 {
+                                        true -> dfs_loop(arena_buffer, layout, next_sp, step_budget - 1),
+                                        false -> {
+                                            arena_set2(arena_buffer, layout.off_node_flags, index, node_flags | 2u32, @mutable layout.overflow);
+                                            let arity: u64 = arena_get2(arena_buffer, layout.off_node_arity, index, @mutable layout.overflow) as u64;
+                                            let child_offset: u64 = arena_get2(arena_buffer, layout.off_node_child_off, index, @mutable layout.overflow) as u64;
+                                            transition !layout.overflow && arity <= 32 && next_sp <= 16777216 && next_sp <= layout.max_stack_words
+                                                    && arity <= layout.max_stack_words - next_sp {
+                                                false -> false,
+                                                true -> {
+                                                    push_children(
+                                                        arena_buffer,
+                                                        layout.off_child_words,
+                                                        child_offset,
+                                                        layout.off_stack_words,
+                                                        next_sp,
+                                                        arity,
+                                                        0,
+                                                        @mutable layout.overflow
+                                                    );
+                                                    dfs_loop(arena_buffer, layout, next_sp + arity, step_budget - 1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine push_children(
+            arena_buffer: @mutable [u8],
+            src_base: u64,
+            src_off: u64,
+            dest_base: u64,
+            dest_off: u64,
+            arity: u64,
+            index: u64,
+            overflow: @mutable bool
+        )
+            requires index <= arity
+            terminates by arity - index {
+            transition index < arity {
+                false -> {},
+                true -> {
+                    let child_word: u32 = arena_get3(arena_buffer, src_base, src_off, index, overflow);
+                    arena_set3(arena_buffer, dest_base, dest_off, index, child_word, overflow);
+                    push_children(arena_buffer, src_base, src_off, dest_base, dest_off, arity, index + 1, overflow)
+                }
+            }
+        }
+    }
+
+    machine assign_refs(
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        index: u64,
+        owner_terms: @mutable u64,
+        witness_terms: @mutable u64
+    ) {
+        count_owners(arena_buffer, layout, 0, owner_terms);
+        let total_owners: u64 = $owner_terms;
+        transition !layout.overflow && total_owners <= 16777216 {
+            false -> {
+                layout.overflow = true;
+            },
+            true -> assign_loop(arena_buffer, layout, 0, 0, total_owners, witness_terms)
+        }
+
+        machine count_owners(
+            arena_buffer: @[u8],
+            layout: @mutable StepperLayout,
+            index: u64,
+            owner_terms: @mutable u64
+        )
+            requires index <= layout.node_count
+            terminates by layout.node_count - index {
+            transition !layout.overflow && index < layout.node_count {
+                false -> {},
+                true -> {
+                    let node_flags: u32 = arena_get2(arena_buffer, layout.off_node_flags, index, @mutable layout.overflow);
+                    match (node_flags & 2u32) != 0u32 {
+                        true ->
+                            match $owner_terms <= 16777216 {
+                                true -> {
+                                    $owner_terms = $owner_terms + 1;
+                                },
+                                false -> {
+                                    layout.overflow = true;
+                                }
+                            },
+                        false -> {}
+                    };
+                    count_owners(arena_buffer, layout, index + 1, owner_terms)
+                }
+            }
+        }
+
+        machine assign_loop(
+            arena_buffer: @mutable [u8],
+            layout: @mutable StepperLayout,
+            index: u64,
+            owner_cursor: u64,
+            owner_total: u64,
+            witness_cursor: @mutable u64
+        )
+            requires index <= layout.node_count && owner_total <= 16777216
+            terminates by layout.node_count - index {
+            transition !layout.overflow && index < layout.node_count {
+                false -> {},
+                true -> {
+                    let node_flags: u32 = arena_get2(arena_buffer, layout.off_node_flags, index, @mutable layout.overflow);
+                    match (node_flags & 2u32) != 0u32 {
+                        true -> {
+                            transition owner_cursor <= 16777216 {
+                                false -> {
+                                    layout.overflow = true;
+                                },
+                                true -> {
+                                    let next_own: u64 = owner_cursor + 1;
+                                    arena_set2(arena_buffer, layout.off_node_ref, index, next_own as u32, @mutable layout.overflow);
+                                    assign_loop(arena_buffer, layout, index + 1, next_own, owner_total, witness_cursor)
+                                }
+                            }
+                        },
+                        false -> {
+                            transition $witness_cursor <= 16777216 {
+                                false -> {
+                                    layout.overflow = true;
+                                },
+                                true -> {
+                                    let next_wit: u64 = $witness_cursor + 1;
+                                    $witness_cursor = next_wit;
+                                    arena_set2(arena_buffer, layout.off_node_ref, index, (owner_total + next_wit) as u32, @mutable layout.overflow);
+                                    assign_loop(arena_buffer, layout, index + 1, owner_cursor, owner_total, witness_cursor)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_terms_filtered(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        node_count: u64,
+        want_owner: bool,
+        index: u64,
+        out_buffer: @mutable [u8],
+        out_state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires index <= node_count
+        terminates by node_count - index {
+        transition !out_state.overflow && !layout.overflow && index < node_count {
+            false -> {},
+            true -> {
+                emit_single_term(arena_buffer, layout, want_owner, index, out_buffer, out_state);
+                emit_terms_filtered(arena_buffer, layout, node_count, want_owner, index + 1, out_buffer, out_state)
+            }
+        }
+
+        machine emit_single_term(
+            arena_buffer: @[u8],
+            layout: @mutable StepperLayout,
+            want_owner: bool,
+            index: u64,
+            out_buffer: @mutable [u8],
+            out_state: @mutable |wire_mod|::ByteBufferState
+        ) {
+            let is_owner: bool = (arena_get2(arena_buffer, layout.off_node_flags, index, @mutable layout.overflow) & 2u32) != 0u32;
+            match is_owner == want_owner {
+                false -> {},
+                true -> {
+                    let tag: u32 = arena_get2(arena_buffer, layout.off_node_tag, index, @mutable layout.overflow);
+                    let sym: u32 = arena_get2(arena_buffer, layout.off_node_sym, index, @mutable layout.overflow);
+                    let arity: u64 = arena_get2(arena_buffer, layout.off_node_arity, index, @mutable layout.overflow) as u64;
+                    let child_offset: u64 = arena_get2(arena_buffer, layout.off_node_child_off, index, @mutable layout.overflow) as u64;
+                    transition !layout.overflow && arity <= 32 {
+                        false -> {
+                            layout.overflow = true;
+                            out_state.overflow = true;
+                        },
+                        true -> {
+                            let rec_start: u64 = |wire_mod|::begin_length_prefixed(out_buffer, out_state);
+                            |wire_mod|::push_u32_le(out_buffer, out_state, tag);
+                            |wire_mod|::push_u32_le(out_buffer, out_state, sym);
+                            |wire_mod|::push_u32_le(out_buffer, out_state, arity as u32);
+                            emit_child_refs(arena_buffer, layout, layout.off_child_words, child_offset, arity, 0, out_buffer, out_state);
+                            |wire_mod|::end_nested_record(out_buffer, out_state, rec_start);
+                        }
+                    }
+                }
+            }
+        }
+
+        machine emit_child_refs(
+            arena_buffer: @[u8],
+            layout: @mutable StepperLayout,
+            base_word: u64,
+            child_offset: u64,
+            arity: u64,
+            position: u64,
+            out_buffer: @mutable [u8],
+            out_state: @mutable |wire_mod|::ByteBufferState
+        )
+            requires position <= arity
+            terminates by arity - position {
+            transition !out_state.overflow && !layout.overflow && position < arity {
+                false -> {},
+                true -> {
+                    let child_node: u32 = arena_get3(arena_buffer, base_word, child_offset, position, @mutable layout.overflow);
+                    transition !layout.overflow && child_node >= 1u32 && (child_node as u64) <= layout.node_count {
+                        false -> {
+                            layout.overflow = true;
+                            out_state.overflow = true;
+                        },
+                        true -> {
+                            let resolved_ref: u32 = arena_get2(arena_buffer, layout.off_node_ref, (child_node - 1u32) as u64, @mutable layout.overflow);
+                            |wire_mod|::push_u32_le(out_buffer, out_state, resolved_ref);
+                            emit_child_refs(arena_buffer, layout, base_word, child_offset, arity, position + 1, out_buffer, out_state)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_proof_rows(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        proof_index: u64,
+        rule_counts: @mutable [u64; 6],
+        out_buffer: @mutable [u8],
+        out_state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires proof_index <= layout.proof_count
+        terminates by layout.proof_count - proof_index {
+        transition !out_state.overflow && !layout.overflow && proof_index < layout.proof_count {
+            false -> {},
+            true -> {
+                let proof_offset: u64 = arena_get2(arena_buffer, layout.off_proof_off, proof_index, @mutable layout.overflow) as u64;
+                let proof_length: u64 = arena_get2(arena_buffer, layout.off_proof_len, proof_index, @mutable layout.overflow) as u64;
+                transition !layout.overflow && proof_length >= 3 {
+                    false -> {
+                        layout.overflow = true;
+                        out_state.overflow = true;
+                    },
+                    true -> {
+                        let rule: u32 = arena_get2(arena_buffer, layout.off_proof_words, proof_offset, @mutable layout.overflow);
+                        let raw_l: u32 = arena_get3(arena_buffer, layout.off_proof_words, proof_offset, 1, @mutable layout.overflow);
+                        let raw_r: u32 = arena_get3(arena_buffer, layout.off_proof_words, proof_offset, 2, @mutable layout.overflow);
+                        transition !layout.overflow && rule >= 1u32 && rule <= 5u32 && raw_l >= 1u32 && (raw_l as u64) <= layout.node_count && raw_r >= 1u32
+                                && (raw_r as u64) <= layout.node_count {
+                            false -> {
+                                layout.overflow = true;
+                                out_state.overflow = true;
+                            },
+                            true -> {
+                                let left_ref: u32 = arena_get2(arena_buffer, layout.off_node_ref, (raw_l - 1u32) as u64, @mutable layout.overflow);
+                                let right_ref: u32 = arena_get2(arena_buffer, layout.off_node_ref, (raw_r - 1u32) as u64, @mutable layout.overflow);
+                                let row_index: u64 = rule as u64;
+                                let prev_count: u64 = rule_counts[row_index];
+                                transition !layout.overflow && prev_count <= 1073741824 {
+                                    false -> {
+                                        layout.overflow = true;
+                                        out_state.overflow = true;
+                                    },
+                                    true -> {
+                                        rule_counts[row_index] = prev_count + 1;
+                                        let rec_start: u64 = |wire_mod|::begin_length_prefixed(out_buffer, out_state);
+                                        |wire_mod|::push_u32_le(out_buffer, out_state, rule);
+                                        |wire_mod|::push_u32_le(out_buffer, out_state, left_ref);
+                                        |wire_mod|::push_u32_le(out_buffer, out_state, right_ref);
+                                        emit_extra_fields(
+                                            arena_buffer,
+                                            layout.off_proof_words,
+                                            proof_offset + 3,
+                                            proof_length - 3,
+                                            0,
+                                            out_buffer,
+                                            out_state,
+                                            @mutable layout.overflow
+                                        );
+                                        |wire_mod|::end_nested_record(out_buffer, out_state, rec_start);
+                                        emit_proof_rows(arena_buffer, layout, proof_index + 1, rule_counts, out_buffer, out_state)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine emit_extra_fields(
+            arena_buffer: @[u8],
+            base_word: u64,
+            word_off: u64,
+            count: u64,
+            position: u64,
+            out_buffer: @mutable [u8],
+            out_state: @mutable |wire_mod|::ByteBufferState,
+            overflow: @mutable bool
+        )
+            requires position <= count
+            terminates by count - position {
+            transition !out_state.overflow && !$overflow && position < count {
+                false -> {},
+                true -> {
+                    |wire_mod|::push_u32_le(out_buffer, out_state, arena_get3(arena_buffer, base_word, word_off, position, overflow));
+                    emit_extra_fields(arena_buffer, base_word, word_off, count, position + 1, out_buffer, out_state, overflow)
+                }
+            }
+        }
+    }
+}
+
+public machine stepper_source_tree(
+    catalog: @|encoding|::TheoryCatalog,
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    data: @[u8]
+) -> u32 {
+    transition data.length == 0 {
+        true -> stepper_c0(catalog, arena_buffer, layout, |encoding|::S_EMPTY),
+        false -> {
+            transition data.length <= 268435456 {
+                false -> {
+                    layout.overflow = true;
+                    0u32
+                },
+                true -> build_iter(catalog, arena_buffer, layout, data, 0, 0, data.length, false, 0u32, (data.length * 4) + 16)
+            }
+        }
+    }
+
+    machine build_iter(
+        catalog: @|encoding|::TheoryCatalog,
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        data: @[u8],
+        sp: u64,
+        slice_lo: u64,
+        slice_hi: u64,
+        has_ret: bool,
+        returned_node: u32,
+        budget: u64
+    ) -> u32
+        requires slice_lo <= slice_hi && slice_hi <= data.length
+        terminates by budget {
+        transition budget > 0 && !layout.overflow {
+            false -> {
+                layout.overflow = true;
+                0u32
+            },
+            true ->
+                match !has_ret {
+                    true -> {
+                        transition slice_hi > slice_lo {
+                            false -> {
+                                layout.overflow = true;
+                                0u32
+                            },
+                            true ->
+                                match slice_hi - slice_lo <= 1 {
+                                    true -> {
+                                        let byte_node: u32 = stepper_byte(catalog, arena_buffer, layout, data [slice_lo] as u64);
+                                        let leaf: u32 = stepper_c1(catalog, arena_buffer, layout, |encoding|::S_LEAF, byte_node);
+                                        build_iter(catalog, arena_buffer, layout, data, sp, slice_lo, slice_hi, true, leaf, budget - 1)
+                                    },
+                                    false -> {
+                                        let mid: u64 = slice_lo + ((slice_hi - slice_lo) / 2);
+                                        transition sp <= layout.max_stack_words && 4 <= layout.max_stack_words - sp && slice_lo <= 0xFFFFFFFFu64
+                                                && slice_hi <= 0xFFFFFFFFu64 {
+                                            false -> {
+                                                layout.overflow = true;
+                                                0u32
+                                            },
+                                            true -> {
+                                                arena_set3(arena_buffer, layout.off_stack_words, sp, 0, slice_lo as u32, @mutable layout.overflow);
+                                                arena_set3(arena_buffer, layout.off_stack_words, sp, 1, slice_hi as u32, @mutable layout.overflow);
+                                                arena_set3(arena_buffer, layout.off_stack_words, sp, 2, 0u32, @mutable layout.overflow);
+                                                arena_set3(arena_buffer, layout.off_stack_words, sp, 3, 0u32, @mutable layout.overflow);
+                                                build_iter(catalog, arena_buffer, layout, data, sp + 4, slice_lo, mid, false, 0u32, budget - 1)
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    },
+                    false -> {
+                        transition sp == 0 {
+                            true -> returned_node,
+                            false -> {
+                                transition sp >= 4 {
+                                    false -> {
+                                        layout.overflow = true;
+                                        0u32
+                                    },
+                                    true -> {
+                                        let fp: u64 = sp - 4;
+                                        let f_lo: u64 = arena_get3(arena_buffer, layout.off_stack_words, fp, 0, @mutable layout.overflow) as u64;
+                                        let f_hi: u64 = arena_get3(arena_buffer, layout.off_stack_words, fp, 1, @mutable layout.overflow) as u64;
+                                        let phase: u32 = arena_get3(arena_buffer, layout.off_stack_words, fp, 2, @mutable layout.overflow);
+                                        match phase == 0u32 {
+                                            true -> {
+                                                transition !layout.overflow && f_lo < f_hi && f_hi <= data.length {
+                                                    false -> {
+                                                        layout.overflow = true;
+                                                        0u32
+                                                    },
+                                                    true -> {
+                                                        let mid: u64 = f_lo + ((f_hi - f_lo) / 2);
+                                                        arena_set3(arena_buffer, layout.off_stack_words, fp, 2, 1u32, @mutable layout.overflow);
+                                                        arena_set3(arena_buffer, layout.off_stack_words, fp, 3, returned_node, @mutable layout.overflow);
+                                                        build_iter(catalog, arena_buffer, layout, data, sp, mid, f_hi, false, 0u32, budget - 1)
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                let left_node: u32 = arena_get3(arena_buffer, layout.off_stack_words, fp, 3, @mutable layout.overflow);
+                                                let joined: u32 = stepper_c2(catalog, arena_buffer, layout, |encoding|::S_JOIN, left_node, returned_node);
+                                                build_iter(catalog, arena_buffer, layout, data, fp, slice_lo, slice_hi, true, joined, budget - 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+public machine stepper_max_premise_depth(
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout
+) -> u64 {
+    transition !layout.overflow && layout.proof_count <= layout.max_stack_words && layout.proof_count <= 16777216 {
+        false -> {
+            layout.overflow = true;
+            0
+        },
+        true -> compute_depths(arena_buffer, layout, 0, 0)
+    }
+
+    machine compute_depths(
+        arena_buffer: @mutable [u8],
+        layout: @mutable StepperLayout,
+        index: u64,
+        best: u64
+    ) -> u64
+        requires index <= layout.proof_count
+        terminates by layout.proof_count - index {
+        transition !layout.overflow && index < layout.proof_count {
+            false -> best,
+            true -> {
+                let proof_offset: u64 = arena_get2(arena_buffer, layout.off_proof_off, index, @mutable layout.overflow) as u64;
+                let rule: u32 = arena_get2(arena_buffer, layout.off_proof_words, proof_offset, @mutable layout.overflow);
+                let premise_depth: u64 = match rule {
+                    1u32 -> 1,
+                    2u32 -> max_of_one(arena_buffer, layout, index, arena_get3(arena_buffer, layout.off_proof_words, proof_offset, 3, @mutable layout.overflow)),
+                    3u32 ->
+                        max_of_two(
+                            arena_buffer,
+                            layout,
+                            index,
+                            arena_get3(arena_buffer, layout.off_proof_words, proof_offset, 3, @mutable layout.overflow),
+                            arena_get3(arena_buffer, layout.off_proof_words, proof_offset, 4, @mutable layout.overflow)
+                        ),
+                    4u32 -> max_of_congruence(arena_buffer, layout, index, proof_offset),
+                    5u32 -> 1,
+                    _ -> {
+                        layout.overflow = true;
+                        0
+                    }
+                };
+                transition !layout.overflow && premise_depth <= 0xFFFFFFFFu64 {
+                    false -> {
+                        layout.overflow = true;
+                        0
+                    },
+                    true -> {
+                        arena_set2(arena_buffer, layout.off_stack_words, index, premise_depth as u32, @mutable layout.overflow);
+                        let next_best: u64 = match premise_depth > best {
+                            true -> premise_depth,
+                            false -> best
+                        };
+                        compute_depths(arena_buffer, layout, index + 1, next_best)
+                    }
+                }
+            }
+        }
+    }
+
+    machine max_of_congruence(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        proof_index: u64,
+        proof_offset: u64
+    ) -> u64
+        requires proof_offset <= 0xFFFFFFFFu64 {
+        let premise_count: u64 = arena_get3(arena_buffer, layout.off_proof_words, proof_offset, 3, @mutable layout.overflow) as u64;
+        transition premise_count <= 64 {
+            false -> {
+                layout.overflow = true;
+                0
+            },
+            true -> max_of_slice(arena_buffer, layout, proof_index, layout.off_proof_words, proof_offset + 4, premise_count, 0, 1)
+        }
+    }
+
+    machine max_of_one(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        proof_index: u64,
+        premise_one: u32
+    ) -> u64 {
+        transition premise_one >= 1u32 && ((premise_one - 1u32) as u64) < proof_index {
+            false -> {
+                layout.overflow = true;
+                0
+            },
+            true -> (arena_get2(arena_buffer, layout.off_stack_words, (premise_one - 1u32) as u64, @mutable layout.overflow) as u64) + 1
+        }
+    }
+
+    machine max_of_two(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        proof_index: u64,
+        premise_one: u32,
+        premise_two: u32
+    ) -> u64 {
+        let depth_one: u64 = max_of_one(arena_buffer, layout, proof_index, premise_one);
+        let depth_two: u64 = max_of_one(arena_buffer, layout, proof_index, premise_two);
+        match depth_one >= depth_two {
+            true -> depth_one,
+            false -> depth_two
+        }
+    }
+
+    machine max_of_slice(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        proof_index: u64,
+        base_word: u64,
+        word_off: u64,
+        premise_count: u64,
+        position: u64,
+        accum: u64
+    ) -> u64
+        requires position <= premise_count
+        terminates by premise_count - position {
+        transition !layout.overflow && position < premise_count {
+            false -> accum,
+            true -> {
+                let premise_depth: u64 = max_of_one(
+                    arena_buffer,
+                    layout,
+                    proof_index,
+                    arena_get3(arena_buffer, base_word, word_off, position, @mutable layout.overflow)
+                );
+                let next_accum: u64 = match premise_depth > accum {
+                    true -> premise_depth,
+                    false -> accum
+                };
+                max_of_slice(arena_buffer, layout, proof_index, base_word, word_off, premise_count, position + 1, next_accum)
+            }
+        }
+    }
+}
+
+public machine stepper_encode_mutated(
+    arena_buffer: @mutable [u8],
+    layout: @mutable StepperLayout,
+    definitions: @[u8],
+    left_root: u32,
+    right_root: u32,
+    mut_mode: u64,
+    target_1based: u64,
+    replacement: @[u32],
+    field_offset: u64,
+    out_buffer: @mutable [u8],
+    out_state: @mutable |wire_mod|::ByteBufferState,
+    out_coordinate: @mutable u64
+) -> bool {
+    let summary: EncodeSummary = stepper_encode_and_emit(arena_buffer, layout, definitions, left_root, right_root, out_buffer, out_state);
+    transition summary.ok && !out_state.overflow && !layout.overflow {
+        false -> false,
+        true ->
+            match mut_mode {
+                0 -> {
+                    $out_coordinate = 0;
+                    true
+                },
+                1 ->
+                    patch_certificate_section(
+                        arena_buffer,
+                        layout,
+                        definitions.length,
+                        summary.owner_bytes,
+                        summary.witness_terms,
+                        mut_mode,
+                        target_1based,
+                        replacement,
+                        field_offset,
+                        out_buffer,
+                        out_state,
+                        out_coordinate
+                    ),
+                2 ->
+                    patch_certificate_section(
+                        arena_buffer,
+                        layout,
+                        definitions.length,
+                        summary.owner_bytes,
+                        summary.witness_terms,
+                        mut_mode,
+                        target_1based,
+                        replacement,
+                        field_offset,
+                        out_buffer,
+                        out_state,
+                        out_coordinate
+                    ),
+                3 ->
+                    patch_certificate_section(
+                        arena_buffer,
+                        layout,
+                        definitions.length,
+                        summary.owner_bytes,
+                        summary.witness_terms,
+                        mut_mode,
+                        target_1based,
+                        replacement,
+                        field_offset,
+                        out_buffer,
+                        out_state,
+                        out_coordinate
+                    ),
+                _ -> {
+                    out_state.overflow = true;
+                    false
+                }
+            }
+    }
+
+    machine patch_certificate_section(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        definitions_bytes: u64,
+        owner_bytes: u64,
+        witness_terms: u64,
+        mut_mode: u64,
+        target_1based: u64,
+        replacement: @[u32],
+        field_offset: u64,
+        out_buffer: @mutable [u8],
+        out_state: @mutable |wire_mod|::ByteBufferState,
+        out_coordinate: @mutable u64
+    ) -> bool {
+        // Rewind out_state.length to right after witness terms in GCE1 and re-emit proof table.
+        transition definitions_bytes <= 16777216 && owner_bytes <= 268435456 && witness_terms <= 16777216 && layout.proof_count <= 16777216 {
+            false -> {
+                out_state.overflow = true;
+                false
+            },
+            true -> {
+                let cert_start: u64 = 24 + definitions_bytes + owner_bytes;
+                let witness_end: u64 = find_witness_end(out_buffer, cert_start + 8, witness_terms, 0);
+                transition witness_end >= cert_start + 8 && witness_end <= out_state.length {
+                    false -> {
+                        out_state.overflow = true;
+                        false
+                    },
+                    true -> {
+                        out_state.length = witness_end;
+                        match mut_mode {
+                            3 -> {
+                                |wire_mod|::push_u32_le(out_buffer, out_state, 0u32);
+                                transition out_state.length >= cert_start && (out_state.length - cert_start) <= 0xFFFFFFFFu64 {
+                                    false -> {
+                                        out_state.overflow = true;
+                                        false
+                                    },
+                                    true -> {
+                                        let new_cert_bytes: u64 = out_state.length - cert_start;
+                                        let ok_hdr: bool = |wire_mod|::patch_u32_le(out_buffer, 16u64, new_cert_bytes as u32);
+                                        $out_coordinate = witness_end;
+                                        ok_hdr && !out_state.overflow
+                                    }
+                                }
+                            },
+                            1 -> {
+                                let total_proofs: u64 = layout.proof_count;
+                                transition target_1based >= 1 && target_1based <= total_proofs {
+                                    false -> {
+                                        out_state.overflow = true;
+                                        false
+                                    },
+                                    true -> {
+                                        |wire_mod|::push_u32_le(out_buffer, out_state, total_proofs as u32);
+                                        mutable coord: u64 = 0;
+                                        emit_mutated_proofs(
+                                            arena_buffer,
+                                            layout,
+                                            total_proofs,
+                                            0,
+                                            mut_mode,
+                                            target_1based,
+                                            replacement,
+                                            field_offset,
+                                            out_buffer,
+                                            out_state,
+                                            @mutable coord
+                                        );
+                                        transition out_state.length >= cert_start && (out_state.length - cert_start) <= 0xFFFFFFFFu64 {
+                                            false -> {
+                                                out_state.overflow = true;
+                                                false
+                                            },
+                                            true -> {
+                                                let new_cert_bytes: u64 = out_state.length - cert_start;
+                                                let ok_hdr: bool = |wire_mod|::patch_u32_le(out_buffer, 16u64, new_cert_bytes as u32);
+                                                $out_coordinate = coord;
+                                                ok_hdr && !out_state.overflow && !layout.overflow
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            2 -> {
+                                let total_proofs: u64 = layout.proof_count;
+                                transition total_proofs >= 1 && target_1based >= 1 && target_1based <= total_proofs {
+                                    false -> {
+                                        out_state.overflow = true;
+                                        false
+                                    },
+                                    true -> {
+                                        |wire_mod|::push_u32_le(out_buffer, out_state, total_proofs as u32);
+                                        mutable coord: u64 = 0;
+                                        emit_mutated_proofs(
+                                            arena_buffer,
+                                            layout,
+                                            total_proofs,
+                                            0,
+                                            mut_mode,
+                                            target_1based,
+                                            replacement,
+                                            field_offset,
+                                            out_buffer,
+                                            out_state,
+                                            @mutable coord
+                                        );
+                                        transition out_state.length >= cert_start && (out_state.length - cert_start) <= 0xFFFFFFFFu64 {
+                                            false -> {
+                                                out_state.overflow = true;
+                                                false
+                                            },
+                                            true -> {
+                                                let new_cert_bytes: u64 = out_state.length - cert_start;
+                                                let ok_hdr: bool = |wire_mod|::patch_u32_le(out_buffer, 16u64, new_cert_bytes as u32);
+                                                $out_coordinate = coord;
+                                                ok_hdr && !out_state.overflow && !layout.overflow
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> {
+                                out_state.overflow = true;
+                                false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_witness_end(
+        buffer: @[u8],
+        cursor: u64,
+        count: u64,
+        index: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
+            false -> cursor,
+            true -> {
+                transition buffer.length >= 4 && cursor <= buffer.length - 4 {
+                    false -> 0,
+                    true -> {
+                        let word_count: u64 = (|wire_mod|::read_u32_le(buffer, cursor)) as u64;
+                        transition word_count <= 1048576 {
+                            false -> 0,
+                            true -> {
+                                let step: u64 = 4 + (word_count * 4);
+                                transition step <= buffer.length - cursor {
+                                    false -> 0,
+                                    true -> find_witness_end(buffer, cursor + step, count, index + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_mutated_proofs(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        proof_count: u64,
+        proof_index: u64,
+        mut_mode: u64,
+        target_1based: u64,
+        replacement: @[u32],
+        field_offset: u64,
+        out_buffer: @mutable [u8],
+        out_state: @mutable |wire_mod|::ByteBufferState,
+        out_coord: @mutable u64
+    )
+        requires proof_index <= proof_count
+        terminates by proof_count - proof_index {
+        transition !out_state.overflow && !layout.overflow && proof_index < proof_count {
+            false -> {},
+            true -> {
+                emit_mutated_row(
+                    arena_buffer,
+                    layout,
+                    proof_count,
+                    proof_index,
+                    mut_mode,
+                    target_1based,
+                    replacement,
+                    field_offset,
+                    out_buffer,
+                    out_state,
+                    out_coord
+                );
+                emit_mutated_proofs(
+                    arena_buffer,
+                    layout,
+                    proof_count,
+                    proof_index + 1,
+                    mut_mode,
+                    target_1based,
+                    replacement,
+                    field_offset,
+                    out_buffer,
+                    out_state,
+                    out_coord
+                )
+            }
+        }
+
+        machine emit_mutated_row(
+            arena_buffer: @[u8],
+            layout: @mutable StepperLayout,
+            proof_count: u64,
+            proof_index: u64,
+            mut_mode: u64,
+            target_1based: u64,
+            replacement: @[u32],
+            field_offset: u64,
+            out_buffer: @mutable [u8],
+            out_state: @mutable |wire_mod|::ByteBufferState,
+            out_coord: @mutable u64
+        )
+            requires proof_index < proof_count {
+            transition (mut_mode == 1 || mut_mode == 2) && target_1based >= 1 && target_1based <= proof_count {
+                false -> {
+                    out_state.overflow = true;
+                },
+                true -> {
+                    let row_start: u64 = out_state.length;
+                    let is_target: bool = match mut_mode == 1 {
+                        true -> proof_index + 1 == target_1based,
+                        false -> proof_index + 1 == proof_count
+                    };
+                    transition is_target {
+                        false -> emit_single_proof(arena_buffer, layout, proof_index, out_buffer, out_state),
+                        true -> {
+                            transition row_start <= 268435456 && field_offset <= 4096 {
+                                false -> {
+                                    out_state.overflow = true;
+                                },
+                                true -> {
+                                    $out_coord = row_start + field_offset;
+                                    transition mut_mode == 1 {
+                                        true -> |wire_mod|::push_record_slice(out_buffer, out_state, replacement),
+                                        false -> emit_single_proof(arena_buffer, layout, target_1based - 1, out_buffer, out_state)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_single_proof(
+        arena_buffer: @[u8],
+        layout: @mutable StepperLayout,
+        proof_index: u64,
+        out_buffer: @mutable [u8],
+        out_state: @mutable |wire_mod|::ByteBufferState
+    ) {
+        let proof_offset: u64 = arena_get2(arena_buffer, layout.off_proof_off, proof_index, @mutable layout.overflow) as u64;
+        let proof_length: u64 = arena_get2(arena_buffer, layout.off_proof_len, proof_index, @mutable layout.overflow) as u64;
+        transition !layout.overflow && proof_length >= 3 {
+            false -> {
+                layout.overflow = true;
+                out_state.overflow = true;
+            },
+            true -> {
+                let rule: u32 = arena_get2(arena_buffer, layout.off_proof_words, proof_offset, @mutable layout.overflow);
+                let raw_l: u32 = arena_get3(arena_buffer, layout.off_proof_words, proof_offset, 1, @mutable layout.overflow);
+                let raw_r: u32 = arena_get3(arena_buffer, layout.off_proof_words, proof_offset, 2, @mutable layout.overflow);
+                transition !layout.overflow && raw_l >= 1u32 && (raw_l as u64) <= layout.node_count && raw_r >= 1u32 && (raw_r as u64) <= layout.node_count {
+                    false -> {
+                        layout.overflow = true;
+                        out_state.overflow = true;
+                    },
+                    true -> {
+                        let left_ref: u32 = arena_get2(arena_buffer, layout.off_node_ref, (raw_l - 1u32) as u64, @mutable layout.overflow);
+                        let right_ref: u32 = arena_get2(arena_buffer, layout.off_node_ref, (raw_r - 1u32) as u64, @mutable layout.overflow);
+                        let rec_start: u64 = |wire_mod|::begin_length_prefixed(out_buffer, out_state);
+                        |wire_mod|::push_u32_le(out_buffer, out_state, rule);
+                        |wire_mod|::push_u32_le(out_buffer, out_state, left_ref);
+                        |wire_mod|::push_u32_le(out_buffer, out_state, right_ref);
+                        emit_extra_rest(
+                            arena_buffer,
+                            layout.off_proof_words,
+                            proof_offset + 3,
+                            proof_length - 3,
+                            0,
+                            out_buffer,
+                            out_state,
+                            @mutable layout.overflow
+                        );
+                        |wire_mod|::end_nested_record(out_buffer, out_state, rec_start);
+                    }
+                }
+            }
+        }
+
+        machine emit_extra_rest(
+            arena_buffer: @[u8],
+            base_word: u64,
+            word_off: u64,
+            count: u64,
+            position: u64,
+            out_buffer: @mutable [u8],
+            out_state: @mutable |wire_mod|::ByteBufferState,
+            overflow: @mutable bool
+        )
+            requires position <= count
+            terminates by count - position {
+            transition !out_state.overflow && !$overflow && position < count {
+                false -> {},
+                true -> {
+                    |wire_mod|::push_u32_le(out_buffer, out_state, arena_get3(arena_buffer, base_word, word_off, position, overflow));
+                    emit_extra_rest(arena_buffer, base_word, word_off, count, position + 1, out_buffer, out_state, overflow)
+                }
+            }
+        }
+    }
+}

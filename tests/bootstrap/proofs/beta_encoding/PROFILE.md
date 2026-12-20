@@ -68,8 +68,8 @@ Every clause and proof row is checked, including unused ones.
 | Tiny end-to-end encode, valid | 7,657 | 123,466 |
 | Tiny end-to-end encode, rejected | 6,145 | 100,183 |
 
-[stepper.py](../beta-encoding-theory/stepper.py) generates the encoder batches
-by replaying ground calls from [encoder.py](../beta-encoding-theory/encoder.py)
+[theory/stepper.omg](../beta-encoding-theory/theory/stepper.omg) generates the encoder batches
+by replaying ground calls from [theory/encoder.omg](../beta-encoding-theory/theory/encoder.omg)
 through their clauses into ordinary certificate rows, checked by the unchanged
 generic checker. The largest encoder request is 418,156 bytes (valid end-to-end
 encode).
@@ -134,7 +134,7 @@ max premise depth 204 where a premise-free row has depth 1), and again on Linux
 x86-64 at `87d8b22713ff` under Python 3.10 (23.8 s, ~2.3 GiB peak RSS,
 byte-identical sizes and row counts). Running
 `tests/bootstrap/proofs/beta-encoding-theory/run.sh --full-subject` reproduces
-production on any python3 host without an evaluator seed, pinning the theory
+production on any Omega host without an evaluator seed, pinning the theory
 reconstruction, subject hashes, and all counts to catch drift. With its
 floor-half midpoint split, the owner table has 22,253 terms / 532,144 bytes and
 the complete request is 135,485,028 bytes (3,182,974 rows: 1,018,733 unfold /
@@ -168,6 +168,6 @@ not a lower bound; the
 reduction options and confirms the remaining gap is structural.
 
 Windows runtime validation was not run in this session; the gate shares one
-shell/Python entry point for Windows x64 (Git Bash), macOS arm64, and Linux
+shell/Omega entry point for Windows x64 (Git Bash), macOS arm64, and Linux
 x86-64. Full-source certificate acceptance remains open on the routes in the
 cost review.

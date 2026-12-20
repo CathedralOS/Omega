@@ -1,0 +1,742 @@
+// Authoring generator for the encoder definition section of the Beta encoding theory.
+// Emits Gamma sources for functions 58..107 directly from `encoding.omg`'s
+// `TheoryCatalog`, preserving byte-for-byte parity with the checked-in `.gamma` files.
+
+use encoding.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const GROUP_COUNT: u64 = 8;
+
+public machine group_stem(
+    group_index: u64
+) -> @[u8] {
+    match group_index {
+        0 -> "selectors",
+        1 -> "lists",
+        2 -> "admission",
+        3 -> "hexadecimal",
+        4 -> "automaton",
+        5 -> "emitting",
+        6 -> "dispatch",
+        7 -> "results",
+        _ -> ""
+    }
+}
+
+public machine group_start_fn(
+    group_index: u64
+) -> u64 {
+    match group_index {
+        0 -> 58,
+        1 -> 69,
+        2 -> 72,
+        3 -> 74,
+        4 -> 80,
+        5 -> 85,
+        6 -> 92,
+        7 -> 104,
+        _ -> 0
+    }
+}
+
+public machine group_end_fn(
+    group_index: u64
+) -> u64 {
+    match group_index {
+        0 -> 69,
+        1 -> 72,
+        2 -> 74,
+        3 -> 80,
+        4 -> 85,
+        5 -> 92,
+        6 -> 104,
+        7 -> 108,
+        _ -> 0
+    }
+}
+
+machine group_blurb(
+    group_index: u64
+) -> @[u8] {
+    match group_index {
+        0 -> "Ordering predicates, byte equality, result and admission selectors.",
+        1 -> "ByteList reversal and append, Fragment flattening.",
+        2 -> "Per-byte and whole-source admission folds.",
+        3 -> "Word shift-in and the register/word hexadecimal token helpers.",
+        4 -> "The token automaton step, fold, end-projection, and classifiers.",
+        5 -> "Comment marking, checked successors, and counted byte/word emits.",
+        6 -> "Status and expectation selectors, scanning, flush, and dispatch.",
+        7 -> "EOF finish projections and the error-valued encode entrypoints.",
+        _ -> ""
+    }
+}
+
+machine fn_description(
+    identity: u64
+) -> @[u8] {
+    match identity {
+        58 -> "ordering_is_equal(Ordering): only Equal is True",
+        59 -> "ordering_is_less(Ordering): only Less is True",
+        60 -> "byte_equal(Byte, Byte): ordering_is_equal(byte_compare)",
+        61 -> "is_nil(ByteList)",
+        62 -> "choose(Bool, DState, DState)",
+        63 -> "choose(Bool, ScanResult, ScanResult)",
+        64 -> "choose(Ordering, on_equal, on_other) -> ScanResult",
+        65 -> "choose(Ordering, on_greater, on_other) -> ScanResult",
+        66 -> "choose(Ordering, on_greater, on_other) -> EncodeResult",
+        67 -> "choose(Bool, Admission, Admission)",
+        68 -> "adm_of_word(WordResult): WordValue admits, Overflow exhausts",
+        69 -> "rev_onto(ByteList accumulator, ByteList): reverse onto",
+        70 -> "append(ByteList, ByteList tail)",
+        71 -> "flatten(Fragment, ByteList tail): source-order flattening",
+        72 -> "admit_leaf(Byte, Admission): envelope byte plus checked count",
+        73 -> "admit(Admission, Source): ordered envelope fold",
+        74 -> "shift_in(Word, Nibble): value*16 + nibble modulo 2^64",
+        75 -> "dr1_hex(HexResult): 'r' then digit opens DRd1",
+        76 -> "dre_hex(HexResult): 're' then digit opens DReg2(0xe, n)",
+        77 -> "drd1_hex(HexResult, Nibble): digit closes DReg2",
+        78 -> "dzx_hex(HexResult): first 0x digit opens DZgo",
+        79 -> "dzgo_hex(HexResult, Byte, Word, Byte): digit or ':' in 0x word",
+        80 -> "dfa_step(DState, Byte): one token-automaton transition",
+        81 -> "dfa_fold(DState, ByteList): run the automaton over the tail",
+        82 -> "dfa_end(DState): completed-token class projection",
+        83 -> "classify_first(Byte): first-byte state selection",
+        84 -> "classify(ByteList): Nil is Empty, Cons runs the automaton",
+        85 -> "state_comment_true(State): mark comment mode, keep fields",
+        86 -> "sr_comment_true(ScanResult): mark comment mode on the state",
+        87 -> "wr_succ(WordResult): chained checked successor",
+        88 -> "emit_byte_count(WordResult, Byte, Expect, Bool, Expect, Word, Status, Word, Fragment)",
+        89 -> "emit_byte(Byte, Expect next, State, Fragment)",
+        90 -> "emit_word_count: counted emit of word_bytes(w)",
+        91 -> "emit_word(Word, Expect next, State, Fragment)",
+        92 -> "choose(Bool, Bool, Bool)",
+        93 -> "status_ok(Status): only Ok continues",
+        94 -> "expect_ready(Expect): only Ready publishes",
+        95 -> "choose(Bool, EncodeResult, EncodeResult)",
+        96 -> "enc_choose_status(Status, ok, invalid, exhausted)",
+        97 -> "sr_state(ScanResult) -> State",
+        98 -> "sr_fragment(ScanResult) -> Fragment",
+        99 -> "sr_choose_expect(Expect, ScanResult x6)",
+        100 -> "dispatch(Bool, Expect, Word, Status, Word, TokenClass)",
+        101 -> "flush(State): emit a completed pending token",
+        102 -> "scan_byte(State, Byte): one scanning transition",
+        103 -> "scan(State, Source): byte-order traversal with fragments",
+        104 -> "finish_state(State, Fragment): Ready+Ok publishes output",
+        105 -> "finish(ScanResult): EOF flush then final projection",
+        106 -> "encode_admitted(Admission, Source, source limit, output limit)",
+        107 -> "encode(Source, source limit, output limit)",
+        _ -> ""
+    }
+}
+
+public machine emit_group_gamma(
+    catalog: @|encoding|::TheoryCatalog,
+    group_index: u64,
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    let start_fn: u64 = group_start_fn(group_index);
+    let end_fn: u64 = group_end_fn(group_index);
+    transition group_index < GROUP_COUNT && start_fn >= 58 && end_fn >= start_fn {
+        false -> {
+            state.overflow = true;
+        },
+        true -> {
+            |wire_mod|::push_bytes(buffer, state, "; Encoder definitions: ");
+            |wire_mod|::push_bytes(buffer, state, group_blurb(group_index));
+            |wire_mod|::push_bytes(buffer, state, "\n; Generated by tests/gamma/beta-encoding-theory/emit_gamma.py from the declarations in encoding.py.\n\n");
+            emit_functions_range(catalog, start_fn, end_fn, buffer, state);
+        }
+    }
+
+    machine emit_functions_range(
+        catalog: @|encoding|::TheoryCatalog,
+        identity: u64,
+        end_fn: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires identity >= 1 && identity <= end_fn
+        terminates by end_fn - identity {
+        transition !state.overflow && identity < end_fn {
+            false -> {},
+            true -> {
+                emit_function_source(catalog, identity, buffer, state);
+                match identity + 1 < end_fn {
+                    true -> |wire_mod|::push_bytes(buffer, state, "\n\n"),
+                    false -> |wire_mod|::push_bytes(buffer, state, "\n")
+                };
+                emit_functions_range(catalog, identity + 1, end_fn, buffer, state)
+            }
+        }
+    }
+}
+
+public machine emit_dispatcher_gamma(
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    |wire_mod|::push_bytes(buffer, state, "; Emit functions 58..107 in exact wire order; earlier identities\n");
+    |wire_mod|::push_bytes(buffer, state, "; stay fixed and every new record follows function 57.\n");
+    |wire_mod|::push_bytes(buffer, state, "(def beta_encoder_definitions () Int\n  (let (\n");
+    emit_rows(58u64, buffer, state);
+    |wire_mod|::push_bytes(buffer, state, "      ) 0))\n");
+
+    machine emit_rows(
+        identity: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires identity >= 58 && identity <= 108
+        terminates by 108 - identity {
+        transition !state.overflow && identity < 108 {
+            false -> {},
+            true -> {
+                |wire_mod|::push_bytes(buffer, state, "      (emitted");
+                push_u64_decimal(identity, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, " Int (beta_encoding_fn");
+                push_u64_decimal(identity, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, "))\n");
+                emit_rows(identity + 1, buffer, state)
+            }
+        }
+    }
+}
+
+machine emit_function_source(
+    catalog: @|encoding|::TheoryCatalog,
+    identity: u64,
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+)
+    requires identity >= 1 {
+    let function_index: u64 = identity - 1;
+    transition function_index < catalog.fn_count && function_index < |encoding|::MAX_FUNCS {
+        false -> {
+            state.overflow = true;
+        },
+        true -> {
+            let result_sort: u64 = catalog.fn_result[function_index] as u64;
+            let argc: u64 = catalog.fn_argc[function_index] as u64;
+            let arg_start: u64 = catalog.fn_arg_start[function_index] as u64;
+            let mode: u64 = catalog.fn_mode[function_index] as u64;
+            let selected: u64 = catalog.fn_selected[function_index] as u64;
+            let clause_start: u64 = catalog.fn_clause_start[function_index] as u64;
+            let clause_count: u64 = catalog.fn_clause_count[function_index] as u64;
+            transition argc <= 27u64 && arg_start <= |encoding|::MAX_FN_ARGS && argc <= |encoding|::MAX_FN_ARGS - arg_start && clause_start <= |encoding|::MAX_CLAUSES
+                    && clause_count <= |encoding|::MAX_CLAUSES - clause_start {
+                false -> {
+                    state.overflow = true;
+                },
+                true -> {
+                    let clause_end: u64 = clause_start + clause_count;
+                    transition clause_start <= clause_end && clause_end <= |encoding|::MAX_CLAUSES {
+                        false -> {
+                            state.overflow = true;
+                        },
+                        true -> {
+                            let clauses_words: u64 = sum_clauses_words(catalog, clause_start, clause_end, 0u64, state);
+                            let total_words: u64 = (5u64 + argc) + clauses_words;
+
+                            |wire_mod|::push_bytes(buffer, state, "; Function ");
+                            push_u64_decimal(identity, buffer, state);
+                            |wire_mod|::push_bytes(buffer, state, ": ");
+                            |wire_mod|::push_bytes(buffer, state, fn_description(identity));
+                            |wire_mod|::push_bytes(buffer, state, "\n(def beta_encoding_fn");
+                            push_u64_decimal(identity, buffer, state);
+                            |wire_mod|::push_bytes(buffer, state, " () Int\n  (let (\n");
+
+                            |wire_mod|::push_bytes(buffer, state, "      (len");
+                            push_u64_decimal(identity, buffer, state);
+                            |wire_mod|::push_bytes(buffer, state, " Int (beta_theory_word ");
+                            push_u64_decimal(total_words, buffer, state);
+                            |wire_mod|::push_bytes(buffer, state, "))\n");
+
+                            mutable signature: [u64; 32];
+                            signature[0] = result_sort;
+                            signature[1] = argc;
+                            copy_sig_args(catalog, arg_start, argc, 0u64, @mutable signature);
+                            signature[2u64 + argc] = mode;
+                            signature[3u64 + argc] = selected;
+                            signature[4u64 + argc] = clause_count;
+                            let sig_len: u64 = 5u64 + argc;
+                            emit_signature_words(identity, @signature[0..sig_len], 0u64, 0u64, buffer, state);
+                            emit_clauses(catalog, identity, clause_start, 0u64, clause_count, buffer, state);
+                            |wire_mod|::push_bytes(buffer, state, "      ) 0))");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_sig_args(
+        catalog: @|encoding|::TheoryCatalog,
+        arg_start: u64,
+        argc: u64,
+        index: u64,
+        signature: @mutable [u64; 32]
+    )
+        requires arg_start <= |encoding|::MAX_FN_ARGS && argc <= |encoding|::MAX_FN_ARGS - arg_start && index <= argc && 2u64 + argc <= 32u64
+        terminates by argc - index {
+        transition index < argc {
+            false -> {},
+            true -> {
+                signature[2u64 + index] = catalog.fn_args[arg_start + index] as u64;
+                copy_sig_args(catalog, arg_start, argc, index + 1, signature)
+            }
+        }
+    }
+
+    machine emit_signature_words(
+        identity: u64,
+        seq: @[u64],
+        offset: u64,
+        stem_index: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires offset <= seq.length && stem_index <= 1024
+        terminates by seq.length - offset {
+        transition !state.overflow && offset < seq.length && stem_index < 1024 {
+            false -> {},
+            true -> {
+                |wire_mod|::push_bytes(buffer, state, "      (w");
+                push_u64_decimal(identity, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, "_");
+                push_u64_decimal(stem_index, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, " Int (");
+                transition seq.length >= 3u64 && offset <= seq.length - 3u64 {
+                    true -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_theory_fields3 ");
+                        push_u64_decimal(seq[offset], buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_u64_decimal(seq[offset + 1], buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_u64_decimal(seq[offset + 2], buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, "))\n");
+                        emit_signature_words(identity, seq, offset + 3u64, stem_index + 1, buffer, state)
+                    },
+                    false -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_theory_word ");
+                        push_u64_decimal(seq[offset], buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, "))\n");
+                        emit_signature_words(identity, seq, offset + 1, stem_index + 1, buffer, state)
+                    }
+                }
+            }
+        }
+    }
+
+    machine clause_payload_words(
+        catalog: @|encoding|::TheoryCatalog,
+        clause_idx: u64,
+        state: @mutable |wire_mod|::ByteBufferState
+    ) -> u64
+        requires clause_idx < |encoding|::MAX_CLAUSES
+        ensures result <= 1048576u64 {
+        let tmpl_start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
+        let tmpl_count: u64 = catalog.clause_tmpl_count[clause_idx] as u64;
+        transition tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start {
+            false -> {
+                state.overflow = true;
+                0
+            },
+            true -> 3u64 + sum_tmpls_words(catalog, tmpl_start, tmpl_start + tmpl_count, 0u64, state)
+        }
+
+        machine sum_tmpls_words(
+            catalog: @|encoding|::TheoryCatalog,
+            tmpl_idx: u64,
+            tmpl_end: u64,
+            accum: u64,
+            state: @mutable |wire_mod|::ByteBufferState
+        ) -> u64
+            requires tmpl_idx <= tmpl_end && tmpl_end <= |encoding|::MAX_TEMPLATES && accum <= 524288u64
+            ensures result <= 524288u64
+            terminates by tmpl_end - tmpl_idx {
+            transition tmpl_idx < tmpl_end {
+                false -> accum,
+                true -> {
+                    let child_count: u64 = catalog.tmpl_child_count[tmpl_idx] as u64;
+                    transition child_count <= 64u64 {
+                        false -> {
+                            state.overflow = true;
+                            0
+                        },
+                        true -> {
+                            let row_words: u64 = match catalog.tmpl_tag[tmpl_idx] == 0u32 {
+                                true -> 3u64,
+                                false -> 4u64 + child_count
+                            };
+                            transition accum + row_words <= 524288u64 {
+                                false -> {
+                                    state.overflow = true;
+                                    0
+                                },
+                                true -> sum_tmpls_words(catalog, tmpl_idx + 1, tmpl_end, accum + row_words, state)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sum_clauses_words(
+        catalog: @|encoding|::TheoryCatalog,
+        clause_idx: u64,
+        clause_end: u64,
+        accum: u64,
+        state: @mutable |wire_mod|::ByteBufferState
+    ) -> u64
+        requires clause_idx <= clause_end && clause_end <= |encoding|::MAX_CLAUSES && accum <= 16777216u64
+        ensures result <= 16777216u64
+        terminates by clause_end - clause_idx {
+        transition clause_idx < clause_end {
+            false -> accum,
+            true -> {
+                let payload: u64 = clause_payload_words(catalog, clause_idx, state);
+                transition accum + 1u64 + payload <= 16777216u64 {
+                    false -> {
+                        state.overflow = true;
+                        0
+                    },
+                    true -> sum_clauses_words(catalog, clause_idx + 1, clause_end, accum + 1u64 + payload, state)
+                }
+            }
+        }
+    }
+
+    machine emit_clauses(
+        catalog: @|encoding|::TheoryCatalog,
+        identity: u64,
+        clause_start: u64,
+        clause_offset: u64,
+        clause_count: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires clause_start <= |encoding|::MAX_CLAUSES && clause_count <= |encoding|::MAX_CLAUSES - clause_start && clause_offset <= clause_count
+        terminates by clause_count - clause_offset {
+        transition !state.overflow && clause_offset < clause_count {
+            false -> {},
+            true -> {
+                let clause_idx: u64 = clause_start + clause_offset;
+                let clause_num: u64 = clause_offset + 1;
+                let payload: u64 = clause_payload_words(catalog, clause_idx, state);
+                let ctor: u64 = catalog.clause_ctor[clause_idx] as u64;
+                let tmpl_start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
+                let tmpl_count: u64 = catalog.clause_tmpl_count[clause_idx] as u64;
+                let body: u64 = catalog.clause_body[clause_idx] as u64;
+
+                |wire_mod|::push_bytes(buffer, state, "      (c");
+                push_u64_decimal(identity, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, "_");
+                push_u64_decimal(clause_num, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, " Int (beta_theory_fields3 ");
+                push_u64_decimal(payload, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, " ");
+                push_u64_decimal(ctor, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, " ");
+                push_u64_decimal(tmpl_count, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, "))\n");
+
+                transition tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start {
+                    false -> {
+                        state.overflow = true;
+                    },
+                    true -> {
+                        emit_template_rows(catalog, identity, clause_num, tmpl_start, 0u64, tmpl_count, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, "      (b");
+                        push_u64_decimal(identity, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, "_");
+                        push_u64_decimal(clause_num, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " Int (beta_theory_word ");
+                        push_u64_decimal(body, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, "))\n");
+                        emit_clauses(catalog, identity, clause_start, clause_offset + 1, clause_count, buffer, state)
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_template_rows(
+        catalog: @|encoding|::TheoryCatalog,
+        identity: u64,
+        clause_num: u64,
+        tmpl_start: u64,
+        row_offset: u64,
+        tmpl_count: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start && row_offset <= tmpl_count
+        terminates by tmpl_count - row_offset {
+        transition !state.overflow && row_offset < tmpl_count {
+            false -> {},
+            true -> {
+                let tmpl_idx: u64 = tmpl_start + row_offset;
+                let row_num: u64 = row_offset + 1;
+                let tag: u32 = catalog.tmpl_tag[tmpl_idx];
+                let sym: u64 = catalog.tmpl_sym[tmpl_idx] as u64;
+                let child_start: u64 = catalog.tmpl_child_start[tmpl_idx] as u64;
+                let child_count: u64 = catalog.tmpl_child_count[tmpl_idx] as u64;
+
+                transition child_start <= |encoding|::MAX_TEMPLATE_CHILDREN && child_count <= |encoding|::MAX_TEMPLATE_CHILDREN - child_start {
+                    false -> {
+                        state.overflow = true;
+                    },
+                    true -> {
+                        let child_end: u64 = child_start + child_count;
+                        transition child_start <= child_end && child_end <= 32768u64 {
+                            false -> {
+                                state.overflow = true;
+                            },
+                            true -> {
+                                let children: @[u32] = @catalog.tmpl_children[child_start..child_end];
+                                emit_comment(tag, sym, child_count, children, row_num, buffer, state);
+                                emit_binding(identity, clause_num, row_num, tag, sym, child_count, children, buffer, state);
+                                emit_template_rows(catalog, identity, clause_num, tmpl_start, row_offset + 1, tmpl_count, buffer, state)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_comment(
+        tag: u32,
+        sym: u64,
+        child_count: u64,
+        children: @[u32],
+        row_num: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    ) {
+        |wire_mod|::push_bytes(buffer, state, "      ; r");
+        push_u64_decimal(row_num, buffer, state);
+        |wire_mod|::push_bytes(buffer, state, ": ");
+        match tag {
+            0u32 -> {
+                |wire_mod|::push_bytes(buffer, state, "v");
+                push_u64_decimal(sym, buffer, state);
+            },
+            1u32 -> {
+                |wire_mod|::push_bytes(buffer, state, "c");
+                push_u64_decimal(sym, buffer, state);
+                match child_count > 0 {
+                    true -> {
+                        |wire_mod|::push_bytes(buffer, state, "(");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, ")");
+                    },
+                    false -> {}
+                };
+            },
+            2u32 -> {
+                |wire_mod|::push_bytes(buffer, state, "f");
+                push_u64_decimal(sym, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, "(");
+                push_space_separated_u32(children, 0u64, buffer, state);
+                |wire_mod|::push_bytes(buffer, state, ")");
+            },
+            _ -> {
+                state.overflow = true;
+            }
+        };
+        |wire_mod|::push_bytes(buffer, state, "\n");
+    }
+
+    machine emit_binding(
+        identity: u64,
+        clause_num: u64,
+        row_num: u64,
+        tag: u32,
+        sym: u64,
+        child_count: u64,
+        children: @[u32],
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    ) {
+        |wire_mod|::push_bytes(buffer, state, "      (r");
+        push_u64_decimal(identity, buffer, state);
+        |wire_mod|::push_bytes(buffer, state, "_");
+        push_u64_decimal(clause_num, buffer, state);
+        |wire_mod|::push_bytes(buffer, state, "_");
+        push_u64_decimal(row_num, buffer, state);
+        |wire_mod|::push_bytes(buffer, state, " Int (");
+        match tag {
+            0u32 -> {
+                |wire_mod|::push_bytes(buffer, state, "beta_variable_template ");
+                push_u64_decimal(sym, buffer, state);
+            },
+            1u32 -> {
+                match child_count {
+                    0 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_constant_template ");
+                        push_u64_decimal(sym, buffer, state);
+                    },
+                    1 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_unary_template 1 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    2 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_template_ctor2 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    6 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_template_ctor6 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    8 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_template_ctor8 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    _ -> {
+                        state.overflow = true;
+                    }
+                };
+            },
+            2u32 -> {
+                match child_count {
+                    1 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_unary_template 2 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    2 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_binary_template ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    3 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_template_app3 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    4 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_template_app4 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    6 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_template_app6 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    7 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_template_app7 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    9 -> {
+                        |wire_mod|::push_bytes(buffer, state, "beta_template_app9 ");
+                        push_u64_decimal(sym, buffer, state);
+                        |wire_mod|::push_bytes(buffer, state, " ");
+                        push_space_separated_u32(children, 0u64, buffer, state);
+                    },
+                    _ -> {
+                        state.overflow = true;
+                    }
+                };
+            },
+            _ -> {
+                state.overflow = true;
+            }
+        };
+        |wire_mod|::push_bytes(buffer, state, "))\n");
+    }
+
+    machine push_space_separated_u32(
+        items: @[u32],
+        index: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires index <= items.length
+        terminates by items.length - index {
+        transition !state.overflow && index < items.length {
+            false -> {},
+            true -> {
+                match index > 0 {
+                    true -> |wire_mod|::push_bytes(buffer, state, " "),
+                    false -> {}
+                };
+                push_u64_decimal(items[index] as u64, buffer, state);
+                push_space_separated_u32(items, index + 1, buffer, state)
+            }
+        }
+    }
+}
+
+machine push_u64_decimal(
+    value: u64,
+    buffer: @mutable [u8],
+    state: @mutable |wire_mod|::ByteBufferState
+) {
+    transition value == 0 {
+        true -> |wire_mod|::push_byte(buffer, state, 48u8),
+        false -> emit_digits(value, buffer, state)
+    }
+
+    machine emit_digits(
+        remaining_value: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    ) {
+        mutable digits: [u8; 20];
+        let count: u64 = collect(remaining_value, @mutable digits, 0);
+        emit_rev(@digits, count, buffer, state);
+    }
+
+    machine collect(
+        remaining_value: u64,
+        digits: @mutable [u8; 20],
+        count: u64
+    ) -> u64
+        requires count <= 20
+        ensures result <= 20
+        terminates by 20 - count {
+        transition remaining_value > 0 && count < 20 {
+            true -> {
+                digits[count] = ((remaining_value % 10u64) + 48u64) as u8;
+                collect(remaining_value / 10u64, digits, count + 1)
+            },
+            false -> count
+        }
+    }
+
+    machine emit_rev(
+        digits: @[u8; 20],
+        remaining: u64,
+        buffer: @mutable [u8],
+        state: @mutable |wire_mod|::ByteBufferState
+    )
+        requires remaining <= 20
+        terminates by remaining {
+        transition remaining > 0 {
+            true -> {
+                |wire_mod|::push_byte(buffer, state, digits[remaining - 1]);
+                emit_rev(digits, remaining - 1, buffer, state)
+            },
+            false -> {}
+        }
+    }
+}

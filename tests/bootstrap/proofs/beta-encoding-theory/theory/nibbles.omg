@@ -1,0 +1,389 @@
+// Fixed finite nibble equations and explicit three-row join derivations.
+
+use literal_rows.omg;
+use {proofs_support}/wire.omg as wire_mod;
+
+public const NIBBLES_CASE_COUNT: u64 = 14;
+
+public machine nibbles_case_name(
+    index: u64
+) -> @[u8] {
+    match index {
+        0 -> "all_256_nibble_joins",
+        1 -> "join_public_wrong_clause",
+        2 -> "join_helper_wrong_clause",
+        3 -> "join_wrong_byte",
+        4 -> "join_swapped_nibbles",
+        5 -> "join_trans_wrong_premise",
+        6 -> "join_cannot_skip_helper",
+        7 -> "all_512_byte_nibble_splits",
+        8 -> "split_high_wrong_nibble",
+        9 -> "split_low_wrong_nibble",
+        10 -> "split_high_uses_low",
+        11 -> "split_low_uses_high",
+        12 -> "split_zero_clause",
+        13 -> "split_late_wrong_clause",
+        _ -> ""
+    }
+}
+
+public machine build_nibbles_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    transition index < NIBBLES_CASE_COUNT {
+        false -> {
+            request_state.overflow = true;
+            expected_state.overflow = true;
+        },
+        true -> {
+            transition index < 7 {
+                true -> build_join_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state),
+                false -> build_split_case(index - 7, definitions, request_buffer, request_state, expected_buffer, expected_state)
+            }
+        }
+    }
+}
+
+machine build_join_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
+    |literal_rows|::reset_literal_rows(@mutable rows);
+    add_byte_and_nibble_terms(@mutable rows);
+
+    mutable pub_terms: [u32; 256];
+    mutable helper_terms: [u32; 256];
+    mutable byte_terms: [u32; 256];
+    build_join_rows(@mutable rows, 0, @mutable pub_terms, @mutable helper_terms, @mutable byte_terms);
+
+    apply_join_mutation(index, @mutable rows, @pub_terms[..], @helper_terms[..]);
+
+    let owner_left: u32 = pub_terms[255];
+    let owner_right: u32 = byte_terms[255];
+
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+    let theory_bytes: u64 = span_len(request_state.length, theory_start, request_state);
+
+    let prop_start: u64 = request_state.length;
+    |literal_rows|::write_terms_into_proposition(@rows, owner_left, owner_right, request_buffer, request_state);
+    let prop_bytes: u64 = span_len(request_state.length, prop_start, request_state);
+
+    let cert_start: u64 = request_state.length;
+    |literal_rows|::write_plain_proofs_into_certificate(@rows, request_buffer, request_state);
+    let cert_bytes: u64 = span_len(request_state.length, cert_start, request_state);
+
+    let definitions_bytes: u64 = match definitions.length <= 16777216 {
+        true -> definitions.length,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+    let bounded_prop_bytes: u64 = match prop_bytes <= 16777216 {
+        true -> prop_bytes,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+    let start_coord: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12;
+    |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+
+    transition !rows.overflow && !request_state.overflow {
+        false -> {
+            request_state.overflow = true;
+            expected_state.overflow = true;
+        },
+        true ->
+            match index {
+                0 -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, 768u64, 10757u64),
+                1 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, start_coord + (64 * 255) + 0 + 16, 0u64, 0u64),
+                2 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, start_coord + (64 * 255) + 20 + 16, 0u64, 0u64),
+                3 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, start_coord + (64 * 255) + 20 + 12, 0u64, 0u64),
+                4 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, start_coord + (64 * 18) + 20 + 12, 0u64, 0u64),
+                5 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, start_coord + (64 * 255) + 40 + 20, 0u64, 0u64),
+                6 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, start_coord + (64 * 255) + 0 + 12, 0u64, 0u64),
+                _ -> {
+                    expected_state.overflow = true;
+                }
+            }
+    }
+
+    machine build_join_rows(
+        rows: @mutable |literal_rows|::LiteralRows,
+        pair_idx: u64,
+        pub_terms: @mutable [u32; 256],
+        helper_terms: @mutable [u32; 256],
+        byte_terms: @mutable [u32; 256]
+    )
+        requires pair_idx <= 256
+        terminates by 256 - pair_idx {
+        transition pair_idx < 256 {
+            false -> {},
+            true -> {
+                let high: u64 = pair_idx / 16;
+                let low: u64 = pair_idx % 16;
+                let pub_id: u32 = |literal_rows|::intern_term2(rows, 2u32, 21u32, (257 + high) as u32, (257 + low) as u32);
+                let help_id: u32 = |literal_rows|::intern_term1(rows, 2u32, (5 + high) as u32, (257 + low) as u32);
+                let byte_id: u32 = ((16 * high) + low + 1) as u32;
+                let p1: u32 = |literal_rows|::append_proof1(rows, 5u32, pub_id, help_id, (high + 1) as u32);
+                let p2: u32 = |literal_rows|::append_proof1(rows, 5u32, help_id, byte_id, (low + 1) as u32);
+                _ = |literal_rows|::append_proof2(rows, 3u32, pub_id, byte_id, p1, p2);
+                pub_terms[pair_idx] = pub_id;
+                helper_terms[pair_idx] = help_id;
+                byte_terms[pair_idx] = byte_id;
+                build_join_rows(rows, pair_idx + 1, pub_terms, helper_terms, byte_terms)
+            }
+        }
+    }
+
+    machine apply_join_mutation(
+        index: u64,
+        rows: @mutable |literal_rows|::LiteralRows,
+        pub_terms: @[u32],
+        helper_terms: @[u32]
+    )
+        requires pub_terms.length == 256 && helper_terms.length == 256 {
+        match index {
+            1 -> replace_proof4(rows, (3 * 255) + 0, 5u32, pub_terms[255], helper_terms[255], 15u32),
+            2 -> replace_proof4(rows, (3 * 255) + 1, 5u32, helper_terms[255], 256u32, 15u32),
+            3 -> replace_proof4(rows, (3 * 255) + 1, 5u32, helper_terms[255], 255u32, 16u32),
+            4 -> replace_proof4(rows, (3 * 18) + 1, 5u32, helper_terms[18], 34u32, 3u32),
+            5 -> replace_proof5(rows, (3 * 255) + 2, 3u32, pub_terms[255], 256u32, 766u32, 765u32),
+            6 -> replace_proof4(rows, (3 * 255) + 0, 5u32, pub_terms[255], 256u32, 16u32),
+            _ -> {}
+        }
+    }
+}
+
+machine build_split_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) {
+    mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
+    |literal_rows|::reset_literal_rows(@mutable rows);
+    add_byte_and_nibble_terms(@mutable rows);
+
+    mutable root_lefts: [u32; 512];
+    mutable root_rights: [u32; 512];
+    build_split_rows(@mutable rows, 0, @mutable root_lefts, @mutable root_rights);
+
+    match index {
+        1 -> replace_proof4(@mutable rows, 254, 5u32, root_lefts[254], 270u32, 255u32),
+        2 -> replace_proof4(@mutable rows, 511, 5u32, root_lefts[511], 271u32, 256u32),
+        3 -> replace_proof4(@mutable rows, 18, 5u32, root_lefts[18], 259u32, 19u32),
+        4 -> replace_proof4(@mutable rows, 274, 5u32, root_lefts[274], 258u32, 19u32),
+        5 -> replace_proof4(@mutable rows, 0, 5u32, root_lefts[0], 257u32, 0u32),
+        6 -> replace_proof4(@mutable rows, 511, 5u32, root_lefts[511], 272u32, 255u32),
+        _ -> {}
+    };
+
+    let envelope_start: u64 = |wire_mod|::begin_envelope(request_buffer, request_state);
+    let theory_start: u64 = request_state.length;
+    |wire_mod|::push_bytes(request_buffer, request_state, definitions);
+    let theory_bytes: u64 = span_len(request_state.length, theory_start, request_state);
+
+    let prop_start: u64 = request_state.length;
+    |literal_rows|::write_terms_into_proposition(@rows, root_lefts[511], root_rights[511], request_buffer, request_state);
+    let prop_bytes: u64 = span_len(request_state.length, prop_start, request_state);
+
+    let cert_start: u64 = request_state.length;
+    |literal_rows|::write_plain_proofs_into_certificate(@rows, request_buffer, request_state);
+    let cert_bytes: u64 = span_len(request_state.length, cert_start, request_state);
+
+    let definitions_bytes: u64 = match definitions.length <= 16777216 {
+        true -> definitions.length,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+    let bounded_prop_bytes: u64 = match prop_bytes <= 16777216 {
+        true -> prop_bytes,
+        false -> {
+            request_state.overflow = true;
+            0
+        }
+    };
+    let start_coord: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12;
+    |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
+
+    transition !rows.overflow && !request_state.overflow {
+        false -> {
+            request_state.overflow = true;
+            expected_state.overflow = true;
+        },
+        true ->
+            match index {
+                0 -> |wire_mod|::push_checked_expectation(expected_buffer, expected_state, 512u64, 68869u64),
+                1 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, start_coord + (20 * 254) + 12, 0u64, 0u64),
+                2 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, start_coord + (20 * 511) + 12, 0u64, 0u64),
+                3 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, start_coord + (20 * 18) + 12, 0u64, 0u64),
+                4 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, start_coord + (20 * 274) + 12, 0u64, 0u64),
+                5 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, start_coord + (20 * 0) + 16, 0u64, 0u64),
+                6 -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 10u64, start_coord + (20 * 511) + 16, 0u64, 0u64),
+                _ -> {
+                    expected_state.overflow = true;
+                }
+            }
+    }
+
+    machine build_split_rows(
+        rows: @mutable |literal_rows|::LiteralRows,
+        row_idx: u64,
+        root_lefts: @mutable [u32; 512],
+        root_rights: @mutable [u32; 512]
+    )
+        requires row_idx <= 512
+        terminates by 512 - row_idx {
+        transition row_idx < 512 {
+            false -> {},
+            true -> {
+                let fn_id: u32 = match row_idx < 256 {
+                    true -> 22u32,
+                    false -> 23u32
+                };
+                let byte_value: u64 = row_idx % 256;
+                let nibbles: u64 = match fn_id == 22u32 {
+                    true -> byte_value / 16,
+                    false -> byte_value % 16
+                };
+                let left_id: u32 = |literal_rows|::intern_term1(rows, 2u32, fn_id, (byte_value + 1) as u32);
+                let right_id: u32 = (257 + nibbles) as u32;
+                _ = |literal_rows|::append_proof1(rows, 5u32, left_id, right_id, (byte_value + 1) as u32);
+                root_lefts[row_idx] = left_id;
+                root_rights[row_idx] = right_id;
+                build_split_rows(rows, row_idx + 1, root_lefts, root_rights)
+            }
+        }
+    }
+}
+
+machine add_byte_and_nibble_terms(
+    rows: @mutable |literal_rows|::LiteralRows
+) {
+    bytes_loop(rows, 0);
+    nibbles_loop(rows, 0);
+
+    machine bytes_loop(
+        rows: @mutable |literal_rows|::LiteralRows,
+        byte_value: u64
+    )
+        requires byte_value <= 256
+        terminates by 256 - byte_value {
+        transition byte_value < 256 {
+            false -> {},
+            true -> {
+                _ = |literal_rows|::intern_term0(rows, 1u32, (byte_value + 1) as u32);
+                bytes_loop(rows, byte_value + 1)
+            }
+        }
+    }
+
+    machine nibbles_loop(
+        rows: @mutable |literal_rows|::LiteralRows,
+        nibble: u64
+    )
+        requires nibble <= 16
+        terminates by 16 - nibble {
+        transition nibble < 16 {
+            false -> {},
+            true -> {
+                _ = |literal_rows|::intern_term0(rows, 1u32, (259 + nibble) as u32);
+                nibbles_loop(rows, nibble + 1)
+            }
+        }
+    }
+}
+
+machine replace_proof4(
+    rows: @mutable |literal_rows|::LiteralRows,
+    proof_idx: u64,
+    w0: u32,
+    w1: u32,
+    w2: u32,
+    w3: u32
+) {
+    transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+        false -> {
+            rows.overflow = true;
+        },
+        true -> {
+            let word_off: u64 = rows.proof_offsets[proof_idx] as u64;
+            let word_len: u64 = rows.proof_lengths[proof_idx] as u64;
+            transition word_len == 4 && word_off <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
+                false -> {
+                    rows.overflow = true;
+                },
+                true -> {
+                    rows.proof_words[word_off] = w0;
+                    rows.proof_words[word_off + 1] = w1;
+                    rows.proof_words[word_off + 2] = w2;
+                    rows.proof_words[word_off + 3] = w3;
+                }
+            }
+        }
+    }
+}
+
+machine replace_proof5(
+    rows: @mutable |literal_rows|::LiteralRows,
+    proof_idx: u64,
+    w0: u32,
+    w1: u32,
+    w2: u32,
+    w3: u32,
+    w4: u32
+) {
+    transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+        false -> {
+            rows.overflow = true;
+        },
+        true -> {
+            let word_off: u64 = rows.proof_offsets[proof_idx] as u64;
+            let word_len: u64 = rows.proof_lengths[proof_idx] as u64;
+            transition word_len == 5 && word_off <= |literal_rows|::LIT_MAX_PROOF_WORDS - 5 {
+                false -> {
+                    rows.overflow = true;
+                },
+                true -> {
+                    rows.proof_words[word_off] = w0;
+                    rows.proof_words[word_off + 1] = w1;
+                    rows.proof_words[word_off + 2] = w2;
+                    rows.proof_words[word_off + 3] = w3;
+                    rows.proof_words[word_off + 4] = w4;
+                }
+            }
+        }
+    }
+}
+
+machine span_len(
+    end: u64,
+    start: u64,
+    state: @mutable |wire_mod|::ByteBufferState
+) -> u64 {
+    transition end >= start {
+        true -> end - start,
+        false -> {
+            state.overflow = true;
+            0
+        }
+    }
+}

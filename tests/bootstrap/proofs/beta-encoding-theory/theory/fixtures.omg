@@ -1,0 +1,372 @@
+// Aggregated finite authored equations across all 203 beta-encoding-theory cases.
+
+use counters.omg;
+use encoder.omg;
+use encoding.omg;
+use identity.omg;
+use lexical.omg;
+use nibbles.omg;
+use ordering.omg;
+use roundtrip.omg;
+use words.omg;
+use {proofs_support}/deep_stack.omg as stack_mod;
+use {proofs_support}/wire.omg as wire_mod;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public const TOTAL_CASES: u64 = 203;
+
+public machine case_name(
+    index: u64
+) -> @[u8] {
+    transition index < |lexical|::LEXICAL_CASE_COUNT {
+        true -> |lexical|::lexical_case_name(index),
+        false -> {
+            let after_lexical: u64 = index - |lexical|::LEXICAL_CASE_COUNT;
+            transition after_lexical < |nibbles|::NIBBLES_CASE_COUNT {
+                true -> |nibbles|::nibbles_case_name(after_lexical),
+                false -> {
+                    let after_nibbles: u64 = after_lexical - |nibbles|::NIBBLES_CASE_COUNT;
+                    transition after_nibbles < |roundtrip|::ROUNDTRIP_CASE_COUNT {
+                        true -> |roundtrip|::roundtrip_case_name(after_nibbles),
+                        false -> {
+                            let after_roundtrip: u64 = after_nibbles - |roundtrip|::ROUNDTRIP_CASE_COUNT;
+                            transition after_roundtrip < |words|::WORDS_CASE_COUNT {
+                                true -> |words|::words_case_name(after_roundtrip),
+                                false -> {
+                                    let after_words: u64 = after_roundtrip - |words|::WORDS_CASE_COUNT;
+                                    transition after_words < |counters|::COUNTERS_CASE_COUNT {
+                                        true -> |counters|::counters_case_name(after_words),
+                                        false -> {
+                                            let after_counters: u64 = after_words - |counters|::COUNTERS_CASE_COUNT;
+                                            transition after_counters < |ordering|::ORDERING_CASE_COUNT {
+                                                true -> |ordering|::ordering_case_name(after_counters),
+                                                false -> |encoder|::encoder_case_name(after_counters - |ordering|::ORDERING_CASE_COUNT)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_case(
+    index: u64,
+    definitions: @[u8],
+    request_buffer: @mutable [u8],
+    request_state: @mutable |wire_mod|::ByteBufferState,
+    expected_buffer: @mutable [u8],
+    expected_state: @mutable |wire_mod|::ByteBufferState
+) -> @[u8]
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition index < |lexical|::LEXICAL_CASE_COUNT {
+        true -> {
+            |lexical|::build_lexical_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state);
+            |lexical|::lexical_case_name(index)
+        },
+        false -> {
+            let after_lexical: u64 = index - |lexical|::LEXICAL_CASE_COUNT;
+            transition after_lexical < |nibbles|::NIBBLES_CASE_COUNT {
+                true -> {
+                    |nibbles|::build_nibbles_case(after_lexical, definitions, request_buffer, request_state, expected_buffer, expected_state);
+                    |nibbles|::nibbles_case_name(after_lexical)
+                },
+                false -> {
+                    let after_nibbles: u64 = after_lexical - |nibbles|::NIBBLES_CASE_COUNT;
+                    transition after_nibbles < |roundtrip|::ROUNDTRIP_CASE_COUNT {
+                        true -> {
+                            |roundtrip|::build_roundtrip_case(after_nibbles, definitions, request_buffer, request_state, expected_buffer, expected_state);
+                            |roundtrip|::roundtrip_case_name(after_nibbles)
+                        },
+                        false -> {
+                            let after_roundtrip: u64 = after_nibbles - |roundtrip|::ROUNDTRIP_CASE_COUNT;
+                            transition after_roundtrip < |words|::WORDS_CASE_COUNT {
+                                true -> {
+                                    |words|::build_words_case(after_roundtrip, definitions, request_buffer, request_state, expected_buffer, expected_state);
+                                    |words|::words_case_name(after_roundtrip)
+                                },
+                                false -> {
+                                    let after_words: u64 = after_roundtrip - |words|::WORDS_CASE_COUNT;
+                                    transition after_words < |counters|::COUNTERS_CASE_COUNT {
+                                        true -> {
+                                            |counters|::build_counters_case(
+                                                after_words,
+                                                definitions,
+                                                request_buffer,
+                                                request_state,
+                                                expected_buffer,
+                                                expected_state
+                                            );
+                                            |counters|::counters_case_name(after_words)
+                                        },
+                                        false -> {
+                                            let after_counters: u64 = after_words - |counters|::COUNTERS_CASE_COUNT;
+                                            transition after_counters < |ordering|::ORDERING_CASE_COUNT {
+                                                true -> {
+                                                    |ordering|::build_ordering_case(
+                                                        after_counters,
+                                                        definitions,
+                                                        request_buffer,
+                                                        request_state,
+                                                        expected_buffer,
+                                                        expected_state
+                                                    );
+                                                    |ordering|::ordering_case_name(after_counters)
+                                                },
+                                                false -> {
+                                                    let after_ordering: u64 = after_counters - |ordering|::ORDERING_CASE_COUNT;
+                                                    |encoder|::build_encoder_case(
+                                                        after_ordering,
+                                                        definitions,
+                                                        request_buffer,
+                                                        request_state,
+                                                        expected_buffer,
+                                                        expected_state
+                                                    );
+                                                    |encoder|::encoder_case_name(after_ordering)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public trait VectorTests {
+    machine run()
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine run_vector_range(
+    start_index: u64,
+    end_index: u64
+)
+    requires start_index <= end_index && end_index <= TOTAL_CASES
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |stack_mod|::allocate_byte_arena(262144u64) {
+        |stack_mod|::ByteArenaOutcome::Failed -> {
+            crash Trap;
+        },
+        |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+            mutable definitions_arena: |stack_mod|::ByteArena = move arena;
+            let definitions_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable definitions_arena.storage);
+            mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
+            mutable definitions_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+            |identity|::build_complete_theory(@mutable catalog, definitions_buffer, @mutable definitions_state);
+            let definitions_readonly: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions_arena.storage);
+            let ok_all: bool = match !catalog.overflow && !definitions_state.overflow && definitions_state.length == |identity|::FIXED_PACKAGE_BYTES
+                    && definitions_state.length <= definitions_readonly.length {
+                false -> false,
+                true -> run_with_req_arena(start_index, end_index, definitions_readonly[0..|identity|::FIXED_PACKAGE_BYTES])
+            };
+            |stack_mod|::release_byte_arena(move definitions_arena);
+            transition ok_all {
+                true -> {},
+                false -> {
+                    crash Trap;
+                }
+            }
+        }
+    }
+
+    machine run_with_req_arena(
+        start_index: u64,
+        end_index: u64,
+        definitions: @[u8]
+    ) -> bool
+        requires start_index <= end_index && end_index <= TOTAL_CASES
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |stack_mod|::allocate_tertiary_byte_arena(4194304u64) {
+            |stack_mod|::TertiaryByteArenaOutcome::Failed -> false,
+            |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
+                mutable request_arena: |stack_mod|::TertiaryByteArena = move arena;
+                let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable request_arena.storage);
+                let ok: bool = verify_loop(start_index, end_index, definitions, request_buffer);
+                |stack_mod|::release_tertiary_byte_arena(move request_arena);
+                ok
+            }
+        }
+    }
+
+    machine verify_loop(
+        index: u64,
+        end_index: u64,
+        definitions: @[u8],
+        request_buffer: @mutable [u8]
+    ) -> bool
+        requires index <= end_index && end_index <= TOTAL_CASES
+        terminates by end_index - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition index < end_index {
+            false -> true,
+            true -> {
+                mutable expected_buffer: [u8; 128];
+                mutable request_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
+                let name: @[u8] = build_case(index, definitions, request_buffer, @mutable request_state, @mutable expected_buffer[..], @mutable exp_state);
+                let ok_case: bool = !request_state.overflow && !exp_state.overflow && name.length > 0 && exp_state.length > 0 && request_state.length > 24;
+                transition ok_case {
+                    false -> false,
+                    true -> verify_loop(index + 1, end_index, definitions, request_buffer)
+                }
+            }
+        }
+    }
+}
+
+public machine test_vectors_lexical_0()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(0, 12);
+}
+
+public machine test_vectors_nibbles_roundtrip()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(12, 38);
+}
+
+public machine test_vectors_words()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(38, 51);
+}
+
+public machine test_vectors_counters_batch_0()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(51, 79);
+}
+
+public machine test_vectors_counters_batch_1()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(79, 106);
+}
+
+public machine test_vectors_ordering_batch_0()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(106, 144);
+}
+
+public machine test_vectors_ordering_batch_1()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(144, 181);
+}
+
+public machine test_vectors_encoder_batch_0()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(181, 185);
+}
+
+public machine test_vectors_encoder_batch_1()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(185, 189);
+}
+
+public machine test_vectors_encoder_batch_2a()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(189, 191);
+}
+
+public machine test_vectors_encoder_batch_2b()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(191, 193);
+}
+
+public machine test_vectors_encoder_batch_3a()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(193, 194);
+}
+
+public machine test_vectors_encoder_batch_3b()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(194, 195);
+}
+
+public machine test_vectors_encoder_batch_3c()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(195, 196);
+}
+
+public machine test_vectors_encoder_batch_3d()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(196, 197);
+}
+
+public machine test_vectors_encoder_batch_4()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(197, 200);
+}
+
+public machine test_vectors_encoder_batch_5()
+    satisfies VectorTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    run_vector_range(200, 203);
+}

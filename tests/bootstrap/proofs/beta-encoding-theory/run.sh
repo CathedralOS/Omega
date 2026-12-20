@@ -5,16 +5,18 @@ GATE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 GATE_ENVS="gamma/evaluator_env.sh"
 . "$GATE_DIR/../../support/gate_env.sh"
 . "$GATE_DIR/../sources_env.sh"
+
+MODE=
 ENCODING_OUT=
 case "${1:-}" in
-    '') ENCODING_GATE=gate.py ;;
-    --subject-shape) ENCODING_GATE=subject_shape.py ;;
-    --counter-cost) ENCODING_GATE=counter_cost.py ;;
-    --full-subject) ENCODING_GATE=full_subject.py ;;
-    --mutations) ENCODING_GATE=mutations.py ;;
-    --mutations-self-test) ENCODING_GATE=mutations.py; MUTATION_MODE=--self-test ;;
+    '') MODE=--gate ;;
+    --subject-shape) MODE=--subject-shape ;;
+    --counter-cost) MODE=--counter-cost ;;
+    --full-subject) MODE=--full-subject ;;
+    --mutations) MODE=--mutations ;;
+    --mutations-self-test) MODE=--mutations-self-test ;;
     --produce-request)
-        ENCODING_GATE=full_subject.py
+        MODE=--produce-request
         ENCODING_OUT=${2:-}
         [ "$ENCODING_OUT" != "" ] || { echo "run.sh --produce-request requires an output path" >&2; exit 2; }
         ;;
@@ -25,29 +27,77 @@ esac
     exit 2
 }
 
-command -v python3 >/dev/null 2>&1 || {
-    echo "Beta encoding theory: skipped (python3 absent)"
+OMEGA_CLI=${OMEGA_BIN:-$(command -v omega || true)}
+if [ -z "$OMEGA_CLI" ] && [ -x "$OMEGA_REPO_ROOT/target/release/omega" ]; then
+    OMEGA_CLI="$OMEGA_REPO_ROOT/target/release/omega"
+fi
+if [ -z "$OMEGA_CLI" ] && [ -x "$OMEGA_REPO_ROOT/target/release/omega.exe" ]; then
+    OMEGA_CLI="$OMEGA_REPO_ROOT/target/release/omega.exe"
+fi
+[ -n "$OMEGA_CLI" ] || {
+    echo "Beta encoding theory: skipped (omega absent)"
     exit 0
 }
-if [ "$ENCODING_GATE" = "full_subject.py" ] || [ "${MUTATION_MODE:-}" = "--self-test" ]; then
-    # The stepper production and mutation construction run host-side: no
-    # evaluator seed is materialized, so these modes are not bound to the
-    # native hosts. Full-subject research uses its fixed historical Git
-    # artifacts, separately from the current evaluator identity below.
-    # --mutations-self-test builds every mutated
-    # request and verifies each patch lands at its claimed field without
-    # asserting any checker verdict.
+
+to_host_path() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -w "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+
+if [ -z "${OMEGA_LIBRARY_ROOT:-}" ]; then
+    OMEGA_LIBRARY_ROOT=$(to_host_path "$OMEGA_REPO_ROOT/source/library")
+    export OMEGA_LIBRARY_ROOT
+fi
+
+if [ "$MODE" = "--full-subject" ] || [ "$MODE" = "--produce-request" ] || [ "$MODE" = "--mutations-self-test" ]; then
     require_beta_encoding_theory_identity
     require_gamma_evaluator_identity
-    if [ -n "$ENCODING_OUT" ]; then
-        exec python3 -B "$GATE_DIR/$ENCODING_GATE" --emit-request "$ENCODING_OUT"
-    fi
-    exec python3 -B "$GATE_DIR/$ENCODING_GATE" ${MUTATION_MODE:-}
+else
+    require_seed_execution_host "Beta encoding theory"
 fi
-require_seed_execution_host "Beta encoding theory"
 
 ENCODING_TMP=$(mktemp -d)
 trap 'rm -rf -- "$ENCODING_TMP"' EXIT HUP INT TERM
+
+GATE_BUILD_DIR="$ENCODING_TMP/gate-build"
+GATE_BUILD_HOST=$(to_host_path "$GATE_BUILD_DIR")
+GATE_MANIFEST_HOST=$(to_host_path "$GATE_DIR/runner/build.omg")
+if ! "$OMEGA_CLI" build --build-dir "$GATE_BUILD_HOST" "$GATE_MANIFEST_HOST" >/dev/null 2>&1; then
+    "$OMEGA_CLI" build --no-opt --build-dir "$GATE_BUILD_HOST" "$GATE_MANIFEST_HOST" >/dev/null
+fi
+GATE_EXE="$GATE_BUILD_DIR/omega-program"
+if [ -x "$GATE_BUILD_DIR/omega-program.exe" ]; then
+    GATE_EXE="$GATE_BUILD_DIR/omega-program.exe"
+fi
+
+GIT_CLI=${GIT_BIN:-$(command -v git || true)}
+if [ "$MODE" = "--full-subject" ] || [ "$MODE" = "--produce-request" ] || [ "$MODE" = "--mutations-self-test" ] || [ "$MODE" = "--mutations" ]; then
+    [ -n "$GIT_CLI" ] || {
+        echo "Beta encoding theory: git is required for full-subject and mutation modes" >&2
+        exit 1
+    }
+    GIT_HOST=$(to_host_path "$GIT_CLI")
+    REPO_HOST=$(to_host_path "$OMEGA_REPO_ROOT")
+    if [ "$MODE" = "--full-subject" ]; then
+        trap '' PIPE
+        "$GATE_EXE" --full-subject "$GIT_HOST" "$REPO_HOST"
+        exit $?
+    fi
+    if [ "$MODE" = "--produce-request" ]; then
+        trap '' PIPE
+        "$GATE_EXE" --produce-request "$GIT_HOST" "$REPO_HOST" "$(to_host_path "$ENCODING_OUT")"
+        exit $?
+    fi
+    if [ "$MODE" = "--mutations-self-test" ]; then
+        trap '' PIPE
+        "$GATE_EXE" --mutations-self-test "$GIT_HOST" "$REPO_HOST"
+        exit $?
+    fi
+fi
+
 # The bound member closures are checked against their audited records; the
 # bound prefix entries — this gate's producer entry and the shared
 # derivation-checking diagnostic entry — pack on top of those bound members.
@@ -63,4 +113,31 @@ bootstrap_xtask source-closure \
     "$ENCODING_TMP/checker.gamma" \
     --prefix "$OMEGA_PATH_DERIVATION_CHECKING_ENTRY"
 materialize_gamma_evaluator "$ENCODING_TMP/evaluator" >/dev/null
-python3 -B "$GATE_DIR/$ENCODING_GATE" "$ENCODING_TMP"
+
+PREPARED_HOST=$(to_host_path "$ENCODING_TMP")
+GATE_HOST=$(to_host_path "$GATE_DIR")
+CHECKING_DIR=$(CDPATH= cd -- "$(dirname -- "$OMEGA_PATH_DERIVATION_CHECKING_ENTRY")" && pwd -P)
+CHECKING_HOST=$(to_host_path "$CHECKING_DIR")
+
+case "$MODE" in
+    --gate)
+        trap '' PIPE
+        "$GATE_EXE" --gate "$PREPARED_HOST" "$GATE_HOST" "$CHECKING_HOST"
+        ;;
+    --subject-shape)
+        trap '' PIPE
+        "$GATE_EXE" --subject-shape "$PREPARED_HOST" "$GATE_HOST" "$CHECKING_HOST" \
+            "$(to_host_path "$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE")" \
+            "$(to_host_path "$OMEGA_PATH_GAMMA_EVALUATOR_TAPE")"
+        ;;
+    --counter-cost)
+        trap '' PIPE
+        "$GATE_EXE" --counter-cost "$PREPARED_HOST" "$GATE_HOST" "$CHECKING_HOST" \
+            "$(to_host_path "$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE")"
+        ;;
+    --mutations)
+        trap '' PIPE
+        "$GATE_EXE" --mutations "$PREPARED_HOST" "$GATE_HOST" "$CHECKING_HOST" \
+            "$GIT_HOST" "$REPO_HOST"
+        ;;
+esac
