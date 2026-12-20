@@ -99,7 +99,7 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
         }
     }
     machine termination(index: i32, flags: i32, row: OmegaMachineClauseSyntax) {
-        transition ((flags & 4) == 0) && (self.optional_termination(source, row) == 1) {
+        transition ((flags & 4) == 0) && (self.optional_effect(source, row) == 1) {
             true -> clause(index + 1, flags | 4)
             _ -> rejected(row.start)
         }
