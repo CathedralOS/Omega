@@ -1853,12 +1853,13 @@ impl<'a> Permissions<'_, 'a> {
         let Some(header) = self.module.boundary_machine(boundary) else {
             return false;
         };
+        let Some(declaration) = &header.declaration else {
+            return false;
+        };
         let types = self.analysis.type_index();
         if header.service_reach_is_installation_bound
             || !header.published_synchronous_entries.is_empty()
-            || header.declaration.as_ref().is_none_or(|declaration| {
-                declaration.source.published_may_suspend || declaration.source.published_may_block
-            })
+            || declaration.source.published_may_suspend
             || matches!(
                 header.result,
                 terminal_psi::BoundaryMachineResult::Structural(_)
@@ -1882,8 +1883,11 @@ impl<'a> Permissions<'_, 'a> {
         {
             return false;
         }
+        // Blocking holds the worker and its loans for the duration of the
+        // call. Require checked bodies for this case and still trace each
+        // mutable argument to the caller's storage.
         crate::descriptor_results::boundary_calls::checked_provider_bodies(self.module, header)
-            .is_some()
+            .is_some_and(|bodies| !declaration.source.published_may_block || !bodies.is_empty())
     }
 
     fn accesses_through_public_calls(
