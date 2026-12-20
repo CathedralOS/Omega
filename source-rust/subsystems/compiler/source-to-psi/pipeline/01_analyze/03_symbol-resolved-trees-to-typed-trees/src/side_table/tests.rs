@@ -5453,6 +5453,62 @@ fn contextual_comparison_keeps_the_selected_operator_result() {
 }
 
 #[test]
+fn overloaded_truth_arguments_need_a_unique_width() {
+    for (first, second) in [("bool1", "bool8"), ("bool8", "bool1")] {
+        for value in ["true", "!flag", "flag && true", "n < 3u32"] {
+            let source = format!(
+                "machine pick(x: {first}) -> u8 {{ 1u8 }}
+                 machine pick(x: {second}) -> u8 {{ 2u8 }}
+                 machine read(n: u32, flag: bool8) -> u8 {{ pick({value}) }}"
+            );
+            let program = parse_resolve_and_type(&source);
+            assert!(program.resolved.is_ok(), "{source}");
+            assert!(!program.typed.is_ok(), "{source} should be ambiguous");
+        }
+    }
+}
+
+#[test]
+fn overloaded_truth_arguments_use_the_selected_parameter() {
+    for value in ["false", "!flag", "flag || true", "n == 3u32"] {
+        let source = format!(
+            "machine pick(x: bool1, tag: u8) -> u8 {{ 1u8 }}
+             machine pick(x: bool8, tag: u32) -> u8 {{ 2u8 }}
+             machine read(n: u32, flag: bool1) -> u8 {{ pick({value}, n) }}"
+        );
+        let program = parse_resolve_and_type(&source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+        let (handle, call) = program
+            .ast
+            .expressions
+            .iter_expressions()
+            .find_map(|(handle, expr)| {
+                if let ExpressionNode::Call(call) = expr {
+                    Some((handle, call))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert!(
+            program.call_target_for_expression(handle).is_some(),
+            "{source}"
+        );
+        let argument = program.ast.expressions.expression_handles(call.arguments)[0];
+        let ty = program.expression_type(argument).unwrap();
+        assert_eq!(
+            program.typed.type_pool.row(ty).unwrap().boolean_width(),
+            Some(8),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn contextual_boolean_literals_use_the_destination_width() {
     for (source, width) in [
         ("machine ready() -> bool24 { true }", 24),
