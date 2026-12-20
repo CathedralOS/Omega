@@ -911,11 +911,242 @@ public machine test_partition_provider_parameters_unbounded_slice_24()
     assert_true(owned_out[0u64] == 0u64 && owned_out[3u64] == 18u64);
     assert_true(opaque_out[0u64] == 1u64 && opaque_out[19u64] == 23u64);
 
-    // Negative twin: undersized opaque output slice fails closed
+    // Negative twin: undersized opaque output slice fails closed atomically without mutating either slice
+    mutable guard_owned: [u64; 24];
+    guard_owned[0u64] = 9999u64;
+    mutable guard_opaque: [u64; 10];
+    guard_opaque[0u64] = 8888u64;
     let short_res: |cd|::ProviderPartitionSliceResult = |cc_ep|::cc_partition_provider_parameters_into(
         @specs[..],
-        @mutable owned_out[..],
-        @mutable opaque_out[0u64..10u64]
+        @mutable guard_owned[..],
+        @mutable guard_opaque[..]
     );
-    assert_true(!short_res.ok);
+    assert_true(!short_res.ok && short_res.owned_array_count == 0u64 && short_res.opaque_count == 0u64);
+    assert_true(guard_owned[0u64] == 9999u64 && guard_opaque[0u64] == 8888u64);
+}
+
+public machine test_calls_and_components_hardening_tags_claims_and_atomicity()
+    satisfies CallsAndComponentsTests::run
+    crashes? Trap {
+    // 1. Unknown multiplicity fails closed in should_retire_boundary_root_argument; linear owned root retires.
+    assert_true(|bc|::should_retire_boundary_root_argument(true, |bc|::RETIRE_ACCESS_OWNED, |bc|::RETIRE_MULT_LINEAR));
+    assert_true(!|bc|::should_retire_boundary_root_argument(true, |bc|::RETIRE_ACCESS_OWNED, 99u8));
+
+    // 2. Unknown scalar access fails closed (conservative true) on non-empty plain cells.
+    let plain_cells: [|ccs|::ScalarCellLoanInfo; 1] = [|ccs|::ScalarCellLoanInfo { is_atomic_cell: false, scalar_type_matches: true, stored_scalar_matches: true, restriction_matches: true }];
+    assert_true(|ccs|::component_scalar_argument_may_mutate(99u8, @plain_cells[..]));
+    assert_true(!|ccs|::component_scalar_argument_may_mutate(99u8, @plain_cells[0u64..0u64]));
+
+    // 3. Owned argument with has_byte_view == true fails closed with ARG_PREP_BYTE_LOAN_INCOMPATIBLE.
+    mutable owned_byte_req: |carg|::ComponentPreparationRequest = |carg|::component_preparation_request_new();
+    owned_byte_req.receiver_parameter_count = 1u64;
+    owned_byte_req.supplied_parameter_count = 1u64;
+    owned_byte_req.entry_parameter_count = 1u64;
+    owned_byte_req.argument_count = 1u64;
+    let owned_byte_param: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+        place_id: 20u64,
+        structural_type_id: 5u64,
+        identity_hash: 111u64,
+        access: |carg|::ACCESS_OWNED,
+        multiplicity: |carg|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_BORROWED_BYTE_VIEW,
+        byte_view_has_access: true,
+        byte_view_access: |carg|::ACCESS_OWNED
+    };
+    owned_byte_req.receiver_parameters[0u64] = owned_byte_param;
+    owned_byte_req.supplied_parameters[0u64] = owned_byte_param;
+    owned_byte_req.entry_parameters[0u64] = owned_byte_param;
+    mutable owned_byte_arg: |carg|::ComponentArgumentInput;
+    owned_byte_arg.place_id = 200u64;
+    owned_byte_arg.access = |carg|::ACCESS_OWNED;
+    owned_byte_arg.has_byte_view = true;
+    owned_byte_arg.byte_view_access = |carg|::ACCESS_OWNED;
+    owned_byte_req.arguments[0u64] = owned_byte_arg;
+    assert_true(|carg|::prepare_component_arguments(@owned_byte_req).status == |carg|::ARG_PREP_BYTE_LOAN_INCOMPATIBLE);
+
+    // 4. Duplicate linear claim consumption across two linear arguments fails closed with ARG_PREP_LINEAR_CLAIM_INVALID.
+    mutable dup_claim_req: |carg|::ComponentPreparationRequest = |carg|::component_preparation_request_new();
+    dup_claim_req.receiver_parameter_count = 2u64;
+    dup_claim_req.supplied_parameter_count = 2u64;
+    dup_claim_req.entry_parameter_count = 2u64;
+    dup_claim_req.argument_count = 2u64;
+    let lin_param_0: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+        place_id: 30u64,
+        structural_type_id: 6u64,
+        identity_hash: 222u64,
+        access: |carg|::ACCESS_OWNED,
+        multiplicity: |carg|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        no_code_affine_cleanup: false,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_OTHER,
+        byte_view_has_access: false,
+        byte_view_access: 0u8
+    };
+    let lin_param_1: |carg|::ComponentParameterSpec = |carg|::ComponentParameterSpec {
+        place_id: 31u64,
+        structural_type_id: 6u64,
+        identity_hash: 222u64,
+        access: |carg|::ACCESS_OWNED,
+        multiplicity: |carg|::MULTIPLICITY_LINEAR,
+        owns_linear_claim: true,
+        no_code_affine_cleanup: false,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_OTHER,
+        byte_view_has_access: false,
+        byte_view_access: 0u8
+    };
+    dup_claim_req.receiver_parameters[0u64] = lin_param_0;
+    dup_claim_req.receiver_parameters[1u64] = lin_param_1;
+    dup_claim_req.supplied_parameters[0u64] = lin_param_0;
+    dup_claim_req.supplied_parameters[1u64] = lin_param_1;
+    dup_claim_req.entry_parameters[0u64] = lin_param_0;
+    dup_claim_req.entry_parameters[1u64] = lin_param_1;
+    mutable lin_arg: |carg|::ComponentArgumentInput;
+    lin_arg.place_id = 300u64;
+    lin_arg.access = |carg|::ACCESS_OWNED;
+    dup_claim_req.arguments[0u64] = lin_arg;
+    dup_claim_req.arguments[1u64] = lin_arg;
+    dup_claim_req.entry_claims[0u64] = |carg|::EntryClaimRecord { input_place: 30u64, path_is_empty: true, active: true };
+    dup_claim_req.entry_claims[1u64] = |carg|::EntryClaimRecord { input_place: 31u64, path_is_empty: true, active: true };
+    dup_claim_req.entry_claim_count = 2u64;
+    dup_claim_req.completion_receipts[0u64] = |carg|::CompletionReceiptRecord {
+        argument_index: 0u64,
+        claim_id: 77u64,
+        path_is_empty: true,
+        active: true
+    };
+    dup_claim_req.completion_receipts[1u64] = |carg|::CompletionReceiptRecord {
+        argument_index: 1u64,
+        claim_id: 77u64,
+        path_is_empty: true,
+        active: true
+    };
+    dup_claim_req.completion_receipt_count = 2u64;
+    dup_claim_req.live_claims[0u64] = |carg|::LiveClaimRecord {
+        claim_id: 77u64,
+        place_id: 300u64,
+        path_hash: 0u64,
+        multiplicity: |carg|::MULTIPLICITY_LINEAR,
+        active: true
+    };
+    dup_claim_req.live_claim_count = 1u64;
+    let dup_claim_prep: |carg|::PreparedComponentArguments = |carg|::prepare_component_arguments(@dup_claim_req);
+    assert_true(dup_claim_prep.status == |carg|::ARG_PREP_LINEAR_CLAIM_INVALID && dup_claim_prep.failing_argument_index == 1u64);
+
+    // 5. Inactive entry claim fails closed with ARG_PREP_MALFORMED.
+    mutable inactive_ec_req: |carg|::ComponentPreparationRequest = dup_claim_req;
+    inactive_ec_req.entry_claims[1u64].active = false;
+    assert_true(|carg|::prepare_component_arguments(@inactive_ec_req).status == |carg|::ARG_PREP_MALFORMED);
+
+    // 6. establish_lent_inputs_slices rejects forged non-lending summary with non-zero opaque count,
+    //    unknown byte input_kind, non-borrowed byte entry param, and stays atomic on late opaque error.
+    mutable forged_summary: |carg|::PreparedComponentArgumentsSummary;
+    forged_summary.status = |carg|::ARG_PREP_OK;
+    forged_summary.lending = false;
+    forged_summary.prepared_count = 1u64;
+    forged_summary.opaque_argument_count = 1u64;
+    mutable dummy_prep: [|carg|::PreparedComponentArgumentSlice; 2];
+    mutable dummy_bytes: [|carg|::ComponentByteInputRecord; 2];
+    mutable dummy_opaque: [u64; 2] = [0u64, 1u64];
+    mutable dummy_params: [|carg|::ComponentParameterSpec; 2];
+    dummy_params[0u64] = |carg|::ComponentParameterSpec {
+        place_id: 40u64,
+        structural_type_id: 1u64,
+        identity_hash: 1u64,
+        access: |carg|::ACCESS_SHARED_BORROW,
+        multiplicity: |carg|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_BORROWED_BYTE_VIEW,
+        byte_view_has_access: true,
+        byte_view_access: |carg|::ACCESS_SHARED_BORROW
+    };
+    dummy_params[1u64] = |carg|::ComponentParameterSpec {
+        place_id: 41u64,
+        structural_type_id: 2u64,
+        identity_hash: 2u64,
+        access: |carg|::ACCESS_OWNED,
+        multiplicity: |carg|::MULTIPLICITY_AFFINE,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        projected_qualification_count: 0u64,
+        shape_kind: |carg|::SHAPE_OTHER,
+        byte_view_has_access: false,
+        byte_view_access: 0u8
+    };
+    mutable out_bp: [u64; 2] = [777u64, 778u64];
+    mutable out_bm: [bool; 2] = [true, true];
+    mutable out_lp: [u64; 2] = [888u64, 889u64];
+    mutable out_li: [u64; 2] = [999u64, 1000u64];
+    let forged_res: |carg|::ChildComponentBindingsSummary = |carg|::establish_lent_inputs_slices(
+        @forged_summary,
+        @dummy_prep[..],
+        @dummy_bytes[..],
+        @dummy_opaque[..],
+        @dummy_params[..],
+        1u64,
+        @mutable out_bp[..],
+        @mutable out_bm[..],
+        @mutable out_lp[..],
+        @mutable out_li[..]
+    );
+    assert_true(forged_res.status == |carg|::ARG_PREP_MALFORMED && out_bp[0u64] == 777u64 && out_lp[0u64] == 888u64);
+
+    // Unknown byte input_kind rejected atomically.
+    mutable bad_kind_summary: |carg|::PreparedComponentArgumentsSummary;
+    bad_kind_summary.status = |carg|::ARG_PREP_OK;
+    bad_kind_summary.lending = true;
+    bad_kind_summary.prepared_count = 2u64;
+    bad_kind_summary.byte_input_count = 1u64;
+    dummy_bytes[0u64] = |carg|::ComponentByteInputRecord {
+        argument_index: 0u64,
+        input_kind: 99u8,
+        has_address: false,
+        namespace_id: 0u64,
+        root_place: 0u64,
+        offset: 0u64,
+        byte_length: 0u64
+    };
+    let bad_kind_res: |carg|::ChildComponentBindingsSummary = |carg|::establish_lent_inputs_slices(
+        @bad_kind_summary,
+        @dummy_prep[..],
+        @dummy_bytes[..],
+        @dummy_opaque[..],
+        @dummy_params[..],
+        2u64,
+        @mutable out_bp[..],
+        @mutable out_bm[..],
+        @mutable out_lp[..],
+        @mutable out_li[..]
+    );
+    assert_true(bad_kind_res.status == |carg|::ARG_PREP_MALFORMED && out_bp[0u64] == 777u64);
+
+    // Valid byte input #0 + invalid opaque input #1 (entry param 1 is ACCESS_OWNED) fails atomically without mutating byte outputs.
+    dummy_bytes[0u64].input_kind = |carg|::BYTE_INPUT_SHARED;
+    mutable atomic_summary: |carg|::PreparedComponentArgumentsSummary;
+    atomic_summary.status = |carg|::ARG_PREP_OK;
+    atomic_summary.lending = true;
+    atomic_summary.prepared_count = 2u64;
+    atomic_summary.byte_input_count = 1u64;
+    atomic_summary.opaque_argument_count = 1u64;
+    dummy_opaque[0u64] = 1u64;
+    let atomic_res: |carg|::ChildComponentBindingsSummary = |carg|::establish_lent_inputs_slices(
+        @atomic_summary,
+        @dummy_prep[..],
+        @dummy_bytes[..],
+        @dummy_opaque[..],
+        @dummy_params[..],
+        2u64,
+        @mutable out_bp[..],
+        @mutable out_bm[..],
+        @mutable out_lp[..],
+        @mutable out_li[..]
+    );
+    assert_true(atomic_res.status == |carg|::ARG_PREP_MALFORMED && atomic_res.bound_byte_count == 0u64 && atomic_res.lent_host_atom_count == 0u64);
+    assert_true(out_bp[0u64] == 777u64 && out_bm[0u64] && out_lp[0u64] == 888u64 && out_li[0u64] == 999u64);
 }

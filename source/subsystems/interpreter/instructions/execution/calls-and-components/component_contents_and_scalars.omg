@@ -148,7 +148,7 @@ public machine component_scalar_argument_may_mutate(
     match cells.length == 0u64 {
         true -> false,
         false ->
-            match access == SCALAR_ACCESS_MUTABLE {
+            match access != SCALAR_ACCESS_SHARED {
                 true -> true,
                 false -> any_atomic_cell(cells, 0u64)
             }

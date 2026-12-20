@@ -732,6 +732,70 @@ machine remove_affine_place_slice_loop(
     }
 }
 
+machine count_active_entry_claims_slice_loop(
+    entry_claims: @[EntryClaimRecord],
+    entry_claim_count: u64,
+    scan_index: u64,
+    accumulated: u64
+) -> u64
+    requires scan_index <= entry_claim_count
+    requires entry_claim_count <= entry_claims.length
+    requires accumulated <= scan_index
+    terminates by entry_claim_count - scan_index {
+    match scan_index < entry_claim_count {
+        false -> accumulated,
+        true -> {
+            let next_count: u64 = match entry_claims[scan_index].active {
+                true -> accumulated + 1u64,
+                false -> accumulated
+            };
+            count_active_entry_claims_slice_loop(entry_claims, entry_claim_count, scan_index + 1u64, next_count)
+        }
+    }
+}
+
+machine claim_already_consumed_slice_loop(
+    prepared_arguments: @[PreparedComponentArgumentSlice],
+    prepared_count: u64,
+    claim_id: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= prepared_count
+    requires prepared_count <= prepared_arguments.length
+    terminates by prepared_count - scan_index {
+    match scan_index < prepared_count {
+        false -> false,
+        true -> {
+            let prior: PreparedComponentArgumentSlice = prepared_arguments[scan_index];
+            match prior.has_consumed_claim && prior.consumed_claim_id == claim_id {
+                true -> true,
+                false -> claim_already_consumed_slice_loop(prepared_arguments, prepared_count, claim_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine claim_already_consumed_legacy_loop(
+    prepared_arguments: @[PreparedComponentArgument],
+    prepared_count: u64,
+    claim_id: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= prepared_count
+    requires prepared_count <= prepared_arguments.length
+    terminates by prepared_count - scan_index {
+    match scan_index < prepared_count {
+        false -> false,
+        true -> {
+            let prior: PreparedComponentArgument = prepared_arguments[scan_index];
+            match prior.has_consumed_claim && prior.consumed_claim_id == claim_id {
+                true -> true,
+                false -> claim_already_consumed_legacy_loop(prepared_arguments, prepared_count, claim_id, scan_index + 1u64)
+            }
+        }
+    }
+}
+
 machine count_active_live_claims_slice_loop(
     live_claims: @[LiveClaimRecord],
     live_claim_count: u64,
@@ -789,9 +853,15 @@ machine validate_byte_input_overlaps_slice_loop(
         false -> true,
         true -> {
             let input: ComponentByteInputRecord = byte_inputs[scan_index];
+            let invalid_kind: bool = input.input_kind > BYTE_INPUT_MUTABLE;
             let current_range: ComponentByteRange = component_byte_input_range(@input);
             let range_overflowed: bool = input.has_address && !current_range.has_range;
-            match range_overflowed || (current_range.has_range && check_prior_byte_overlap_slice_loop(byte_inputs, current_range, scan_index, 0u64)) {
+            match invalid_kind || range_overflowed || (current_range.has_range && check_prior_byte_overlap_slice_loop(
+                    byte_inputs,
+                    current_range,
+                    scan_index,
+                    0u64
+                )) {
                 true -> false,
                 false -> validate_byte_input_overlaps_slice_loop(byte_inputs, byte_input_count, scan_index + 1u64)
             }
@@ -890,7 +960,7 @@ machine prepare_component_arguments_slice_loop(
                                     summary.failing_argument_index = argument_index;
                                 },
                                 false -> {
-                                    let byte_view_incompatible: bool = argument.has_byte_view && (argument.byte_view_access != required.access
+                                    let byte_view_incompatible: bool = argument.has_byte_view && (!is_lent || argument.byte_view_access != required.access
                                         || !parameter_admits_byte_view(@required, required.access) || !parameter_admits_byte_view(@supplied, required.access));
                                     match byte_view_incompatible {
                                         true -> {
@@ -963,6 +1033,12 @@ machine prepare_component_arguments_slice_loop(
                                                                                                 && receipt_summary.match_count == 1u64 && receipt_summary.first_empty_path
                                                                                                 && live_claim.place_id == argument.place_id && live_claim.path_hash == argument.path_hash
                                                                                                 && live_claim.multiplicity == MULTIPLICITY_LINEAR
+                                                                                                && !claim_already_consumed_slice_loop(
+                                                                                                out_prepared,
+                                                                                                argument_index,
+                                                                                                receipt_summary.first_claim_id,
+                                                                                                0u64
+                                                                                            )
                                                                                         }
                                                                                     }
                                                                             };
@@ -1333,8 +1409,9 @@ public machine prepare_component_arguments_slices(
         },
         false -> {
             let linear_count: u64 = count_linear_parameters_slice_loop(supplied_parameters, supplied_parameter_count, 0u64, 0u64);
+            let active_entry_claim_count: u64 = count_active_entry_claims_slice_loop(entry_claims, entry_claim_count, 0u64, 0u64);
             let arity_invalid: bool = receiver_parameter_count != supplied_parameter_count || argument_count != receiver_parameter_count || entry_parameter_count != argument_count
-                || content_entry_claim_count != 0u64 || entry_claim_count != linear_count;
+                || content_entry_claim_count != 0u64 || entry_claim_count != linear_count || active_entry_claim_count != linear_count;
             match arity_invalid {
                 true -> {
                     summary.status = ARG_PREP_MALFORMED;
@@ -1517,6 +1594,163 @@ machine install_opaque_inputs_slice_loop(
     }
 }
 
+machine byte_input_has_prior_place_loop(
+    byte_inputs: @[ComponentByteInputRecord],
+    entry_parameters: @[ComponentParameterSpec],
+    entry_parameter_count: u64,
+    target_place: u64,
+    prior_count: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= prior_count
+    requires prior_count <= byte_inputs.length
+    requires entry_parameter_count <= entry_parameters.length
+    terminates by prior_count - scan_index {
+    match scan_index < prior_count {
+        false -> false,
+        true -> {
+            let prior_arg_index: u64 = byte_inputs[scan_index].argument_index;
+            match prior_arg_index < entry_parameter_count && entry_parameters[prior_arg_index].place_id == target_place {
+                true -> true,
+                false -> byte_input_has_prior_place_loop(byte_inputs, entry_parameters, entry_parameter_count, target_place, prior_count, scan_index + 1u64)
+            }
+        }
+    }
+}
+
+machine preflight_byte_inputs_slice_loop(
+    byte_inputs: @[ComponentByteInputRecord],
+    byte_input_count: u64,
+    entry_parameters: @[ComponentParameterSpec],
+    entry_parameter_count: u64,
+    out_places_len: u64,
+    out_mutable_len: u64,
+    scan_index: u64
+) -> u8
+    requires scan_index <= byte_input_count
+    requires byte_input_count <= byte_inputs.length
+    requires entry_parameter_count <= entry_parameters.length
+    terminates by byte_input_count - scan_index {
+    match scan_index < byte_input_count {
+        false -> ARG_PREP_OK,
+        true -> {
+            let input: ComponentByteInputRecord = byte_inputs[scan_index];
+            match input.argument_index >= entry_parameter_count || input.input_kind > BYTE_INPUT_MUTABLE {
+                true -> ARG_PREP_MALFORMED,
+                false -> {
+                    let parameter: ComponentParameterSpec = entry_parameters[input.argument_index];
+                    match !access_is_reading_borrow(parameter.access) {
+                        true -> ARG_PREP_MALFORMED,
+                        false ->
+                            match byte_input_has_prior_place_loop(byte_inputs, entry_parameters, entry_parameter_count, parameter.place_id, scan_index, 0u64) {
+                                true -> ARG_PREP_DUPLICATE_BYTE_BINDING,
+                                false ->
+                                    match scan_index >= out_places_len || scan_index >= out_mutable_len {
+                                        true -> ARG_PREP_CAPACITY_EXCEEDED,
+                                        false ->
+                                            preflight_byte_inputs_slice_loop(
+                                                byte_inputs,
+                                                byte_input_count,
+                                                entry_parameters,
+                                                entry_parameter_count,
+                                                out_places_len,
+                                                out_mutable_len,
+                                                scan_index + 1u64
+                                            )
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine opaque_input_has_prior_place_loop(
+    opaque_argument_indices: @[u64],
+    entry_parameters: @[ComponentParameterSpec],
+    entry_parameter_count: u64,
+    target_place: u64,
+    prior_count: u64,
+    scan_index: u64
+) -> bool
+    requires scan_index <= prior_count
+    requires prior_count <= opaque_argument_indices.length
+    requires entry_parameter_count <= entry_parameters.length
+    terminates by prior_count - scan_index {
+    match scan_index < prior_count {
+        false -> false,
+        true -> {
+            let prior_arg_index: u64 = opaque_argument_indices[scan_index];
+            match prior_arg_index < entry_parameter_count && entry_parameters[prior_arg_index].place_id == target_place {
+                true -> true,
+                false ->
+                    opaque_input_has_prior_place_loop(
+                        opaque_argument_indices,
+                        entry_parameters,
+                        entry_parameter_count,
+                        target_place,
+                        prior_count,
+                        scan_index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine preflight_opaque_inputs_slice_loop(
+    opaque_argument_indices: @[u64],
+    opaque_argument_count: u64,
+    prepared_count: u64,
+    entry_parameters: @[ComponentParameterSpec],
+    entry_parameter_count: u64,
+    out_places_len: u64,
+    out_identities_len: u64,
+    scan_index: u64
+) -> u8
+    requires scan_index <= opaque_argument_count
+    requires opaque_argument_count <= opaque_argument_indices.length
+    requires entry_parameter_count <= entry_parameters.length
+    terminates by opaque_argument_count - scan_index {
+    match scan_index < opaque_argument_count {
+        false -> ARG_PREP_OK,
+        true -> {
+            let arg_index: u64 = opaque_argument_indices[scan_index];
+            match arg_index >= entry_parameter_count || arg_index >= prepared_count {
+                true -> ARG_PREP_MALFORMED,
+                false -> {
+                    let parameter: ComponentParameterSpec = entry_parameters[arg_index];
+                    match !access_is_reading_borrow(parameter.access) || opaque_input_has_prior_place_loop(
+                            opaque_argument_indices,
+                            entry_parameters,
+                            entry_parameter_count,
+                            parameter.place_id,
+                            scan_index,
+                            0u64
+                        ) {
+                        true -> ARG_PREP_MALFORMED,
+                        false ->
+                            match scan_index >= out_places_len || scan_index >= out_identities_len {
+                                true -> ARG_PREP_CAPACITY_EXCEEDED,
+                                false ->
+                                    preflight_opaque_inputs_slice_loop(
+                                        opaque_argument_indices,
+                                        opaque_argument_count,
+                                        prepared_count,
+                                        entry_parameters,
+                                        entry_parameter_count,
+                                        out_places_len,
+                                        out_identities_len,
+                                        scan_index + 1u64
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine establish_lent_inputs_slices(
     prepared_summary: @PreparedComponentArgumentsSummary,
     prepared_arguments: @[PreparedComponentArgumentSlice],
@@ -1544,10 +1778,17 @@ public machine establish_lent_inputs_slices(
                 },
                 false ->
                     match !prepared_summary.lending && prepared_summary.byte_input_count == 0u64 {
-                        true -> {
-                            result.status = ARG_PREP_OK;
-                            result
-                        },
+                        true ->
+                            match prepared_summary.opaque_argument_count != 0u64 || prepared_summary.scalar_argument_count != 0u64 || prepared_summary.empty_argument_count != 0u64 {
+                                true -> {
+                                    result.status = ARG_PREP_MALFORMED;
+                                    result
+                                },
+                                false -> {
+                                    result.status = ARG_PREP_OK;
+                                    result
+                                }
+                            },
                         false ->
                             match entry_parameter_count != prepared_summary.prepared_count {
                                 true -> {
@@ -1555,44 +1796,79 @@ public machine establish_lent_inputs_slices(
                                     result
                                 },
                                 false -> {
-                                    let byte_status: u8 = install_byte_inputs_slice_loop(
+                                    let byte_preflight: u8 = preflight_byte_inputs_slice_loop(
                                         byte_inputs,
                                         prepared_summary.byte_input_count,
                                         entry_parameters,
                                         entry_parameter_count,
-                                        out_bound_byte_places,
-                                        out_bound_byte_mutable,
-                                        @mutable result,
+                                        out_bound_byte_places.length,
+                                        out_bound_byte_mutable.length,
                                         0u64
                                     );
-                                    match byte_status != ARG_PREP_OK {
+                                    match byte_preflight != ARG_PREP_OK {
                                         true -> {
-                                            result.status = byte_status;
+                                            result.status = byte_preflight;
                                             result
                                         },
                                         false -> {
-                                            let opaque_status: u8 = install_opaque_inputs_slice_loop(
-                                                prepared_arguments,
-                                                prepared_summary.prepared_count,
+                                            let opaque_preflight: u8 = preflight_opaque_inputs_slice_loop(
                                                 opaque_argument_indices,
                                                 prepared_summary.opaque_argument_count,
+                                                prepared_summary.prepared_count,
                                                 entry_parameters,
                                                 entry_parameter_count,
-                                                out_lent_host_atom_places,
-                                                out_lent_host_atom_identities,
-                                                @mutable result,
+                                                out_lent_host_atom_places.length,
+                                                out_lent_host_atom_identities.length,
                                                 0u64
                                             );
-                                            match opaque_status != ARG_PREP_OK {
+                                            match opaque_preflight != ARG_PREP_OK {
                                                 true -> {
-                                                    result.status = opaque_status;
+                                                    result.status = opaque_preflight;
                                                     result
                                                 },
                                                 false -> {
-                                                    result.established_empty_count = prepared_summary.empty_argument_count;
-                                                    result.established_scalar_count = prepared_summary.scalar_argument_count;
-                                                    result.status = ARG_PREP_OK;
-                                                    result
+                                                    let byte_status: u8 = install_byte_inputs_slice_loop(
+                                                        byte_inputs,
+                                                        prepared_summary.byte_input_count,
+                                                        entry_parameters,
+                                                        entry_parameter_count,
+                                                        out_bound_byte_places,
+                                                        out_bound_byte_mutable,
+                                                        @mutable result,
+                                                        0u64
+                                                    );
+                                                    match byte_status != ARG_PREP_OK {
+                                                        true -> {
+                                                            result.status = byte_status;
+                                                            result
+                                                        },
+                                                        false -> {
+                                                            let opaque_status: u8 = install_opaque_inputs_slice_loop(
+                                                                prepared_arguments,
+                                                                prepared_summary.prepared_count,
+                                                                opaque_argument_indices,
+                                                                prepared_summary.opaque_argument_count,
+                                                                entry_parameters,
+                                                                entry_parameter_count,
+                                                                out_lent_host_atom_places,
+                                                                out_lent_host_atom_identities,
+                                                                @mutable result,
+                                                                0u64
+                                                            );
+                                                            match opaque_status != ARG_PREP_OK {
+                                                                true -> {
+                                                                    result.status = opaque_status;
+                                                                    result
+                                                                },
+                                                                false -> {
+                                                                    result.established_empty_count = prepared_summary.empty_argument_count;
+                                                                    result.established_scalar_count = prepared_summary.scalar_argument_count;
+                                                                    result.status = ARG_PREP_OK;
+                                                                    result
+                                                                }
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
@@ -1649,7 +1925,7 @@ machine prepare_component_arguments_legacy_loop(
                                     result.failing_argument_index = argument_index;
                                 },
                                 false -> {
-                                    let byte_view_incompatible: bool = argument.has_byte_view && (argument.byte_view_access != required.access
+                                    let byte_view_incompatible: bool = argument.has_byte_view && (!is_lent || argument.byte_view_access != required.access
                                         || !parameter_admits_byte_view(@required, required.access) || !parameter_admits_byte_view(@supplied, required.access));
                                     match byte_view_incompatible {
                                         true -> {
@@ -1722,6 +1998,12 @@ machine prepare_component_arguments_legacy_loop(
                                                                                                 && receipt_summary.match_count == 1u64 && receipt_summary.first_empty_path
                                                                                                 && live_claim.place_id == argument.place_id && live_claim.path_hash == argument.path_hash
                                                                                                 && live_claim.multiplicity == MULTIPLICITY_LINEAR
+                                                                                                && !claim_already_consumed_legacy_loop(
+                                                                                                @result.prepared_arguments[..],
+                                                                                                argument_index,
+                                                                                                receipt_summary.first_claim_id,
+                                                                                                0u64
+                                                                                            )
                                                                                         }
                                                                                     }
                                                                             };
@@ -1986,8 +2268,10 @@ public machine prepare_component_arguments(
         },
         false -> {
             let linear_count: u64 = count_linear_parameters_slice_loop(@request.supplied_parameters[..], request.supplied_parameter_count, 0u64, 0u64);
+            let active_entry_claim_count: u64 = count_active_entry_claims_slice_loop(@request.entry_claims[..], request.entry_claim_count, 0u64, 0u64);
             let arity_invalid: bool = request.receiver_parameter_count != request.supplied_parameter_count || request.argument_count != request.receiver_parameter_count
-                || request.entry_parameter_count != request.argument_count || request.content_entry_claim_count != 0u64 || request.entry_claim_count != linear_count;
+                || request.entry_parameter_count != request.argument_count || request.content_entry_claim_count != 0u64 || request.entry_claim_count != linear_count
+                || active_entry_claim_count != linear_count;
             match arity_invalid {
                 true -> {
                     result.status = ARG_PREP_MALFORMED;
@@ -2098,10 +2382,15 @@ public machine establish_lent_inputs(
                         @mutable child.lent_host_atom_places[..],
                         @mutable child.lent_host_atom_identities[..]
                     );
-                    child.bound_byte_count = outcome.bound_byte_count;
-                    child.lent_host_atom_count = outcome.lent_host_atom_count;
-                    child.established_empty_count = outcome.established_empty_count;
-                    child.established_scalar_count = outcome.established_scalar_count;
+                    match outcome.status == ARG_PREP_OK {
+                        true -> {
+                            child.bound_byte_count = outcome.bound_byte_count;
+                            child.lent_host_atom_count = outcome.lent_host_atom_count;
+                            child.established_empty_count = outcome.established_empty_count;
+                            child.established_scalar_count = outcome.established_scalar_count;
+                        },
+                        false -> {}
+                    };
                     outcome.status
                 }
             }
