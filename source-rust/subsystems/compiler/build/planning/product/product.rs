@@ -2,11 +2,9 @@
 // capture, Build evaluation, and package graph, then publishes target-partitioned source
 // judgments (`PublishedProduct` / `PublishedDeployment`).
 //
-// `publish_with_typing` partitions deployments by `(address_model bits, cpu_feature_policies)`
-// so targets with identical lowering inputs share one source judgment. Each partition tries
-// the zero-`TypedTrees` side-table pipeline first when no retained legacy typing is supplied,
-// falling back to `publish_product_source_with_retained_typing` if `side_table_product_ready`
-// reports pending layout preparation, cross-package unsafe services, or missing entry contracts.
+// Targets with identical address models and CPU feature policies share one
+// source judgment. Deployment publication also settles pending provider layouts,
+// cross-package unsafe services and per-target entry contracts.
 // `ComponentSuppliers` compiles independent dependency suppliers on demand under the root's
 // optimization selections (including rollback) and capped by the root's proof-work budget.
 
@@ -370,64 +368,46 @@ impl<'a> ProductStage<'a> {
         declaration_usage: &mut source_compiler::DeclarationUsageAdvisories,
         timings: &mut source_compiler::CompileTimings,
     ) -> Result<PublishedProduct<'a>, Vec<Diagnostic>> {
-        self.publish_with_typing(None, advisories, declaration_usage, timings)
-    }
-
-    pub fn publish_with_typing(
-        self,
-        mut retained_typing: Option<source_compiler::RetainedProductTyping>,
-        advisories: &mut Vec<Diagnostic>,
-        declaration_usage: &mut source_compiler::DeclarationUsageAdvisories,
-        timings: &mut source_compiler::CompileTimings,
-    ) -> Result<PublishedProduct<'a>, Vec<Diagnostic>> {
         self.product.release_frontend_caches();
         let partitions = self.source_partitions(self.deployments.iter().copied())?;
         let partition_count = partitions.len();
         let mut publications = Vec::with_capacity(partition_count);
-        for (partition_index, targets) in partitions.into_iter().enumerate() {
+        for targets in partitions {
             let mut source = self.source();
             source.product.calling_targets = &targets;
             source.product.realization_targets = &targets;
-            let partition_typing = if partition_index + 1 == partition_count {
-                retained_typing.take()
+            let mut side_table_timings = if timings.is_enabled() {
+                source_compiler::CompileTimings::enabled()
             } else {
-                retained_typing.clone()
+                source_compiler::CompileTimings::default()
             };
-            if partition_typing.is_none() {
-                let mut side_table_timings = if timings.is_enabled() {
-                    source_compiler::CompileTimings::enabled()
-                } else {
-                    source_compiler::CompileTimings::default()
-                };
-                let mut observed_usage = source_compiler::DeclarationUsageAdvisories::default();
-                if let Ok(compiled) = compiler::compile_product_via_side_tables(
-                    &source,
-                    None,
-                    Some(&mut observed_usage),
-                    &mut side_table_timings,
-                ) && Self::side_table_product_ready(
-                    &compiled,
-                    &source,
-                    &targets,
-                    !targets.is_empty(),
-                ) {
-                    let subject = source.product.subject;
-                    advisories.extend(compiled.advisories.iter().cloned());
-                    declaration_usage.extend(&observed_usage);
-                    timings.extend(&side_table_timings);
-                    publications.push(PolicyPublication {
-                        targets,
-                        source: PolicyPublicationSource::SideTable(SideTablePublication {
-                            compiled: Arc::new(compiled),
-                            subject,
-                        }),
-                    });
-                    continue;
-                }
+            let mut observed_usage = source_compiler::DeclarationUsageAdvisories::default();
+            if let Ok(compiled) = compiler::compile_product_via_side_tables(
+                &source,
+                None,
+                Some(&mut observed_usage),
+                &mut side_table_timings,
+            ) && Self::side_table_product_ready(
+                &compiled,
+                &source,
+                &targets,
+                !targets.is_empty(),
+            ) {
+                let subject = source.product.subject;
+                advisories.extend(compiled.advisories.iter().cloned());
+                declaration_usage.extend(&observed_usage);
+                timings.extend(&side_table_timings);
+                publications.push(PolicyPublication {
+                    targets,
+                    source: PolicyPublicationSource::SideTable(SideTablePublication {
+                        compiled: Arc::new(compiled),
+                        subject,
+                    }),
+                });
+                continue;
             }
-            let publication = source_compiler::publish_product_source_with_retained_typing(
+            let publication = source_compiler::publish_product_source(
                 source,
-                partition_typing,
                 Some(advisories),
                 Some(declaration_usage),
                 timings,

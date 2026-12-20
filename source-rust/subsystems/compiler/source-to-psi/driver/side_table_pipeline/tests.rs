@@ -575,14 +575,11 @@ machine main() -> u64 {
 
     let mut stats = FrontendStageStats::default();
     let mut timings = crate::CompileTimings::enabled();
-    let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
-    let (psi, completed) = crate::driver::publish_stage_with_typing_and_stats(
+    let (psi, completed) = crate::driver::publish_stage(
         stage_source,
-        None,
         crate::compile_product::ProductEntry::BuildBindings,
         None,
         None,
-        &mut accounting,
         &mut timings,
         Some(&mut stats),
     )
@@ -621,13 +618,11 @@ machine main() -> u64 {
             automatic_discharge: crate::AutomaticDischargeMode::default(),
         },
     };
-    let (inspected_psi, inspected_completed) = crate::driver::publish_stage_with_typing_and_stats(
+    let (inspected_psi, inspected_completed) = crate::driver::publish_stage(
         inspect_stage,
-        None,
         crate::compile_product::ProductEntry::Inspection("helper"),
         None,
         None,
-        &mut accounting,
         &mut crate::CompileTimings::default(),
         None,
     )
@@ -1524,14 +1519,11 @@ machine main() -> u64 {
         product: standalone_product_inputs(),
     };
     let mut usage = crate::DeclarationUsageAdvisories::default();
-    let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
-    let (psi, completed) = crate::driver::publish_stage_with_typing_and_stats(
+    let (psi, completed) = crate::driver::publish_stage(
         stage_source,
-        None,
         crate::compile_product::ProductEntry::BuildBindings,
         None,
         Some(&mut usage),
-        &mut accounting,
         &mut crate::CompileTimings::default(),
         None,
     )

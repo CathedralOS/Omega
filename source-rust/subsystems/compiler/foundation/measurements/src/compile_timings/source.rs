@@ -36,19 +36,14 @@ pub const PUBLISH: StageMeta = StageMeta::new(
     "TerminalProgramProduct",
 );
 pub const RESOLVE_SOURCE: StageMeta =
-    StageMeta::new("Product/resolve", "StageSource", "SourceTypingCheckpoint");
+    StageMeta::new("Product/resolve", "SyntaxTrees", "ResolvedSyntaxProgram");
 pub const JUDGE_SOURCE: StageMeta = StageMeta::new(
     "Product/judge",
-    "SourceTypingCheckpoint",
-    "CompletedProductSource",
+    "SideTableLoweredCompilation",
+    "CheckedPublication",
 );
 pub const EMIT_PSI: StageMeta =
-    StageMeta::new("Product/publish", "CompletedProductSource", "PublishedPsi");
-pub const COMPLETE_SOURCE: StageMeta = StageMeta::new(
-    "Product/complete source",
-    "SourceTypingCheckpoint",
-    "CompletedSource",
-);
+    StageMeta::new("Product/publish", "CheckedPublication", "PublishedPsi");
 pub const ADMIT_POLICY: StageMeta = StageMeta::new(
     "Product/admit policy",
     "ProductPolicyInputs",

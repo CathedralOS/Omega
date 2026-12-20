@@ -241,7 +241,7 @@ public machine test_stage_labels_and_work_counters(
     let n3: u64 = |ms|::stage_write_label(|ms|::STAGE_EMIT_TARGET, @mutable bufs.scratch[..], 0u64);
     require_true(bytes_eq(@bufs.scratch[..], n3, @LABEL_EMIT_TARGET[..]));
     require_true(!|ms|::stage_is_valid(|ms|::STAGE_NONE));
-    require_true(!|ms|::stage_is_valid(26u16));
+    require_true(!|ms|::stage_is_valid(|ms|::STAGE_COUNT + 1u16));
 
     mutable wc: |mc|::CompileWorkCounters = |mc|::work_counters_zero();
     let before: |mc|::CompileWorkCounters = wc;
@@ -266,4 +266,49 @@ public machine test_stage_labels_and_work_counters(
     |mc|::record_build_execution(@mutable bc, |mc|::BUILD_PURPOSE_PROVIDER_DEFAULTS);
     require_true(bc.source_executions == 1u64);
     require_true(bc.provider_default_executions == 1u64);
+}
+
+public machine test_product_stages_describe_the_live_judgments(
+    bufs: @mutable MeasurementsTestBufs
+)
+    satisfies MeasurementsTests::run
+    crashes? Trap {
+    let resolved: @[u8] = "Product/resolve: SyntaxTrees -> ResolvedSyntaxProgram";
+    let judged: @[u8] = "Product/judge: SideTableLoweredCompilation -> CheckedPublication";
+    let emitted: @[u8] = "Product/publish: CheckedPublication -> PublishedPsi";
+    require_true(|ms|::stage_matches_label(|ms|::STAGE_RESOLVE_SOURCE, resolved, 0u64, resolved.length));
+    require_true(|ms|::stage_matches_label(|ms|::STAGE_JUDGE_SOURCE, judged, 0u64, judged.length));
+    require_true(|ms|::stage_matches_label(|ms|::STAGE_EMIT_PSI, emitted, 0u64, emitted.length));
+    require_true(!|ms|::stage_matches_label(|ms|::STAGE_NONE, emitted, 0u64, 0u64));
+    require_true(|ms|::stage_write_label(|ms|::STAGE_NONE, @mutable bufs.scratch[..], 1u64) == 1u64);
+    round_trip(@mutable bufs.scratch[..], 1u16);
+
+    machine round_trip(
+        scratch: @mutable [u8],
+        id: u16
+    )
+        requires id <= |ms|::STAGE_COUNT
+        crashes? Trap
+        terminates by |ms|::STAGE_COUNT - id {
+        let len: u64 = |ms|::stage_label_len(id);
+        let end: u64 = |ms|::stage_write_label(id, scratch, 1u64);
+        require_true(end > 1u64 && end - 1u64 == len);
+        require_true(|ms|::stage_matches_label(id, @scratch[..], 1u64, len));
+        require_true(!|ms|::stage_matches_label(id, @scratch[..], scratch.length, len));
+        match len > 0u64 && len < scratch.length {
+            true -> {
+                scratch[1] = 0u8;
+                require_true(!|ms|::stage_matches_label(id, @scratch[..], 1u64, len));
+                require_true(|ms|::stage_write_label(id, @mutable scratch[0u64..len], 1u64) == 1u64);
+                require_true(scratch[1] == 0u8);
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+        transition id < |ms|::STAGE_COUNT {
+            true -> round_trip(scratch, id + 1u16),
+            _ -> {}
+        }
+    }
 }

@@ -112,7 +112,6 @@ pub struct RegisteredTestPlan {
     tests: Vec<plan::PlannedTest>, // Sorted by `roster_index` so `rows()` and `execute()` agree on order.
     notes: Vec<String>,
     stats: StageTimingStats,
-    typing_checkpoint: Option<source_compiler::RetainedProductTyping>, // Released before `execute()` starts so compilation memory is not held during test runs.
 }
 
 impl ProductStage<'_> {
@@ -211,10 +210,6 @@ impl ProductStage<'_> {
 }
 
 impl RegisteredTestPlan {
-    pub fn take_typing_checkpoint(&mut self) -> Option<source_compiler::RetainedProductTyping> {
-        self.typing_checkpoint.take()
-    }
-
     /// Describe the same admitted products that execution will consume.
     pub fn rows(&self) -> impl Iterator<Item = String> + '_ {
         self.tests
@@ -230,7 +225,6 @@ impl RegisteredTestPlan {
     }
 
     pub fn execute(mut self) -> Result<Vec<String>, Vec<Diagnostic>> {
-        self.typing_checkpoint = None;
         let total = self.tests.len();
         let mut diagnostics_by_roster_index: Vec<Vec<Diagnostic>> =
             (0..total).map(|_| Vec::new()).collect();

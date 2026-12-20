@@ -112,7 +112,7 @@ pub(super) fn compile(
     let mut declaration_usage = project_build::DeclarationUsageAdvisories::default();
     planned.collect_declaration_usage(&mut declaration_usage);
     let compiled = if let Some(selection) = test_selection {
-        let mut tests = stage.plan_registered_tests(
+        let tests = stage.plan_registered_tests(
             profile,
             &[],
             project_build::TestExecution::Interpret,
@@ -121,9 +121,8 @@ pub(super) fn compile(
         // The registered roots supply the executable entries. Check the
         // enclosing product just as build does for a source package.
         let mut advisories = stage
-            .check_targets_with_retained_typing(
+            .check_targets(
                 &[profile],
-                tests.take_typing_checkpoint(),
                 Some(&mut declaration_usage),
                 &mut Default::default(),
             )

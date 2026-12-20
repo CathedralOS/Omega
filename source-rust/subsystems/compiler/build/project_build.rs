@@ -85,7 +85,7 @@ pub use planning::source::{
     prepare, prepare_in_project, rechecks_outlive_caller, with_build_rechecks,
 };
 pub use planning::wave_scheduler::{PackageId, PackageJobQueue, PackageWaves, WaveScheduleError};
-pub use source_compiler::{AutomaticDischargeMode, RetainedProductTyping};
+pub use source_compiler::AutomaticDischargeMode;
 
 use planning::source;
 
