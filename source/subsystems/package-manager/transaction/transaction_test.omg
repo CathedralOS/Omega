@@ -86,14 +86,48 @@ public machine test_network_source_and_package_selection()
     };
     require_true(is_qovf);
 
-    // Query [10, 20] -> duplicate selection (pkg 2 already chosen via alias 10)
+    // Query [10, 20] -> duplicate selection (pkg 2 already chosen via alias 10); must leave sentinel output untouched.
+    mutable sentinel_sel: [u64; 8] = [777u64, 888u64, 999u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let q_dup: [u32; 2] = [10u32, 20u32];
-    let r_dup: |ps|::SelectionResult = |ps|::select_packages(1u64, @edges[..], @pkgs[..], @q_dup[..], 2u64, @mutable scratch[..], @mutable out[..]);
+    let r_dup: |ps|::SelectionResult = |ps|::select_packages(1u64, @edges[..], @pkgs[..], @q_dup[..], 2u64, @mutable scratch[..], @mutable sentinel_sel[..]);
     let is_dup: bool = match r_dup.status {
         |ps|::SelectionStatus::DuplicateSelection -> true,
         _ -> false
     };
-    require_true(is_dup);
+    require_true(is_dup && r_dup.count == 0u64 && sentinel_sel[0u64] == 777u64 && sentinel_sel[1u64] == 888u64);
+
+    // Query [10, 99] -> second query missing; must fail with NotFound without mutating sentinel_sel.
+    let q_partial_miss: [u32; 2] = [10u32, 99u32];
+    let r_partial_miss: |ps|::SelectionResult = |ps|::select_packages(
+        1u64,
+        @edges[..],
+        @pkgs[..],
+        @q_partial_miss[..],
+        2u64,
+        @mutable scratch[..],
+        @mutable sentinel_sel[..]
+    );
+    let is_partial_miss: bool = match r_partial_miss.status {
+        |ps|::SelectionStatus::NotFound -> true,
+        _ -> false
+    };
+    require_true(is_partial_miss && r_partial_miss.count == 0u64 && sentinel_sel[0u64] == 777u64 && sentinel_sel[1u64] == 888u64);
+
+    // Undersized selected_out (capacity 1 for alias 10 yielding 2 packages) -> CapacityExceeded without mutating sentinel_sel.
+    let r_small_out: |ps|::SelectionResult = |ps|::select_packages(
+        1u64,
+        @edges[..],
+        @pkgs[..],
+        @q_alias[..],
+        1u64,
+        @mutable scratch[..],
+        @mutable sentinel_sel[0u64..1u64]
+    );
+    let is_small_out: bool = match r_small_out.status {
+        |ps|::SelectionStatus::CapacityExceeded -> true,
+        _ -> false
+    };
+    require_true(is_small_out && r_small_out.count == 0u64 && sentinel_sel[0u64] == 777u64);
 
     // Query [40] -> ambiguous package name across pkg 4 and pkg 5
     let q_amb: [u32; 1] = [40u32];
@@ -459,6 +493,48 @@ public machine test_proposal_encode_golden_and_positive_cases()
     require_true(out1.ok && out1.error in |pe|::ProposalEncodeError::None);
     require_true(out1.written == expected_golden.length && out1.written <= encoded.length);
     require_true(|review_render|::bytes_eq(@encoded[0u64..out1.written], expected_golden));
+
+    // 1b. Undersized output buffer (1 byte short) must return BufferTooSmall without mutating sentinel bytes.
+    let golden_len: u64 = expected_golden.length;
+    require_true(golden_len > 10u64);
+    require_true(golden_len <= 2048u64);
+    mutable short_encoded: [u8; 2048];
+    short_encoded[0u64] = 0xA5u8;
+    short_encoded[golden_len - 2u64] = 0x5Au8;
+    let out1_short: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+        @header,
+        @targets[..],
+        @refresh_keys[..],
+        @empty_inputs[0u64..0u64],
+        "",
+        "machine build(builder: @mutable Build) {}",
+        @build_reqs[..],
+        req_desc_pool,
+        "",
+        @mutable short_encoded[0u64..golden_len - 1u64]
+    );
+    let is_buf_too_small: bool = match out1_short.error {
+        |pe|::ProposalEncodeError::BufferTooSmall -> true,
+        _ -> false
+    };
+    require_true(!out1_short.ok && is_buf_too_small && out1_short.written == 0u64);
+    require_true(short_encoded[0u64] == 0xA5u8 && short_encoded[golden_len - 2u64] == 0x5Au8);
+
+    // 1c. Exact-fit output buffer succeeds bit-identically.
+    let out1_exact: |pe|::ProposalEncodeOutcome = |txe|::tx_encode_proposal(
+        @header,
+        @targets[..],
+        @refresh_keys[..],
+        @empty_inputs[0u64..0u64],
+        "",
+        "machine build(builder: @mutable Build) {}",
+        @build_reqs[..],
+        req_desc_pool,
+        "",
+        @mutable short_encoded[0u64..golden_len]
+    );
+    require_true(out1_exact.ok && out1_exact.written == golden_len);
+    require_true(|review_render|::bytes_eq(@short_encoded[0u64..out1_exact.written], expected_golden));
 
     // 2. Install proposal with `before-lock absent`, `refresh all`, multi-target, and `build-inputs present`.
     let install_header: |pe|::ProposalEncodeHeader = |pe|::ProposalEncodeHeader {

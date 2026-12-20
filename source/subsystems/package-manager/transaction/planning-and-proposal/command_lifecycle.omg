@@ -381,9 +381,45 @@ machine merge_sorted_targets_loop(
     }
 }
 
+machine fits_merged_targets_loop(
+    requested: @[u64],
+    req_count: u64,
+    req_index: u64,
+    accepted: @[u64],
+    acc_index: u64,
+    remaining: u64
+) -> bool
+    requires req_count <= requested.length && req_count <= MAX_UNBOUNDED_TARGETS && req_index <= req_count
+    requires accepted.length <= MAX_UNBOUNDED_TARGETS && acc_index <= accepted.length
+    terminates by req_count - req_index + accepted.length - acc_index {
+    transition req_index < req_count && acc_index < accepted.length {
+        true -> {
+            transition remaining > 0u64 {
+                false -> false,
+                true -> {
+                    let r: u64 = requested[req_index];
+                    let a: u64 = accepted[acc_index];
+                    transition {
+                        r < a -> fits_merged_targets_loop(requested, req_count, req_index + 1u64, accepted, acc_index, remaining - 1u64),
+                        a < r -> fits_merged_targets_loop(requested, req_count, req_index, accepted, acc_index + 1u64, remaining - 1u64),
+                        _ -> fits_merged_targets_loop(requested, req_count, req_index + 1u64, accepted, acc_index + 1u64, remaining - 1u64)
+                    }
+                }
+            }
+        },
+        false -> {
+            transition req_index < req_count {
+                true -> req_count - req_index <= remaining,
+                false -> accepted.length - acc_index <= remaining
+            }
+        }
+    }
+}
+
 // Unbounded slice-backed version of `transaction.rs::targets`: validates uniqueness of
 // `requested` using caller-owned `scratch_req`, performs O(R + A) sorted union with
 // strictly ascending `accepted`, and falls back to `host_target` when empty.
+// Leaves `output` untouched on every error.
 public machine resolve_command_targets_into(
     requested: @[u64],
     accepted: @[u64],
@@ -422,7 +458,12 @@ public machine resolve_command_targets_into(
                                                 }
                                             }
                                         },
-                                        false -> merge_sorted_targets_loop(@scratch_req[..], requested.length, 0u64, accepted, 0u64, output, 0u64)
+                                        false -> {
+                                            transition fits_merged_targets_loop(@scratch_req[..], requested.length, 0u64, accepted, 0u64, output.length) {
+                                                false -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_CAPACITY, count: 0u64 },
+                                                true -> merge_sorted_targets_loop(@scratch_req[..], requested.length, 0u64, accepted, 0u64, output, 0u64)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -580,34 +621,46 @@ machine format_u64_decimal(
 }
 
 // Mirrors `transaction.rs:747`: `"\nPublished build.omg and omega.lock for {package_count} packages across {target_count} targets."`.
+// Leaves `output` untouched when capacity is insufficient.
 public machine format_published_footer(
     package_count: u64,
     target_count: u64,
     output: @mutable [u8]
 ) -> FooterWriteOutcome
     ensures result.written <= output.length {
-    let s1: WriteStep = append_bytes(output, 0u64, "\nPublished build.omg and omega.lock for ");
-    transition s1.ok {
+    let prefix: @[u8] = "\nPublished build.omg and omega.lock for ";
+    let middle: @[u8] = " packages across ";
+    let suffix: @[u8] = " targets.";
+    let pkg_dec: DecimalDigits = format_u64_decimal(package_count);
+    let tgt_dec: DecimalDigits = format_u64_decimal(target_count);
+    let pkg_len: u64 = 20u64 - pkg_dec.start;
+    let tgt_len: u64 = 20u64 - tgt_dec.start;
+    let total_len: u64 = prefix.length + pkg_len + middle.length + tgt_len + suffix.length;
+    transition total_len <= output.length {
         false -> FooterWriteOutcome { ok: false, written: 0u64 },
         true -> {
-            let pkg_dec: DecimalDigits = format_u64_decimal(package_count);
-            let s2: WriteStep = append_bytes(output, s1.written, @pkg_dec.bytes[pkg_dec.start..20u64]);
-            transition s2.ok {
+            let s1: WriteStep = append_bytes(output, 0u64, prefix);
+            transition s1.ok {
                 false -> FooterWriteOutcome { ok: false, written: 0u64 },
                 true -> {
-                    let s3: WriteStep = append_bytes(output, s2.written, " packages across ");
-                    transition s3.ok {
+                    let s2: WriteStep = append_bytes(output, s1.written, @pkg_dec.bytes[pkg_dec.start..20u64]);
+                    transition s2.ok {
                         false -> FooterWriteOutcome { ok: false, written: 0u64 },
                         true -> {
-                            let tgt_dec: DecimalDigits = format_u64_decimal(target_count);
-                            let s4: WriteStep = append_bytes(output, s3.written, @tgt_dec.bytes[tgt_dec.start..20u64]);
-                            transition s4.ok {
+                            let s3: WriteStep = append_bytes(output, s2.written, middle);
+                            transition s3.ok {
                                 false -> FooterWriteOutcome { ok: false, written: 0u64 },
                                 true -> {
-                                    let s5: WriteStep = append_bytes(output, s4.written, " targets.");
-                                    transition s5.ok {
+                                    let s4: WriteStep = append_bytes(output, s3.written, @tgt_dec.bytes[tgt_dec.start..20u64]);
+                                    transition s4.ok {
                                         false -> FooterWriteOutcome { ok: false, written: 0u64 },
-                                        true -> FooterWriteOutcome { ok: true, written: s5.written }
+                                        true -> {
+                                            let s5: WriteStep = append_bytes(output, s4.written, suffix);
+                                            transition s5.ok {
+                                                false -> FooterWriteOutcome { ok: false, written: 0u64 },
+                                                true -> FooterWriteOutcome { ok: true, written: s5.written }
+                                            }
+                                        }
                                     }
                                 }
                             }

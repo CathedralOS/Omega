@@ -77,12 +77,22 @@ public data ResumeMatchResult [copy] {
 // 1. Network source classification (`planning.rs::is_network_source`)
 // =========================================================================
 
+machine to_ascii_lower(
+    byte: u8
+) -> u8 {
+    match byte >= 65u8 && byte <= 90u8 {
+        true -> byte + 32u8,
+        false -> byte
+    }
+}
+
 machine starts_with_file_scheme(
     s: @[u8]
 ) -> bool {
     transition s.length >= 7 {
         true -> {
-            s[0] == 102 && s[1] == 105 && s[2] == 108 && s[3] == 101 && s[4] == 58 && s[5] == 47 && s[6] == 47
+            to_ascii_lower(s[0]) == 102 && to_ascii_lower(s[1]) == 105 && to_ascii_lower(s[2]) == 108 && to_ascii_lower(s[3]) == 101 && s[4] == 58
+                && s[5] == 47 && s[6] == 47
         },
         false -> false
     }
