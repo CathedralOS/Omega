@@ -334,6 +334,22 @@ pub(crate) fn prepare_physical_body(
                 })?;
 
             let count = instruction_count(observation, || allocation.program.instruction_count());
+            if std::env::var_os("OMEGA_LOOP_OPT_TIER3_TRIAL").is_some_and(|value| value == "1") {
+                let policy = super::tier3_trial::Tier3TrialPolicy::default();
+                let body_instructions = allocation.program.instruction_count();
+                if super::tier3_trial::should_run_tier3_trial(0, body_instructions, policy) {
+                    let metrics =
+                        super::tier3_trial::measure_framed_allocation_metrics(&allocation.program);
+                    let verdict =
+                        super::tier3_trial::compare_allocation_metrics(metrics, metrics, policy);
+                    eprintln!(
+                        "OMEGA_LOOP_OPT_TIER3_TRIAL instructions={} spills={} copies={} verdict={verdict:?}",
+                        metrics.total_instructions,
+                        metrics.total_spills(),
+                        metrics.register_copies,
+                    );
+                }
+            }
             Ok(((allocation, optimized.replay), count))
         },
     )?;

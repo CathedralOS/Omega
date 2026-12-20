@@ -169,9 +169,66 @@ pub struct FramedNativeBody {
     facts: std::sync::Arc<physical_program::NativeBodyFacts>, // Shared semantic/native body facts retained for emission and audit.
 }
 
+/// Actual post-allocation spill, copy, and instruction counts measured directly
+/// from an allocated `FramedNativeBody`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AllocationTrafficMetrics {
+    pub spill_stores: u32,
+    pub spill_reloads: u32,
+    pub register_copies: u32,
+    pub total_instructions: u32,
+}
+
+impl AllocationTrafficMetrics {
+    pub const fn total_spills(self) -> u32 {
+        self.spill_stores.saturating_add(self.spill_reloads)
+    }
+}
+
 impl FramedNativeBody {
     pub fn instruction_count(&self) -> u64 {
         self.frame.instructions.instruction_count()
+    }
+
+    /// Measure actual spill stores, spill reloads, register copies, and total
+    /// instructions across all functions in this framed native body.
+    pub fn allocation_traffic_metrics(&self) -> AllocationTrafficMetrics {
+        use selected_instructions::{
+            FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, InstructionSlotRef,
+            LocalStorageSlotId, SelectedInstructionKind,
+        };
+
+        let mut metrics = AllocationTrafficMetrics::default();
+        for function in &self.frame.instructions.functions {
+            for instruction in function.instructions_and_terminators() {
+                metrics.total_instructions = metrics.total_instructions.saturating_add(1);
+                if let Some(InstructionSlotRef::Frame(FrameSlotAccess {
+                    slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill { .. }),
+                    access,
+                    ..
+                })) = instruction.kind.slot_ref()
+                {
+                    match access {
+                        FrameSlotAccessKind::Store { .. } => {
+                            metrics.spill_stores = metrics.spill_stores.saturating_add(1);
+                        }
+                        FrameSlotAccessKind::Load { .. } => {
+                            metrics.spill_reloads = metrics.spill_reloads.saturating_add(1);
+                        }
+                        FrameSlotAccessKind::Address => {}
+                    }
+                }
+                if matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::CopyI64
+                        | SelectedInstructionKind::PackedCopy128Reg
+                        | SelectedInstructionKind::PackedCopy256Reg
+                ) {
+                    metrics.register_copies = metrics.register_copies.saturating_add(1);
+                }
+            }
+        }
+        metrics
     }
 
     pub fn into_frame_parts(
