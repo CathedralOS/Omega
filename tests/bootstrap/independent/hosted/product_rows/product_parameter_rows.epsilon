@@ -151,13 +151,14 @@ machine Main::deferred(@mutable self, prefix_count: i32) {
     assert self.compiler.construction.total.state_count == 2;
     assert self.compiler.construction.units[1].nested_parameter_len == 0;
     self.compiler.load_construction_unit(source, 1, 1);
-    transition prefix_count == 65534 { true -> fits() _ -> overflow() }
-    machine fits() {
+    transition prefix_count == 65534 { true -> fits(source) _ -> overflow() }
+    machine fits(source: @[u8]) {
         self.complete();
         assert self.compiler.construction.units[1].nested_parameter_len == 1;
         assert self.compiler.state_first_parameter(3) == 65535;
         assert self.compiler.construction.parameter_states[65535] == 3;
-        self.compiler.parameter_types[65535] = self.compiler.parameter_type(source, 65535);
+        let kind: i32 = self.compiler.parameter_type(source, 65535);
+        self.compiler.parameter_types[65535] = kind;
         self.compiler.cell_types[65536] = 32;
         assert self.compiler.view_cell_type(65535) == 8;
         assert self.compiler.view_cell_type(65536) == 32;
