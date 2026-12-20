@@ -64,6 +64,7 @@ public machine test_destination_components_and_snapshot_plan()
         0u64
     ];
     assert_true(|gsmm|::check_git_destination_components(@normal_only, 3u64));
+    assert_true(!|gsmm|::check_git_destination_components(@normal_only, 0u64));
     assert_true(!|gsmm|::check_git_destination_components(@normal_only, 9u64));
     assert_true(!|gsmm|::check_git_destination_components(@with_parent, 2u64));
     assert_true(!|gsmm|::check_git_destination_components(@with_root, 2u64));
@@ -501,4 +502,25 @@ public machine test_unbounded_slice_shape_96_nodes_and_bsearch()
         @mutable short_seen[..]
     );
     assert_eq_u64(short_err.status, |gsmm|::SHAPE_ERR_INVALID_INPUT);
+
+    // Empty destination component slice fails closed.
+    assert_true(!|gsmm|::check_git_destination_components_slice(@comps[0u64..0u64]));
+
+    // Overlapping path_id between expected_dirs and expected_leaves fails closed even if captured has both.
+    let overlap_dirs: [u64; 1] = [10u64];
+    let overlap_leaves: [|gsmm|::ExpectedLeaf; 1] = [|gsmm|::ExpectedLeaf { path_id: 10u64, kind: |gsmm|::KIND_FILE, executable: false }];
+    let overlap_cap: [|gsmm|::CapturedNode; 2] = [
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_DIR, executable: false },
+        |gsmm|::CapturedNode { path_id: 10u64, kind: |gsmm|::KIND_FILE, executable: false }
+    ];
+    mutable overlap_seen_dirs: [bool; 1];
+    mutable overlap_seen_leaves: [bool; 1];
+    let overlap_err: |gsmm|::CursorShapeOutcome = |gsmm|::verify_captured_snapshot_shape_with_cursor_in_slice(
+        @overlap_dirs[..],
+        @overlap_leaves[..],
+        @overlap_cap[..],
+        @mutable overlap_seen_dirs[..],
+        @mutable overlap_seen_leaves[..]
+    );
+    assert_eq_u64(overlap_err.status, |gsmm|::SHAPE_ERR_INVALID_INPUT);
 }
