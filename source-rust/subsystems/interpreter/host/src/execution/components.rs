@@ -90,12 +90,13 @@ pub(super) fn prepare<'host, 'artifact>(
             .map_err(TerminalRuntimeError::ComponentBinding)?;
     }
     let imports = binding.unbound_imports().collect::<Vec<_>>();
-    host_imports::bind(
+    let adapters = host_imports::bind(
         &program,
         &mut binding,
         Some(runtime.host_provisions()),
         &imports,
         context,
     )?;
+    super::serial::verify_component(&mut binding, &adapters)?;
     Ok(binding)
 }

@@ -138,6 +138,181 @@ pub struct TerminalInstance<'host, 'artifact> {
     discard: Option<discard::DiscardCustody>, // Present while waiting for abandoned provider calls to settle.
 }
 
+#[allow(clippy::too_many_arguments)]
+fn classify_synchronization_rows(
+    program: &TerminalProgram<'_>,
+    entry_machine: semantic_vocabulary::MachineId,
+    required_imports: &[BoundaryMachineId],
+    bindings: &BoundarySlots<TerminalImportBinding<'_>>,
+    components: &component_binding::ComponentBindings<'_, '_>,
+    boundary_supply: impl Fn(
+        BoundaryMachineId,
+    ) -> Option<crate::boundary::effects::AdmittedBoundarySupply>,
+    external_bindings_contains: impl Fn(BoundaryMachineId) -> bool,
+    admits_external_completion: impl Fn(
+        crate::engine::capabilities::TerminalExternalCompletionDemand,
+    ) -> bool,
+    descriptors: &[BoundaryMachineId],
+    numeric: &[BoundaryMachineId],
+    timers: &[BoundaryMachineId],
+    synchronous: &[BoundaryMachineId],
+    mut record: impl FnMut(
+        Option<&terminal_psi::TerminalMachine>,
+        terminal_codec::SynchronizationRow,
+        u8,
+        Option<semantic_vocabulary::MachineId>,
+    ),
+) {
+    use crate::boundary::effects::AdmittedBoundarySupply as Supply;
+    use terminal_codec::SynchronizationRow as Row;
+
+    let module = program.module();
+    let entry = Some(terminal_psi::TargetMachineCallable::Machine(entry_machine));
+    let caller = std::cell::LazyCell::new(|| module.caller_owned_transfers(entry_machine));
+    terminal_codec::visit_synchronization_rows_at(module, entry, |owner, row| {
+        let mut provider = None;
+        let fact = match row {
+            Row::Other(0) => 0,
+            Row::Other(_) => 255,
+            Row::AddressBorrow => 17,
+            Row::MutabilityUpgrade => 16,
+            Row::MayBlock => 1,
+            Row::CallerTransfer => 14,
+            Row::Atomic(_) => 9,
+            Row::Fence(_) => 15,
+            Row::CatalogCall => 10,
+            Row::BoundaryCall(id) | Row::ProcessExit(id) => {
+                let exit = matches!(row, Row::ProcessExit(_));
+                let declaration = module.boundary_machine(id);
+                let supply = boundary_supply(id);
+                if !declaration.is_some_and(|decl| decl.published_synchronous_entries.is_empty()) {
+                    if !exit
+                        && let Some(Supply::CheckedProvider(machine)) = supply
+                        && terminal_codec::checked_synchronous_providers(module, id)
+                            .is_some_and(|bodies| bodies.contains(&machine))
+                    {
+                        provider = Some(machine);
+                        2
+                    } else {
+                        254
+                    }
+                } else if module.activation_operation(id).is_some() {
+                    if !exit
+                        && supply.is_none()
+                        && !bindings.contains_key(&id)
+                        && !external_bindings_contains(id)
+                        && !contains_sorted_boundary_id(required_imports, id)
+                        && *caller
+                    {
+                        13
+                    } else {
+                        252
+                    }
+                } else if let Some(Supply::CheckedProvider(machine)) = supply {
+                    provider = Some(machine);
+                    if exit { 3 } else { 2 }
+                } else if exit {
+                    // The sealed primitive and the public requirement
+                    // can have different IDs. Follow the terminator's
+                    // own resolution and isolated-domain admission.
+                    let callee = crate::engine::calls::boundary_calls::completion_callee(
+                        &program.program,
+                        supply,
+                        id,
+                    );
+                    if matches!(callee, Ok(None))
+                        && row.exit_requirement(module).is_some_and(|boundary| {
+                            admits_external_completion(
+                                crate::engine::capabilities::TerminalExternalCompletionDemand {
+                                    boundary,
+                                    kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                                },
+                            )
+                        })
+                    {
+                        5
+                    } else {
+                        252
+                    }
+                } else if supply == Some(Supply::HostImport) && bindings.contains_key(&id) {
+                    match (
+                        descriptors.contains(&id),
+                        numeric.contains(&id),
+                        timers.contains(&id),
+                        synchronous.contains(&id),
+                    ) {
+                        (true, false, false, false) => 4,
+                        (false, true, false, false) => 6,
+                        (false, false, true, false) => 8,
+                        (false, false, false, true) => 11,
+                        _ => 252,
+                    }
+                } else if let Some(expected @ Supply::ComponentProvider { .. }) = supply
+                    && !bindings.contains_key(&id)
+                    && !external_bindings_contains(id)
+                    && components.get(&id).is_some_and(|component| {
+                        component.is_synchronization_verified()
+                            && component.require_ready().is_ok()
+                            && component.selected().receiving_boundary() == id
+                            && component.selected().receiver() == program.execution_identity()
+                            && component.supply() == expected
+                    })
+                {
+                    18
+                } else if matches!(supply, None | Some(Supply::HostImport))
+                    && !bindings.contains_key(&id)
+                    && !components.contains_key(&id)
+                    && !contains_sorted_boundary_id(required_imports, id)
+                    && !descriptors.contains(&id)
+                    && !numeric.contains(&id)
+                    && !timers.contains(&id)
+                    && !synchronous.contains(&id)
+                    && !external_bindings_contains(id)
+                {
+                    // Placement calls are dispatched directly by the interpreter
+                    // before provider resolution. Require the same selected plan.
+                    let placement = declaration
+                        .and_then(|boundary| boundary.declaration.as_ref())
+                        .and_then(|callable| callable.execution.placement_operation());
+                    let accessor = declaration
+                        .is_some_and(|boundary| boundary.declaration.is_none())
+                        && !program.program.has_provider(&id)
+                        && terminal_semantics::static_reach::is_generated_accessor_boundary(
+                            module, id,
+                        );
+                    if supply.is_none()
+                        && (accessor
+                            || placement.is_some_and(|operation| {
+                                program
+                                    .program
+                                    .access_lifecycle_plans()
+                                    .iter()
+                                    .find(|plan| plan.boundary == id)
+                                    .is_some_and(|plan| plan.operation == operation)
+                            }))
+                    {
+                        12
+                    } else {
+                        // Unbound imports remain legal only in dormant bodies.
+                        253
+                    }
+                } else {
+                    // Keep conflicting origins and non-host supplies
+                    // distinct from a bound but unreviewed host adapter.
+                    match supply {
+                        None => 247,
+                        Some(Supply::HostImport) => 248,
+                        Some(Supply::ExternalCompletion) => 249,
+                        Some(Supply::ComponentProvider { .. } | Supply::DeferredComponent) => 250,
+                        Some(Supply::CheckedProvider(_)) => 251,
+                    }
+                }
+            }
+        };
+        record(owner, row, fact, provider);
+    });
+}
+
 impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
     pub(crate) fn new(
         program: TerminalProgram<'artifact>,
@@ -178,16 +353,13 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
         numeric: &[BoundaryMachineId],
         timers: &[BoundaryMachineId],
         synchronous: &[BoundaryMachineId],
-        mut record: impl FnMut(
+        record: impl FnMut(
             Option<&terminal_psi::TerminalMachine>,
             terminal_codec::SynchronizationRow,
             u8,
             Option<semantic_vocabulary::MachineId>,
         ),
     ) -> Option<semantic_vocabulary::MachineId> {
-        use crate::boundary::effects::AdmittedBoundarySupply as Supply;
-        use terminal_codec::SynchronizationRow as Row;
-
         let module = self.program.module();
         let execution = self.execution.as_ref()?;
         let entry = cohort
@@ -195,148 +367,27 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             .or(module.entry);
         if self.closed
             || self.invoked
-            || self.components.values().next().is_some()
             || entry != Some(terminal_psi::TargetMachineCallable::Machine(self.entry))
             || self.unbound_imports().next().is_some()
             || self.unbound_external_completions().next().is_some()
         {
             return None;
         }
-        let caller = std::cell::LazyCell::new(|| module.caller_owned_transfers(self.entry));
-        terminal_codec::visit_synchronization_rows_at(module, entry, |owner, row| {
-            let mut provider = None;
-            let fact = match row {
-                Row::Other(0) => 0,
-                Row::Other(_) => 255,
-                Row::AddressBorrow => 17,
-                Row::MutabilityUpgrade => 16,
-                Row::MayBlock => 1,
-                Row::CallerTransfer => 14,
-                Row::Atomic(_) => 9,
-                Row::Fence(_) => 15,
-                Row::CatalogCall => 10,
-                Row::BoundaryCall(id) | Row::ProcessExit(id) => {
-                    let exit = matches!(row, Row::ProcessExit(_));
-                    let declaration = module.boundary_machine(id);
-                    let supply = execution.boundary_supplies.get(&id).copied();
-                    if !declaration
-                        .is_some_and(|decl| decl.published_synchronous_entries.is_empty())
-                    {
-                        if !exit
-                            && let Some(Supply::CheckedProvider(machine)) = supply
-                            && terminal_codec::checked_synchronous_providers(module, id)
-                                .is_some_and(|bodies| bodies.contains(&machine))
-                        {
-                            provider = Some(machine);
-                            2
-                        } else {
-                            254
-                        }
-                    } else if module.activation_operation(id).is_some() {
-                        if !exit
-                            && supply.is_none()
-                            && !self.bindings.contains_key(&id)
-                            && !execution.external_bindings.contains_key(&id)
-                            && !contains_sorted_boundary_id(&self.required_imports, id)
-                            && *caller
-                        {
-                            13
-                        } else {
-                            252
-                        }
-                    } else if let Some(Supply::CheckedProvider(machine)) = supply {
-                        provider = Some(machine);
-                        if exit { 3 } else { 2 }
-                    } else if exit {
-                        // The sealed primitive and the public requirement
-                        // can have different IDs. Follow the terminator's
-                        // own resolution and isolated-domain admission.
-                        let callee = crate::engine::calls::boundary_calls::completion_callee(
-                            &self.program.program,
-                            supply,
-                            id,
-                        );
-                        if matches!(callee, Ok(None))
-                            && row.exit_requirement(module).is_some_and(|boundary| {
-                                execution.admits_external_completion(
-                                    crate::engine::capabilities::TerminalExternalCompletionDemand {
-                                        boundary,
-                                        kind: semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-                                    },
-                                )
-                            })
-                        {
-                            5
-                        } else {
-                            252
-                        }
-                    } else if supply == Some(Supply::HostImport) && self.bindings.contains_key(&id)
-                    {
-                        match (
-                            descriptors.contains(&id),
-                            numeric.contains(&id),
-                            timers.contains(&id),
-                            synchronous.contains(&id),
-                        ) {
-                            (true, false, false, false) => 4,
-                            (false, true, false, false) => 6,
-                            (false, false, true, false) => 8,
-                            (false, false, false, true) => 11,
-                            _ => 252,
-                        }
-                    } else if matches!(supply, None | Some(Supply::HostImport))
-                        && !self.bindings.contains_key(&id)
-                        && !contains_sorted_boundary_id(&self.required_imports, id)
-                        && !descriptors.contains(&id)
-                        && !numeric.contains(&id)
-                        && !timers.contains(&id)
-                        && !synchronous.contains(&id)
-                        && !execution.external_bindings.contains_key(&id)
-                    {
-                        // Placement calls are dispatched directly by the interpreter
-                        // before provider resolution. Require the same selected plan.
-                        let placement = declaration
-                            .and_then(|boundary| boundary.declaration.as_ref())
-                            .and_then(|callable| callable.execution.placement_operation());
-                        let accessor = declaration
-                            .is_some_and(|boundary| boundary.declaration.is_none())
-                            && !self.program.program.has_provider(&id)
-                            && terminal_semantics::static_reach::is_generated_accessor_boundary(
-                                module, id,
-                            );
-                        if supply.is_none()
-                            && (accessor
-                                || placement.is_some_and(|operation| {
-                                    self.program
-                                        .program
-                                        .access_lifecycle_plans()
-                                        .iter()
-                                        .find(|plan| plan.boundary == id)
-                                        .is_some_and(|plan| plan.operation == operation)
-                                }))
-                        {
-                            12
-                        } else {
-                            // Unbound imports remain legal only in dormant bodies.
-                            253
-                        }
-                    } else {
-                        // Keep conflicting origins and non-host supplies
-                        // distinct from a bound but unreviewed host adapter.
-                        match supply {
-                            None => 247,
-                            Some(Supply::HostImport) => 248,
-                            Some(Supply::ExternalCompletion) => 249,
-                            Some(Supply::ComponentProvider { .. } | Supply::DeferredComponent) => {
-                                250
-                            }
-                            Some(Supply::CheckedProvider(_)) => 251,
-                        }
-                    }
-                }
-            };
-            record(owner, row, fact, provider);
-        });
+        classify_synchronization_rows(
+            &self.program,
+            self.entry,
+            &self.required_imports,
+            &self.bindings,
+            &self.components,
+            |boundary| execution.boundary_supplies.get(&boundary).copied(),
+            |boundary| execution.external_bindings.contains_key(&boundary),
+            |demand| execution.admits_external_completion(demand),
+            descriptors,
+            numeric,
+            timers,
+            synchronous,
+            record,
+        );
         Some(self.entry)
     }
 
