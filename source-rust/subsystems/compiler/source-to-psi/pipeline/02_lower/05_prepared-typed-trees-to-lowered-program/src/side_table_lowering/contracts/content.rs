@@ -378,57 +378,95 @@ fn term(
     scope: &ClauseScope<'_>,
     handle: ExpressionHandle,
     depth: u32,
-) -> Option<(ContentAlgebra, ProjectedContent)> {
+) -> Checked<Option<(ContentAlgebra, ProjectedContent)>> {
     if depth > 32 {
-        return None;
+        return Ok(None);
     }
     let syntax = context.syntax;
     let expressions = &syntax.expressions;
     let ExpressionNode::Call(call) = expressions.expression(handle) else {
-        return None;
+        return Ok(None);
     };
     let arguments = expressions.expression_handles(call.arguments);
+    if intrinsic_expression(context, handle) == Some(IntrinsicDeclaration::Residual) {
+        return Err(crate::reject(
+            scope.machine_id,
+            crate::SourceOrigin::of(expressions.source_span(handle)),
+            "nested residual requires an independent containment proof",
+        ));
+    }
     if intrinsic_expression(context, handle) == Some(IntrinsicDeclaration::Snapshot) {
         let [first, rest @ ..] = arguments else {
-            return None;
+            return Ok(None);
         };
-        let (algebra, first) = term(context, scope, *first, depth + 1)?;
+        let Some((algebra, first)) = term(context, scope, *first, depth + 1)? else {
+            return Ok(None);
+        };
         let mut parts = vec![first];
         for &argument in rest {
-            let (other, part) = term(context, scope, argument, depth + 1)?;
-            (algebra == other).then_some(())?;
+            let Some((other, part)) = term(context, scope, argument, depth + 1)? else {
+                return Ok(None);
+            };
+            if algebra != other {
+                return Ok(None);
+            }
             parts.push(part);
         }
-        return (parts.len() >= 2).then_some((algebra, ProjectedContent::Separate(parts)));
+        return Ok((parts.len() >= 2).then_some((algebra, ProjectedContent::Separate(parts))));
     }
-    let selected = context.effective_expression_symbol(None, handle)?;
-    let &(_, owner, _) = context
+    let Some(selected) = context.effective_expression_symbol(None, handle) else {
+        return Ok(None);
+    };
+    let Some(&(_, owner, _)) = context
         .content_projectors
         .iter()
-        .find(|(symbol, _, _)| *symbol == selected)?;
-    let Item::Domain(definition) = syntax.items.item(context.item_for_symbol(owner.raw())?) else {
-        return None;
+        .find(|(symbol, _, _)| *symbol == selected)
+    else {
+        return Ok(None);
     };
-    let (algebra, expression) = projection(context, definition, scope.machine_id).ok()??;
-    let [subject] = arguments else { return None };
+    let Some(item_handle) = context.item_for_symbol(owner.raw()) else {
+        return Ok(None);
+    };
+    let Item::Domain(definition) = syntax.items.item(item_handle) else {
+        return Ok(None);
+    };
+    let Some((algebra, expression)) = projection(context, definition, scope.machine_id)? else {
+        return Ok(None);
+    };
+    let [subject] = arguments else {
+        return Ok(None);
+    };
     let (version, source) = match expressions.expression(*subject) {
         ExpressionNode::Call(old)
             if intrinsic_expression(context, *subject) == Some(IntrinsicDeclaration::Old) =>
         {
             let [value] = expressions.expression_handles(old.arguments) else {
-                return None;
+                return Ok(None);
             };
             (ContentPlaceVersion::Entry, *value)
         }
         _ => (ContentPlaceVersion::Current, *subject),
     };
-    let (root, path, carrier) = resolve_structural_place(context, scope, source)?;
+    let Some((root, path, carrier)) = resolve_structural_place(context, scope, source) else {
+        return Ok(None);
+    };
+    if version == ContentPlaceVersion::Entry
+        && scope
+            .result_place
+            .is_some_and(|(result_root, _)| result_root == root)
+    {
+        return Err(crate::reject(
+            scope.machine_id,
+            crate::SourceOrigin::of(expressions.source_span(*subject)),
+            "result has no entry content",
+        ));
+    }
     let mut segments = Vec::new();
     for step in path {
         let CanonicalStructuralPathSegment::Field(field) = step else {
-            return None;
+            return Ok(None);
         };
-        let name = context
+        let Some(name) = context
             .records
             .iter()
             .find_map(|(_, record)| match &record.shape {
@@ -437,7 +475,10 @@ fn term(
                     .find(|candidate| candidate.id == field)
                     .map(|candidate| candidate.identity.clone()),
                 _ => None,
-            })?;
+            })
+        else {
+            return Ok(None);
+        };
         segments.push(ContentPlaceSegment::Field(name));
     }
     let subject = ContentStructuralPlace {
@@ -445,65 +486,95 @@ fn term(
         root,
         segments,
     };
-    Some((
+    let Ok(domain) = super::super::access::instance(context, definition, scope.machine_id) else {
+        return Ok(None);
+    };
+    Ok(Some((
         algebra,
         ProjectedContent::Projection {
-            domain: super::super::access::instance(context, definition, scope.machine_id).ok()?,
+            domain,
             carrier,
             expression,
             subject,
         },
-    ))
+    )))
 }
 
 pub(super) fn equation(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
     handle: ExpressionHandle,
-) -> Option<ContentEquation> {
+) -> Checked<Option<ContentEquation>> {
     let ExpressionNode::Call(call) = context.syntax.expressions.expression(handle) else {
-        return None;
+        return Ok(None);
     };
     if !foundation_identity(context, call) {
-        return None;
+        return Ok(None);
     }
     let [left, right] = context
         .syntax
         .expressions
         .expression_handles(call.arguments)
     else {
-        return None;
+        return Ok(None);
     };
-    // residual(whole, kept) = rest iff whole = separate(kept, rest).
+    // residual(whole, kept) = rest iff whole = separate(kept, rest), and
+    // nested residual(residual(whole, a), b) = c iff whole = separate(a, b, c).
     // The existing conservation obligation proves containment and disjointness.
     let mut left = *left;
     let mut right = *right;
-    let mut kept = None;
-    for (candidate, opposite) in [(left, right), (right, left)] {
-        if let ExpressionNode::Call(residual) = context.syntax.expressions.expression(candidate)
-            && intrinsic_expression(context, candidate) == Some(IntrinsicDeclaration::Residual)
-        {
-            let [whole, part] = context
-                .syntax
-                .expressions
-                .expression_handles(residual.arguments)
-            else {
-                return None;
-            };
-            left = *whole;
-            right = opposite;
-            kept = Some(*part);
+    let is_residual = |expr: ExpressionHandle| {
+        matches!(
+            context.syntax.expressions.expression(expr),
+            ExpressionNode::Call(_)
+        ) && intrinsic_expression(context, expr) == Some(IntrinsicDeclaration::Residual)
+    };
+    if !is_residual(left) && is_residual(right) {
+        std::mem::swap(&mut left, &mut right);
+    }
+    let mut kept_parts = Vec::new();
+    while is_residual(left) {
+        let ExpressionNode::Call(residual) = context.syntax.expressions.expression(left) else {
             break;
+        };
+        let [whole, part] = context
+            .syntax
+            .expressions
+            .expression_handles(residual.arguments)
+        else {
+            return Ok(None);
+        };
+        left = *whole;
+        kept_parts.push(*part);
+    }
+    if !kept_parts.is_empty() && is_residual(right) {
+        return Err(crate::reject(
+            scope.machine_id,
+            crate::SourceOrigin::of(context.syntax.expressions.source_span(handle)),
+            "residual on both sides requires an independent containment proof",
+        ));
+    }
+    let Some((algebra, left)) = term(context, scope, left, 0)? else {
+        return Ok(None);
+    };
+    let Some((other, mut right)) = term(context, scope, right, 0)? else {
+        return Ok(None);
+    };
+    if !kept_parts.is_empty() {
+        let mut separate_parts = Vec::with_capacity(kept_parts.len() + 1);
+        for part_handle in kept_parts.into_iter().rev() {
+            let Some((unit, part)) = term(context, scope, part_handle, 0)? else {
+                return Ok(None);
+            };
+            if unit != algebra {
+                return Ok(None);
+            }
+            separate_parts.push(part);
         }
+        separate_parts.push(right);
+        right = ProjectedContent::Separate(separate_parts);
     }
-    let (algebra, left) = term(context, scope, left, 0)?;
-    let (other, mut right) = term(context, scope, right, 0)?;
-    if let Some(part) = kept {
-        let (unit, part) = term(context, scope, part, 0)?;
-        (unit == algebra).then_some(())?;
-        right = ProjectedContent::Separate(vec![part, right]);
-    }
-    (algebra == other).then_some(ContentEquation {
+    Ok((algebra == other).then_some(ContentEquation {
         algebra,
         left,
         right,
@@ -511,5 +582,5 @@ pub(super) fn equation(
             source: crate::SourceOrigin::of(context.syntax.expressions.source_span(handle)).span(),
             ..Default::default()
         },
-    })
+    }))
 }

@@ -239,16 +239,19 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
         ranking: None,
     };
     let mut requires_text = (Vec::new(), Vec::new());
-    if super::super::contracts::lower_state_signature_contracts(
+    if let Err(refusal) = super::super::contracts::lower_state_signature_contracts(
         context,
         bootstrap_machine,
         type_args,
         sig_handle,
         &mut signature,
         Some(&mut requires_text),
-    )
-    .is_err()
-    {
+    ) {
+        if refusal.reason == terminal_check_tables::RefusalReason::Violation
+            && context.deferred_boundary_refusal.is_none()
+        {
+            context.deferred_boundary_refusal = Some(refusal);
+        }
         return None;
     }
     let file_prefix = context.sources.and_then(|sources| {

@@ -901,12 +901,25 @@ pub(super) fn lower_machine_signature_with_args(
         must_crash: false,
     };
 
-    let invokes =
-        if machine_decl.invokes.is_empty() && (machine_decl.bodyless || machine_decl.boundary) {
-            Ceiling::Authored(Vec::new())
-        } else {
-            Ceiling::Inferred
-        };
+    let invokes = if !machine_decl.invokes.is_empty() {
+        let entries = context
+            .authored_invocations(
+                machine_decl.invokes,
+                state.map_or(arena::HandleSpan::empty(), |state| state.parameters),
+            )
+            .ok_or_else(|| {
+                refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Contract("synchronous service invocation entry in invokes clause"),
+                )
+            })?;
+        Ceiling::Authored(entries.services)
+    } else if machine_decl.bodyless || machine_decl.boundary {
+        Ceiling::Authored(Vec::new())
+    } else {
+        Ceiling::Inferred
+    };
 
     // An exported body publishes the reach inferred from its calls. Only an
     // explicit `reaches none` or a closed public declaration fixes an empty row.

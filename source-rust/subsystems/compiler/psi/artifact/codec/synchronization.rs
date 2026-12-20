@@ -479,10 +479,8 @@ fn local_provider_choice(
                     .interfaces
                     .boundary_machines
                     .iter()
-                    .filter(|requirement| requirement.owning_service == Some(service))
-                    .peekable();
+                    .filter(|requirement| requirement.owning_service == Some(service));
                 module.service(service).is_some()
-                    && requirements.peek().is_some()
                     && requirements
                         .all(|leaf| leaf.published_synchronous_entries.is_empty() && local(leaf))
             })

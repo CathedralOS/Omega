@@ -756,10 +756,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                     }
                     if let Some((predicate, statement)) = uninitialized_predicated {
+                        let unqualified_zero = match value_type {
+                            ValueType::Record(record_id, _, regions) => ValueType::Record(
+                                record_id,
+                                crate::body::Qualification::NONE,
+                                regions,
+                            ),
+                            other => other,
+                        };
                         let zero_expr = Expression {
                             call_context: None,
                             kind: ExpressionKind::Zero,
-                            result: Some(value_type),
+                            result: Some(unqualified_zero),
                             source: decl_source,
                         };
                         out.push(Statement::Bind {

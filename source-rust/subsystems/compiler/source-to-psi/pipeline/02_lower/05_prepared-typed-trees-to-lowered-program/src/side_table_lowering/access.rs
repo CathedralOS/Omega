@@ -615,6 +615,19 @@ fn float_marker(context: &SideTableContext<'_>, definition: &DomainDefinition) -
             .is_some_and(|row| row.kind == typed_trees::side_table::TypeKind::Float)
 }
 
+fn predicated_data_domain(context: &SideTableContext<'_>, definition: &DomainDefinition) -> bool {
+    definition.alias.is_none()
+        && definition.type_parameters.is_empty()
+        && definition.index_arguments.is_empty()
+        && definition.cleanup_selection.is_none()
+        && definition.classification.is_none()
+        && !definition.facts.is_empty()
+        && context
+            .type_reference_type(definition.target_type)
+            .and_then(|ty| context.typed.type_pool.kind(ty))
+            == Some(typed_trees::side_table::TypeKind::Data)
+}
+
 pub(super) fn domain_policy_plan(
     context: &SideTableContext<'_>,
     definition: &DomainDefinition,
@@ -623,7 +636,8 @@ pub(super) fn domain_policy_plan(
         policy_plan(context, policy)
     } else {
         (super::contracts::content::has_projection(context, definition)
-            || float_marker(context, definition))
+            || float_marker(context, definition)
+            || predicated_data_domain(context, definition))
         .then_some(AccessPolicyPlan {
             issuance: Issuance::Unrestricted,
             readers: Vec::new(),
@@ -641,6 +655,7 @@ pub(super) fn needs_membership(
     definition.access_policy.is_some()
         || float_marker(context, definition)
         || super::contracts::content::has_projection(context, definition)
+        || predicated_data_domain(context, definition)
 }
 
 pub(super) fn generic_type_domain_matches(
