@@ -1,0 +1,35 @@
+machine maybe_step(flag: bool, cur: u64, limit: u64) -> u64
+    requires cur <= limit
+    ensures result >= cur && result <= limit {
+    match flag && cur < limit {
+        true -> cur + 1u64,
+        _ -> cur
+    }
+}
+
+machine step_pair_bad(a: bool, b: bool, head: u64, tail: u64, limit: u64, rem: u64) -> u64
+    requires head <= tail && tail <= limit
+    ensures result >= head && result <= limit
+    terminates by rem {
+    transition head <= tail && tail < limit && rem > 0u64 {
+        true -> {
+            let q1: u64 = match a {
+                true -> maybe_step(true, tail, limit),
+                _ -> tail
+            };
+            let q2: u64 = match b {
+                true -> maybe_step(true, q1, limit),
+                _ -> q1
+            };
+            step_pair_bad(false, false, head + 1u64, q2, limit, rem - 1u64)
+        },
+        _ -> head
+    }
+}
+
+public machine main() -> u8 {
+    match step_pair_bad(false, false, 0u64, 0u64, 1u64, 1u64) == 0u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
