@@ -34,7 +34,7 @@ mod successor_providers;
 use crate::build_execution::{
     CompileFailure, EvaluatedBuild, PreparedBuildEvaluation, TerminalBuildActivation,
 };
-use artifacts::compile_timings::{CompileTimings, counters::BuildExecutionPurpose};
+use artifacts::compile_timings::CompileTimings;
 use build_recheck::BuildRecheck;
 #[doc(hidden)]
 pub use build_recheck::test_support as build_recheck_test_support;
@@ -647,13 +647,8 @@ pub fn finish_assembled_in_project(
     let stage = assembled
         .build_stage_source()
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
-    let mut scratch = if timings.is_enabled() {
-        CompileTimings::enabled()
-    } else {
-        CompileTimings::default()
-    };
     let interval = stage
-        .prepare_side_table_with_providers(&execution.interpreter_providers, &mut scratch)
+        .prepare_side_table_with_providers(&execution.interpreter_providers, &mut timings)
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     preparations
         .file_imports
@@ -671,7 +666,7 @@ pub fn finish_assembled_in_project(
         };
         if let Some(check_stage) = check_only_stage {
             let check_files = Arc::clone(&check_stage.parsed.files);
-            check_provisional_subject_via_side_tables_result(check_stage, &mut scratch)
+            check_provisional_subject_via_side_tables_result(check_stage, &mut timings)
                 .map_err(|rows| locate_failure(rows.into(), &check_files, inputs))?
         } else {
             source_compiler::DeclarationUsageAdvisories::default()
@@ -687,31 +682,9 @@ pub fn finish_assembled_in_project(
             entry_item,
             &execution.interpreter_providers,
             terminal_codec::TerminalPublication::Invocation,
-            &mut scratch,
+            &mut timings,
         )
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
-    if let Err(reason) = &judgment.invocation.build_receiver_validation {
-        return Err(locate_failure(
-            vec![
-                Diagnostic::error(reason.clone())
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
-                    .with_source_span(judgment.invocation.entry_span),
-            ]
-            .into(),
-            &assembled.parsed.files,
-            inputs,
-        ));
-    }
-    if !judgment
-        .invocation
-        .evaluated_constants
-        .iter()
-        .all(|read| read.value.is_some())
-    {
-        return Err(refusal(
-            "Build stage has unevaluated constant reads on the side-table path".into(),
-        ));
-    }
     let query_authors = judgment
         .invocation
         .accepted
@@ -729,15 +702,11 @@ pub fn finish_assembled_in_project(
                 .ok_or_else(|| refusal("a preparing Build lost its entered declaration".to_owned()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    timings.extend(&scratch);
-    let mut side_table_usage = judgment.declaration_usage;
-    side_table_usage.extend(&provisional_usage);
-    let evaluation = crate::build_execution::prepare_side_table_build_evaluation(
-        crate::build_execution::SideTableBuildEvaluationRequest {
+    let evaluation = crate::build_execution::prepare_build_evaluation(
+        crate::build_execution::BuildEvaluationRequest {
             preceding_entries,
-            execution_purpose: BuildExecutionPurpose::Source,
             root_path: root,
-            invocation: judgment.invocation,
+            judgment,
             package_inputs: inputs,
             anonymous_source: assembled.anonymous_owner.as_ref(),
             generated_source_custody: &assembled.generated_source_custody,
@@ -747,12 +716,11 @@ pub fn finish_assembled_in_project(
             artifact_only,
             default_source: build_source.is_default(),
         },
-        &mut timings,
     )
     .map_err(|failure| locate_failure(failure, &assembled.parsed.files, inputs))?;
     let file_imports = std::mem::take(&mut preparations.file_imports);
     let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
-    declaration_usage.extend(&side_table_usage);
+    declaration_usage.extend(&provisional_usage);
     declaration_usage.extend(evaluation.declaration_usage());
     Ok(PreparedPlanningStage {
         preparations,
@@ -780,29 +748,6 @@ fn check_provisional_subject_via_side_tables_result(
     let interval = stage.prepare_side_table(timings)?;
     let (_constants, usage) = interval.check_whole_subject_with_timings(timings)?;
     Ok(usage)
-}
-
-/// Compile, execute, and settle an eligible [`source_compiler::BuildStageSource`]
-/// directly through the zero-`TypedTrees` side-table pipeline without
-/// constructing [`TypedBuildInterval`].
-#[cfg(test)]
-pub fn evaluate_build_stage_via_side_tables(
-    stage: source_compiler::BuildStageSource,
-    root_path: &Path,
-    execution: BuildExecutionInputs,
-    artifact_only: bool,
-    default_source: bool,
-    timings: &mut CompileTimings,
-) -> Result<EvaluatedBuild, CompileFailure> {
-    crate::build_execution::evaluate_build_stage_via_side_tables(
-        stage,
-        BuildExecutionPurpose::Source,
-        root_path,
-        execution,
-        artifact_only,
-        default_source,
-        timings,
-    )
 }
 
 fn locate_failure(
@@ -1219,15 +1164,12 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 "#;
         let stage = standalone_build_stage_with_prelude(source_text, "build");
         let mut timings = CompileTimings::enabled();
-        let evaluated = evaluate_build_stage_via_side_tables(
-            stage.clone(),
-            Path::new("."),
-            BuildExecutionInputs::default(),
-            false,
-            false,
-            &mut timings,
-        )
-        .expect("planning/source executes BuildStageSource end-to-end without TypedTrees");
+        let judgment = stage
+            .clone()
+            .compile_side_table_with_timings(&mut timings)
+            .unwrap();
+        let evaluated = crate::build_execution::run_self_contained(judgment)
+            .expect("execute checked Build and retain its declaration for rejoin");
         match evaluated.configuration.project_declaration.as_ref() {
             Some(package_compilation::build_declarations::BuildDeclaration::Package(package)) => {
                 assert_eq!(package.name.as_str(), "planning_side_table");
@@ -1265,35 +1207,19 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 }
 "#;
         let mut timings = CompileTimings::default();
-        let admit = |invocation: source_compiler::SideTableBuildInvocation| {
-            let mut admit_timings = CompileTimings::default();
-            crate::build_execution::prepare_side_table_build_evaluation(
-                crate::build_execution::SideTableBuildEvaluationRequest {
-                    preceding_entries: Vec::new(),
-                    execution_purpose:
-                        artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
-                    root_path: Path::new("."),
-                    invocation,
-                    package_inputs: None,
-                    anonymous_source: None,
-                    generated_source_custody: &[],
-                    source_acquisition: None,
-                    needs_owner_check: false,
-                    execution: BuildExecutionInputs::default(),
-                    artifact_only: false,
-                    default_source: false,
-                },
-                &mut admit_timings,
+        let admit = |judgment| {
+            crate::build_execution::prepare_build_evaluation(
+                crate::build_execution::BuildEvaluationRequest::standalone(judgment),
             )
             .is_ok()
         };
 
-        // 1. Invocation publication is admitted by `prepare_side_table_build_evaluation`.
+        // 1. Invocation publication is admitted by `prepare_build_evaluation`.
         let valid_judgment = standalone_build_stage_with_prelude(valid_source, "build")
             .compile_side_table_with_timings(&mut timings)
             .expect("compile valid build");
         assert!(valid_judgment.invocation.accepted.source_map().is_some());
-        assert!(admit(valid_judgment.invocation));
+        assert!(admit(valid_judgment));
 
         // 1b. Spoofed user BuildPlan fails closed even when structurally identical.
         let spoof_source = r#"
@@ -1316,7 +1242,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             .compile_side_table_with_timings(&mut timings)
             .expect("compile spoof build");
         assert!(
-            !admit(spoof_judgment.invocation),
+            !admit(spoof_judgment),
             "spoofed user BuildPlan must fail closed for Build execution"
         );
 
@@ -1338,7 +1264,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             )
             .expect("publish portable");
         assert!(
-            !admit(portable.invocation),
+            !admit(portable),
             "Portable publication must fail closed for Build execution"
         );
 
@@ -1367,7 +1293,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostO
             .compile_side_table_with_timings(&mut timings)
             .expect("compile build with foreign boundary trait");
         assert!(
-            !admit(unbound_judgment.invocation),
+            !admit(unbound_judgment),
             "unbound foreign boundary import must fail closed"
         );
     }
@@ -1586,19 +1512,8 @@ machine build(builder: @mutable BuildPlan) {
         );
 
         // Negative twin: a BuildStageAcquisition bound to another capture must fail closed.
-        let stage = standalone_build_stage(
+        let stage = standalone_build_stage_with_prelude(
             r#"
-data BuildProduct<'storage> {
-    case Unselected;
-    case Package(name: @'storage [u8]);
-}
-data BuildPackageRoot { case Current; }
-data BuildDirectories {}
-data BuildPlan<'storage> {
-    product: BuildProduct<'storage>;
-    package_root: BuildPackageRoot;
-    directories: BuildDirectories;
-}
 machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
     plan.product = BuildProduct::Package { name: "demo" };
 }
@@ -1634,22 +1549,11 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         let foreign_acquisition = foreign_assembled
             .build_source_acquisition
             .expect("assembled supplied libraries carries BuildStageAcquisition");
-        let refusal = crate::build_execution::prepare_side_table_build_evaluation(
-            crate::build_execution::SideTableBuildEvaluationRequest {
-                preceding_entries: Vec::new(),
-                execution_purpose: BuildExecutionPurpose::Source,
-                root_path: Path::new("."),
-                invocation: judgment.invocation,
-                package_inputs: None,
-                anonymous_source: None,
-                generated_source_custody: &[],
+        let refusal = crate::build_execution::prepare_build_evaluation(
+            crate::build_execution::BuildEvaluationRequest {
                 source_acquisition: Some(&foreign_acquisition),
-                needs_owner_check: false,
-                execution: BuildExecutionInputs::default(),
-                artifact_only: false,
-                default_source: false,
+                ..crate::build_execution::BuildEvaluationRequest::standalone(judgment)
             },
-            &mut timings,
         );
         let messages = match refusal {
             Ok(_) => panic!("mismatched BuildStageAcquisition must fail closed"),

@@ -120,30 +120,6 @@ pub(crate) struct BuildProviderInstallation {
     pub(crate) awaited: Vec<semantic_vocabulary::BoundaryMachineId>, // Strictly sorted deferred provider-readiness boundaries.
 }
 
-impl BuildProviderInstallation {
-    /// Admit a side-table Build invocation's interpreted providers, host boundary
-    /// bindings (`Request`, `Binding`, `Filesystem`), awaited provider readiness
-    /// boundaries, network/diagnostic/filesystem grants, and runtime supplies
-    /// directly from [`source_compiler::publication::ProducedTerminalProgram`]
-    /// without touching legacy `TypedTrees`.
-    pub(crate) fn for_summary(
-        produced: &source_compiler::publication::ProducedTerminalProgram,
-        diagnostic_output_bytes: Option<u64>,
-        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
-        network: &BuildNetworkInvocation,
-        root_path: &std::path::Path,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        BuildProviderScope::default().admit_for_summary(
-            produced,
-            &semantic_vocabulary::dependency_reach::DependencyCallOrigins::default(),
-            diagnostic_output_bytes,
-            filesystem_scope,
-            network,
-            root_path,
-        )
-    }
-}
-
 impl BuildProviderScope {
     pub(crate) fn for_packages(
         packages: Option<&package_compilation::PackageCompilationInputs>,

@@ -1,5 +1,4 @@
 // Extracts `BuildPlan.product`, `package_root`, and `directories` from the Build receiver and enforces artifact-only rules.
-use super::HostBuildMachine;
 use build_model::values::BuildTimeValue;
 use package_compilation::build_declarations::{
     ApplicationDeclaration, BuildDeclaration, BuildEntryPath, BuildRequest, PackageDeclaration,
@@ -25,13 +24,12 @@ impl Destination {
 
 pub(super) fn destination(
     instance: &TerminalInstance<'_, '_>,
-    machine: &HostBuildMachine,
     root: TerminalObservationRoot,
     requests: &[IssuedBuildRequest],
     host: &crate::build_execution::host::requests::TerminalBuildRequestHost,
 ) -> Result<Option<Destination>, String> {
     let program = instance.program();
-    let receiver = machine.receiver_for(program.module())?;
+    let receiver = super::summary_receiver_for(program.module())?;
     let plan = program
         .structural_type(receiver.structural_type)
         .ok_or("BuildPlan receiver has no structural declaration")?;
@@ -146,11 +144,10 @@ fn returned_case_handle(
 
 pub(super) fn successor_directory(
     instance: &TerminalInstance<'_, '_>,
-    machine: &HostBuildMachine,
     host: &crate::build_execution::host::filesystem::TerminalBuildFilesystemHost,
 ) -> Result<Option<package_compilation::build_execution::SuccessorDirectory>, String> {
     let program = instance.program();
-    let receiver = machine.receiver_for(program.module())?;
+    let receiver = super::summary_receiver_for(program.module())?;
     let plan = program
         .structural_type(receiver.structural_type)
         .ok_or("BuildPlan has no declaration")?;
@@ -179,11 +176,10 @@ pub(super) fn successor_directory(
 
 pub(super) fn successor_directories(
     instance: &TerminalInstance<'_, '_>,
-    machine: &HostBuildMachine,
     host: &crate::build_execution::host::filesystem::TerminalBuildFilesystemHost,
 ) -> Result<package_compilation::build_execution::BuildDirectoryMappings, String> {
     let program = instance.program();
-    let receiver = machine.receiver_for(program.module())?;
+    let receiver = super::summary_receiver_for(program.module())?;
     let plan = program
         .structural_type(receiver.structural_type)
         .ok_or("BuildPlan has no declaration")?;
