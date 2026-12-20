@@ -70,7 +70,7 @@ fn function() -> SelectedFunction {
                 },
             },
             SelectedBlock {
-                id: SelectedBlockId(0),
+                id: SelectedBlockId(1),
                 origin: SelectedBlockOrigin::Operation { source, operation },
                 instructions: Vec::new(),
                 terminator: SelectedTerminator::ConditionalBranch {
@@ -156,11 +156,13 @@ fn operation_loop_liveness_retains_physical_edges_without_semantic_transfers() {
 #[test]
 fn operation_control_rejects_semantic_authority_and_changed_owners() {
     let original = function();
+    validate_transports(0, &original).unwrap();
     let changed = |edit: &dyn Fn(&mut SelectedFunction)| {
         let mut candidate = original.clone();
         edit(&mut candidate);
         assert!(validate_transports(0, &candidate).is_err());
     };
+    changed(&|function| function.blocks[1].id = function.entry_block);
     changed(&|function| {
         selected_instructions::terminator_successors_mut(&mut function.blocks[0].terminator)[0]
             .psi_edge = EdgeId::new(3)
