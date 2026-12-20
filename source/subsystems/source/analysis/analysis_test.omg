@@ -3076,3 +3076,385 @@ public machine test_wire_codec_atomicity_utf8_and_validation_hardening()
         }
     };
 }
+
+public machine test_analysis_constraints_layout_allocation_and_model_hardening()
+    satisfies SourceAnalysisTests::run
+    crashes? Trap {
+    mutable pool: [u8; 256];
+    mutable pool_used: u32 = 0u32;
+    let s_target: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "linux_x86_64");
+    let s_rec: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "PaddedRec");
+    let s_f0: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "a");
+    let s_f1: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "b");
+    let s_f2: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "c");
+    let s_f3: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "d");
+    let s_abc: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "abc");
+    let s_caller: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "caller");
+    let s_helper: |model|::TextSlice = push_text(@mutable pool[..], @mutable pool_used, "helper_fn");
+
+    // 4-field padded record: (u8, u64, u8, u64) -> size 32, align 8, storage 18, reordered 24 (savings 8 >= 8, 25% >= 20%).
+    let field_specs: [|layout|::FieldSpec; 4] = [
+        |layout|::FieldSpec {
+            field_id: 1u64,
+            ordinal: 0u32,
+            name: s_f0,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 1u32,
+            alignment: 1u32
+        },
+        |layout|::FieldSpec {
+            field_id: 2u64,
+            ordinal: 1u32,
+            name: s_f1,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 8u32,
+            alignment: 8u32
+        },
+        |layout|::FieldSpec {
+            field_id: 3u64,
+            ordinal: 2u32,
+            name: s_f2,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 1u32,
+            alignment: 1u32
+        },
+        |layout|::FieldSpec {
+            field_id: 4u64,
+            ordinal: 3u32,
+            name: s_f3,
+            is_erased: false,
+            has_explicit_storage: false,
+            byte_size: 8u32,
+            alignment: 8u32
+        }
+    ];
+    let decls: [|layout|::RecordDeclSpec; 1] = [|layout|::RecordDeclSpec { type_id: 10u64, name: s_rec, has_declaration_identity: true, declaration_identity: 3u32, has_location: false, location: |model|::empty_location(), shape_kind: |constraints|::SHAPE_PACKED_RECORD, fields_start: 0u64, fields_count: 4u64 }];
+    let c_nodes: [|constraints|::ConstraintNode; 1] = [|constraints|::ConstraintNode { type_id: 10u64, has_declaration_identity: true, declaration_identity: 3u32, is_toolchain_contract: false, shape_kind: |constraints|::SHAPE_PACKED_RECORD, child_type_id: 0u64, fields_start: 0u64, fields_count: 0u64 }];
+    let empty_c_refs: [|constraints|::ConstraintFieldRef; 1] = [|constraints|::ConstraintFieldRef { has_structural_type: false, structural_type_id: 0u64 }];
+    let ext_seeds: [u64; 1] = [10u64];
+    let empty_unique: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
+    let empty_metas: [|analysis|::MachineDedupMeta; 1] = [|analysis|::MachineDedupMeta { machine_id: 0u64, has_entry_jump_body: false, entry_jump_target: 0u64, tail_body_hash: 0u64 }];
+    let empty_sparse_out: [|model|::TextSlice; 1] = [|model|::empty_text_slice()];
+
+    mutable cfg: |model|::Config = |model|::config_default();
+    cfg.min_padding = 8u32;
+    cfg.min_padding_percent = 20u32;
+
+    mutable rec_scratch: [|layout|::MeasuredRecord; 4];
+    mutable plc_scratch: [|ordering|::Placement; 8];
+    mutable pend_scratch: [u64; 4];
+    mutable vis_scratch: [bool; 4];
+    mutable con_scratch: [bool; 8];
+    mutable plc_work: [|ordering|::Placement; 8];
+    mutable ord_work: [u32; 8];
+    mutable dp_work: [|ordering|::SubsetBest; 32];
+    mutable findings_out: [|model|::Finding; 4];
+    mutable pad_fields_out: [|model|::Field; 8];
+    mutable pad_orders_out: [u32; 8];
+
+    // 1. Constraint propagation failure (0-slot pending_scratch with 1 external seed) must fail closed with ANALYZE_ERR_CAPACITY.
+    let bad_con_res: |analysis|::AnalyzeOutcome = |analysis|::analyze_padding_module(
+        |layout|::TARGET_LINUX,
+        s_target,
+        cfg,
+        false,
+        0u64,
+        false,
+        0u64,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @c_nodes[..],
+        @empty_c_refs[..],
+        @ext_seeds[..],
+        1u64,
+        4u64,
+        @empty_unique[..],
+        0u64,
+        @empty_metas[..],
+        0u64,
+        @pool[..],
+        pool_used,
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[..],
+        @mutable pend_scratch[0u64..0u64],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        @mutable plc_work[..],
+        @mutable ord_work[..],
+        @mutable dp_work[..],
+        @mutable findings_out[..],
+        @mutable pad_fields_out[..],
+        @mutable pad_orders_out[..],
+        @empty_sparse_out[..]
+    );
+    require_true(bad_con_res.status == |analysis|::ANALYZE_ERR_CAPACITY && bad_con_res.report.finding_count == 0u32);
+
+    // Positive twin: adequate pending_scratch succeeds and suppresses the seeded ABI-constrained record.
+    let ok_con_res: |analysis|::AnalyzeOutcome = |analysis|::analyze_padding_module(
+        |layout|::TARGET_LINUX,
+        s_target,
+        cfg,
+        false,
+        0u64,
+        false,
+        0u64,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @c_nodes[..],
+        @empty_c_refs[..],
+        @ext_seeds[..],
+        1u64,
+        4u64,
+        @empty_unique[..],
+        0u64,
+        @empty_metas[..],
+        0u64,
+        @pool[..],
+        pool_used,
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[..],
+        @mutable pend_scratch[..],
+        @mutable vis_scratch[..],
+        @mutable con_scratch[..],
+        @mutable plc_work[..],
+        @mutable ord_work[..],
+        @mutable dp_work[..],
+        @mutable findings_out[..],
+        @mutable pad_fields_out[..],
+        @mutable pad_orders_out[..],
+        @empty_sparse_out[..]
+    );
+    require_true(ok_con_res.status == |analysis|::ANALYZE_OK && ok_con_res.report.finding_count == 0u32);
+
+    // 2. `build_layouts` fails closed with LAYOUT_ERR_CAPACITY when placements_out is 1 slot short, and succeeds at exact fit (4 slots).
+    let short_built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
+        |layout|::TARGET_LINUX,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[0u64..3u64]
+    );
+    require_true(short_built.status == |layout|::LAYOUT_ERR_CAPACITY && short_built.record_count == 0u64);
+
+    let exact_built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
+        |layout|::TARGET_LINUX,
+        @decls[..],
+        1u64,
+        @field_specs[..],
+        @mutable rec_scratch[..],
+        @mutable plc_scratch[0u64..4u64]
+    );
+    require_true(exact_built.status == |layout|::LAYOUT_OK && exact_built.record_count == 1u64 && exact_built.placement_count == 4u64);
+
+    // 3. `collect_padding_findings` fails closed when `declaration_identity` >= `constrained_count` or >= `constrained.length`.
+    mutable all_false: [bool; 8];
+    let oob_prefix: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
+        @decls[..],
+        @field_specs[..],
+        @rec_scratch[..],
+        1u64,
+        @plc_scratch[0u64..4u64],
+        @all_false[..],
+        3u64,
+        cfg,
+        @mutable plc_work[..],
+        @mutable ord_work[..],
+        @mutable dp_work[..],
+        @mutable findings_out[..],
+        0u32,
+        @mutable pad_fields_out[..],
+        0u32,
+        @mutable pad_orders_out[..],
+        0u32,
+        0u64
+    );
+    require_true(oob_prefix.finding_count == 0u32);
+
+    let oob_slice: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
+        @decls[..],
+        @field_specs[..],
+        @rec_scratch[..],
+        1u64,
+        @plc_scratch[0u64..4u64],
+        @all_false[0u64..2u64],
+        4u64,
+        cfg,
+        @mutable plc_work[..],
+        @mutable ord_work[..],
+        @mutable dp_work[..],
+        @mutable findings_out[..],
+        0u32,
+        @mutable pad_fields_out[..],
+        0u32,
+        @mutable pad_orders_out[..],
+        0u32,
+        0u64
+    );
+    require_true(oob_slice.finding_count == 0u32);
+
+    // Positive twin: declaration_identity 3 < constrained_count 4 with constrained[3] == false emits 1 finding.
+    let in_bounds_pad: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
+        @decls[..],
+        @field_specs[..],
+        @rec_scratch[..],
+        1u64,
+        @plc_scratch[0u64..4u64],
+        @all_false[..],
+        4u64,
+        cfg,
+        @mutable plc_work[..],
+        @mutable ord_work[..],
+        @mutable dp_work[..],
+        @mutable findings_out[..],
+        0u32,
+        @mutable pad_fields_out[..],
+        0u32,
+        @mutable pad_orders_out[..],
+        0u32,
+        0u64
+    );
+    require_true(in_bounds_pad.finding_count == 1u32);
+
+    // 4. `collect_allocation_findings` skips malformed LIFETIME_CALL callee claim when text_pool cannot fit formatted via string.
+    let alloc_sites: [|allocation|::AllocationSiteOp; 1] = [|allocation|::AllocationSiteOp { block_id: 2u64, block_index: 0u64, operation_id: 5u64, site_kind: |allocation|::ALLOC_SITE_MODULE_CALL, claim_bound: 0u64, committed_value_id: 0u64, established_case_id: 0u64, has_structural_result: false, callee_machine_id: 77u64, declared_path: |model|::empty_text_slice(), scalar_args_start: 0u64, scalar_args_count: 0u64, structural_args_count: 0u64, lifetime_op: |lifetime|::LifetimeOp { operation_id: 0u64, kind: |lifetime|::LIFE_OP_OTHER, has_result_place: false, result_place_id: 0u64, source_place_id: 0u64, source_path_empty: false, source_is_owned: false, destination_place_id: 0u64 }, has_location: false, location: |model|::empty_location() }];
+    let claims: [|allocation|::ActivationClaim; 1] = [|allocation|::ActivationClaim { machine_id: 77u64, operation_id: 9u64, bound: 256u64, has_requested: true, requested: 128u64, has_parameter_ordinal: false, parameter_ordinal: 0u64, callee_name: s_helper }];
+    let empty_u64: [u64; 1] = [0u64];
+    let empty_lits: [|visits|::ScalarLiteral; 1] = [|visits|::ScalarLiteral { value_id: 0u64, unsigned_value: 0u64 }];
+    let empty_lblocks: [|lifetime|::LifetimeBlock; 1] = [|lifetime|::LifetimeBlock { block_id: 0u64, ops_start: 0u64, ops_count: 0u64, terminator_kind: |lifetime|::LIFE_TERM_OTHER, case_source_place_id: 0u64, case_path_empty: false, edges_start: 0u64, edges_count: 0u64 }];
+    let empty_lops: [|lifetime|::LifetimeOp; 1] = [alloc_sites[0u64].lifetime_op];
+    let empty_ledges: [|lifetime|::LifetimeEdge; 1] = [|lifetime|::LifetimeEdge { target_block_id: 0u64, case_id: 0u64, args_start: 0u64, args_count: 0u64 }];
+    let empty_largs: [|lifetime|::LifetimeEdgeArg; 1] = [|lifetime|::LifetimeEdgeArg { place_id: 0u64, path_empty: false, is_owned: false }];
+    let no_visits: |visits|::VisitsBoundOutcome = |visits|::VisitsBoundOutcome { found: false, max_visits: 0u64 };
+
+    // Pool sliced right at `pool_used` (0 remaining bytes): cannot format "helper_fn (operation 9)".
+    let tight_len: u64 = pool_used as u64;
+    match tight_len <= 256u64 {
+        false -> {
+            require_true(false);
+        },
+        true -> {
+            let skipped_alloc: |allocation|::AllocationCollectOutcome = |allocation|::collect_allocation_findings(
+                10u64,
+                s_caller,
+                2u64,
+                true,
+                no_visits,
+                @alloc_sites[..],
+                1u64,
+                @empty_u64[..],
+                @empty_lits[..],
+                0u64,
+                @empty_lblocks[..],
+                0u64,
+                @empty_lops[..],
+                @empty_ledges[..],
+                @empty_largs[..],
+                @empty_u64[..],
+                0u64,
+                @claims[..],
+                1u64,
+                cfg,
+                @mutable pool[0u64..tight_len],
+                pool_used,
+                @mutable findings_out[..],
+                0u32
+            );
+            require_true(skipped_alloc.finding_count == 0u32 && skipped_alloc.text_pool_used == pool_used);
+
+            // Positive twin: full pool formats via cleanly and passes wire finding validation.
+            let ok_alloc: |allocation|::AllocationCollectOutcome = |allocation|::collect_allocation_findings(
+                10u64,
+                s_caller,
+                2u64,
+                true,
+                no_visits,
+                @alloc_sites[..],
+                1u64,
+                @empty_u64[..],
+                @empty_lits[..],
+                0u64,
+                @empty_lblocks[..],
+                0u64,
+                @empty_lops[..],
+                @empty_ledges[..],
+                @empty_largs[..],
+                @empty_u64[..],
+                0u64,
+                @claims[..],
+                1u64,
+                cfg,
+                @mutable pool[..],
+                pool_used,
+                @mutable findings_out[..],
+                0u32
+            );
+            require_true(ok_alloc.finding_count == 1u32 && findings_out[0u64].allocation.has_via && findings_out[0u64].allocation.lifetime == |model|::LIFETIME_CALL);
+            require_true(|wire|::validate_finding(findings_out[0u64], cfg, @pad_fields_out[..], @pad_orders_out[..]) == |wire|::WIRE_OK);
+        }
+    };
+
+    // 5. `compare_text_slices`, `text_slices_equal`, and `compare_evidence` reject out-of-bounds slices and preserve strict total order.
+    let oob_offset: |model|::TextSlice = |model|::TextSlice { offset: 999u32, length: 3u32 };
+    let oob_len: |model|::TextSlice = |model|::TextSlice { offset: s_abc.offset, length: 300u32 };
+    require_true(!|model|::text_slices_equal(@pool[..], oob_offset, @pool[..], s_abc));
+    require_true(!|model|::text_slices_equal(@pool[..], oob_offset, @pool[..], oob_offset));
+    require_true(!|model|::text_slices_equal(@pool[..], oob_len, @pool[..], s_abc));
+    require_true(|model|::compare_text_slices(@pool[..], oob_offset, @pool[..], s_abc) == |model|::ORDER_LESS);
+    require_true(|model|::compare_text_slices(@pool[..], s_abc, @pool[..], oob_offset) == |model|::ORDER_GREATER);
+    require_true(|model|::compare_text_slices(@pool[..], oob_len, @pool[..], s_abc) == |model|::ORDER_LESS);
+    require_true(|model|::compare_text_slices(@pool[..], s_abc, @pool[..], oob_len) == |model|::ORDER_GREATER);
+
+    mutable valid_sparse_f: |model|::Finding = |model|::Finding {
+        subject_id: 5u64,
+        subject: s_caller,
+        has_location: false,
+        location: |model|::empty_location(),
+        observation: |model|::CONFIDENCE_ESTABLISHED,
+        advice: |model|::CONFIDENCE_HEURISTIC,
+        rule: |model|::RULE_SPARSE,
+        padding: |model|::empty_padding_evidence(),
+        sparse: |model|::SparseEvidence {
+            element: 10u64,
+            name: s_rec,
+            cycle: 1u64,
+            element_size: 32u32,
+            accessed_bytes: 8u32,
+            fields_start: 0u32,
+            fields_count: 1u32
+        },
+        allocation: |model|::empty_allocation_evidence()
+    };
+    mutable oob_sparse_f: |model|::Finding = valid_sparse_f;
+    oob_sparse_f.sparse.fields_start = 5u32;
+    let one_sparse: [|model|::TextSlice; 1] = [s_f0];
+    require_true(|model|::compare_evidence(
+        @pool[..],
+        @pad_fields_out[..],
+        @pad_orders_out[..],
+        @one_sparse[..],
+        oob_sparse_f,
+        @pool[..],
+        @pad_fields_out[..],
+        @pad_orders_out[..],
+        @one_sparse[..],
+        valid_sparse_f
+    ) == |model|::ORDER_LESS);
+    require_true(!|model|::findings_equal(
+        @pool[..],
+        @pad_fields_out[..],
+        @pad_orders_out[..],
+        @one_sparse[..],
+        oob_sparse_f,
+        @pool[..],
+        @pad_fields_out[..],
+        @pad_orders_out[..],
+        @one_sparse[..],
+        valid_sparse_f
+    ));
+}

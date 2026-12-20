@@ -809,8 +809,8 @@ machine summarize_record_fields(
                                 true -> |ordering|::checked_add_u32(accessed_bytes, fsize.size),
                                 _ -> |ordering|::CheckedU32 { ok: false, value: 0u32 }
                             };
-                            let write_pos: u64 = (sparse_fields_used +% written_names) as u64;
-                            transition !summed.ok || write_pos >= sparse_fields_out.length {
+                            let write_pos: u64 = (sparse_fields_used as u64) + (written_names as u64);
+                            transition !summed.ok || written_names == 4294967295u32 || written_names >= 4294967295u32 - sparse_fields_used || write_pos >= sparse_fields_out.length {
                                 true -> SummarizeFieldsOutcome {
                                         ok: false,
                                         accessed_bytes: 0u32,
@@ -835,7 +835,7 @@ machine summarize_record_fields(
                                         skipped,
                                         sparse_fields_out,
                                         sparse_fields_used,
-                                        written_names +% 1u32
+                                        written_names + 1u32
                                     )
                                 }
                             }
@@ -972,7 +972,7 @@ machine process_single_access_group(
                                     let passes_threshold: bool = summarized.ok && summarized.skipped && summarized.accessed_bytes > 0u32 && summarized.accessed_bytes < elem_size.size
                                         && ((summarized.accessed_bytes as u64) *% 100u64) <= ((elem_size.size as u64) *% (config.max_access_percent as u64));
                                     let finding_slot: u64 = finding_count as u64;
-                                    transition !passes_threshold || finding_slot >= findings_out.length {
+                                    transition !passes_threshold || finding_slot >= findings_out.length || finding_count == 4294967295u32 {
                                         true -> unchanged,
                                         false -> {
                                             let site: DirectAccess = accesses[stepping.site_index];

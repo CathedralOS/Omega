@@ -569,88 +569,112 @@ public machine analyze_padding_module(
                         constrained_scratch,
                         0u64
                     );
-                    let pad_out: |layout|::PaddingCollectOutcome = match config.padding && built.record_count <= records_scratch.length {
+                    transition config.padding && !constrained_res.ok {
                         true ->
-                            |layout|::collect_padding_findings(
-                                declarations,
-                                field_specs,
-                                @records_scratch[..],
-                                built.record_count,
-                                @placements_scratch[..],
-                                @constrained_scratch[..],
-                                identity_count,
-                                config,
-                                placement_work,
-                                order_work,
-                                dp_work,
-                                findings_out,
-                                0u32,
-                                padding_fields_out,
-                                0u32,
-                                padding_orders_out,
-                                0u32,
-                                constrained_res.peak_scratch_bytes
-                            ),
-                        _ ->
-                            |layout|::PaddingCollectOutcome {
-                                finding_count: 0u32,
+                            AnalyzeOutcome {
+                                status: ANALYZE_ERR_CAPACITY,
+                                report: |model|::ReportHeader {
+                                    target: target_name,
+                                    config: config,
+                                    types: decl_count,
+                                    machines: total_machines,
+                                    cycles: 0u64,
+                                    has_source_lines: has_source_lines,
+                                    source_lines: source_lines,
+                                    duplicates: 0u64,
+                                    finding_count: 0u32
+                                },
+                                timings: times,
+                                text_pool_used: text_pool_used,
                                 padding_fields_used: 0u32,
                                 padding_orders_used: 0u32,
-                                peak_scratch_bytes: constrained_res.peak_scratch_bytes
+                                sparse_fields_used: 0u32
+                            },
+                        false -> {
+                            let pad_out: |layout|::PaddingCollectOutcome = match config.padding && built.record_count <= records_scratch.length {
+                                true ->
+                                    |layout|::collect_padding_findings(
+                                        declarations,
+                                        field_specs,
+                                        @records_scratch[..],
+                                        built.record_count,
+                                        @placements_scratch[..],
+                                        @constrained_scratch[..],
+                                        identity_count,
+                                        config,
+                                        placement_work,
+                                        order_work,
+                                        dp_work,
+                                        findings_out,
+                                        0u32,
+                                        padding_fields_out,
+                                        0u32,
+                                        padding_orders_out,
+                                        0u32,
+                                        constrained_res.peak_scratch_bytes
+                                    ),
+                                _ ->
+                                    |layout|::PaddingCollectOutcome {
+                                        finding_count: 0u32,
+                                        padding_fields_used: 0u32,
+                                        padding_orders_used: 0u32,
+                                        peak_scratch_bytes: constrained_res.peak_scratch_bytes
+                                    }
+                            };
+                            times.padding = |timings|::stage_record_measurement(times.padding, timed && config.padding, 1u64, pad_out.peak_scratch_bytes);
+                            let before_count: u64 = pad_out.finding_count as u64;
+                            let after_count: u64 = match before_count <= findings_out.length {
+                                true -> {
+                                    sort_findings_display_order(
+                                        text_pool,
+                                        @padding_fields_out[..],
+                                        @padding_orders_out[..],
+                                        sparse_fields_out,
+                                        findings_out,
+                                        0u64,
+                                        before_count
+                                    );
+                                    dedup_sorted_findings(
+                                        text_pool,
+                                        @padding_fields_out[..],
+                                        @padding_orders_out[..],
+                                        sparse_fields_out,
+                                        declarations,
+                                        decl_count,
+                                        unique_source_paths,
+                                        unique_path_count,
+                                        machine_metas,
+                                        machine_meta_count,
+                                        findings_out,
+                                        0u64,
+                                        0u64,
+                                        before_count
+                                    )
+                                },
+                                _ -> 0u64
+                            };
+                            times.report = |timings|::stage_record_measurement(times.report, timed, 1u64, 0u64);
+                            let removed_duplicates: u64 = before_count - after_count;
+                            AnalyzeOutcome {
+                                status: ANALYZE_OK,
+                                report: |model|::ReportHeader {
+                                    target: target_name,
+                                    config: config,
+                                    types: decl_count,
+                                    machines: total_machines,
+                                    cycles: 0u64,
+                                    has_source_lines: has_source_lines,
+                                    source_lines: source_lines,
+                                    duplicates: removed_duplicates,
+                                    finding_count: after_count as u32
+                                },
+                                timings: times,
+                                text_pool_used: text_pool_used,
+                                padding_fields_used: pad_out.padding_fields_used,
+                                padding_orders_used: pad_out.padding_orders_used,
+                                sparse_fields_used: 0u32
                             }
-                    };
-                    times.padding = |timings|::stage_record_measurement(times.padding, timed && config.padding, 1u64, pad_out.peak_scratch_bytes);
-                    let before_count: u64 = pad_out.finding_count as u64;
-                    let after_count: u64 = match before_count <= findings_out.length {
-                        true -> {
-                            sort_findings_display_order(
-                                text_pool,
-                                @padding_fields_out[..],
-                                @padding_orders_out[..],
-                                sparse_fields_out,
-                                findings_out,
-                                0u64,
-                                before_count
-                            );
-                            dedup_sorted_findings(
-                                text_pool,
-                                @padding_fields_out[..],
-                                @padding_orders_out[..],
-                                sparse_fields_out,
-                                declarations,
-                                decl_count,
-                                unique_source_paths,
-                                unique_path_count,
-                                machine_metas,
-                                machine_meta_count,
-                                findings_out,
-                                0u64,
-                                0u64,
-                                before_count
-                            )
-                        },
-                        _ -> 0u64
-                    };
-                    times.report = |timings|::stage_record_measurement(times.report, timed, 1u64, 0u64);
-                    let removed_duplicates: u64 = before_count - after_count;
-                    AnalyzeOutcome {
-                        status: ANALYZE_OK,
-                        report: |model|::ReportHeader {
-                            target: target_name,
-                            config: config,
-                            types: decl_count,
-                            machines: total_machines,
-                            cycles: 0u64,
-                            has_source_lines: has_source_lines,
-                            source_lines: source_lines,
-                            duplicates: removed_duplicates,
-                            finding_count: after_count as u32
-                        },
-                        timings: times,
-                        text_pool_used: text_pool_used,
-                        padding_fields_used: pad_out.padding_fields_used,
-                        padding_orders_used: pad_out.padding_orders_used,
-                        sparse_fields_used: 0u32
+                        }
                     }
                 }
             }
