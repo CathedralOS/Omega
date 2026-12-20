@@ -1,0 +1,10 @@
+machine take(start: u32, count: u32) -> u32
+    requires (start as u64) <= 64u64 && (count as u64) <= 64u64 - (start as u64)
+{
+    count
+}
+
+public machine main() -> u8 {
+    let excess: u32 = take(23u32, 42u32);
+    42u8
+}

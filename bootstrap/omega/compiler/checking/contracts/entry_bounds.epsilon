@@ -402,6 +402,13 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         transition self.parser.expressions[row.right].kind {
             OmegaExpressionKind::Integer -> widened_literal_lhs(row, cast, target, tw, 0)
             OmegaExpressionKind::Path -> widened_literal_lhs(row, cast, target, tw, 1)
+            OmegaExpressionKind::Binary -> widened_difference(row, self.parser.binary_expressions[self.parser.expressions[row.right].payload0])
+            _ -> unsupported()
+        }
+    }
+    machine widened_difference(row: OmegaBinaryExpressionSyntax, difference: OmegaBinaryExpressionSyntax) {
+        transition difference.operator {
+            OmegaBinaryOperatorKind::Subtract -> self.decode_sum_bound(source, state_index, row)
             _ -> unsupported()
         }
     }

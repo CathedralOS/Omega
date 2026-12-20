@@ -1,0 +1,9 @@
+machine take(start: u32, count: u8) -> u8
+    requires (start as u64) <= 64u64 && (count as u64) < 64u64 - (start as u64)
+{
+    count
+}
+
+public machine main() -> u8 {
+    take(22u32, 42u8)
+}

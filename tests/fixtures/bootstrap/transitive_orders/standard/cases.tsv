@@ -1943,3 +1943,8 @@ pr309_const_sum_offset_and_nonzero_ok	exit	42
 pr309_const_sum_too_large_bad	refuse	2	0	ensures result <= 15u64
 pr309_offset_ceiling_too_tight_bad	refuse	2	0	ensures result <= 16u64
 pr309_nonzero_may_be_zero_bad	refuse	2	0	ensures result != 0u32
+widened-difference	exit	42
+widened-difference-overrun	refuse	2	0	take(23u32, 42u32)
+widened-difference-strict	refuse	2	0	take(22u32, 42u8)
+widened-difference-narrowing	refuse	2	0	<= 64u64 - (start as u64)
+widened-difference-sibling	refuse	2	0	<= 64u64 - (start as u64)

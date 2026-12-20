@@ -759,8 +759,51 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
     machine formals(strict: i32, left: i32, right: i32, limit: i32) {
         transition self.parser.expressions[left].kind {
             OmegaExpressionKind::Path -> right_formal(strict, left, right, limit)
+            OmegaExpressionKind::Cast -> widened_subtrahend(strict, left, right, limit)
             OmegaExpressionKind::Integer -> slice_addends(strict, left, right, limit)
             _ -> unsupported()
+        }
+    }
+    // For count as u64 <= capacity - start as u64, prove the subtraction
+    // from an earlier interval on start before retaining the sum ceiling.
+    // Entry decoding has not yet published this state's final bound_count.
+    machine widened_subtrahend(strict: i32, left: i32, right: i32, limit: i32) {
+        transition self.parser.expressions[right].kind {
+            OmegaExpressionKind::Cast -> widened_pair(strict,
+                self.u64_index_parameter(source, state, 0, left),
+                self.u64_index_parameter(source, state, 0, right), limit)
+            _ -> unsupported()
+        }
+    }
+    machine widened_pair(strict: i32, left: i32, right: i32, limit: i32) {
+        transition (strict < 2) && (self.bound_total < 16384) && (left >= 0) && (right >= 0) &&
+            (omega_unsigned_width(self.parameter_types[left]) > 0) &&
+            (omega_unsigned_width(self.parameter_types[left]) < 64) &&
+            (omega_unsigned_width(self.parameter_types[right]) > 0) &&
+            (omega_unsigned_width(self.parameter_types[right]) < 64) &&
+            (self.resolve_exit_const_word(source, state, limit, 64) == 1) &&
+            ((strict == 0) || (self.literal_value != 0) || (self.literal_high != 0)) {
+            true -> prior_capacity(strict, left, right, self.literal_value, self.literal_high, self.bound_first[state])
+            _ -> unsupported()
+        }
+    }
+    machine prior_capacity(strict: i32, left: i32, right: i32, low: i32, high: i32, index: i32) {
+        transition index < self.bound_total {
+            true -> capacity_bound(strict, left, right, low, high, index, self.entry_bounds[index])
+            _ -> unsupported()
+        }
+    }
+    machine capacity_bound(strict: i32, left: i32, right: i32, low: i32, high: i32, index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::Interval -> capacity_interval(strict, left, right, low, high, index, bound)
+            _ -> prior_capacity(strict, left, right, low, high, index + 1)
+        }
+    }
+    machine capacity_interval(strict: i32, left: i32, right: i32, low: i32, high: i32, index: i32, bound: OmegaEntryBound) {
+        transition (bound.root == right) && (bound.offset == 0) && (bound.field < 0) &&
+            (bound.maximum >= 0) && (omega_word_at_most(bound.maximum, 0, low, high) == 1) {
+            true -> retain_strict(strict, left, 0, -1, right, 0, -1, low, high)
+            _ -> prior_capacity(strict, left, right, low, high, index + 1)
         }
     }
     machine right_formal(strict: i32, left: i32, right: i32, limit: i32) {
