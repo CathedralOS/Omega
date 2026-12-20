@@ -1,11 +1,11 @@
-// Canonical Terminal artifact envelope (PSIART v3/v4). The wire package owns the manifest.
+// Canonical Terminal artifact envelope (PSIART v4). The wire package owns the manifest.
 
 use {wire}/codec_bytes.omg as cb;
 use {wire}/cursor.omg as cur;
 use publication/closed_module.omg as cm;
 
-public const ARTIFACT_FORMAT_MARKER: u16 = 3u16;
-public const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = 4u16;
+public const ARTIFACT_FORMAT_MARKER: u16 = 4u16;
+public const PUBLISHED_ARTIFACT_FORMAT_MARKER: u16 = ARTIFACT_FORMAT_MARKER;
 
 public const ENV_OK: u8 = 0u8;
 public const ENV_INVALID_MAGIC: u8 = 1u8;
@@ -122,10 +122,7 @@ public machine envelope_encoded_len(
         true -> 9u64,
         _ -> 1u64
     };
-    let pub_header: u64 = match has_publication {
-        true -> 8u64,
-        _ -> 0u64
-    };
+    let pub_header: u64 = 8u64;
     let dlen: u64 = match has_debug {
         true -> debug_len,
         _ -> 0u64
@@ -194,11 +191,7 @@ public machine envelope_encode(
     match w0.ok {
         false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
         _ -> {
-            let marker: u16 = match has_publication {
-                true -> PUBLISHED_ARTIFACT_FORMAT_MARKER,
-                _ -> ARTIFACT_FORMAT_MARKER
-            };
-            let w1: |cb|::WriteResult = |cb|::write_u16(out, w0.next_pos, marker);
+            let w1: |cb|::WriteResult = |cb|::write_u16(out, w0.next_pos, ARTIFACT_FORMAT_MARKER);
             match w1.ok {
                 false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
                 _ -> {
@@ -253,7 +246,7 @@ public machine envelope_encode(
             _ -> {
                 let w_pub: |cb|::WriteResult = match has_publication {
                     true -> |cb|::write_u64(out, w_dbg.next_pos, publication_bytes.length),
-                    _ -> w_dbg
+                    false -> |cb|::write_u64(out, w_dbg.next_pos, 0u64)
                 };
                 match w_pub.ok {
                     false -> EnvelopeEncodeResult { status: ENV_BUFFER_TOO_SMALL, written: 0u64 },
@@ -341,7 +334,7 @@ public machine envelope_decode_within(
             true -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct)),
             _ -> {
                 let marker: u16 = marker_res.value;
-                match marker != ARTIFACT_FORMAT_MARKER && marker != PUBLISHED_ARTIFACT_FORMAT_MARKER {
+                match marker != ARTIFACT_FORMAT_MARKER {
                     true ->
                         EnvelopeDecodeResult {
                             status: ENV_UNSUPPORTED_FORMAT_MARKER,
@@ -412,15 +405,11 @@ public machine envelope_decode_within(
         has_debug: bool,
         dbg_len: u64
     ) -> EnvelopeDecodeResult {
-        match marker == PUBLISHED_ARTIFACT_FORMAT_MARKER {
-            true -> {
-                let pub_len_res: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-                match pub_len_res.ok {
-                    true -> take_sections(encoded, cursor, acct, marker, sem_len, opt_len, has_debug, dbg_len, true, pub_len_res.value),
-                    _ -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct))
-                }
-            },
-            _ -> take_sections(encoded, cursor, acct, marker, sem_len, opt_len, has_debug, dbg_len, false, 0u64)
+        let publication_length: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
+        match publication_length.ok {
+            true ->
+                take_sections(encoded, cursor, acct, marker, sem_len, opt_len, has_debug, dbg_len, publication_length.value != 0u64, publication_length.value),
+            false -> decode_err(ENV_UNEXPECTED_END, snap_acct(acct))
         }
     }
 

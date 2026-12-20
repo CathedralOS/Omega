@@ -1,5 +1,5 @@
 // Close the checked declarations, full module catalog, and proof-sealed
-// obligation sites of a published or unpublished PSIART v3/v4 artifact.
+// obligation sites of a published or unpublished PSIART v4 artifact.
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/callable_catalog.omg as callables;
@@ -39,7 +39,7 @@ public data ModuleSummary [copy] {
 }
 
 // Module inspection has already checked the semantic and optimization
-// identities. Neither v3 nor v4 carries an installation section. Debug
+// identities. Version 4 does not carry an installation section. Debug
 // maps remain outside the inspected subset. Only success sets out.
 public machine derive_manifest(
     bytes: @[u8],

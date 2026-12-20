@@ -8,6 +8,7 @@
 //   buffer too small, and `stage_trust.md` explicit host trust / ABI / semantic / digest gates.
 
 use {wire}/codec_bytes.omg as cb;
+use {wire}/record_views.omg as views;
 use {wire}/hashes/digest_encoder.omg as de;
 use {wire}/hashes/sha256.omg;
 use loading_and_sections.omg as loading;
@@ -243,7 +244,7 @@ public machine test_modular_container_loads_in_o_summary_size()
         @bufs.section_buf[0u64..summary_len],
         @mutable bufs.container_buf[..]
     );
-    require_true(framed.ok && framed.next_pos == 48u64 + 4096u64 + summary_len && framed.next_pos <= 6144u64);
+    require_true(framed.ok && framed.next_pos == 27u64 + 4096u64 + summary_len && framed.next_pos <= 6144u64);
 
     // Budget is strictly smaller than Section 5 (4096 B), proving O(summary size) loading
     // without touching or decoding Section 5 machine bodies.
@@ -260,6 +261,18 @@ public machine test_modular_container_loads_in_o_summary_size()
     require_true(loaded.status == |sec6|::SUMMARY_OK);
     require_true(tight_work.used == summary_len);
     require_true(loaded.machines_written == 2u64 && loaded.header.package_id == 99u64);
+
+    mutable standalone_work: |loading|::LoadAccount = |loading|::LoadAccount { limit: summary_len, used: 0u64 };
+    let standalone: |sec6|::InterfaceSummaryDecodeResult = |sec6|::load_psi_interface_summary(
+        @bufs.section_buf[0u64..summary_len],
+        @mutable bufs.digest_enc,
+        @mutable bufs.sha_hasher,
+        @mutable standalone_work,
+        @mutable bufs.machines_out[..],
+        @mutable bufs.decls_out[..],
+        @mutable bufs.types_out[..]
+    );
+    require_true(standalone.status == |sec6|::SUMMARY_OK && standalone.header.package_id == 99u64 && standalone_work.used == summary_len);
 
     // A budget 1 unit smaller than `summary_len` must refuse cleanly with WORK_EXHAUSTED.
     mutable starved_work: |loading|::LoadAccount = |loading|::LoadAccount { limit: summary_len - 1u64, used: 0u64 };
@@ -635,4 +648,83 @@ public machine test_aligned_machine_summaries_roundtrip_and_refusals()
         @mutable bufs.machines_out[..]
     );
     require_true(bad_trunc.status == |sec6|::SUMMARY_ERR_TRUNCATED);
+}
+
+public machine test_modular_framing_matches_required_summary_wire()
+    satisfies InterfaceSummaryTests::run
+    crashes? Trap {
+    // The Rust packer treats the module as opaque, even if it is not decodable.
+    let expected: [u8; 36] = [
+        80u8,
+        83u8,
+        73u8,
+        77u8,
+        79u8,
+        68u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        1u8,
+        8u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        80u8,
+        83u8,
+        73u8,
+        83u8,
+        85u8,
+        77u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        99u8
+    ];
+    mutable encoded: [u8; 36];
+    let written: |cb|::WriteResult = |sec6|::encode_modular_psi_container(@expected[35u64..36u64], @expected[19u64..27u64], @mutable encoded[..]);
+    require_true(written.ok && written.next_pos == 36u64);
+    require_true(|views|::view_bytes_equal(@encoded[..], |views|::FieldSpan { offset: 0u64, length: 36u64 }, @expected[..]));
+    let summary: |sec6|::SectionSpanResult = |sec6|::locate_section_in_container(@encoded[..], |sec6|::SECTION_ID_INTERFACE_SUMMARY);
+    let body: |sec6|::SectionSpanResult = |sec6|::locate_section_in_container(@encoded[..], |sec6|::SECTION_ID_MACHINE_BODIES);
+    require_true(summary.status == |sec6|::SUMMARY_OK && summary.offset == 19u64 && summary.length == 8u64);
+    require_true(body.status == |sec6|::SUMMARY_OK && body.offset == 35u64 && body.length == 1u64);
+
+    // A valid summary cannot hide malformed framing, or vice versa.
+    require_frame_error(@encoded[0u64..34u64], |sec6|::SUMMARY_ERR_TRUNCATED);
+    require_frame_error(@encoded[0u64..35u64], |sec6|::SUMMARY_ERR_TRUNCATED);
+    encoded[27] = 0u8;
+    require_frame_error(@encoded[..], |sec6|::SUMMARY_ERR_TRAILING_BYTES);
+    encoded[27] = 1u8;
+    encoded[19] = 0u8;
+    require_frame_error(@encoded[..], |sec6|::SUMMARY_ERR_INVALID_MAGIC);
+    encoded[19] = 80u8;
+    encoded[18] = 255u8;
+    require_frame_error(@encoded[..], |sec6|::SUMMARY_ERR_TRUNCATED);
+    encoded[18] = 0u8;
+    encoded[10] = 0u8;
+    require_frame_error(@encoded[..], |sec6|::SUMMARY_ERR_INVALID_RECORD);
+    encoded[10] = 2u8;
+    require_frame_error(@encoded[..], |sec6|::SUMMARY_ERR_INVALID_RECORD);
+}
+
+machine require_frame_error(
+    bytes: @[u8],
+    expected: u8
+)
+    crashes? Trap {
+    let summary: |sec6|::SectionSpanResult = |sec6|::locate_section_in_container(bytes, |sec6|::SECTION_ID_INTERFACE_SUMMARY);
+    let body: |sec6|::SectionSpanResult = |sec6|::locate_section_in_container(bytes, |sec6|::SECTION_ID_MACHINE_BODIES);
+    require_true(summary.status == expected && body.status == expected);
 }
