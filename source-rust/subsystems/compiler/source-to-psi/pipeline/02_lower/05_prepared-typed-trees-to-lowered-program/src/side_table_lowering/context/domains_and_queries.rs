@@ -1741,4 +1741,67 @@ impl<'a> SideTableContext<'a> {
             .and_then(|source| self.enclosing_machine_parameters(source))
             .unwrap_or(decl.type_parameters)
     }
+
+    pub(crate) fn generic_param_spec_index(
+        &self,
+        machine_id: Option<MachineId>,
+        row: typed_trees::side_table::TypeRow,
+        spec_type_args_len: usize,
+    ) -> usize {
+        let find_trailing =
+            |span: arena::HandleSpan<syntax_trees::item::TypeParameter>| -> Option<usize> {
+                let params = self.syntax.items.type_parameters(span);
+                if params.is_empty() || spec_type_args_len < params.len() {
+                    return None;
+                }
+                let own_pos = params.iter().position(|param| {
+                    self.resolved
+                        .parameter_symbol(param.name.source_span())
+                        .is_some_and(|sym| sym.raw() == row.data_first)
+                })?;
+                Some(spec_type_args_len - params.len() + own_pos)
+            };
+        if let Some(span) = self.active_type_parameters
+            && let Some(index) = find_trailing(span)
+        {
+            return index;
+        }
+        if let Some(machine_id) = machine_id
+            && let Some(plan) = self
+                .machine_plans
+                .iter()
+                .find(|plan| plan.machine_id == machine_id)
+        {
+            if let Some(decl) = self.machine_decl(plan.source)
+                && let Some(index) = find_trailing(decl.type_parameters)
+            {
+                return index;
+            }
+            let enclosing_span = match plan.source {
+                MachineSource::TraitDefault { index, .. } => self
+                    .defaults
+                    .get(index)
+                    .and_then(|default| match self.syntax.items.item(default.trait_item) {
+                        Item::Trait(def) if !def.type_parameters.is_empty() => {
+                            Some(def.type_parameters)
+                        }
+                        _ => None,
+                    })
+                    .or_else(|| self.enclosing_machine_parameters(plan.source)),
+                _ => self.enclosing_machine_parameters(plan.source),
+            };
+            if let Some(span) = enclosing_span {
+                let params = self.syntax.items.type_parameters(span);
+                if let Some(pos) = params.iter().position(|param| {
+                    self.resolved
+                        .parameter_symbol(param.name.source_span())
+                        .is_some_and(|sym| sym.raw() == row.data_first)
+                }) && pos < spec_type_args_len
+                {
+                    return pos;
+                }
+            }
+        }
+        row.data_second as usize
+    }
 }

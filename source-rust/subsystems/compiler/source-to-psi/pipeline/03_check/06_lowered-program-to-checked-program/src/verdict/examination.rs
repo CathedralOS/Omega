@@ -826,17 +826,44 @@ pub(super) fn conclude(
         }
     }
     if !unproved.is_empty() {
+        let mut violations = Vec::new();
+        if let Err(refused) = crate::static_contracts::publish(&mut elaboration) {
+            let located = Roster::of(&elaboration).locate(refused);
+            match located.reason {
+                RefusalReason::Violation | RefusalReason::Unproved(_) => {
+                    let machine = match located.site {
+                        terminal_check_tables::RefusalSite::Machine(machine, _) => machine,
+                        terminal_check_tables::RefusalSite::Declaration(_)
+                        | terminal_check_tables::RefusalSite::Program => {
+                            MachineId::new(1).expect("nonzero machine id")
+                        }
+                    };
+                    violations.push(super::diagnostics::RuleViolation {
+                        machine,
+                        site: located.source_span,
+                        statement: located.detail,
+                    });
+                }
+                RefusalReason::Unsupported
+                | RefusalReason::Unestablished
+                | RefusalReason::NotConserved
+                | RefusalReason::Conflict
+                | RefusalReason::ConflictingLoan(_)
+                | RefusalReason::ForeignIdentity
+                | RefusalReason::ExceededCeiling(_) => further.push(located),
+            }
+        }
         // Classify after dropping restated clauses: a published clause fails as
         // `ReturnDoesNotEstablish` even when its return goal lacked a rule, so
         // keeping it would wrongly turn `Incomplete` into `Reject`.
         let unproved = without_restated_clauses(unproved);
         return Ok(
-            if unproved.iter().all(|entry| entry.cause.is_incomplete()) {
+            if violations.is_empty() && unproved.iter().all(|entry| entry.cause.is_incomplete()) {
                 RouteVerdict::Incomplete(unproved)
             } else {
                 RouteVerdict::Rejected {
                     formations: Vec::new(),
-                    violations: Vec::new(),
+                    violations,
                     unproved,
                     unestablished: Vec::new(),
                     conflicts: Vec::new(),

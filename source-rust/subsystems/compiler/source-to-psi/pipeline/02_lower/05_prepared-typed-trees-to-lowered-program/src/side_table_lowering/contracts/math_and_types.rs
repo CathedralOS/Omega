@@ -1101,11 +1101,45 @@ pub(super) fn resolve_type_expr_to_type_id(
 ) -> Option<(TypeId, bool)> {
     match context.syntax.expressions.expression(expr_handle) {
         ExpressionNode::TypeExpression(type_ref) => {
-            let raw = context.type_reference_type(*type_ref)?;
-            Some((
-                substitute_generic_param_type(context, raw, scope.spec_type_args),
-                true,
-            ))
+            if let Some(raw) = context.type_reference_type(*type_ref) {
+                return Some((
+                    substitute_generic_param_type(context, raw, scope.spec_type_args),
+                    true,
+                ));
+            }
+            let peeled = match context.syntax.type_references.type_reference(*type_ref) {
+                syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => *base_type,
+                _ => *type_ref,
+            };
+            if let Some(raw) = context.type_reference_type(peeled) {
+                return Some((
+                    substitute_generic_param_type(context, raw, scope.spec_type_args),
+                    true,
+                ));
+            }
+            if let syntax_trees::types::TypeReferenceNode::Named(ident) =
+                context.syntax.type_references.type_reference(peeled)
+            {
+                let prim = match ident.as_str(context.syntax) {
+                    "bool" => Some(TypeId::BOOL),
+                    "i8" => Some(TypeId::I8),
+                    "i16" => Some(TypeId::I16),
+                    "i32" => Some(TypeId::I32),
+                    "i64" => Some(TypeId::I64),
+                    "u8" => Some(TypeId::U8),
+                    "u16" => Some(TypeId::U16),
+                    "u32" => Some(TypeId::U32),
+                    "u64" => Some(TypeId::U64),
+                    "f32" => Some(TypeId::F32),
+                    "f64" => Some(TypeId::F64),
+                    "address" => Some(TypeId::ADDRESS),
+                    _ => None,
+                };
+                if let Some(ty) = prim {
+                    return Some((ty, true));
+                }
+            }
+            None
         }
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);

@@ -1221,13 +1221,7 @@ pub(crate) fn prepare_discharge_collecting<'l>(
     if law_instances.len() > 1 && !law_instances.is_sorted() {
         law_instances.sort_unstable();
     }
-    if !law_instances.is_empty()
-        || scope
-            .source()
-            .static_conformances
-            .iter()
-            .any(|question| question.provider.is_none())
-    {
+    if !law_instances.is_empty() {
         static_contracts::admit(scope.source())?;
     }
     // Each machine that is the theorem of a proved law, with that law, in

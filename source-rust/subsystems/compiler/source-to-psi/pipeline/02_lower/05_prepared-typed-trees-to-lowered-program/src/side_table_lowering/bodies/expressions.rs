@@ -1520,40 +1520,47 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Some(ValueType::Record(expr_id, _, _)),
                         Some(ValueType::Record(expected_id, exp_qual, exp_mult)),
                     ) if expr_id != expected_id
-                        && (self.context.records.get(expr_id).is_some_and(|expr_rec| {
-                            self.context
-                                .records
-                                .get(expected_id)
-                                .is_some_and(|exp_rec| {
-                                    exp_rec
-                                        .identity
-                                        .strip_prefix(expr_rec.identity.as_str())
-                                        .is_some_and(|rest| rest.starts_with("[qual:"))
-                                })
-                        }) || (!literal.application_type.is_valid()
-                            && (self
-                                .context
-                                .record_metadata_for(expr_id)
-                                .and_then(|meta| meta.owner)
-                                .is_some_and(|owner| {
-                                    self.context
-                                        .record_metadata_for(expected_id)
-                                        .and_then(|meta| meta.owner)
-                                        == Some(owner)
-                                })
-                                || self
-                                    .context
-                                    .trait_name_for_record(expr_id)
-                                    .and_then(|expr_trait| {
-                                        let exp_trait =
-                                            self.context.trait_name_for_record(expected_id)?;
-                                        let expr_base =
-                                            expr_trait.split('<').next().unwrap_or(expr_trait);
-                                        let exp_base =
-                                            exp_trait.split('<').next().unwrap_or(exp_trait);
-                                        (expr_base == exp_base).then_some(())
+                        && (self
+                            .context
+                            .qualified_record_bases
+                            .contains(&(expr_id, expected_id))
+                            || self.context.records.get(expr_id).is_some_and(|expr_rec| {
+                                self.context
+                                    .records
+                                    .get(expected_id)
+                                    .is_some_and(|exp_rec| {
+                                        exp_rec
+                                            .identity
+                                            .strip_prefix(expr_rec.identity.as_str())
+                                            .is_some_and(|rest| {
+                                                rest.starts_with('[') && rest.ends_with(']')
+                                            })
                                     })
-                                    .is_some()))) =>
+                            })
+                            || (!literal.application_type.is_valid()
+                                && (self
+                                    .context
+                                    .record_metadata_for(expr_id)
+                                    .and_then(|meta| meta.owner)
+                                    .is_some_and(|owner| {
+                                        self.context
+                                            .record_metadata_for(expected_id)
+                                            .and_then(|meta| meta.owner)
+                                            == Some(owner)
+                                    })
+                                    || self
+                                        .context
+                                        .trait_name_for_record(expr_id)
+                                        .and_then(|expr_trait| {
+                                            let exp_trait =
+                                                self.context.trait_name_for_record(expected_id)?;
+                                            let expr_base =
+                                                expr_trait.split('<').next().unwrap_or(expr_trait);
+                                            let exp_base =
+                                                exp_trait.split('<').next().unwrap_or(exp_trait);
+                                            (expr_base == exp_base).then_some(())
+                                        })
+                                        .is_some()))) =>
                     {
                         Some(ValueType::Record(expected_id, exp_qual, exp_mult))
                     }

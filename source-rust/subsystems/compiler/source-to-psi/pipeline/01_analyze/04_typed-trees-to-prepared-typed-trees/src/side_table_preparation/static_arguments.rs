@@ -669,17 +669,41 @@ pub(super) fn substitute_type_id(
     typed: &TypedSideTable,
     spec_args: &[u32],
 ) -> u32 {
+    substitute_type_id_with_params(type_id, None, typed, &[], spec_args)
+}
+
+/// Like `substitute_type_id`, resolving `GenericParam` symbols against
+/// `caller_type_params` (enclosing parameters followed by own parameters) when
+/// present so shadowed nested parameters bind to their own trailing slot.
+pub(super) fn substitute_type_id_with_params(
+    type_id: TypeId,
+    resolved: Option<&ResolvedSideTable>,
+    typed: &TypedSideTable,
+    caller_type_params: &[syntax_trees::item::TypeParameter],
+    spec_args: &[u32],
+) -> u32 {
     let Some(row) = typed.type_pool.row(type_id) else {
         return type_id.raw();
     };
     match row.kind {
         TypeKind::GenericParam => {
-            let ordinal = row
-                .data_first
-                .checked_sub(1)
-                .filter(|&ord| (ord as usize) < spec_args.len() && row.data_second == 0)
-                .unwrap_or(row.data_second);
-            if let Some(&concrete_type_id) = spec_args.get(ordinal as usize)
+            let symbol_ordinal = resolved.and_then(|resolved| {
+                if caller_type_params.len() != spec_args.len() {
+                    return None;
+                }
+                caller_type_params.iter().rposition(|param| {
+                    resolved
+                        .parameter_symbol(param.name.source_span())
+                        .is_some_and(|sym| sym.raw() == row.data_first)
+                })
+            });
+            let ordinal = symbol_ordinal.unwrap_or_else(|| {
+                row.data_first
+                    .checked_sub(1)
+                    .filter(|&ord| (ord as usize) < spec_args.len() && row.data_second == 0)
+                    .unwrap_or(row.data_second) as usize
+            });
+            if let Some(&concrete_type_id) = spec_args.get(ordinal)
                 && concrete_type_id != NONE_SENTINEL
                 && (concrete_type_id & 0xC000_0000) == 0
             {
@@ -691,7 +715,13 @@ pub(super) fn substitute_type_id(
             let Some(inner_id) = TypeId::new(row.data_first) else {
                 return type_id.raw();
             };
-            let substituted_inner = substitute_type_id(inner_id, typed, spec_args);
+            let substituted_inner = substitute_type_id_with_params(
+                inner_id,
+                resolved,
+                typed,
+                caller_type_params,
+                spec_args,
+            );
             if substituted_inner == row.data_first {
                 return type_id.raw();
             }
@@ -727,6 +757,185 @@ pub(super) fn substitute_type_id(
 
 /// Structurally infers an omitted static type or const-extent argument for `param_index`
 /// by unifying the callee's formal parameter `TypeReference`s against the call's actual
+pub(super) fn expression_declared_type_ref(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    caller_machine: &Machine,
+    expr_handle: ExpressionHandle,
+) -> Option<TypeReferenceHandle> {
+    match syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Call(_) => {
+            let slot = dense_index.expression_slot(expr_handle)?;
+            let sym = typed
+                .call_target_for_expression(slot)
+                .or_else(|| resolved_expression_symbol_by_slot(resolved, slot))?;
+            let tmpl = index.machine_by_symbol(sym)?;
+            let callee = index.machine_syntax(syntax, tmpl)?;
+            let first_state = *syntax.items.state_handles(callee.states).first()?;
+            let ret = syntax.items.state(first_state).return_type;
+            ret.is_valid().then_some(ret)
+        }
+        ExpressionNode::Name {
+            members,
+            application: None,
+        } => {
+            let [ident] = syntax.expressions.identifier_path_members(*members) else {
+                return None;
+            };
+            let name = ident.as_str(syntax);
+            for &state_h in syntax.items.state_handles(caller_machine.states) {
+                let state = syntax.items.state(state_h);
+                for &param_h in syntax.items.state_parameters(state.parameters) {
+                    let param = syntax.items.state_parameter(param_h);
+                    if param.name.as_str(syntax) == name && param.type_reference.is_valid() {
+                        return Some(param.type_reference);
+                    }
+                }
+                for &stmt_h in syntax.items.statements(state.statements) {
+                    if let syntax_trees::statement::StatementNode::LocalData(local) =
+                        syntax.statements.statement(stmt_h)
+                        && local.name.as_str(syntax) == name
+                        && local.type_reference.is_valid()
+                    {
+                        return Some(local.type_reference);
+                    }
+                }
+            }
+            None
+        }
+        ExpressionNode::Cast(cast) => cast.target_type.is_valid().then_some(cast.target_type),
+        ExpressionNode::Match(_)
+        | ExpressionNode::Block(_)
+        | ExpressionNode::SavedSubject(_)
+        | ExpressionNode::ArrayLiteral(_)
+        | ExpressionNode::Atomic(_)
+        | ExpressionNode::Binary(_)
+        | ExpressionNode::Boolean(_)
+        | ExpressionNode::Float(_)
+        | ExpressionNode::UndeterminedNaN(_)
+        | ExpressionNode::Indexed(_)
+        | ExpressionNode::Integer(_)
+        | ExpressionNode::Membership(_)
+        | ExpressionNode::Member(_)
+        | ExpressionNode::Borrow(_)
+        | ExpressionNode::Name {
+            application: Some(_),
+            ..
+        }
+        | ExpressionNode::Range(_)
+        | ExpressionNode::RequirementBinding(_)
+        | ExpressionNode::StructLiteral(_)
+        | ExpressionNode::String(_)
+        | ExpressionNode::Unary(_)
+        | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::ZeroValue(_) => None,
+    }
+}
+
+pub(super) fn infer_domain_const_index_from_call(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+    caller_machine: &Machine,
+    callee_machine: &Machine,
+    param_index: usize,
+    arg_handles: &[ExpressionHandle],
+) -> Option<u32> {
+    let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
+    let target_param = callee_type_params.get(param_index)?;
+    if !matches!(target_param.kind, TypeParameterKind::Const { .. }) {
+        return None;
+    }
+    let target_param_name = target_param.name.as_str(syntax);
+    let first_state_handle = *syntax.items.state_handles(callee_machine.states).first()?;
+    let first_state = syntax.items.state(first_state_handle);
+    let formal_params = syntax.items.state_parameters(first_state.parameters);
+
+    for (&formal_handle, &arg_expr) in formal_params.iter().zip(arg_handles.iter()) {
+        let formal = syntax.items.state_parameter(formal_handle);
+        if !formal.type_reference.is_valid() {
+            continue;
+        }
+        let TypeReferenceNode::Constrained {
+            constraints: formal_constraints,
+            ..
+        } = syntax.type_references.type_reference(formal.type_reference)
+        else {
+            continue;
+        };
+        let Some(arg_type_ref) = expression_declared_type_ref(
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            index,
+            caller_machine,
+            arg_expr,
+        ) else {
+            continue;
+        };
+        let TypeReferenceNode::Constrained {
+            constraints: actual_constraints,
+            ..
+        } = syntax.type_references.type_reference(arg_type_ref)
+        else {
+            continue;
+        };
+        let formal_list = syntax.type_references.constraints(*formal_constraints);
+        let actual_list = syntax.type_references.constraints(*actual_constraints);
+        for (fc, ac) in formal_list.iter().zip(actual_list.iter()) {
+            let fc_args = syntax.type_references.type_reference_handles(fc.arguments);
+            let ac_args = syntax.type_references.type_reference_handles(ac.arguments);
+            for (&fa, &aa) in fc_args.iter().zip(ac_args.iter()) {
+                let matches_target = match syntax.type_references.type_reference(fa) {
+                    TypeReferenceNode::Named(id) => id.as_str(syntax) == target_param_name,
+                    TypeReferenceNode::ConstExpression(expr_h) => matches!(
+                        syntax.expressions.expression(*expr_h),
+                        ExpressionNode::Name { members, .. }
+                            if syntax
+                                .expressions
+                                .identifier_path_members(*members)
+                                .last()
+                                .is_some_and(|id| id.as_str(syntax) == target_param_name)
+                    ),
+                    TypeReferenceNode::Reference { .. }
+                    | TypeReferenceNode::Constrained { .. }
+                    | TypeReferenceNode::FixedArray { .. }
+                    | TypeReferenceNode::Slice { .. }
+                    | TypeReferenceNode::Generic { .. }
+                    | TypeReferenceNode::StaticSelection(_)
+                    | TypeReferenceNode::ConstructorCarrier(_)
+                    | TypeReferenceNode::Callable { .. }
+                    | TypeReferenceNode::SomeOpening(_)
+                    | TypeReferenceNode::Unit => false,
+                };
+                if !matches_target {
+                    continue;
+                }
+                let val_u64 = if let TypeReferenceNode::ConstExpression(expr_h) =
+                    syntax.type_references.type_reference(aa)
+                    && let ExpressionNode::Integer(lit) = syntax.expressions.expression(*expr_h)
+                {
+                    lit.value_u64()
+                } else {
+                    None
+                };
+                if let Some(val) = val_u64 {
+                    let const_id = prepared.push_const_value(PreparedConstValue::Uint(val));
+                    return Some(encode_spec_const_value(const_id));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// value operand `TypeId`s (peeling `@T`, `@mutable Context`, `@[T]`, `[T; N]`, and
 /// applied generic wrappers so e.g. `inspect_record_fields::<Subject, describe>(once(@mutable counts))`
 /// binds `Context = Counts` rather than `@mutable Counts`).

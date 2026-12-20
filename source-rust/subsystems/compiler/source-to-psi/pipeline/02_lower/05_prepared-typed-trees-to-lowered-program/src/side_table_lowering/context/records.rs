@@ -1665,8 +1665,28 @@ impl<'a> SideTableContext<'a> {
             && (0..constraints.len()).all(|ordinal| {
                 self.constraint_definition(reference, ordinal)
                     .is_some_and(|definition| {
+                        let has_concrete_const_args = definition.type_parameters.is_empty()
+                            || (self
+                                .syntax
+                                .items
+                                .type_parameters(definition.type_parameters)
+                                .iter()
+                                .all(|param| {
+                                    matches!(
+                                        param.kind,
+                                        syntax_trees::item::TypeParameterKind::Const { .. }
+                                    )
+                                })
+                                && self
+                                    .syntax
+                                    .type_references
+                                    .constraints(constraints)
+                                    .get(ordinal)
+                                    .is_some_and(|constraint| {
+                                        self.literal_arguments(constraint.arguments).is_some()
+                                    }));
                         !definition.facts.is_empty()
-                            && definition.type_parameters.is_empty()
+                            && has_concrete_const_args
                             && definition.access_policy.is_none()
                             && definition.alias.is_none()
                             && definition.cleanup_selection.is_none()

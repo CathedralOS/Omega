@@ -1065,11 +1065,13 @@ pub(crate) fn substitute_generic_param_type(
     let Some(row) = context.typed.type_pool.row(type_id) else {
         return type_id;
     };
-    if row.kind == typed_trees::side_table::TypeKind::GenericParam
-        && let Some(&raw_arg) = spec_type_args.get(row.data_second as usize)
-        && let Some(arg_type) = TypeId::new(raw_arg)
-    {
-        return arg_type;
+    if row.kind == typed_trees::side_table::TypeKind::GenericParam {
+        let spec_index = context.generic_param_spec_index(None, row, spec_type_args.len());
+        if let Some(&raw_arg) = spec_type_args.get(spec_index)
+            && let Some(arg_type) = TypeId::new(raw_arg)
+        {
+            return arg_type;
+        }
     }
     type_id
 }

@@ -4079,6 +4079,8 @@ fn lower_from_side_tables_internal(
         }
     };
 
+    context.preregister_resident_generic_scalar_applications(entry);
+
     let mut collected_calls = Vec::new();
     let mut names = terminal_check_tables::CheckingRows::default();
     let (mut bodies, scratch_stats) = lower_machine_bodies(
@@ -9814,7 +9816,7 @@ fn attach_static_callback_conformance_questions(
                 .type_reference(type_reference)
             {
                 TypeReferenceNode::Callable { signature } => Some(*signature),
-                TypeReferenceNode::Named(_) => context
+                TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. } => context
                     .resolved
                     .type_symbol(context.dense_index, type_reference)
                     .and_then(|sym| context.item_for_symbol(sym.raw()))
@@ -9845,7 +9847,10 @@ fn attach_static_callback_conformance_questions(
             let Some(callee_machine) = elaboration.module.machine(callee) else {
                 continue;
             };
-            if callee_machine.blocks.is_empty() || callee_machine.contract.requires.is_empty() {
+            if callee_machine.blocks.is_empty()
+                || (callee_machine.contract.requires.is_empty()
+                    && callee_machine.contract.crash_routes.is_empty())
+            {
                 continue;
             }
             let already_queued = elaboration.static_conformances.iter().any(|question| {
@@ -9870,6 +9875,8 @@ fn attach_static_callback_conformance_questions(
             proof.ensures.clear();
             proof.outcome_specific_ensures.clear();
             proof.membership_ensures.clear();
+            proof.crash_routes.clear();
+            proof.declared_crash_routes = Some(Vec::new());
             let required = terminal_check_tables::contracts::CallableHeader {
                 parameter_order: callee_machine.parameter_order.clone(),
                 scalar_parameters: callee_machine.parameters.clone(),
@@ -9909,6 +9916,152 @@ fn attach_static_callback_conformance_questions(
                     provider: None,
                 },
             );
+        }
+    }
+
+    // Polymorphic callback binders (`const V: Visitor` where `Visitor = machine<T>`) pass an
+    // unspecialized machine symbol (`encode_spec_symbol`) whose specializations are discovered
+    // inside the generic machine body. Check each lowered specialization against the binder.
+    for owner_plan in &context.machine_plans {
+        if owner_plan.state_index != 0 {
+            continue;
+        }
+        let Some(spec_id) = owner_plan.spec_id else {
+            continue;
+        };
+        let Some(declaration) = context.machine_decl(owner_plan.source) else {
+            continue;
+        };
+        let type_params = context
+            .syntax
+            .items
+            .type_parameters(declaration.type_parameters);
+        let spec_args = context.prepared.specialization_type_args(spec_id);
+        for (index, (param, &raw_arg)) in type_params.iter().zip(spec_args.iter()).enumerate() {
+            let TypeParameterKind::Const { type_reference } = param.kind else {
+                continue;
+            };
+            let Some(poly_sym) = prepared_source::side_table::decode_spec_symbol(raw_arg) else {
+                continue;
+            };
+            let Some(sig_handle) = (match context
+                .syntax
+                .type_references
+                .type_reference(type_reference)
+            {
+                TypeReferenceNode::Callable { signature } => Some(*signature),
+                TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. } => context
+                    .resolved
+                    .type_symbol(context.dense_index, type_reference)
+                    .and_then(|sym| context.item_for_symbol(sym.raw()))
+                    .and_then(|item| match context.syntax.items.item(item) {
+                        Item::TypeAlias(alias) => {
+                            let target_ref = if alias.expansion.is_valid() {
+                                alias.expansion
+                            } else {
+                                alias.authored_expansion
+                            };
+                            match context.syntax.type_references.type_reference(target_ref) {
+                                TypeReferenceNode::Callable { signature } => Some(*signature),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            if !state_sig.contracts.is_empty() {
+                continue;
+            }
+            for target_plan in &context.machine_plans {
+                if target_plan.state_index != 0 {
+                    continue;
+                }
+                let matches_sym = target_plan
+                    .spec_id
+                    .and_then(|sid| context.prepared.specialization(sid))
+                    .is_some_and(|entry| entry.declaration_symbol_id == poly_sym);
+                if !matches_sym {
+                    continue;
+                }
+                let callee = target_plan.machine_id;
+                let Some(callee_machine) = elaboration.module.machine(callee) else {
+                    continue;
+                };
+                if callee_machine.blocks.is_empty()
+                    || (callee_machine.contract.requires.is_empty()
+                        && callee_machine.contract.crash_routes.is_empty())
+                {
+                    continue;
+                }
+                let already_queued = elaboration.static_conformances.iter().any(|question| {
+                    question.provider.is_none()
+                        && question.implementation
+                            == terminal_check_tables::contracts::StaticImplementation::Machine(
+                                callee,
+                            )
+                });
+                if already_queued {
+                    continue;
+                }
+                let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
+                    || !state_sig.service_reaches.is_empty()
+                {
+                    terminal_check_tables::contracts::StaticServiceCeiling::Open
+                } else {
+                    terminal_check_tables::contracts::StaticServiceCeiling::Closed(Vec::new())
+                };
+                let mut proof = callee_machine.contract.clone();
+                proof.requires.clear();
+                proof.source_checked_requires.clear();
+                proof.membership_requires.clear();
+                proof.ensures.clear();
+                proof.outcome_specific_ensures.clear();
+                proof.membership_ensures.clear();
+                proof.crash_routes.clear();
+                proof.declared_crash_routes = Some(Vec::new());
+                let required = terminal_check_tables::contracts::CallableHeader {
+                    parameter_order: callee_machine.parameter_order.clone(),
+                    scalar_parameters: callee_machine.parameters.clone(),
+                    structural_parameters: callee_machine.structural_parameters.clone(),
+                    result: callee_machine.result.clone(),
+                    proof,
+                    crash_policy: semantic_vocabulary::CallableCrashPolicy::Closed,
+                };
+                let envelope = terminal_check_tables::contracts::StaticCallableEnvelope {
+                    service_reach,
+                    invocations: Vec::new(),
+                    suspends: state_sig.suspends,
+                    blocks: state_sig.blocks,
+                    termination: if state_sig.terminates_guarantee {
+                        terminal_psi::TerminalCallableTermination::Terminates {
+                            premises: Vec::new(),
+                        }
+                    } else {
+                        terminal_psi::TerminalCallableTermination::NotGuaranteed
+                    },
+                };
+                let param_name = param.name.as_str(context.syntax);
+                let owner_name = declaration.name.as_str(context.syntax);
+                let decl_handle = symbols::SymbolHandle::from_parts(callee.get() as u32, 1);
+                let req_handle = symbols::SymbolHandle::from_parts((index as u32) + 1, 1);
+                elaboration.static_conformances.push(
+                    terminal_check_tables::contracts::StaticConformanceQuestion {
+                        declaration: decl_handle,
+                        requirement: req_handle,
+                        application: format!("{owner_name}::{param_name}"),
+                        implementation:
+                            terminal_check_tables::contracts::StaticImplementation::Machine(callee),
+                        captured_scalars: Vec::new(),
+                        required,
+                        envelope,
+                        provider: None,
+                    },
+                );
+            }
         }
     }
 }
