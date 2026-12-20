@@ -121,8 +121,12 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
         }
     }
     machine direct_place_try(root: i32, offset: i32) {
-        transition self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict) {
-            1 -> 1
+        let llit: i32 = self.interval_literal(left);
+        transition (self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict) == 1) ||
+            ((llit >= 0) && (llit <= 2147483647 - strict) &&
+             (self.prove_place_bound(source, state, before, root, offset, bound.right_field,
+                 self.field_types[bound.right_field], llit + strict, -1, guard, truth) == 1)) {
+            true -> 1
             _ -> direct_place_local(root)
         }
     }
@@ -149,7 +153,11 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
         }
     }
     machine base(root: i32, offset: i32) {
-        return self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict);
+        let llit: i32 = self.interval_literal(left);
+        return (self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict) == 1) ||
+            ((llit >= 0) && (llit <= 2147483647 - strict) &&
+             (self.prove_place_bound(source, state, before, root, offset, bound.right_field,
+                 self.field_types[bound.right_field], llit + strict, -1, guard, truth) == 1));
     }
 }
 
@@ -811,8 +819,13 @@ machine OmegaScalarCompiler::prove_field_scalar_order(
     machine right_cell(lroot: i32, loff: i32, rcell: i32) {
         transition rcell >= 0 {
             true -> guarded(lroot, loff, rcell)
-            _ -> 0
+            _ -> right_lit(lroot, loff, self.interval_literal(right))
         }
+    }
+    machine right_lit(lroot: i32, loff: i32, rlit: i32) {
+        return (rlit >= strict) &&
+            (self.prove_place_bound(source, state, before, lroot, loff, bound.field,
+                self.field_types[bound.field], 0, rlit - strict, guard, truth) == 1);
     }
     machine guarded(lroot: i32, loff: i32, rcell: i32) {
         let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(
