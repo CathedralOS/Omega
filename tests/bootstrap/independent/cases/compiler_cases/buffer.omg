@@ -159,28 +159,22 @@ public machine buffer_ensure_capacity(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |vm|::VirtualMemoryHost::try_allocate(page_size) {
-            |vm|::VirtualMemoryResult::Failed { code as _ } -> BufferGrowOutcome::Failed { buffer: move buffer },
-            |vm|::VirtualMemoryResult::Ok { extent } -> {
-                mutable next_run: |run_mod|::Run<u8 in Placement, u8> in |run_mod|::Run::Live<u8 in Placement, u8> = |run_mod|::Run::initialize_zeroed_bytes::<u8 in Placement>(move extent);
+        transition buffer_open(page_size) {
+            BufferOpenOutcome::Failed -> BufferGrowOutcome::Failed { buffer: move buffer },
+            BufferOpenOutcome::Ok { buffer as opened } -> {
+                mutable next: ByteBuffer = move opened;
                 let saved_length: u64 = buffer.length;
-                let { run as old_run, length as _ } = move buffer;
-                transition saved_length <= next_run.count && saved_length <= old_run.count {
+                let destination: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable next.run);
+                transition saved_length <= destination.length && saved_length <= buffer.run.count {
                     true -> {
-                        let next_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable next_run);
-                        transfer_old_run(next_slice, @old_run, saved_length);
-                        let retired: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in Placement>(move old_run);
-                        |vm|::VirtualMemoryHost::deallocate(move retired);
-                        BufferGrowOutcome::Ok {
-                            buffer: ByteBuffer { run: move next_run, length: saved_length }
-                        }
+                        transfer_old_run(destination, @buffer.run, saved_length);
+                        next.length = saved_length;
+                        buffer_close(move buffer);
+                        BufferGrowOutcome::Ok { buffer: move next }
                     },
                     false -> {
-                        let retired_new: |extent_mod|::Extent in |extent_mod|::Extent::Granted & |extent_mod|::Extent::Vacant = |run_mod|::Run::retire_byte_run::<u8 in Placement>(move next_run);
-                        |vm|::VirtualMemoryHost::deallocate(move retired_new);
-                        BufferGrowOutcome::Failed {
-                            buffer: ByteBuffer { run: move old_run, length: saved_length }
-                        }
+                        buffer_close(move next);
+                        BufferGrowOutcome::Failed { buffer: move buffer }
                     }
                 }
             }

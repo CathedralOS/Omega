@@ -186,6 +186,80 @@ public machine push_eeout_failure(
     push_prefixed_outcome_frame(move buffer, "\xffEEOUT\x01\x00", tag, space, code, coordinate, limit, requested)
 }
 
+// Check the OCOUT v1 envelope independently of the compiler under test.
+// Only source coordinates carry package and unit ordinals.
+public machine ocout_refusal(
+    expected: u8,
+    frame: @[u8]
+) -> bool {
+    transition {
+        frame.length < 40u64 || frame.length > 48u64 -> false,
+        !|byte_buffer|::bytes_starts_with(frame, "\xffOCOUT\x01\x00") -> false,
+        _ -> {
+            let space: u8 = frame[9];
+            let code: u32 = |byte_buffer|::read_u32_le(frame, 12u64);
+            transition {
+                frame[8] != expected || read_u16_le(frame, 10u64) != 0u16 -> false,
+                space == 4u8 && frame.length != 48u64 -> false,
+                space != 4u8 && frame.length != 40u64 -> false,
+                space == 0u8 && |byte_buffer|::read_u64_le(frame, 16u64) != 0 -> false,
+                expected != 2u8 && (|byte_buffer|::read_u64_le(frame, 24u64) != 0 || |byte_buffer|::read_u64_le(frame, 32u64) != 0) -> false,
+                _ -> assigned_coordinate(expected, code, space)
+            }
+        }
+    }
+}
+
+// compiler_request.md assigns codes separately for each halt tag.
+// Resource limits themselves depend on the selected compiler profile.
+machine assigned_coordinate(
+    tag: u8,
+    code: u32,
+    space: u8
+) -> bool {
+    transition tag {
+        1u8 -> {
+            transition {
+                code == 1u32 -> space == 1u8,
+                code == 11u32 -> space == 0u8,
+                _ -> code >= 2u32 && code <= 97u32 && space == 4u8
+            }
+        },
+        2u8 -> {
+            transition {
+                code == 0u32 || code > 38u32 -> false,
+                code <= 2u32 || code == 26u32 -> space == 1u8,
+                code >= 27u32 -> space == 3u8,
+                code >= 24u32 -> space == 0u8,
+                code >= 12u32 && code <= 14u32 -> space == 2u8,
+                _ -> space == 4u8
+            }
+        },
+        3u8 -> code == 1u32 && space == 3u8,
+        _ -> false
+    }
+}
+
+// The process that ran the compiler can succeed while the guest refuses.
+// Never attribute a truncated status or an evaluator failure to the guest.
+public machine unexpected_compiler_outcome(
+    observation: @[u8]
+) -> @[u8] {
+    transition {
+        observation.length < 5u64 -> "Truncated compiler observation",
+        observation[0] != 0u8 -> "Evaluator did not report a compiler exit",
+        _ -> {
+            transition |byte_buffer|::read_u32_le(observation, 1u64) {
+                0u32 -> "Unexpected compiler success (exit 0)",
+                1u32 -> "Unexpected compiler outcome Reject (exit 1)",
+                2u32 -> "Unexpected compiler outcome Incomplete (exit 2)",
+                3u32 -> "Unexpected compiler outcome InternalFailure (exit 3)",
+                _ -> "Unexpected compiler exit code"
+            }
+        }
+    }
+}
+
 public machine decode_dcout(
     status_code: u64,
     frame_bytes: @[u8]
