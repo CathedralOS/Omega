@@ -129,6 +129,33 @@ fn refresh_suspension_frontiers(
     module.execution.suspension_call_sites =
         plans.iter().map(|plan| call_site(module, plan)).collect();
     module.execution.suspension_call_plans = plans;
+    // Recompute caller-owned activation storage demands from the rewritten frontiers.
+    if !module.execution.task_activation_demands.is_empty() {
+        let mut refreshed = Vec::with_capacity(module.execution.task_activation_demands.len());
+        for demand in &module.execution.task_activation_demands {
+            match demand.origin {
+                terminal_psi::TerminalActivationOrigin::Caller(selection) => {
+                    refreshed.push(
+                        terminal_semantics::calls::owned_activation::caller_demand(
+                            module, selection,
+                        )
+                        .map_err(super::optimization_publication_failure)?,
+                    );
+                }
+                terminal_psi::TerminalActivationOrigin::TaskRuntime(_) => {
+                    refreshed.push(demand.clone());
+                }
+            }
+        }
+        refreshed.sort_by_key(|demand| {
+            (
+                demand.report_fingerprint,
+                demand.machine_callable_identity,
+                demand.entry,
+            )
+        });
+        module.execution.task_activation_demands = refreshed;
+    }
     Ok(())
 }
 
