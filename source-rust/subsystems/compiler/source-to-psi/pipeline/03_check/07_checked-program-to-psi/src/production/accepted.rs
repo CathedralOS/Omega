@@ -735,10 +735,11 @@ impl PreparedTerminalPublication {
         let elaboration = closure.elaboration();
         let build_requests = checked_build_requests(elaboration, kind)?;
         let companions = extract_build_companions(elaboration)?;
-        let mut waits: Vec<_> = build_requests
+        use terminal_codec::BuildTransfer;
+        let mut transfers: Vec<_> = build_requests
             .iter()
             .filter(|call| call.action == crate::TerminalBuildRequestOperation::PrepareDependency)
-            .map(|call| call.site)
+            .map(|call| BuildTransfer::Wait(call.site))
             .chain(
                 companions
                     .bindings
@@ -746,14 +747,33 @@ impl PreparedTerminalPublication {
                     .filter(|call| {
                         call.action == crate::TerminalBuildBindingOperation::AwaitProvider
                     })
-                    .map(|call| call.site),
+                    .map(|call| BuildTransfer::Wait(call.site)),
             )
             .collect();
-        waits.sort_unstable_by_key(|site| (site.machine, site.operation, site.boundary));
-        let prepared = if waits.is_empty() && build_requests.is_empty() {
+        // A declared suspension ceiling need not be exercised. Keep the exact
+        // synchronous request sites so the local host still has to own them.
+        if transfers.is_empty()
+            && let Some(terminal_psi::TargetMachineCallable::Machine(entry)) =
+                elaboration.module.entry
+            && elaboration
+                .module
+                .machine(entry)
+                .is_some_and(|body| body.published_may_suspend)
+        {
+            transfers.extend(
+                build_requests
+                    .iter()
+                    .map(|call| BuildTransfer::Request(call.site)),
+            );
+        }
+        transfers.sort_unstable_by_key(|transfer| {
+            let site = transfer.site();
+            (site.machine, site.operation, site.boundary)
+        });
+        let prepared = if transfers.is_empty() {
             closure.prepare_publication()
         } else {
-            closure.prepare_build_invocation(&waits)
+            closure.prepare_build_invocation(&transfers)
         };
         let module = prepared.map_err(|error| {
             vec![

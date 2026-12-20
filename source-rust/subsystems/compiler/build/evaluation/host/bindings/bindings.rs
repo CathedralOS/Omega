@@ -230,8 +230,9 @@ impl TerminalBuildBindingHost {
             .awaiting_provider()?
             .ok_or("Build has no provider readiness pause")?;
         let Some(installed) = state.installed_providers.iter().find(|installed| {
-            installed.request.requirement.declaration == request.requirement.declaration
-                && installed.request.requirement.application == request.requirement.application
+            // Open requirements may share an empty schema coordinate. Their checked
+            // boundary sets still distinguish the services in this invocation.
+            installed.request.requirement == request.requirement
         }) else {
             return Ok(false);
         };
@@ -284,14 +285,16 @@ pub struct TerminalBuildBindingAdapter {
 }
 
 impl TerminalImportAdapter for TerminalBuildBindingAdapter {
-    fn serves_build_wait(
+    fn serves_build_transfer(
         &self,
         program: &terminal_codec::TerminalExecutionIdentity,
-        site: &semantic_vocabulary::source_selections::BuildCallSite,
+        transfer: &terminal_codec::BuildTransfer,
     ) -> bool {
         self.host.artifact == *program
             && self.host.calls.iter().any(|call| {
-                call.site == *site && call.action == TerminalBuildBindingOperation::AwaitProvider
+                call.site == transfer.site()
+                    && matches!(transfer, terminal_codec::BuildTransfer::Wait(_))
+                    && call.action == TerminalBuildBindingOperation::AwaitProvider
             })
     }
 

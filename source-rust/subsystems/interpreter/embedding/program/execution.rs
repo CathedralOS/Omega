@@ -667,7 +667,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         &self,
         entry: MachineId,
         float_evaluation: crate::float_result_policy::FloatEvaluation,
-        installed_wait: impl Fn(&semantic_vocabulary::source_selections::BuildCallSite) -> bool,
+        installed_wait: impl Fn(&terminal_codec::BuildTransfer) -> bool,
     ) -> Result<(), TerminalInterpretError> {
         let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
         let unreviewed = match float_evaluation {
@@ -702,7 +702,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         entry: semantic_vocabulary::MachineId,
         scope: psi_provider_selections::ProgressScope,
         components: impl IntoIterator<Item = &'a psi_provider_selections::AdmittedComponentProvider>,
-        serves_wait: impl Fn(&semantic_vocabulary::source_selections::BuildCallSite) -> bool,
+        serves_wait: impl Fn(&terminal_codec::BuildTransfer) -> bool,
     ) -> Result<Option<psi_provider_selections::PrivateWaitFailure>, crate::TerminalInterpretError>
     {
         use crate::engine::execution::SuspendedCallResult;
@@ -799,7 +799,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         );
         if failure.is_none() {
             self.check_synchronization_rows_with(entry, execution.float_evaluation, |site| {
-                execution.boundary_supplies.get(&site.boundary)
+                execution.boundary_supplies.get(&site.site().boundary)
                     == Some(&AdmittedBoundarySupply::HostImport)
                     && serves_wait(site)
             })?;

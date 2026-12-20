@@ -57,10 +57,10 @@ pub trait TerminalImportAdapter: TerminalEffectHandler {
 
     /// A matching signature does not establish the Build coordinator's
     /// readiness protocol. Only the owner of this issued call can serve it.
-    fn serves_build_wait(
+    fn serves_build_transfer(
         &self,
         _program: &terminal_codec::TerminalExecutionIdentity,
-        _site: &semantic_vocabulary::source_selections::BuildCallSite,
+        _transfer: &terminal_codec::BuildTransfer,
     ) -> bool {
         false
     }

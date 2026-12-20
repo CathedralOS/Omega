@@ -3034,15 +3034,21 @@ fn attach_provider_contracts(
                         ),
                         provider_identity: selection.provider_name.to_owned(),
                         source_requirement: method.requirement_name.to_owned(),
-                        // Each closed body has a distinct callable. The source
-                        // candidate identifies the declaration shared by its instances.
+                        // Specialized instances share a source declaration. Monomorphic
+                        // adapters are identified by their checked callable header.
                         source_candidate: elaboration
                             .module
                             .machines
                             .iter()
                             .find(|m| m.id == method.candidate_machine)
                             .and_then(|m| m.declaration.as_ref())
-                            .and_then(|decl| identities.text(decl.machine.identity()))
+                            .and_then(|decl| {
+                                identities.text(if decl.specialization.is_some() {
+                                    decl.machine.identity()
+                                } else {
+                                    decl.callable
+                                })
+                            })
                             .map(str::to_owned)
                             .unwrap_or_else(|| {
                                 format!("{}::{}", selection.provider_name, method.method_name)
