@@ -151,7 +151,7 @@ machine at_domain_suffix(
 ) -> bool {
     let eligible: bool = node in |types|::TypeReferenceNode::Named || node in |types|::TypeReferenceNode::Generic || node in |types|::TypeReferenceNode::StaticSelection
         || node in |types|::TypeReferenceNode::Slice || node in |types|::TypeReferenceNode::FixedArray;
-    eligible && cursor.pos < cursor.end && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "in")
+    eligible && |input|::at_contextual(source, stream, cursor, "in")
 }
 
 // types/references.rs::NextDomainConstraint. Name lookup, including
@@ -393,8 +393,7 @@ machine enter_argument(
         false -> |input|::cursor_advance(stream, cursor)
     };
     let generic: bool = call.target in |args|::Target::Generic;
-    let next: u8 = |input|::cursor_code(stream, after);
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |input|::current_word_span(stream, cursor));
     let kind: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
         true -> |dispatch|::classify_static_argument_head(@stream.kinds[cursor.pos..cursor.end]),
         false -> |dispatch|::STATIC_ARGUMENT_ORDINARY_TYPE
@@ -407,7 +406,7 @@ machine enter_argument(
                     site: cursor
                 }
             },
-        generic && |keywords|::lexeme_equals(word, "some") && |tokens|::compact_is_identifier_for_parser(next) -> {
+        generic && |keywords|::lexeme_equals(word, "some") && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) -> {
             transition call.allows_some {
                 false ->
                     Step::Stop {
@@ -432,13 +431,24 @@ machine enter_argument(
                 request: Embedded::Argument { required: true },
                 cursor: cursor
             },
-        kind == |dispatch|::STATIC_ARGUMENT_PATH_PROBE && after.pos > cursor.pos && |dispatch|::classify_static_argument_path_head_followup(word, next, |text|::spelling(source, |tokens|::stream_span(stream, after.pos))) == |dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR ->
+        kind == |dispatch|::STATIC_ARGUMENT_PATH_PROBE && after.pos > cursor.pos && path_needs_expression_probe(source, stream, word, after) ->
             Step::Evaluate {
                 request: Embedded::Argument { required: false },
                 cursor: cursor
             },
         _ -> enter_type(source, stream, cursor, generation, tables, start, false)
     }
+}
+
+machine path_needs_expression_probe(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    head: @[u8],
+    after: |input|::ParserCursor
+) -> bool {
+    let next: u8 = |input|::cursor_code(stream, after);
+    let following: @[u8] = |text|::spelling(source, |input|::current_word_span(stream, after));
+    |dispatch|::classify_static_argument_path_head_followup(head, next, following) == |dispatch|::STATIC_PATH_ROUTE_PROBE_CONST_EXPR
 }
 
 // Skip the qualifier and its declaration without recording a use. Leave a
@@ -707,7 +717,7 @@ machine access_mode(
     let parsed: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, cursor);
     let access: u8 = parsed.mode;
     let rest: |input|::ParserCursor = parsed.rest;
-    transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "relaxed") {
+    transition |input|::at_contextual(source, stream, rest, "relaxed") {
         true -> Step::Stop {
                 result: TypeResult::Refused {
                     error: TypeError::Invalid { issue: |expressions|::TypeIssue::RetiredRelaxed },
@@ -730,7 +740,7 @@ machine enter_type(
     start: u64,
     allows_some: bool
 ) -> Step {
-    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    let word: @[u8] = |text|::spelling(source, |input|::current_word_span(stream, cursor));
     let kind: u32 = |dispatch|::classify_enter_type_head(|input|::cursor_code(stream, cursor), word);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {

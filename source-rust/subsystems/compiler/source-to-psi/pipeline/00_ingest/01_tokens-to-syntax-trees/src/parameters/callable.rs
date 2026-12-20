@@ -105,7 +105,7 @@ pub(crate) fn parse_parameter<'tokens, 'source>(
     ))
 }
 
-// Only a leading `@mutable` / `@write_only` reference type marks the parameter
+// Only a leading `@mutable` / `@write` reference type marks the parameter
 // as mutably borrowed; bare `mutable` parameter modifiers are rejected earlier.
 fn parse_parameter_type_reference<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,

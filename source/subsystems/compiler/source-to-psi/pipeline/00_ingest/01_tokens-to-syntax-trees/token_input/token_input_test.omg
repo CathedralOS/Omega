@@ -1,6 +1,7 @@
 // Unit & parity tests for `token_input.omg`.
 
 use {psi_tokens}/compact.omg as cm;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {psi_tokens}/punctuation.omg;
 use {syntax_trees_text}/storage/owner.omg;
 use pull_cursor.omg as pull;
@@ -328,6 +329,32 @@ public machine test_delimiter_scan_cursor_spans_and_expected_refusals(
     let end_error: |ti|::ParseRefusal = |ti|::expected_one_of_here(@bufs.stream, eof_cursor, 1u8);
     require_true(end_error.expected_count == 1u8);
     require_true(end_error.kind == |ti|::REFUSAL_UNEXPECTED_END && end_error.found_eof && end_error.source_span.start == 14u32);
+}
+
+public machine test_reference_access_stops_at_the_cursor_end(
+    buffers: @mutable TokenInputTestBufs
+)
+    satisfies TokenInputTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "mutable write";
+    |cm|::stream_init(@mutable buffers.stream, 13);
+    require_true(|cm|::stream_push_raw(@mutable buffers.stream, |cm|::KIND_IDENTIFIER, 0));
+    require_true(|cm|::stream_push_raw(@mutable buffers.stream, |cm|::KIND_WHITESPACE, 7));
+    require_true(|cm|::stream_push_raw(@mutable buffers.stream, |cm|::KIND_IDENTIFIER, 8));
+    |cm|::stream_finish(@mutable buffers.stream);
+
+    let start: |ti|::ParserCursor = |ti|::cursor_new(@buffers.stream, 7);
+    let second: |ti|::ParserCursor = |ti|::cursor_advance(@buffers.stream, start);
+    let prefix: |ti|::ParserCursor = |ti|::cursor_slice_before(start, second);
+    let first_access: |ti|::ReferenceAccess = |ti|::take_reference_access(source, @buffers.stream, prefix);
+    require_true(first_access.mode == |semantics|::REF_MUTABLE && first_access.rest.pos == second.pos);
+    require_true(!|ti|::at_contextual(source, @buffers.stream, first_access.rest, "write"));
+    require_true(|ti|::at_contextual(source, @buffers.stream, second, "write"));
+    let at_end: |ti|::ReferenceAccess = |ti|::take_reference_access(source, @buffers.stream, first_access.rest);
+    require_true(at_end.mode == |semantics|::REF_SHARED && at_end.rest.pos == prefix.end && at_end.rest.end == prefix.end);
+    let next_access: |ti|::ReferenceAccess = |ti|::take_reference_access(source, @buffers.stream, second);
+    require_true(next_access.mode == |semantics|::REF_WRITE_ONLY && next_access.rest.pos == second.end);
 }
 
 public machine test_string_cursor_respects_slice_end_and_token_kind(
