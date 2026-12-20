@@ -3873,7 +3873,11 @@ def library_member(library, directory):
     if directory not in library or library[directory] is not None:
         raise ValueError(f'missing installed package directory {directory!r}')
     prefix = directory + b'/'
-    return {path[len(prefix):]: file for path, file in library.items() if path.startswith(prefix)}
+    rows = {path[len(prefix):]: file for path, file in library.items() if path.startswith(prefix)}
+    for path in rows:
+        if b'\\' in path or b'\0' in path or any(part in (b'', b'.', b'..') for part in path.split(b'/')):
+            raise ValueError(f'invalid installed snapshot path {path!r}')
+    return rows
 
 
 def bundled_members(packages, library):
@@ -3935,6 +3939,18 @@ def installed_core(library, directory):
             yield PurePosixPath(path.decode()), file[1]
 
 
+def bundled_package(name, directory, rows, library_id, core, default, blake3_digest):
+    """Project a complete catalog member with no repository revision or navigation."""
+    lineage = b'\x05' + library_id + struct.pack('<I', len(directory)) + directory
+    tree = tree_identity(rows, blake3_digest)
+    domain = b'omega-source-content-v1'
+    content = blake3_digest(struct.pack('<Q', len(domain)) + domain
+                            + struct.pack('<Q', 64) + tree.hex().encode())
+    return dict(name=name, lineage_payload=lineage, member=b'', revision=b'', tree=tree,
+                content=content, core=core, default=default, build=1 if b'build.omg' in rows else 2,
+                role=1, snapshots=snapshot_entries(rows))
+
+
 def alpha_request(packages, dependencies, sources, builds, *, build_dependencies=()):
     return alpha_capture(packages, dependencies, sources, builds, build_dependencies, None)[0]
 
@@ -3978,13 +3994,8 @@ def alpha_capture(packages, dependencies, sources, builds, build_dependencies, l
     # Bind the workspace and core to the captured bytes, independently of
     # checkout location. Build selection stays with the receiving compiler.
     library_id = tree_identity(library, blake3_digest) if bundled else None
-    identities = []
-    for index, rows in enumerate(snapshots):
-        if index in bundled:
-            identities.append(tree_identity(rows, blake3_digest))
-            continue
-        identities.append(snapshot_identity(rows))
-    workspace = hashlib.sha256(b''.join(key for i, key in enumerate(identities) if i not in bundled)).digest()
+    identities = {i: snapshot_identity(rows) for i, rows in enumerate(snapshots) if i not in bundled}
+    workspace = hashlib.sha256(b''.join(identities.values())).digest()
     core, = [index for index, (_, _, role) in enumerate(packages) if role == 1]
     default = hashlib.sha256(snapshots[core][b'defaults/build.omg'][1]).digest()
     # The closed set captures the implicit toolchain as a supplier. Its
@@ -3997,27 +4008,20 @@ def alpha_capture(packages, dependencies, sources, builds, build_dependencies, l
     for index, (name, directory, _) in enumerate(packages):
         if index == core and implicit_core:
             continue
-        tree = identities[index]
+        rows = snapshots[index]
         if index in bundled:
-            path = bundled[index]
-            lineage = b'\x05' + library_id + struct.pack('<I', len(path)) + path
-            # Bundled resolution carries content. The catalog directory is
-            # part of lineage, with no repository revision or navigation.
-            revision = member = b''
-            domain = b'omega-source-content-v1'
-            content = blake3_digest(struct.pack('<Q', len(domain)) + domain
-                                    + struct.pack('<Q', 64) + tree.hex().encode())
+            package = bundled_package(name.encode(), bundled[index], rows, library_id,
+                                      identities[core], default, blake3_digest)
         else:
             member = directory.encode()
             lineage = b'\x03' + workspace + struct.pack('<I', len(member)) + member
-            revision, content = workspace, tree
-        rows = snapshots[index]
-        package = dict(name=name.encode(), lineage_payload=lineage, member=member,
-                       revision=revision, tree=tree, content=content,
-                       core=identities[core], default=default, build=1 if b'build.omg' in rows else 2,
-                       role=2 if index == 0 else 1,
-                       snapshots=snapshot_entries(rows))
-        ordered.append((blake3_package_key(name.encode(), lineage), index, package))
+            package = dict(name=name.encode(), lineage_payload=lineage, member=member,
+                           revision=workspace, tree=identities[index], content=identities[index],
+                           core=identities[core], default=default, build=1 if b'build.omg' in rows else 2,
+                           role=1, snapshots=snapshot_entries(rows))
+        if index == 0:
+            package['role'] = 2
+        ordered.append((blake3_package_key(package['name'], package['lineage_payload']), index, package))
     ordered.sort()
     indices = {original: index for index, (_, original, _) in enumerate(ordered)}
     # OCREQ orders by requester, alias, scope. The wire places scope

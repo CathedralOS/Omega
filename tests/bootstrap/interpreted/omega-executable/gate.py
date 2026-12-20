@@ -5,8 +5,8 @@
 ENTRY_IDENTITIES = {
     "main.epsilon": (1769,
                      "bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f"),
-    "main_ocreq.epsilon": (16132,
-                           "610de99379b38df7b97f3580d1814d00e0637518b731f75ed700caeba75a7a34"),
+    "main_ocreq.epsilon": (17851,
+                           "f8d60eaf1434eb428b1e398e46ab08cd907d7380a8c6ae6f4c862d6c6e107509"),
     "matrix/controls.epsilon": (3561,
                            "34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8"),
     "matrix/controls_b.epsilon": (3415,
@@ -48,7 +48,8 @@ from gate_lib import (env_seconds, evaluate, require_identity,  # noqa: E402
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "conformance"))
-from vectors import OCREQ_SUBJECT_LIMIT, OCREQ_INVOCATION_LIMIT, alpha_invocation, ocreq_request, ocreq_snapshot
+from vectors import (OCREQ_SUBJECT_LIMIT, OCREQ_INVOCATION_LIMIT, alpha_invocation,
+                     blake3_digest, ocreq_package_row, ocreq_request, ocreq_snapshot)
 
 
 def core_deployment(entry, root):
@@ -61,20 +62,35 @@ def core_deployment(entry, root):
     finally:
         sys.path[:] = original
 
+    library = construct.installed_library(root, None)
     rows = {}
-    for path, contents in construct.installed_core(construct.installed_library(root, None), b"core"):
+    for path, contents in construct.installed_core(library, b"core"):
         construct.add_snapshot_file(rows, path, contents)
     default = rows.get(b"defaults/build.omg")
     if default is None or b"build.omg" in rows:
         raise SystemExit("Expected installed core with defaults/build.omg and no local Build")
     name = b"omega_language_core"
-    image = (construct.snapshot_identity(rows) + hashlib.sha256(default[1]).digest()
+    core_id = construct.snapshot_identity(rows)
+    default_id = hashlib.sha256(default[1]).digest()
+    image = (core_id + default_id
              + struct.pack("<I", len(name)) + name + struct.pack("<I", 1)
              + ocreq_snapshot(construct.snapshot_entries(rows)))
-    hook = b'self.run(self.console.remaining_input, "");'
+    hook = b'self.run(self.console.remaining_input, "", "");'
     if entry.count(hook) != 1:
         raise SystemExit("OCREQ core deployment hook changed")
-    call = b"self.run(self.console.remaining_input, " + epsilon_literal(image) + b");"
+    # Only core is appended to the request. The catalog is an independent
+    # sequence of length-prefixed, byte-exact OCREQ owner rows for comparison.
+    catalog = bytearray()
+    library_id = construct.tree_identity(library, blake3_digest)
+    for name, directory in construct.installed_catalog(library).items():
+        member = construct.library_member(library, directory)
+        package = construct.bundled_package(name, directory, member, library_id,
+                                            core_id, default_id, blake3_digest)
+        row = ocreq_package_row(package)
+        catalog.extend(struct.pack("<I", len(row)))
+        catalog.extend(row)
+    call = (b"self.run(self.console.remaining_input, " + epsilon_literal(image)
+            + b", " + epsilon_literal(catalog) + b");")
     return entry.replace(hook, call), image
 
 

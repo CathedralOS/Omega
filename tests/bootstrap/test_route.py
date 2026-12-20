@@ -159,6 +159,7 @@ class FixedPointTests(unittest.TestCase):
             root = Path(scratch)
             core = root / "source/library/core"
             (core / "defaults").mkdir(parents=True)
+            (core.parent / "packages.tsv").write_bytes(b"")
             (core / "nested").mkdir()
             (core / "nested/types.omg").write_bytes(b"types")
             (core / "nested/README.md").write_bytes(b"outside the core source projection")
@@ -184,6 +185,70 @@ class FixedPointTests(unittest.TestCase):
             (core / "build.omg").write_bytes(b"local")
             with self.assertRaisesRegex(SystemExit, "local Build"):
                 self.gate.core_deployment(entry, root)
+
+    def test_deployment_catalog_matches_complete_captured_supplier_rows(self):
+        from independent import construct
+        from independent.services.process_domain import epsilon_literal
+        entry = (ROOT / "tests/bootstrap/conformance/omega/main_ocreq.epsilon").read_bytes()
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            library = root / "source/library"
+            for path, contents in {
+                "core/defaults/build.omg": b"default",
+                "packages.tsv": b"system\tlib\nhardware\thw\n",
+                "lib/build.omg": b"local",
+                "lib/src/file.omg": b"types",
+                "lib/data": b'non-source\x00"\\',
+                "hw/device.omg": b"device",
+            }.items():
+                file = library / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(contents)
+            (library / "lib/data").chmod(0o755)
+            packages = [("app", "app", 0), ("system", "source/library/lib", 2),
+                        ("core", "source/library/core", 1), ("hardware", "source/library/hw", 3)]
+            edges = [(0, 3, "hardware"), (0, 1, "system")]
+            request, _ = construct.alpha_capture(
+                packages, edges, [(0, "main.omg", b"application")],
+                [(0, "build.omg", b"root"), (2, "defaults/build.omg", b"default")],
+                [], construct.installed_library(root, None))
+
+            # Read each complete row from the capture. Key order need not
+            # match catalog order. Only hardware uses the default Build.
+            driver, image = self.gate.core_deployment(entry, root)
+            starts = {}
+            for name, build in ((b"app", 1), (b"system", 1), (b"hardware", 2)):
+                header = struct.pack("<II", 1, build) + image[:32 * build]
+                starts[name] = request.index(header + struct.pack("<I", len(name)) + name)
+            subject_end = 16 + struct.unpack_from("<I", request, 8)[0]
+            last = subject_end - 8 - 4 - sum(16 + len(alias) for _, _, alias in edges)
+            offsets = sorted(starts.values()) + [last]
+            catalog = b""
+            for name in (b"system", b"hardware"):
+                start = starts[name]
+                row = request[start:offsets[offsets.index(start) + 1]]
+                catalog += struct.pack("<I", len(row)) + row
+            self.assertIn(b"self.run(self.console.remaining_input, " + epsilon_literal(image)
+                          + b", " + epsilon_literal(catalog) + b");", driver)
+            self.assertNotIn(b"lib/data", image)
+
+            # The same core must bind a different driver on changes to
+            # executable flags, file bytes, or the wider library identity.
+            data = library / "lib/data"
+            changes = [lambda: data.write_bytes(b"changed"),
+                       lambda: (library / "other").write_bytes(b"unselected")]
+            if data.stat().st_mode & 0o111:
+                changes.insert(0, lambda: data.chmod(0o644))
+            for change in changes:
+                change()
+                updated, same_core = self.gate.core_deployment(entry, root)
+                self.assertEqual(same_core, image)
+                self.assertNotEqual(updated, driver)
+                driver = updated
+            for invalid in (b"system\t../lib\n", b"system\tlib\nother\tlib\n", b"system\tmissing\n"):
+                (library / "packages.tsv").write_bytes(invalid)
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    self.gate.core_deployment(entry, root)
 
     def test_alpha_capture_crosses_both_old_limits_and_preserves_builds(self):
         from independent.construct import alpha_request

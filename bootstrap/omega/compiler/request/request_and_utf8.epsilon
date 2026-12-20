@@ -512,6 +512,7 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
 
     machine owner_kind(index: i32) {
         self.owners[index].incoming = 0;
+        self.owners[index].installed = 0;
         self.owners[index].has_build_edges = 0;
         self.owners[index].first_edge = 0;
         self.owners[index].edge_end = 0;
@@ -696,6 +697,7 @@ machine OmegaRequestStructure::check(@mutable self, request: @[u8]) {
     }
 
     machine verify_build(index: i32) {
+        self.owners[index].snapshot_end = self.cursor;
         transition omega_request_u32(request, self.owners[index].build_offset) + self.has_build == 2 {
             true -> package_row(index + 1)
             _ -> invalid(self.owners[index].build_offset)
