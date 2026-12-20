@@ -1747,9 +1747,13 @@ machine OmegaScalarCompiler::prove_signed_range(
         }
     }
     machine sub_split_min_half(row: OmegaBinaryExpressionSyntax) {
-        return (minimum <= 0) &&
+        transition (minimum <= 0) &&
             (self.prove_signed_range(source, state_index, before, row.left, 1, minimum / 2, 0, 0, guard, truth) == 1) &&
-            (self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, 0 - (minimum - minimum / 2), guard, truth) == 1);
+            (self.prove_signed_range(source, state_index, before, row.right, 0, 0, 1, 0 - (minimum - minimum / 2), guard, truth) == 1) {
+            true -> 1
+            _ -> self.prove_signed_sub_min_via_rhs_upper(source, state_index, before,
+                row.left, row.right, minimum, guard, truth)
+        }
     }
 }
 
@@ -5988,4 +5992,50 @@ machine OmegaScalarCompiler::cap_fits_subword(
 ) -> i32 {
     let val: i32 = self.interval_literal(expr);
     return (val >= strict) && (val - strict <= ceiling);
+}
+
+// Prove signed left - right >= req_min when right has a proved bounded
+// upper limit k (either an unsigned-to-signed cast with u64 upper bound
+// k <= 1073741823, or a small signed i64 range with maximum <= k) and
+// left >= req_min + k holds without i32 overflow.
+machine OmegaScalarCompiler::prove_signed_sub_min_via_rhs_upper(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    left_expr: i32, right_expr: i32, req_min: i32, guard: i32, truth: i32
+) -> i32 {
+    let rsrc: i32 = self.immutable_value_source(right_expr);
+    transition (rsrc >= 0) && (req_min >= -1073741823) && (req_min <= 1073741823) {
+        true -> rhs_kind(rsrc)
+        _ -> 0
+    }
+    machine rhs_kind(cand: i32) {
+        transition self.value_kinds[cand] {
+            OmegaCheckedValueKind::RepresentationCast -> rhs_cast(cand, self.value_payloads[cand])
+            _ -> rhs_signed(cand)
+        }
+    }
+    machine rhs_cast(cand: i32, inner: i32) {
+        transition (inner >= 0) && (omega_unsigned_width(self.cell_types[98304 + inner]) > 0) {
+            true -> rhs_u64_upper(self.expr_u64_upper(source, state_index, before, inner, guard, truth, 8))
+            _ -> rhs_signed(cand)
+        }
+    }
+    machine rhs_u64_upper(upper: OmegaWordUpper) {
+        transition upper {
+            OmegaWordUpper::AtMost{low, high} -> check_k((high == 0) && (low >= 0), low)
+            _ -> 0
+        }
+    }
+    machine rhs_signed(cand: i32) {
+        transition self.signed_i64_small_range(source, state_index, before, cand, guard, truth, 8) {
+            OmegaSmallSignedRange::Bounds{minimum, maximum} -> check_k(1, maximum)
+            _ -> 0
+        }
+    }
+    machine check_k(ok_high: i32, k: i32) {
+        transition (ok_high == 1) && (k >= -1073741823) && (k <= 1073741823) {
+            true -> self.prove_signed_range(source, state_index, before, left_expr,
+                1, req_min + k, 0, 0, guard, truth)
+            _ -> 0
+        }
+    }
 }
