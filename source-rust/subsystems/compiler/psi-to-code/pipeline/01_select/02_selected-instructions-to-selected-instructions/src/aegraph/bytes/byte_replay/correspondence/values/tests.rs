@@ -22,6 +22,7 @@ fn zero_shift_preserves_the_exact_subject_only_under_a_sufficient_bound() {
     let graph = "rewrite 16 9 0,0,-/,0 0,1 Const(0)~1@5;ShrUImm(_,12)~1@7,2|AddImm(_,48)~1@4,0;Const(48)~1@5|input~0@0";
     let check = |low, high, use_bound, placed: &str, payload| {
         let premises = Premises {
+            exact_origins: vec![0],
             entries: vec![(11, low, high)],
             flags: Some("RegisterUnitId(96)"),
             ..Default::default()
@@ -38,7 +39,7 @@ fn zero_shift_preserves_the_exact_subject_only_under_a_sufficient_bound() {
     for (low, high, use_bound) in [(0, 4095, false), (0, 4096, true), (-1, 4095, true)] {
         assert_eq!(
             check(low, high, use_bound, &after, graph),
-            Err(Invalid("proof token or subjects differ"))
+            Err(Invalid("proof origin or subjects differ"))
         );
     }
     for changed in [
