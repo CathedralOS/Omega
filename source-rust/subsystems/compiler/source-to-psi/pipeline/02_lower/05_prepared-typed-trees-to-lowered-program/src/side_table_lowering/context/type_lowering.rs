@@ -1399,6 +1399,20 @@ impl<'a> SideTableContext<'a> {
         Ok(Some(ValueType::record(descriptor)))
     }
 
+    fn integer_family_sign(&self, owner_symbol: u32) -> Option<IntegerSign> {
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+        let intrinsic = self.resolved.intrinsic(owner_symbol);
+        let unsigned = self.builtin_unsigned_width_symbols.contains(&owner_symbol)
+            || matches!(intrinsic, Some(IntrinsicDeclaration::Unsigned));
+        let signed = self.builtin_signed_width_symbols.contains(&owner_symbol)
+            || matches!(intrinsic, Some(IntrinsicDeclaration::Signed));
+        match (unsigned, signed) {
+            (true, false) => Some(IntegerSign::Unsigned),
+            (false, true) => Some(IntegerSign::Signed),
+            (false, false) | (true, true) => None,
+        }
+    }
+
     pub(crate) fn lower_type_for_reference(
         &mut self,
         machine_id: MachineId,
@@ -1492,12 +1506,14 @@ impl<'a> SideTableContext<'a> {
             return Ok(Some(ValueType::Scalar(scalar, qualification)));
         }
         if type_reference.is_valid()
-            && let syntax_trees::types::TypeReferenceNode::Generic {
-                base_name,
-                arguments,
-                ..
-            } = self.syntax.type_references.type_reference(type_reference)
-            && matches!(base_name.as_str(self.syntax), "u" | "i")
+            && let Some(row) = self.typed.type_pool.row(type_id)
+            && row.kind == TypeKind::GenericInstance
+            && let Some(sign) = self.integer_family_sign(row.data_first)
+            && let &[argument] = self.typed.type_pool.arguments_slice(row.data_second, row.data_third)
+            && let Some(argument_kind) = TypeId::new(argument).and_then(|argument| self.typed.type_pool.kind(argument))
+            // Closed arguments belong to ordinary type lowering, including invalid widths.
+            && argument_kind != TypeKind::ConstInteger
+            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } = self.syntax.type_references.type_reference(type_reference)
             && let &[width_ref] = self
                 .syntax
                 .type_references
@@ -1512,15 +1528,9 @@ impl<'a> SideTableContext<'a> {
             )
             && bits > 0
             && let Ok(width_bits) = u16::try_from(bits)
+            && let Ok(integer_type) = IntegerType::new(sign, width_bits)
         {
-            let sign = if base_name.as_str(self.syntax) == "i" {
-                IntegerSign::Signed
-            } else {
-                IntegerSign::Unsigned
-            };
-            if let Ok(int_ty) = IntegerType::new(sign, width_bits) {
-                return Ok(Some(ValueType::plain(ScalarType::Integer(int_ty))));
-            }
+            return Ok(Some(ValueType::plain(ScalarType::Integer(integer_type))));
         }
         // The type pool interns constrained arguments by carrier. Recover the exact
         // resident from this reference before consulting the carrier-only cache.
@@ -2959,17 +2969,9 @@ impl<'a> SideTableContext<'a> {
                     }
                     return Ok(Some(ValueType::record(record_id)));
                 }
-                let is_unsigned_width = self.builtin_unsigned_width_symbols.contains(&owner_symbol)
-                    || matches!(
-                        self.resolved.intrinsic(owner_symbol),
-                        Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Unsigned)
-                    );
-                let is_signed_width = self.builtin_signed_width_symbols.contains(&owner_symbol)
-                    || matches!(
-                        self.resolved.intrinsic(owner_symbol),
-                        Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::Signed)
-                    );
-                if (is_unsigned_width || is_signed_width) && instance_args.len() == 1 {
+                if let Some(sign) = self.integer_family_sign(owner_symbol)
+                    && instance_args.len() == 1
+                {
                     let width_bits =
                         prepared_source::side_table::decode_spec_const_value(instance_args[0])
                             .and_then(|const_id| match self.prepared.const_value(const_id)? {
@@ -3013,11 +3015,6 @@ impl<'a> SideTableContext<'a> {
                                     ),
                                 )
                             })?;
-                    let sign = if is_signed_width {
-                        IntegerSign::Signed
-                    } else {
-                        IntegerSign::Unsigned
-                    };
                     let Ok(int_ty) = IntegerType::new(sign, width_bits) else {
                         let message = if row.data_second > u32::from(u16::MAX) {
                             "fixed-width integer width exceeds the compiler resource limit"
