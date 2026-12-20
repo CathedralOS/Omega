@@ -405,17 +405,17 @@ pub struct TerminalBuildRequestAdapter {
 }
 
 impl TerminalImportAdapter for TerminalBuildRequestAdapter {
-    fn serves_build_wait(
+    fn serves_build_transfer(
         &self,
         program: &terminal_codec::TerminalExecutionIdentity,
-        site: &semantic_vocabulary::source_selections::BuildCallSite,
+        transfer: &terminal_codec::BuildTransfer,
     ) -> bool {
         self.host.artifact == *program
-            && self
-                .host
-                .calls
-                .iter()
-                .any(|call| call.site == *site && call.action == Operation::PrepareDependency)
+            && self.host.calls.iter().any(|call| {
+                call.site == transfer.site()
+                    && matches!(transfer, terminal_codec::BuildTransfer::Wait(_))
+                        == (call.action == Operation::PrepareDependency)
+            })
     }
 
     fn implemented_signature(&self) -> TerminalImportSignature {

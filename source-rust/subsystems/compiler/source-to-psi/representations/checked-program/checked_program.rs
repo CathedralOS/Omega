@@ -36,9 +36,7 @@ pub use checked_facts::{
 };
 
 use crate::issuer::CheckerIssuer;
-use semantic_vocabulary::{
-    FactTransportValidationError, MachineId, source_selections::BuildCallSite,
-};
+use semantic_vocabulary::{FactTransportValidationError, MachineId};
 use std::sync::Arc;
 use terminal_check_tables::compilation::CompilationForPublication;
 use terminal_check_tables::program::Elaboration;
@@ -114,7 +112,7 @@ impl CheckedProgram {
     /// Ordinary programs and package inventories carry no such authority.
     pub fn prepare_build_invocation(
         &self,
-        waits: &[BuildCallSite],
+        waits: &[terminal_codec::BuildTransfer],
     ) -> Result<CheckedPublicationModule, PublicationError> {
         self.prepare_with_waits(PublicationPurpose::Program, waits)
     }
@@ -122,7 +120,7 @@ impl CheckedProgram {
     fn prepare_with_waits(
         &self,
         purpose: PublicationPurpose,
-        waits: &[BuildCallSite],
+        waits: &[terminal_codec::BuildTransfer],
     ) -> Result<CheckedPublicationModule, PublicationError> {
         prepare(
             purpose,
@@ -340,7 +338,7 @@ impl CheckedPublicationModule {
 
 fn prepare(
     purpose: PublicationPurpose,
-    waits: &[BuildCallSite],
+    waits: &[terminal_codec::BuildTransfer],
     elaboration: &Elaboration,
     seals: EvidenceSealList,
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,

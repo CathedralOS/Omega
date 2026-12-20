@@ -390,7 +390,8 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
             .map(crate::publication::reach::SourceInvocation::Parameter)
             .collect();
         boundary.result_lifetime_inputs = lifetime_inputs;
-        if request.is_none() && description.is_none() {
+        // A host request and a component export must commit the same authored types.
+        if description.is_none() {
             let signature = context.syntax.items.state_signature(sig_handle);
             let parameters = context
                 .syntax

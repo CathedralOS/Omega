@@ -8,6 +8,22 @@ use terminal_psi::{TerminalModule, TerminalPsiIdentity};
 
 use crate::{ClosedTypeCatalog, CodecError, EvidenceSeals};
 
+/// Source-issued Build operations whose installed host must agree with
+/// the checked suspension plan. This authority is local to one invocation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildTransfer {
+    Request(BuildCallSite),
+    Wait(BuildCallSite),
+}
+
+impl BuildTransfer {
+    pub fn site(self) -> BuildCallSite {
+        match self {
+            Self::Request(site) | Self::Wait(site) => site,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ClosedTerminalModule {
     module: Arc<TerminalModule>,
@@ -19,7 +35,7 @@ pub struct ClosedTerminalModule {
     // policy entries. This evidence is never encoded or loaded from bytes.
     package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>, // Sorted for binary search in `admits_package_policy`.
     // Local to the source-issued invocation. No bytes carry this review.
-    build_waits: Option<Arc<[BuildCallSite]>>,
+    build_waits: Option<Arc<[BuildTransfer]>>,
     /// The load account of a module decoded from bytes; `None` for a module
     /// this process produced.
     received: Option<terminal_wire::LoadAccount>,
@@ -178,7 +194,7 @@ impl ClosedTerminalModule {
 
     /// Record the exact preparation requests in emitted order for this local
     /// invocation only. The host still has to install the corresponding imports.
-    pub fn review_build_waits(&mut self, waits: &[BuildCallSite]) -> Result<(), String> {
+    pub fn review_build_waits(&mut self, waits: &[BuildTransfer]) -> Result<(), String> {
         if self.requires_host_trust() {
             return Err("Build waits require a locally checked module".into());
         }
@@ -191,7 +207,7 @@ impl ClosedTerminalModule {
     pub fn admits_build_waits(
         &self,
         entry: semantic_vocabulary::MachineId,
-        installed: impl Fn(&BuildCallSite) -> bool,
+        installed: impl Fn(&BuildTransfer) -> bool,
     ) -> bool {
         self.module.entry == Some(terminal_psi::TargetMachineCallable::Machine(entry))
             && self

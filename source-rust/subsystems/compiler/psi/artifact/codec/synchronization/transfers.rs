@@ -1,6 +1,7 @@
 // Verifies every suspension crossing and call plan in a closed call graph for
 // caller-owned transfers, portable provider calls, and local Build waits.
 use super::{SynchronizationRow, first_unreviewed_with, operation, reviewed};
+use crate::BuildTransfer;
 use semantic_vocabulary::source_selections::BuildCallSite;
 use terminal_psi::{
     BoundaryMachineResult, CheckedBoundaryExecution, TargetMachineCallable, TerminalModule,
@@ -12,7 +13,7 @@ use terminal_psi::{
 /// Only the local Build invocation may settle its suspension rows this way.
 pub(crate) fn review_build_waits(
     module: &TerminalModule,
-    waits: &[BuildCallSite],
+    waits: &[BuildTransfer],
 ) -> Result<(), String> {
     let Some(TargetMachineCallable::Machine(entry)) = module.entry else {
         return Err("a Build wait requires an entry machine".into());
@@ -48,7 +49,7 @@ pub(crate) fn review_build_waits(
 /// graph of local calls with only local operations and non-waiting atomics
 /// stays on the caller. A local Build may additionally carry host requests.
 /// Check every call, site and plan even when the table is empty.
-pub(super) fn direct(module: &TerminalModule, waits: &[BuildCallSite]) -> bool {
+pub(super) fn direct(module: &TerminalModule, waits: &[BuildTransfer]) -> bool {
     review_crossings(module, waits, false)
 }
 
@@ -62,7 +63,7 @@ pub(super) fn portable_provider_calls(module: &TerminalModule) -> bool {
 // Recomputes `MachineFrontiers` plans when providers or callable descriptors
 // are present, and requires a 1:1 bijection between `suspension_crossing`
 // operations and entries in `suspension_call_plans` / `suspension_call_sites`.
-fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: bool) -> bool {
+fn review_crossings(module: &TerminalModule, waits: &[BuildTransfer], portable: bool) -> bool {
     use terminal_psi::TerminalSuspensionCallTarget as Target;
     use terminal_semantics::callable_values::terminal_callable_values;
     use terminal_semantics::suspension_frontier::{MachineFrontiers, call_may_suspend, call_site};
@@ -173,11 +174,12 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
                         operation: instruction.id,
                         boundary,
                     };
-                    if pending.next_if_eq(&site).is_some() {
+                    if let Some(transfer) = pending.next_if(|transfer| transfer.site() == site) {
                         let Some(decl) = module.boundary_machine(boundary) else {
                             return false;
                         };
-                        if decl.result != BoundaryMachineResult::Unit
+                        if (matches!(transfer, BuildTransfer::Wait(_))
+                            && decl.result != BoundaryMachineResult::Unit)
                             || !matches!(
                                 decl.declaration.as_ref().map(|c| c.execution),
                                 Some(CheckedBoundaryExecution::Provider)
@@ -185,7 +187,10 @@ fn review_crossings(module: &TerminalModule, waits: &[BuildCallSite], portable: 
                         {
                             return false;
                         }
-                        Some(Target::Boundary(boundary))
+                        match transfer {
+                            BuildTransfer::Wait(_) => Some(Target::Boundary(boundary)),
+                            BuildTransfer::Request(_) => None,
+                        }
                     } else {
                         None
                     }

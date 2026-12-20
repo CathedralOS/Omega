@@ -598,8 +598,24 @@ pub(crate) fn lower_declarations_and_signatures(
         let trait_name = trait_def.name.as_str(context.syntax).to_owned();
         let is_imported_trait = has_multiple_sources
             && Some(trait_def.name.source_span().source_id) != primary_source_id;
-        // An explicit provider must prove its complete service, including
-        // methods the consuming application never calls.
+        // Keep the complete declaration surface when a default service is
+        // reached, without rooting the unused provider bodies.
+        let reached_service = reachable_info.as_ref().is_some_and(|info| {
+            context
+                .syntax
+                .items
+                .state_signatures(trait_def.machines)
+                .iter()
+                .any(|&signature| {
+                    context
+                        .resolved
+                        .boundary_member(signature)
+                        .is_some_and(|member| {
+                            extra_root_symbols.contains(&member.raw())
+                                || info.symbols.contains(&member.raw())
+                        })
+                })
+        });
         let selected_service = context
             .resolved
             .item_symbol(context.dense_index, *item_handle)
@@ -607,7 +623,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 provider_conformance_symbols
                     .iter()
                     .any(|&(symbol, explicit)| {
-                        explicit
+                        (explicit || reached_service)
                             && SymbolId::new(symbol)
                                 .and_then(|provider| context.resolved.conformance_trait(provider))
                                 == Some(owner)
