@@ -18,8 +18,8 @@ use {wire}/record_views.omg as views;
 
 // These limits bound retained coordinates, independent of the number of
 // files that can be resolved and typed together in one frontend batch.
-const CAPACITY: u64 = 512;
-const SEGMENTS: u64 = 1024;
+const CAPACITY: u64 = 1024;
+const SEGMENTS: u64 = 4096;
 
 public data Start [copy] {
     case Invalid;
@@ -29,7 +29,7 @@ public data Start [copy] {
 
 public data Workspace {
     encoder: |digest|::DomainDigestEncoder;
-    names: [u8; 12288];
+    names: [u8; 65536];
     used: u64;
     segments: [|sp|::SegmentSpan; SEGMENTS];
     length: u64;
