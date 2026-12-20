@@ -659,6 +659,7 @@ macro_rules! effect_tag_arms {
             $enum::PackedConvertF32x8ToI32x8SaturatingReg => 726,
             $enum::PackedConvertI32x8ToF32x8Reg => 727,
             $enum::PackedCmpGtI16x16Reg => 728,
+            $enum::PackedCmpF32x8Reg => 738,
             $enum::PackedAndNotU8x32Reg => 729,
             $enum::PackedAbsDiffI16x16Reg => 730,
             $enum::PackedInsertHigh128Of256Reg => 731,

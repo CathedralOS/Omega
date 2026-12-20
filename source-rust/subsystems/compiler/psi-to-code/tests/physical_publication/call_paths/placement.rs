@@ -397,6 +397,7 @@ impl Expected {
                 | Kind::PackedConvertF32x8ToI32x8SaturatingReg
                 | Kind::PackedConvertI32x8ToF32x8Reg
                 | Kind::PackedCmpGtI16x16Reg
+                | Kind::PackedCmpF32x8Reg { .. }
                 | Kind::PackedAndNotU8x32Reg
                 | Kind::PackedAbsDiffI16x16Reg
                 | Kind::PackedWidenU8x16ToI16x16Reg
@@ -1150,6 +1151,7 @@ impl Expected {
                 | Kind::PackedConvertF32x8ToI32x8SaturatingReg
                 | Kind::PackedConvertI32x8ToF32x8Reg
                 | Kind::PackedCmpGtI16x16Reg
+                | Kind::PackedCmpF32x8Reg { .. }
                 | Kind::PackedAndNotU8x32Reg
                 | Kind::PackedAbsDiffI16x16Reg
                 | Kind::PackedWidenU8x16ToI16x16Reg

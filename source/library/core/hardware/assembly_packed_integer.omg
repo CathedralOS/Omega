@@ -1986,6 +1986,60 @@ public machine vcvtdq2ps_i32x8<'input>(
 ) -> [f32; 8]
     reaches none;
 
+// Extract low four binary32 lanes from an eight-lane 256-bit vector.
+public machine vextractf128_low_f32x8<'input>(
+    source: @'input[f32; 8]
+) -> [f32; 4]
+    reaches none;
+
+// Extract high four binary32 lanes from an eight-lane 256-bit vector.
+public machine vextractf128_high_f32x8<'input>(
+    source: @'input[f32; 8]
+) -> [f32; 4]
+    reaches none;
+
+// Combine two four-lane binary32 vectors into an eight-lane 256-bit vector.
+public machine vinsertf128_f32x8<'left, 'right>(
+    left: @'left[f32; 4],
+    right: @'right[f32; 4]
+) -> [f32; 8]
+    reaches none;
+
+// Lane-wise IEEE-754 negation across eight binary32 lanes (256-bit).
+public machine vnegps_f32x8<'input>(
+    source: @'input[f32; 8]
+) -> [f32; 8]
+    reaches none;
+
+// Lane-wise ordered equality comparison across eight binary32 lanes (256-bit).
+public machine vcmpeqps_f32x8<'left, 'right>(
+    left: @'left[f32; 8],
+    right: @'right[f32; 8]
+) -> [u32; 8]
+    reaches none;
+
+// Lane-wise ordered less-than comparison across eight binary32 lanes (256-bit).
+public machine vcmpltps_f32x8<'left, 'right>(
+    left: @'left[f32; 8],
+    right: @'right[f32; 8]
+) -> [u32; 8]
+    reaches none;
+
+// Lane-wise ordered less-than-or-equal comparison across eight binary32 lanes (256-bit).
+public machine vcmpleps_f32x8<'left, 'right>(
+    left: @'left[f32; 8],
+    right: @'right[f32; 8]
+) -> [u32; 8]
+    reaches none;
+
+// Bitwise lane select across eight binary32 lanes (256-bit): (mask & when_true) | (~mask & when_false).
+public machine vbsl_f32x8<'mask, 'when_true, 'when_false>(
+    mask: @'mask[u32; 8],
+    when_true: @'when_true[f32; 8],
+    when_false: @'when_false[f32; 8]
+) -> [f32; 8]
+    reaches none;
+
 // Lane-wise signed 16-bit greater-than mask across sixteen i16 lanes (256-bit):
 // -1 when left[i] > right[i], 0 otherwise.
 public machine vpcmpgtw_i16x16<'left, 'right>(

@@ -1027,6 +1027,7 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedMinI16x16Reg
             | MachineSemanticKind::PackedMaxI16x16Reg
             | MachineSemanticKind::PackedCmpGtI16x16Reg
+            | MachineSemanticKind::PackedCmpF32x8Reg
             | MachineSemanticKind::PackedAndNotU8x32Reg
             | MachineSemanticKind::PackedSubI32x8Reg
             | MachineSemanticKind::PackedMulI32x8Reg

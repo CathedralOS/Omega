@@ -972,6 +972,9 @@ pub enum SelectedInstructionKind {
     PackedConvertF32x8ToI32x8SaturatingReg,
     PackedConvertI32x8ToF32x8Reg,
     PackedCmpGtI16x16Reg,
+    PackedCmpF32x8Reg {
+        predicate: u8,
+    },
     PackedAndNotU8x32Reg,
     PackedAbsDiffI16x16Reg,
     PackedWidenU8x16ToI16x16Reg,
@@ -1910,6 +1913,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg
             | $crate::SelectedInstructionKind::PackedConvertI32x8ToF32x8Reg
             | $crate::SelectedInstructionKind::PackedCmpGtI16x16Reg
+            | $crate::SelectedInstructionKind::PackedCmpF32x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedAndNotU8x32Reg
             | $crate::SelectedInstructionKind::PackedAbsDiffI16x16Reg
             | $crate::SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg

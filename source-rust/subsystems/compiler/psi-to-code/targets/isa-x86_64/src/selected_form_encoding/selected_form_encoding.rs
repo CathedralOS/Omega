@@ -504,6 +504,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedMaxI16x16Reg
             | SelectedInstructionKind::PackedSllI16x16Reg { .. }
             | SelectedInstructionKind::PackedCmpGtI16x16Reg
+            | SelectedInstructionKind::PackedCmpF32x8Reg { .. }
             | SelectedInstructionKind::PackedAndNotU8x32Reg
             | SelectedInstructionKind::PackedAbsDiffI16x16Reg
             | SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg

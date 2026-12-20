@@ -1632,7 +1632,11 @@ pub(crate) fn emit(
                 | semantic_vocabulary::PackedFloatBinaryOperation::SubF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MulF32x8
                 | semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8
-                | semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8 => {
+                | semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x8
+                | semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x8 => {
                     unreachable!("handled by emit_f32x8")
                 }
             };
@@ -1777,7 +1781,10 @@ pub(crate) fn emit(
                 semantic_vocabulary::PackedFloatUnaryOperation::SplatF32x8
                 | semantic_vocabulary::PackedFloatUnaryOperation::HsumF32x8
                 | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToI32x8Saturating
-                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => {
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::LowHalfF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::HighHalfF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::NegF32x8 => {
                     unreachable!("handled by emit_f32x8")
                 }
             };
@@ -1919,7 +1926,8 @@ pub(crate) fn emit(
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x16
-                | semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8 => {
+                | semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8
+                | semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x8 => {
                     unreachable!("handled by emit_f32x8")
                 }
             };

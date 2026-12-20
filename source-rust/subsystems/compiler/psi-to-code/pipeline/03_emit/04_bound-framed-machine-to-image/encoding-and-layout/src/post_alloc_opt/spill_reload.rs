@@ -312,6 +312,20 @@ impl SuccessorGraph {
         let end = self.offsets[block + 1] as usize;
         &self.targets[start..end]
     }
+
+    #[cfg(test)]
+    pub(super) fn from_edges(edges: &[&[usize]]) -> Self {
+        let mut offsets = Vec::with_capacity(edges.len() + 1);
+        let mut targets = Vec::new();
+        offsets.push(0);
+        for succs in edges {
+            for &target in *succs {
+                targets.push(target as u32);
+            }
+            offsets.push(targets.len() as u32);
+        }
+        Self { offsets, targets }
+    }
 }
 
 pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorGraph> {

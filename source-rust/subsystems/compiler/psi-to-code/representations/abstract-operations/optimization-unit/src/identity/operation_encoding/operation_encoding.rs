@@ -631,6 +631,9 @@ field!(
             bytes.u8(25)
         }
         semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x8ToF32x8 => bytes.u8(26),
+        semantic_vocabulary::PackedFloatUnaryOperation::LowHalfF32x8 => bytes.u8(27),
+        semantic_vocabulary::PackedFloatUnaryOperation::HighHalfF32x8 => bytes.u8(28),
+        semantic_vocabulary::PackedFloatUnaryOperation::NegF32x8 => bytes.u8(29),
     }
 );
 field!(
@@ -661,6 +664,10 @@ field!(
         semantic_vocabulary::PackedFloatBinaryOperation::MaxF64x2 => bytes.u8(22),
         semantic_vocabulary::PackedFloatBinaryOperation::MinF32x8 => bytes.u8(23),
         semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x8 => bytes.u8(24),
+        semantic_vocabulary::PackedFloatBinaryOperation::ConcatPairF32x4ToF32x8 => bytes.u8(27),
+        semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x8 => bytes.u8(28),
+        semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x8 => bytes.u8(29),
+        semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x8 => bytes.u8(30),
     }
 );
 field!(
@@ -686,6 +693,7 @@ field!(
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x16 => bytes.u8(7),
         semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2 => bytes.u8(5),
         semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x4 => bytes.u8(6),
+        semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x8 => bytes.u8(8),
     }
 );
 field!(

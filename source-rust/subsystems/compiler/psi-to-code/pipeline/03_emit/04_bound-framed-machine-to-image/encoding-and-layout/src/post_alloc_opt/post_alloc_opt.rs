@@ -37,6 +37,7 @@ mod scheduler;
 mod spill_reload;
 mod x86_decode;
 mod x86_peephole;
+mod x86_vex_promote;
 
 use crate::frame_application::FunctionFragmentFrameApplicationError;
 use aarch64_decode::{DecodedInsn, REG_FLAGS, read_u32_le};
@@ -183,6 +184,9 @@ pub(crate) fn optimize_function_fragment(
     if architecture == Architecture::Aarch64 {
         let contracts = placement.as_ref().and_then(|context| context.contracts);
         changed |= aarch64_neon::fold_shift_add(fragment, &successors, contracts);
+    } else if architecture == Architecture::X86_64 {
+        let contracts = placement.as_ref().and_then(|context| context.contracts);
+        changed |= x86_vex_promote::promote_legacy_sse_to_vex(fragment, &successors, contracts);
     }
     let live_out = if architecture == Architecture::X86_64 {
         compute_x86_64_live_out(fragment)

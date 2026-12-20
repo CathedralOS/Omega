@@ -319,6 +319,14 @@ pub enum PackedIntegerPrimitive {
     UnpackHighDoublewordsU8x16,
     UnpackLowQuadwordsU8x16,
     UnpackHighQuadwordsU8x16,
+    LowHalfF32x8,
+    HighHalfF32x8,
+    ConcatPairF32x4ToF32x8,
+    NegF32x8,
+    CmpEqF32x8,
+    CmpLtF32x8,
+    CmpLeF32x8,
+    BitSelectF32x8,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -341,7 +349,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 312] = [
+    pub const ALL: [Self; 320] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -654,6 +662,14 @@ impl PackedIntegerPrimitive {
         Self::UnpackHighDoublewordsU8x16,
         Self::UnpackLowQuadwordsU8x16,
         Self::UnpackHighQuadwordsU8x16,
+        Self::LowHalfF32x8,
+        Self::HighHalfF32x8,
+        Self::ConcatPairF32x4ToF32x8,
+        Self::NegF32x8,
+        Self::CmpEqF32x8,
+        Self::CmpLtF32x8,
+        Self::CmpLeF32x8,
+        Self::BitSelectF32x8,
     ];
 
     packed_integer_mnemonics! {
@@ -972,6 +988,14 @@ impl PackedIntegerPrimitive {
             Self::UnpackHighDoublewordsU8x16 => "vpunpckhdq_u8x16",
             Self::UnpackLowQuadwordsU8x16 => "vpunpcklqdq_u8x16",
             Self::UnpackHighQuadwordsU8x16 => "vpunpckhqdq_u8x16",
+            Self::LowHalfF32x8 => "vextractf128_low_f32x8",
+            Self::HighHalfF32x8 => "vextractf128_high_f32x8",
+            Self::ConcatPairF32x4ToF32x8 => "vinsertf128_f32x8",
+            Self::NegF32x8 => "vnegps_f32x8",
+            Self::CmpEqF32x8 => "vcmpeqps_f32x8",
+            Self::CmpLtF32x8 => "vcmpltps_f32x8",
+            Self::CmpLeF32x8 => "vcmpleps_f32x8",
+            Self::BitSelectF32x8 => "vbsl_f32x8",
     }
 
     pub fn inputs(self) -> usize {
@@ -1163,13 +1187,18 @@ impl PackedIntegerPrimitive {
             | Self::MulAddBytesU8x16I8x16SaturatingToI16x8
             | Self::MulAddBytesU8x32I8x32SaturatingToI16x16
             | Self::AlignRightBytesU8x32
-            | Self::Permute2x128I16x16 => 2,
+            | Self::Permute2x128I16x16
+            | Self::ConcatPairF32x4ToF32x8
+            | Self::CmpEqF32x8
+            | Self::CmpLtF32x8
+            | Self::CmpLeF32x8 => 2,
             Self::FmaF32x4
             | Self::FmaF32x16
             | Self::FmaF32x8
             | Self::FmaF64x2
             | Self::TableLookup2U8x16
             | Self::BitSelectF32x4
+            | Self::BitSelectF32x8
             | Self::MulAddI16x8
             | Self::MulSubI16x8
             | Self::WidenMulAddU8x8ToU16x8
@@ -1241,6 +1270,9 @@ impl PackedIntegerPrimitive {
             | Self::HighHalfI16x16
             | Self::LowHalfI32x8
             | Self::HighHalfI32x8
+            | Self::LowHalfF32x8
+            | Self::HighHalfF32x8
+            | Self::NegF32x8
             | Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating
             | Self::ReduceAddU8x16
             | Self::ReduceMinU8x16
