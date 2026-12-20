@@ -1124,10 +1124,6 @@ public machine test_ownership_and_sync_verifier_entrypoints_wiring(
     // Negative twin: corrupt inline carrier payload tag and verify refusal propagates through facade.
     bundle.sync_and_borrows.inline_carrier_fields[0u64].payload_tag = 32u64;
     require_true(|verifier|::verifier_semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == |refusals|::REFUSAL_SHARED_MUTATION_CONFLICT);
-
-    // Module bundle initializer through facade produces an admitted bundle.
-    |verifier|::init_module_ownership_and_sync_bundle(0u64, 1u64, true, bundle);
-    require_true(|verifier|::verifier_semantic_refusal_code(|verifier|::verify_ownership_lock_order_and_sync(bundle)) == 0u8);
 }
 
 machine init_linear_csr_graph(

@@ -25,10 +25,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../interfaces/service-contracts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../types/qualifications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../types/values" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/verifiers/dataflow_and_cells_verifier" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/verifiers/callables_packages_and_content_verifier" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/verifiers/ownership_and_sync_verifier" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/execution/control-graph" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access/lifecycles" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../semantics/access/referent" }));

@@ -27,12 +27,6 @@ use {psi_publication_records}/checked_program_entry.omg;
 use {psi_publication_records}/published_entry.omg;
 use {psi_publication_records}/machine_provenance.omg;
 use {control_graph}/control_graph.omg;
-use {psi_dataflow_and_cells_verifier}/dataflow_and_cells_verifier.omg as dcv;
-use {psi_callables_packages_and_content_verifier}/pillars/callables_verifier.omg as cpc_callables;
-use {psi_callables_packages_and_content_verifier}/pillars/packages_and_supply_verifier.omg as cpc_packages;
-use {psi_callables_packages_and_content_verifier}/pillars/membership_and_content_verifier.omg as cpc_content;
-use {psi_callables_packages_and_content_verifier}/refusals.omg as cpc_refusals;
-use {psi_ownership_and_sync_verifier}/ownership_and_sync_verifier.omg as osv;
 use refusals.omg;
 use aspects.omg;
 use verify.omg;
@@ -43,7 +37,6 @@ public data VerifyTestBuffers {
     artifact_bytes: [u8; 16384];
     tampered_bytes: [u8; 16384];
     workspace: |verify|::PsiVerifyWorkspace;
-    semantics: |verify|::SemanticPillarsWorkspace;
     publication_metadata: |published_entry|::PublishedEntryMetadata;
     publication_receipt: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
 }
@@ -481,7 +474,7 @@ public machine test_positive_psiart_v4_modules(
         }
     };
     mutable host_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    require_true(host_policy.require_published_v4 && host_policy.require_portable_scope && host_policy.require_scalar_closure);
+    require_true(host_policy.bodies in |verify|::BodyInspection::ScalarClosure);
     host_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
 
     let host_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
@@ -506,19 +499,22 @@ public machine test_positive_psiart_v4_modules(
     require_true(buffers.workspace.state.inspection.summary.count == 1 && buffers.workspace.state.inspection.summary.machines[0].body.operation_count == 3
         && buffers.workspace.state.scalar_operations[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);
 
-    // Live derived-semantics trust boundary: verifies the same published
-    // PSIART v4 module through all three canonical `psi/semantics/` pillars.
-    let derived_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_derived_semantics(
-        @buffers.artifact_bytes[0u64..arith_len],
-        @host_policy,
-        @mutable buffers.workspace,
-        @mutable buffers.semantics
+    // The interpreter verifies the same catalogue and manifest with its own
+    // identity storage. It does not ask the native backend to lower bodies.
+    mutable catalog_policy: |verify|::PsiVerifyPolicy = host_policy;
+    catalog_policy.bodies = |verify|::BodyInspection::Catalog;
+    let catalog: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
+        @buffers.artifact_bytes[..arith_len],
+        @catalog_policy,
+        @mutable buffers.workspace.ids[..],
+        @mutable buffers.workspace.state
     );
     require_true(
-        match derived_outcome {
+        match catalog {
             |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-                summary.machine_count == 1u64 && summary.entry_machine_id == 1u64 && summary.has_publication,
-            _ -> false
+                summary.machine_count == 1u64 && summary.entry_machine_id == 1u64 && summary.verified_block_count == 0u64 && summary.verified_operation_count == 0u64
+                    && |closed_module|::digest32_eq(@summary.artifact_identity, @arith_manifest.identity),
+            |refusals|::ArtifactVerifyOutcome::Refused { .. } -> false
         }
     );
 
@@ -550,9 +546,16 @@ public machine test_positive_psiart_v4_modules(
         @mutable buffers.workspace
     );
     require_true(outcome_refusal_code(missing_contract) == |refusals|::REFUSAL_ENTRY_ROOT);
+    catalog_policy.entry = |verify|::target_entry("linux_x86_64");
+    let catalog_missing_contract: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
+        @buffers.artifact_bytes[..arith_len],
+        @catalog_policy,
+        @mutable buffers.workspace
+    );
+    require_true(outcome_refusal_code(catalog_missing_contract) == |refusals|::REFUSAL_ENTRY_ROOT);
 
     mutable contained_policy: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
-    require_true(contained_policy.require_published_v4 && contained_policy.require_portable_scope && contained_policy.require_scalar_closure);
+    require_true(contained_policy.bodies in |verify|::BodyInspection::ScalarClosure);
     contained_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
     let contained_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
         @buffers.artifact_bytes[0u64..arith_len],
@@ -1794,50 +1797,6 @@ public machine test_minimal_graph_and_missing_verification_inputs(
         0u64
     );
     require_true(aspect_refusal_code(aspect_res) != 0u8);
-
-    // Empty semantic inputs cannot support a valid module.
-    let zero_df: |dcv|::DataflowCellsSpinRequest = |dcv|::DataflowCellsSpinRequest { .. };
-    let zero_call: |cpc_callables|::CallableVerificationBundle = |cpc_callables|::CallableVerificationBundle { .. };
-    let zero_pkg: |cpc_packages|::PackageAndSupplyVerificationBundle = |cpc_packages|::PackageAndSupplyVerificationBundle { .. };
-    let zero_content: |cpc_content|::MembershipAndContentVerificationBundle = |cpc_content|::MembershipAndContentVerificationBundle { .. };
-    mutable zero_scratch: |cpc_refusals|::VerifierScratch = |cpc_refusals|::VerifierScratch { .. };
-    mutable zero_own: |osv|::OwnershipAndSyncBundle = |osv|::OwnershipAndSyncBundle { .. };
-    let sem_res: |refusals|::AspectVerifyOutcome = |verify|::verify_semantic_pillars(
-        @zero_df,
-        @zero_call,
-        @zero_pkg,
-        @zero_content,
-        @mutable zero_scratch,
-        @mutable zero_own
-    );
-    require_true(aspect_refusal_code(sem_res) == |refusals|::REFUSAL_SEMANTIC_PILLARS);
-
-    let derived_empty_res: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_derived_semantics(
-        @empty_artifact[..],
-        @host_policy,
-        @mutable buffers.workspace,
-        @mutable buffers.semantics
-    );
-    require_true(
-        match derived_empty_res {
-            |refusals|::ArtifactVerifyOutcome::Verified { .. } -> false,
-            |refusals|::ArtifactVerifyOutcome::Refused { .. } -> true
-        }
-    );
-
-    // Negative twin: projecting an unpublished empty summary fails closed in
-    // the semantic pillars gate.
-    let empty_summary: |refusals|::VerifiedArtifactSummary = |refusals|::VerifiedArtifactSummary { .. };
-    |verify|::project_verified_module_semantics(@empty_summary, @mutable buffers.semantics);
-    let empty_proj_res: |refusals|::AspectVerifyOutcome = |verify|::verify_semantic_pillars(
-        @buffers.semantics.dataflow_request,
-        @buffers.semantics.callable_bundle,
-        @buffers.semantics.package_bundle,
-        @buffers.semantics.content_bundle,
-        @mutable buffers.semantics.callable_scratch,
-        @mutable buffers.semantics.ownership_bundle
-    );
-    require_true(aspect_refusal_code(empty_proj_res) == |refusals|::REFUSAL_SEMANTIC_PILLARS);
 }
 
 public machine test_large_graph_and_folded_scalar_closure(

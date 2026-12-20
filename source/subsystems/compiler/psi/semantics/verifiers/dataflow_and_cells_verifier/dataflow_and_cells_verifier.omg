@@ -8,7 +8,6 @@
 //
 // Directory map:
 // - `dataflow_and_cells_verifier.omg` -- package entry point, combined verification gate, and pillar facade wrappers
-// - `module_projection.omg`           -- module-level request projection for the three verifier pillars
 // - `pillars/`                        -- `descriptor_dataflow_verifier.omg`, `private_cells_verifier.omg`,
 //                                        `spin_termination_verifier.omg`
 
@@ -35,7 +34,6 @@ use {psi_semantics_spin_observations_and_helpers}/scalar_expressions_and_helpers
 use {psi_semantics_spin_predicates_and_resident_custody}/observation_predicate_dag.omg as pred_dag;
 use {psi_semantics_spin_predicates_and_resident_custody}/resident_custody.omg;
 use {spin_trace_and_cycles}/spin_trace_and_cycles.omg as spin_cycles;
-use module_projection.omg as projection;
 use pillars/descriptor_dataflow_verifier.omg as dataflow_verifier;
 use pillars/private_cells_verifier.omg as cells_verifier;
 use pillars/spin_termination_verifier.omg as spin_verifier;
@@ -141,45 +139,6 @@ public machine verify_dataflow_private_cells_and_spin(
             }
         }
     }
-}
-
-public machine module_dataflow_cells_spin_request(
-    entry_machine_id: u64,
-    machine_count: u64,
-    has_publication: bool
-) -> DataflowCellsSpinRequest {
-    DataflowCellsSpinRequest {
-        dataflow: |projection|::project_descriptor_dataflow(entry_machine_id, machine_count, has_publication),
-        private_cells: |projection|::project_private_cells(entry_machine_id, machine_count, has_publication),
-        spin: |projection|::project_spin_termination(machine_count, has_publication)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Pillar and projection facade wrappers
-// ---------------------------------------------------------------------------
-
-public machine dataflow_and_cells_project_descriptor_dataflow(
-    entry_machine_id: u64,
-    machine_count: u64,
-    has_publication: bool
-) -> |dataflow_verifier|::DescriptorDataflowRequest {
-    |projection|::project_descriptor_dataflow(entry_machine_id, machine_count, has_publication)
-}
-
-public machine dataflow_and_cells_project_private_cells(
-    entry_machine_id: u64,
-    machine_count: u64,
-    has_publication: bool
-) -> |cells_verifier|::PrivateCellsRequest {
-    |projection|::project_private_cells(entry_machine_id, machine_count, has_publication)
-}
-
-public machine dataflow_and_cells_project_spin_termination(
-    machine_count: u64,
-    has_publication: bool
-) -> |spin_verifier|::SpinTerminationRequest {
-    |projection|::project_spin_termination(machine_count, has_publication)
 }
 
 public machine dataflow_and_cells_verify_descriptor_dataflow(
