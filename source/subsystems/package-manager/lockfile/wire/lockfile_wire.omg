@@ -538,18 +538,18 @@ machine check_targets_order_loop(
     }
 }
 
-data LockEncodeBudget [copy] {
-    fits: bool;
+data LockEncodePlan [copy] {
+    status: u64;
     remaining: u64;
 }
 
 machine consume_lock_budget(
     remaining: u64,
     need: u64
-) -> LockEncodeBudget {
+) -> LockEncodePlan {
     transition need <= remaining {
-        true -> LockEncodeBudget { fits: true, remaining: remaining - need },
-        false -> LockEncodeBudget { fits: false, remaining: 0u64 }
+        true -> LockEncodePlan { status: LOCK_WIRE_OK, remaining: remaining - need },
+        false -> LockEncodePlan { status: LOCK_WIRE_ERR_BYTE_LIMIT, remaining: 0u64 }
     }
 }
 
@@ -557,14 +557,14 @@ machine measure_framed_section_budget(
     remaining: u64,
     label_len: u64,
     payload_len: u64
-) -> LockEncodeBudget {
+) -> LockEncodePlan {
     let digits: u64 = count_decimal_digits_loop(payload_len, 1u64);
-    let s1: LockEncodeBudget = consume_lock_budget(remaining, label_len);
-    transition s1.fits {
+    let s1: LockEncodePlan = consume_lock_budget(remaining, label_len);
+    transition s1.status == LOCK_WIRE_OK {
         false -> s1,
         true -> {
-            let s2: LockEncodeBudget = consume_lock_budget(s1.remaining, digits + 2u64);
-            transition s2.fits {
+            let s2: LockEncodePlan = consume_lock_budget(s1.remaining, digits + 2u64);
+            transition s2.status == LOCK_WIRE_OK {
                 false -> s2,
                 true -> consume_lock_budget(s2.remaining, payload_len)
             }
@@ -579,69 +579,85 @@ machine measure_encode_occurrences_loop(
     rel_index: u64,
     occ_count: u64,
     remaining: u64
-) -> LockEncodeBudget
+) -> LockEncodePlan
     requires base_offset <= occurrences.length
     requires occ_count <= occurrences.length - base_offset
     requires rel_index <= occ_count
     terminates by occ_count - rel_index {
     transition rel_index < occ_count {
-        false -> LockEncodeBudget { fits: true, remaining: remaining },
+        false -> LockEncodePlan { status: LOCK_WIRE_OK, remaining: remaining },
         true -> {
             let occ: LockOccurrenceWireRecord = occurrences[base_offset + rel_index];
             let acc_off: u64 = occ.acceptance_offset;
             let acc_len: u64 = occ.acceptance_length;
             let comp_off: u64 = occ.compilation_offset;
             let comp_len: u64 = occ.compilation_length;
-            let valid_occ: bool = occ.purpose <= PURPOSE_BUILD && occ.execution_target_id <= MAX_TARGET_ID && occ.checked_target_id >= TARGET_ALPHA_BOOTSTRAP
-                && occ.checked_target_id <= MAX_TARGET_ID && acc_off <= payload_pool_len && acc_len <= payload_pool_len - acc_off && acc_len <= MAXIMUM_POLICY_TEXT_BYTES
-                && comp_off <= payload_pool_len && comp_len <= payload_pool_len - comp_off && comp_len <= MAXIMUM_POLICY_TEXT_BYTES;
-            transition !valid_occ {
-                true -> LockEncodeBudget { fits: false, remaining: 0u64 },
+            transition occ.purpose > PURPOSE_BUILD {
+                true -> LockEncodePlan { status: LOCK_WIRE_ERR_INVALID_FRAMING, remaining: 0u64 },
                 false -> {
-                    let exec_len: u64 = match occ.execution_target_id == TARGET_NONE {
-                        true -> 4u64,
-                        false -> target_profile_identity_bytes(occ.execution_target_id).length
-                    };
-                    // "occurrence " (11) + digits(pkg) + " " (1) + purpose + " " (1) + exec + " " (1) + checked + "\n" (1)
-                    let pkg_digits: u64 = count_decimal_digits_loop(occ.package_index, 1u64);
-                    let purpose_len: u64 = purpose_name_bytes(occ.purpose).length;
-                    let checked_len: u64 = target_profile_identity_bytes(occ.checked_target_id).length;
-                    let s1: LockEncodeBudget = consume_lock_budget(remaining, 15u64 + pkg_digits);
-                    transition s1.fits {
-                        false -> s1,
-                        true -> {
-                            let s2: LockEncodeBudget = consume_lock_budget(s1.remaining, purpose_len);
-                            transition s2.fits {
-                                false -> s2,
-                                true -> {
-                                    let s3: LockEncodeBudget = consume_lock_budget(s2.remaining, exec_len);
-                                    transition s3.fits {
-                                        false -> s3,
-                                        true -> {
-                                            let s4: LockEncodeBudget = consume_lock_budget(s3.remaining, checked_len);
-                                            transition s4.fits {
-                                                false -> s4,
+                    transition occ.execution_target_id > MAX_TARGET_ID || occ.checked_target_id < TARGET_ALPHA_BOOTSTRAP || occ.checked_target_id > MAX_TARGET_ID {
+                        true -> LockEncodePlan { status: LOCK_WIRE_ERR_TARGET_MISMATCH, remaining: 0u64 },
+                        false -> {
+                            transition acc_off > payload_pool_len || acc_len > payload_pool_len - acc_off || comp_off > payload_pool_len || comp_len > payload_pool_len - comp_off {
+                                true -> LockEncodePlan { status: LOCK_WIRE_ERR_INVALID_FRAMING, remaining: 0u64 },
+                                false -> {
+                                    transition acc_len > MAXIMUM_POLICY_TEXT_BYTES || comp_len > MAXIMUM_POLICY_TEXT_BYTES {
+                                        true -> LockEncodePlan { status: LOCK_WIRE_ERR_BYTE_LIMIT, remaining: 0u64 },
+                                        false -> {
+                                            let exec_len: u64 = match occ.execution_target_id == TARGET_NONE {
+                                                true -> 4u64,
+                                                false -> target_profile_identity_bytes(occ.execution_target_id).length
+                                            };
+                                            // "occurrence " (11) + digits(pkg) + " " (1) + purpose + " " (1) + exec + " " (1) + checked + "\n" (1)
+                                            let pkg_digits: u64 = count_decimal_digits_loop(occ.package_index, 1u64);
+                                            let purpose_len: u64 = purpose_name_bytes(occ.purpose).length;
+                                            let checked_len: u64 = target_profile_identity_bytes(occ.checked_target_id).length;
+                                            let s1: LockEncodePlan = consume_lock_budget(remaining, 15u64 + pkg_digits);
+                                            transition s1.status == LOCK_WIRE_OK {
+                                                false -> s1,
                                                 true -> {
-                                                    let s5: LockEncodeBudget = measure_framed_section_budget(s4.remaining, "acceptance".length, acc_len);
-                                                    transition s5.fits {
-                                                        false -> s5,
+                                                    let s2: LockEncodePlan = consume_lock_budget(s1.remaining, purpose_len);
+                                                    transition s2.status == LOCK_WIRE_OK {
+                                                        false -> s2,
                                                         true -> {
-                                                            let s6: LockEncodeBudget = measure_framed_section_budget(
-                                                                s5.remaining,
-                                                                "compilation".length,
-                                                                comp_len
-                                                            );
-                                                            transition s6.fits {
-                                                                false -> s6,
-                                                                true ->
-                                                                    measure_encode_occurrences_loop(
-                                                                        occurrences,
-                                                                        payload_pool_len,
-                                                                        base_offset,
-                                                                        rel_index + 1u64,
-                                                                        occ_count,
-                                                                        s6.remaining
-                                                                    )
+                                                            let s3: LockEncodePlan = consume_lock_budget(s2.remaining, exec_len);
+                                                            transition s3.status == LOCK_WIRE_OK {
+                                                                false -> s3,
+                                                                true -> {
+                                                                    let s4: LockEncodePlan = consume_lock_budget(s3.remaining, checked_len);
+                                                                    transition s4.status == LOCK_WIRE_OK {
+                                                                        false -> s4,
+                                                                        true -> {
+                                                                            let s5: LockEncodePlan = measure_framed_section_budget(
+                                                                                s4.remaining,
+                                                                                "acceptance".length,
+                                                                                acc_len
+                                                                            );
+                                                                            transition s5.status == LOCK_WIRE_OK {
+                                                                                false -> s5,
+                                                                                true -> {
+                                                                                    let s6: LockEncodePlan = measure_framed_section_budget(
+                                                                                        s5.remaining,
+                                                                                        "compilation".length,
+                                                                                        comp_len
+                                                                                    );
+                                                                                    transition s6.status == LOCK_WIRE_OK {
+                                                                                        false -> s6,
+                                                                                        true ->
+                                                                                            measure_encode_occurrences_loop(
+                                                                                                occurrences,
+                                                                                                payload_pool_len,
+                                                                                                base_offset,
+                                                                                                rel_index + 1u64,
+                                                                                                occ_count,
+                                                                                                s6.remaining
+                                                                                            )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -665,13 +681,18 @@ machine measure_encode_targets_loop(
     payload_pool_len: u64,
     target_index: u64,
     target_count: u64,
+    max_occ_per_target: u64,
     remaining: u64
-) -> bool
+) -> u64
     requires target_count <= targets.length
     requires target_index <= target_count
     terminates by target_count - target_index {
     transition target_index < target_count {
-        false -> "end\n".length <= remaining,
+        false ->
+            match "end\n".length <= remaining {
+                true -> LOCK_WIRE_OK,
+                false -> LOCK_WIRE_ERR_BYTE_LIMIT
+            },
         true -> {
             let tgt: LockTargetWireRecord = targets[target_index];
             let src_off: u64 = tgt.source_offset;
@@ -680,50 +701,68 @@ machine measure_encode_targets_loop(
             let dec_len: u64 = tgt.decisions_length;
             let occ_off: u64 = tgt.occurrence_offset;
             let occ_cnt: u64 = tgt.occurrence_count;
-            let valid_tgt: bool = tgt.target_id >= TARGET_ALPHA_BOOTSTRAP && tgt.target_id <= MAX_TARGET_ID && src_off <= payload_pool_len && src_len <= payload_pool_len - src_off
-                && src_len <= MAXIMUM_SOURCE_BYTES && dec_off <= payload_pool_len && dec_len <= payload_pool_len - dec_off && dec_len <= MAXIMUM_DECISION_BYTES
-                && occ_off <= occurrences.length && occ_cnt <= occurrences.length - occ_off;
-            transition !valid_tgt {
-                true -> false,
+            transition tgt.target_id < TARGET_ALPHA_BOOTSTRAP || tgt.target_id > MAX_TARGET_ID {
+                true -> LOCK_WIRE_ERR_TARGET_MISMATCH,
                 false -> {
-                    let tgt_name_len: u64 = target_profile_identity_bytes(tgt.target_id).length;
-                    let occ_digits: u64 = count_decimal_digits_loop(occ_cnt, 1u64);
-                    // "target " (7) + tgt_name + "\n" (1) + "occurrences " (12) + occ_digits + "\n" (1) + "end_target\n" (11) = 32 + occ_digits + tgt_name_len
-                    let s1: LockEncodeBudget = consume_lock_budget(remaining, 32u64 + occ_digits);
-                    transition s1.fits {
-                        false -> false,
-                        true -> {
-                            let s2: LockEncodeBudget = consume_lock_budget(s1.remaining, tgt_name_len);
-                            transition s2.fits {
-                                false -> false,
-                                true -> {
-                                    let s3: LockEncodeBudget = measure_framed_section_budget(s2.remaining, "source".length, src_len);
-                                    transition s3.fits {
-                                        false -> false,
-                                        true -> {
-                                            let s4: LockEncodeBudget = measure_encode_occurrences_loop(
-                                                occurrences,
-                                                payload_pool_len,
-                                                occ_off,
-                                                0u64,
-                                                occ_cnt,
-                                                s3.remaining
-                                            );
-                                            transition s4.fits {
-                                                false -> false,
+                    transition occ_cnt > max_occ_per_target {
+                        true -> LOCK_WIRE_ERR_COUNT_LIMIT,
+                        false -> {
+                            transition src_off > payload_pool_len || src_len > payload_pool_len - src_off || dec_off > payload_pool_len || dec_len > payload_pool_len - dec_off
+                                    || occ_off > occurrences.length || occ_cnt > occurrences.length - occ_off {
+                                true -> LOCK_WIRE_ERR_INVALID_FRAMING,
+                                false -> {
+                                    transition src_len > MAXIMUM_SOURCE_BYTES || dec_len > MAXIMUM_DECISION_BYTES {
+                                        true -> LOCK_WIRE_ERR_BYTE_LIMIT,
+                                        false -> {
+                                            let tgt_name_len: u64 = target_profile_identity_bytes(tgt.target_id).length;
+                                            let occ_digits: u64 = count_decimal_digits_loop(occ_cnt, 1u64);
+                                            // "target " (7) + tgt_name + "\n" (1) + "occurrences " (12) + occ_digits + "\n" (1) + "end_target\n" (11) = 32 + occ_digits + tgt_name_len
+                                            let s1: LockEncodePlan = consume_lock_budget(remaining, 32u64 + occ_digits);
+                                            transition s1.status == LOCK_WIRE_OK {
+                                                false -> s1.status,
                                                 true -> {
-                                                    let s5: LockEncodeBudget = measure_framed_section_budget(s4.remaining, "decisions".length, dec_len);
-                                                    transition s5.fits {
-                                                        false -> false,
-                                                        true ->
-                                                            measure_encode_targets_loop(
-                                                                targets,
-                                                                occurrences,
-                                                                payload_pool_len,
-                                                                target_index + 1u64,
-                                                                target_count,
-                                                                s5.remaining
-                                                            )
+                                                    let s2: LockEncodePlan = consume_lock_budget(s1.remaining, tgt_name_len);
+                                                    transition s2.status == LOCK_WIRE_OK {
+                                                        false -> s2.status,
+                                                        true -> {
+                                                            let s3: LockEncodePlan = measure_framed_section_budget(s2.remaining, "source".length, src_len);
+                                                            transition s3.status == LOCK_WIRE_OK {
+                                                                false -> s3.status,
+                                                                true -> {
+                                                                    let s4: LockEncodePlan = measure_encode_occurrences_loop(
+                                                                        occurrences,
+                                                                        payload_pool_len,
+                                                                        occ_off,
+                                                                        0u64,
+                                                                        occ_cnt,
+                                                                        s3.remaining
+                                                                    );
+                                                                    transition s4.status == LOCK_WIRE_OK {
+                                                                        false -> s4.status,
+                                                                        true -> {
+                                                                            let s5: LockEncodePlan = measure_framed_section_budget(
+                                                                                s4.remaining,
+                                                                                "decisions".length,
+                                                                                dec_len
+                                                                            );
+                                                                            transition s5.status == LOCK_WIRE_OK {
+                                                                                false -> s5.status,
+                                                                                true ->
+                                                                                    measure_encode_targets_loop(
+                                                                                        targets,
+                                                                                        occurrences,
+                                                                                        payload_pool_len,
+                                                                                        target_index + 1u64,
+                                                                                        target_count,
+                                                                                        max_occ_per_target,
+                                                                                        s5.remaining
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -767,9 +806,22 @@ public machine encode_omega_lock_v4(
                             };
                             let tc_digits: u64 = count_decimal_digits_loop(target_count, 1u64);
                             // "omega_lock 4\n" (13) + "targets " (8) + tc_digits + "\n" (1) = 22 + tc_digits
-                            let h_res: LockEncodeBudget = consume_lock_budget(effective_limit, 22u64 + tc_digits);
-                            transition h_res.fits && measure_encode_targets_loop(targets, occurrences, payload_pool.length, 0u64, target_count, h_res.remaining) {
-                                false -> LockWireEncodeResult { status: LOCK_WIRE_ERR_BYTE_LIMIT, written: 0u64 },
+                            let h_res: LockEncodePlan = consume_lock_budget(effective_limit, 22u64 + tc_digits);
+                            let preflight_rc: u64 = match h_res.status == LOCK_WIRE_OK {
+                                false -> h_res.status,
+                                true ->
+                                    measure_encode_targets_loop(
+                                        targets,
+                                        occurrences,
+                                        payload_pool.length,
+                                        0u64,
+                                        target_count,
+                                        limits.maximum_occurrences_per_target,
+                                        h_res.remaining
+                                    )
+                            };
+                            transition preflight_rc == LOCK_WIRE_OK {
+                                false -> LockWireEncodeResult { status: preflight_rc, written: 0u64 },
                                 true -> {
                                     let c0: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
                                     let c1: WriteCursor = append_slice(output, c0, "omega_lock 4\n", limits.maximum_bytes);
