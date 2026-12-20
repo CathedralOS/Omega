@@ -1423,3 +1423,329 @@ public machine test_unified_subject_text_framing_entrypoints()
     let sp: |scw|::WireSpan = |entry|::empty_span();
     assert_true(sp.offset == 0u64 && sp.length == 0u64);
 }
+
+public machine test_source_closure_v8_atomicity_precedence_and_provider_counts()
+    satisfies SubjectTextFramingTests::run
+    crashes? Trap {
+    mutable pool: [u8; 512] = zero_value::<[u8; 512]>();
+    mutable pool_cursor: PoolCursor = PoolCursor { used: 0u64 };
+
+    let app_name: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "app");
+    let prov_name: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "prov");
+    let bundled_name: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "core");
+    let svc_a: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.alpha");
+    let svc_b: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "svc.beta");
+    let git_host: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "example.com");
+    let git_path: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "org/repo");
+    let commit_hex: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "0123456789abcdef0123456789abcdef01234567");
+    let tree_hex: |scw|::WireSpan = append_pool_bytes(@mutable pool[..], @mutable pool_cursor, "fedcba9876543210fedcba9876543210fedcba98");
+    let empty: |scw|::WireSpan = |scw|::empty_span();
+
+    let git_lineage: |scw|::WireLineage = |scw|::WireLineage {
+        kind: |scw|::LINEAGE_GIT_HTTPS,
+        digest: zero_value::<[u8; 32]>(),
+        field_a: empty,
+        field_b: git_host,
+        field_c: git_path,
+        has_port: false,
+        port: 0u16
+    };
+    let git_res: |scw|::WireResolution = |scw|::WireResolution {
+        kind: |scw|::RES_GIT,
+        commit_hex: commit_hex,
+        tree_hex: tree_hex,
+        content: make_digest(10u8)
+    };
+    let app_src: |scw|::WireResolvedSource = |scw|::WireResolvedSource {
+        key: |scw|::WirePackageKey { name: app_name, lineage: git_lineage },
+        resolution: git_res
+    };
+
+    let bun_lineage: |scw|::WireLineage = |scw|::WireLineage {
+        kind: |scw|::LINEAGE_BUNDLED,
+        digest: make_digest(20u8),
+        field_a: empty,
+        field_b: empty,
+        field_c: empty,
+        has_port: false,
+        port: 0u16
+    };
+    let bun_res: |scw|::WireResolution = |scw|::WireResolution {
+        kind: |scw|::RES_BUNDLED,
+        commit_hex: empty,
+        tree_hex: empty,
+        content: make_digest(30u8)
+    };
+    let prov_src: |scw|::WireResolvedSource = |scw|::WireResolvedSource {
+        key: |scw|::WirePackageKey { name: prov_name, lineage: bun_lineage },
+        resolution: bun_res
+    };
+
+    let packages: [|scw|::WirePackageEntry; 2] = [
+        |scw|::WirePackageEntry {
+            source: app_src,
+            nav_kind: |scw|::NAV_ROOT,
+            nav_member: empty,
+            product_offset: 0u64,
+            product_count: 0u64,
+            build_offset: 0u64,
+            build_count: 0u64
+        },
+        |scw|::WirePackageEntry {
+            source: prov_src,
+            nav_kind: |scw|::NAV_ROOT,
+            nav_member: empty,
+            product_offset: 0u64,
+            product_count: 0u64,
+            build_offset: 0u64,
+            build_count: 0u64
+        }
+    ];
+    let authored: [|scw|::WireAuthoredUse; 0] = [];
+    let services: [|scw|::WireSpan; 2] = [svc_a, svc_b];
+    let edges: [|scw|::WireEdgeEntry; 0] = [];
+
+    let cat_req: |scw|::WireDepRequest = |scw|::WireDepRequest {
+        kind: |scw|::DEP_REQ_BUNDLED,
+        field_a: bundled_name,
+        field_b: empty,
+        selection_kind: |scw|::SEL_ROOT,
+        selection_name: empty,
+        has_alias: false,
+        alias: empty
+    };
+    let prov_root: |scw|::WireRootSelection = |scw|::WireRootSelection {
+        role: |scw|::ROLE_PACKAGE,
+        request_kind: |scw|::ROOT_REQ_BUNDLED,
+        field_a: bundled_name,
+        field_b: empty,
+        selection_kind: |scw|::SEL_ROOT,
+        selection_name: empty,
+        workspace_lineage: bun_lineage,
+        source_context: zero_value::<[u8; 32]>(),
+        selected: prov_src
+    };
+    let prov_hdr: |scw|::WireSubjectHeader = |scw|::WireSubjectHeader {
+        target_id: |scw|::TARGET_LINUX_X86_64,
+        root: prov_root,
+        package_count: 1u64,
+        authored_count: 0u64,
+        service_count: 0u64,
+        edge_count: 0u64
+    };
+    let catalogs: [|scw|::WireCatalogDependency; 1] = [|scw|::WireCatalogDependency { observer_kind: |scw|::CATALOG_OBSERVER_MEMBER, observer_source: app_src, observer_nav_kind: |scw|::NAV_ROOT, observer_nav_member: empty, has_preparation: false, preparation_stage: 0u64, preparation_successor: empty, ordinal: 0u64, purpose: |scw|::PURPOSE_BUILD, request: cat_req, service_offset: 0u64, service_count: 2u64, provider_header: prov_hdr, provider_package_offset: 1u64, provider_edge_offset: 0u64 }];
+    let top_root: |scw|::WireRootSelection = |scw|::WireRootSelection {
+        role: |scw|::ROLE_APPLICATION,
+        request_kind: |scw|::ROOT_REQ_BUNDLED,
+        field_a: bundled_name,
+        field_b: empty,
+        selection_kind: |scw|::SEL_ROOT,
+        selection_name: empty,
+        workspace_lineage: bun_lineage,
+        source_context: zero_value::<[u8; 32]>(),
+        selected: app_src
+    };
+    let top_hdr: |scw|::WireSubjectHeader = |scw|::WireSubjectHeader {
+        target_id: |scw|::TARGET_LINUX_X86_64,
+        root: top_root,
+        package_count: 1u64,
+        authored_count: 0u64,
+        service_count: 0u64,
+        edge_count: 0u64
+    };
+
+    mutable full_wire: [u8; 4096] = zero_value::<[u8; 4096]>();
+    let enc_full: |scw|::SourceClosureEncodeResult = |scw|::encode_source_closure_v8_with_catalog(
+        @top_hdr,
+        @packages[..],
+        @authored[..],
+        @services[..],
+        @edges[..],
+        @catalogs[..],
+        1u64,
+        @pool[..],
+        4096u64,
+        @mutable full_wire[..]
+    );
+    let enc_len: u64 = enc_full.written;
+    assert_true(enc_full.status == |scw|::SCW_OK);
+    transition enc_len > 32u64 && enc_len <= full_wire.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // 1. Atomic encode: 1-byte-short buffer preserves sentinels; exact-fit succeeds.
+            mutable out_buf: [u8; 4096] = zero_value::<[u8; 4096]>();
+            out_buf[0u64] = 0xA5u8;
+            out_buf[enc_len - 2u64] = 0x5Au8;
+            let enc_short: |scw|::SourceClosureEncodeResult = |scw|::encode_source_closure_v8_with_catalog(
+                @top_hdr,
+                @packages[..],
+                @authored[..],
+                @services[..],
+                @edges[..],
+                @catalogs[..],
+                1u64,
+                @pool[..],
+                4096u64,
+                @mutable out_buf[0u64..enc_len - 1u64]
+            );
+            assert_true(enc_short.status == |scw|::SCW_ERR_RECORD_LIMIT && enc_short.written == 0u64);
+            assert_true(out_buf[0u64] == 0xA5u8 && out_buf[enc_len - 2u64] == 0x5Au8);
+
+            // Mid-record encode error (bad observer_kind inside catalog dependency) also leaves out_buf untouched.
+            mutable bad_cats: [|scw|::WireCatalogDependency; 1] = catalogs;
+            bad_cats[0u64].observer_kind = 99u64;
+            let enc_mid_err: |scw|::SourceClosureEncodeResult = |scw|::encode_source_closure_v8_with_catalog(
+                @top_hdr,
+                @packages[..],
+                @authored[..],
+                @services[..],
+                @edges[..],
+                @bad_cats[..],
+                1u64,
+                @pool[..],
+                4096u64,
+                @mutable out_buf[0u64..enc_len]
+            );
+            assert_true(enc_mid_err.status == |scw|::SCW_ERR_INVALID_FRAMING && enc_mid_err.written == 0u64);
+            assert_true(out_buf[0u64] == 0xA5u8 && out_buf[enc_len - 2u64] == 0x5Au8);
+
+            let enc_exact: |scw|::SourceClosureEncodeResult = |scw|::encode_source_closure_v8_with_catalog(
+                @top_hdr,
+                @packages[..],
+                @authored[..],
+                @services[..],
+                @edges[..],
+                @catalogs[..],
+                1u64,
+                @pool[..],
+                enc_len,
+                @mutable out_buf[0u64..enc_len]
+            );
+            assert_true(enc_exact.status == |scw|::SCW_OK && enc_exact.written == enc_len);
+
+            // 2. Atomic recovery: non-canonical missing trailing newline & non-canonical whitespace leave all 6 output slices untouched.
+            let limits: |scw|::WireLimits = |scw|::WireLimits {
+                maximum_record_bytes: 4096u64,
+                maximum_packages: 16u64,
+                maximum_dependency_requests: 32u64,
+                maximum_identity_bytes: 256u64,
+                maximum_request_bytes: 256u64
+            };
+            mutable rec_pkgs: [|scw|::WirePackageEntry; 4] = zero_value::<[|scw|::WirePackageEntry; 4]>();
+            mutable rec_auth: [|scw|::WireAuthoredUse; 4] = zero_value::<[|scw|::WireAuthoredUse; 4]>();
+            mutable rec_svcs: [|scw|::WireSpan; 4] = zero_value::<[|scw|::WireSpan; 4]>();
+            mutable rec_edges: [|scw|::WireEdgeEntry; 4] = zero_value::<[|scw|::WireEdgeEntry; 4]>();
+            mutable rec_cats: [|scw|::WireCatalogDependency; 2] = zero_value::<[|scw|::WireCatalogDependency; 2]>();
+            mutable rec_pool: [u8; 2048] = zero_value::<[u8; 2048]>();
+            rec_pkgs[0u64].nav_kind = 99u64;
+            rec_auth[0u64].service_count = 88u64;
+            rec_svcs[0u64].length = 77u64;
+            rec_edges[0u64].ordinal = 66u64;
+            rec_cats[0u64].ordinal = 55u64;
+            rec_pool[0u64] = 0xC3u8;
+
+            // Missing trailing newline -> SCW_ERR_NOT_CANONICAL, zero mutations.
+            let rec_no_nl: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+                @full_wire[0u64..enc_len - 1u64],
+                limits,
+                @mutable rec_pkgs[..],
+                @mutable rec_auth[..],
+                @mutable rec_svcs[..],
+                @mutable rec_edges[..],
+                @mutable rec_cats[..],
+                @mutable rec_pool[..]
+            );
+            assert_true(rec_no_nl.status == |scw|::SCW_ERR_NOT_CANONICAL && rec_no_nl.pool_used == 0u64);
+            assert_true(rec_pkgs[0u64].nav_kind == 99u64 && rec_auth[0u64].service_count == 88u64 && rec_svcs[0u64].length == 77u64 && rec_edges[0u64].ordinal == 66u64
+                && rec_cats[0u64].ordinal == 55u64 && rec_pool[0u64] == 0xC3u8);
+
+            // 3. Error precedence: non-numeric version returns SCW_ERR_INVALID_FRAMING (not SCW_ERR_UNSUPPORTED_VERSION).
+            mutable bad_ver_tok: [u8; 4096] = full_wire;
+            bad_ver_tok[21u64] = 120u8;
+            let rec_bad_ver: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+                @bad_ver_tok[0u64..enc_len],
+                limits,
+                @mutable rec_pkgs[..],
+                @mutable rec_auth[..],
+                @mutable rec_svcs[..],
+                @mutable rec_edges[..],
+                @mutable rec_cats[..],
+                @mutable rec_pool[..]
+            );
+            assert_true(rec_bad_ver.status == |scw|::SCW_ERR_INVALID_FRAMING && rec_pool[0u64] == 0xC3u8);
+
+            // 4. Error precedence: undersized pool returns SCW_ERR_POOL_CAPACITY on valid input (including inside read_key / read_resolution),
+            //    but malformed git commit hex still returns SCW_ERR_INVALID_FRAMING even when pool is too small.
+            let rec_small_pool_key: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+                @full_wire[0u64..enc_len],
+                limits,
+                @mutable rec_pkgs[..],
+                @mutable rec_auth[..],
+                @mutable rec_svcs[..],
+                @mutable rec_edges[..],
+                @mutable rec_cats[..],
+                @mutable rec_pool[0u64..5u64]
+            );
+            assert_true(rec_small_pool_key.status == |scw|::SCW_ERR_POOL_CAPACITY && rec_pool[0u64] == 0xC3u8);
+
+            let rec_small_pool_res: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+                @full_wire[0u64..enc_len],
+                limits,
+                @mutable rec_pkgs[..],
+                @mutable rec_auth[..],
+                @mutable rec_svcs[..],
+                @mutable rec_edges[..],
+                @mutable rec_cats[..],
+                @mutable rec_pool[0u64..40u64]
+            );
+            assert_true(rec_small_pool_res.status == |scw|::SCW_ERR_POOL_CAPACITY && rec_pool[0u64] == 0xC3u8);
+
+            mutable bad_hex_wire: [u8; 4096] = full_wire;
+            let hex_pos: u64 = find_pattern(@bad_hex_wire[0u64..enc_len], "0123456789abcdef");
+            assert_true(hex_pos < enc_len);
+            mutate_byte_at(@mutable bad_hex_wire[..], hex_pos, 65u8);
+            let rec_bad_hex_small: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+                @bad_hex_wire[0u64..enc_len],
+                limits,
+                @mutable rec_pkgs[..],
+                @mutable rec_auth[..],
+                @mutable rec_svcs[..],
+                @mutable rec_edges[..],
+                @mutable rec_cats[..],
+                @mutable rec_pool[0u64..40u64]
+            );
+            assert_true(rec_bad_hex_small.status == |scw|::SCW_ERR_INVALID_FRAMING && rec_pool[0u64] == 0xC3u8);
+
+            // 5. Provider-local counts: catalog dep has 2 max-reach services, provider has 0 -> provider_header.service_count == 0.
+            let rec_ok: |scw|::SourceClosureCatalogRecoveryResult = |scw|::recover_and_verify_source_closure_v8_with_catalog(
+                @full_wire[0u64..enc_len],
+                limits,
+                @mutable rec_pkgs[..],
+                @mutable rec_auth[..],
+                @mutable rec_svcs[..],
+                @mutable rec_edges[..],
+                @mutable rec_cats[..],
+                @mutable rec_pool[..]
+            );
+            assert_true(rec_ok.status == |scw|::SCW_OK && rec_ok.total_services == 2u64);
+            assert_true(rec_cats[0u64].service_count == 2u64);
+            assert_true(rec_cats[0u64].provider_header.authored_count == 0u64);
+            assert_true(rec_cats[0u64].provider_header.service_count == 0u64);
+
+            // 6. canonical_same_source_graph rejects invalid/empty target profile lines.
+            let tgt_line_pos: u64 = find_pattern(@full_wire[0u64..enc_len], "target \"omega.target-profile.v1:linux_x86_64\"");
+            assert_true(tgt_line_pos < enc_len);
+            mutable bad_tgt_wire: [u8; 4096] = zero_value::<[u8; 4096]>();
+            let bad_tgt_len: u64 = splice_replace_bytes(
+                @full_wire[0u64..enc_len],
+                tgt_line_pos,
+                tgt_line_pos + 45u64,
+                "target \"bogus\"",
+                @mutable bad_tgt_wire[..]
+            );
+            assert_true(!|scw|::canonical_same_source_graph(@full_wire[0u64..enc_len], @bad_tgt_wire[0u64..bad_tgt_len]));
+        }
+    }
+}
