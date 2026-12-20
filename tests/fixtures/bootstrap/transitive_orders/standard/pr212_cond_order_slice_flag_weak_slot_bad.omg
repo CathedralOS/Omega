@@ -1,0 +1,20 @@
+machine bad_weak_slot(
+    cur_block: u32,
+    block_count: u64,
+    block_entry_head: @[u32]
+) -> u32
+    requires block_entry_head.length == 0u64 || block_count <= block_entry_head.length {
+    let slot: u64 = cur_block as u64;
+    match slot <= block_count {
+        false -> 0u32,
+        true ->
+            match block_entry_head.length == 0u64 {
+                true -> 0u32,
+                false -> block_entry_head[slot]
+            }
+    }
+}
+public machine main() -> u8 {
+    mutable h: [u32; 2] = [42u32, 7u32];
+    match bad_weak_slot(0u32, 2u64, @h[..]) == 42u32 { true -> 42u8, false -> 1u8 }
+}
