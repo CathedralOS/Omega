@@ -9,7 +9,7 @@ use {omega}/language/core/cryptography/sha256.omg;
 use {backend_isa_alpha}/encoding.omg as alpha;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
-use {image_pe}/imports/imports.omg as pe_imports;
+use {native_image}/imports_and_thunks.omg as thk;
 
 public const EMIT_OK: u32 = 0u32;
 public const EMIT_REFUSAL_NOT_ADMITTED: u32 = 400u32;
@@ -54,8 +54,8 @@ public data EmitScratch {
     call_patch_count: u64;
     flags_dead_after_cache: [u8; |bound_ir|::MAX_BOUND_BLOCKS];
     external_imports: |publication|::ExternalImportTable;
-    pe_iat_call_count: u64;
-    pe_iat_calls: [|pe_imports|::PeIatCallSite; 256];
+    slot_call_count: u64;
+    slot_calls: [|thk|::SlotCallSite; 256];
     pe_rdata_scratch: [u8; 8192];
 }
 
@@ -119,7 +119,7 @@ machine imports_match_profile(
         index >= table.entries.length -> false,
         table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_LINUX_X64 && profile != |target_profile_mod|::PROFILE_LINUX_ARM64 ->
             false,
-        !table.entries[index].is_linux_syscall && profile != |target_profile_mod|::PROFILE_WINDOWS_X64 && profile != |target_profile_mod|::PROFILE_MACOS_X64 && profile != |target_profile_mod|::PROFILE_MACOS_ARM64 ->
+        !table.entries[index].is_linux_syscall && !|target_profile_mod|::profile_imports_through_pe(profile) && profile != |target_profile_mod|::PROFILE_MACOS_X64 && profile != |target_profile_mod|::PROFILE_MACOS_ARM64 ->
             false,
         _ -> imports_match_profile(table, profile, index + 1u64)
     }

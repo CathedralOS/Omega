@@ -125,7 +125,7 @@ public machine pe_patch_iat_calls(
     isa: u8,
     text_address: u64,
     import_directory_rva: u32,
-    call_sites: @[|imp|::PeIatCallSite],
+    call_sites: @[|thk|::SlotCallSite],
     iat_table_offsets: @[u64],
     text: @mutable [u8]
 ) -> u8 {
@@ -134,7 +134,7 @@ public machine pe_patch_iat_calls(
 
 public machine pe_patch_thunk_calls(
     isa: u8,
-    call_sites: @[|imp|::PeIatCallSite],
+    call_sites: @[|thk|::SlotCallSite],
     thunks: @[|imp|::PeImportThunkRecord],
     text: @mutable [u8]
 ) -> u8 {
@@ -154,7 +154,7 @@ public machine pe_emit_executable_with_imports(
     import_name_pool: @[u8],
     imports: @[|imp|::PeImportSpec],
     thunks: @[|imp|::PeImportThunkRecord],
-    iat_call_sites: @[|imp|::PeIatCallSite],
+    iat_call_sites: @[|thk|::SlotCallSite],
     scratch_groups: @mutable [|imp|::PeLibraryGroup],
     scratch_next_in_library: @mutable [u64],
     scratch_hint_name_offsets: @mutable [u64],

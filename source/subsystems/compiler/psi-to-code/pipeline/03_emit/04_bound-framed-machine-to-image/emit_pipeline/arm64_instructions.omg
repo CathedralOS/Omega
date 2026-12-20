@@ -1,8 +1,7 @@
 use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
 use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
-use {image_pe}/imports/imports.omg as pe_imports;
+use {native_image}/imports_and_thunks.omg as thk;
 use {target_vocabulary}/publication.omg;
-use container.omg;
 use emit_pipeline.omg as pipeline;
 use text_buffer.omg as text;
 use arm64_opcodes.omg as opcodes;
@@ -1287,7 +1286,7 @@ machine emit_external_call(
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
     let index: u64 = inst.call_target_id;
-    let slot: u64 = workspace.pe_iat_call_count;
+    let slot: u64 = workspace.slot_call_count;
     transition {
         index >= workspace.external_imports.count || index >= workspace.external_imports.entries.length || inst.result_storage_bytes != 0 || inst.high_result.present || inst.outgoing_bytes != 0 || inst.call_arg_count > 8 || (offset & 3) != 0 ->
             |text|::INVALID_OFFSET,
@@ -1307,15 +1306,15 @@ machine emit_external_call(
                         false -> |text|::INVALID_OFFSET
                     }
                 },
-                slot >= workspace.pe_iat_calls.length -> |text|::INVALID_OFFSET,
+                slot >= workspace.slot_calls.length -> |text|::INVALID_OFFSET,
                 _ -> {
-                    let sequence: [u8; 12] = |container|::macho_arm64_call();
+                    let sequence: [u8; 12] = |thk|::arm64_slot_call();
                     let end: u64 = |text|::append_text_slice(@sequence[..], 12, offset, text_store);
                     transition end <= |text|::REL32_SPAN {
                         false -> |text|::INVALID_OFFSET,
                         true -> {
-                            workspace.pe_iat_calls[slot] = |pe_imports|::PeIatCallSite { text_offset: offset, import_index: index };
-                            workspace.pe_iat_call_count = slot + 1;
+                            workspace.slot_calls[slot] = |thk|::SlotCallSite { text_offset: offset, import_index: index };
+                            workspace.slot_call_count = slot + 1;
                             end
                         }
                     }

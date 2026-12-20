@@ -22,6 +22,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target-x86_64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/isa-x86_64" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/isa-aarch64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image" }));
     // container.omg dispatches to the native image writers.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-elf" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../image-pe" }));

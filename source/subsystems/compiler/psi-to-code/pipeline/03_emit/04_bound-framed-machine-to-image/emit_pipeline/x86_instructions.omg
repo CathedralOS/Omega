@@ -14,7 +14,7 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
-use {image_pe}/imports/imports.omg as pe_imports;
+use {native_image}/imports_and_thunks.omg as thk;
 use {backend_target}/target_profile.omg as targets;
 
 // The caller stages SysV integer arguments. Linux takes argument four in
@@ -1640,10 +1640,10 @@ machine encode_x86_64_instruction(
         op == |selected_ir|::SEL_OP_CALL_EXTERNAL -> {
             let call_seq: [u8; 6] = [255u8, 21u8, 0u8, 0u8, 0u8, 0u8];
             let call_site_offset: u64 = cursor.text_len;
-            let iat_slot: u64 = workspace.pe_iat_call_count;
+            let iat_slot: u64 = workspace.slot_call_count;
             let import_idx: u64 = inst.call_target_id;
             let linux: bool = import_idx < workspace.external_imports.entries.length && workspace.external_imports.entries[import_idx].is_linux_syscall;
-            transition import_idx >= workspace.external_imports.count || import_idx >= workspace.external_imports.entries.length || (!linux && iat_slot >= workspace.pe_iat_calls.length) {
+            transition import_idx >= workspace.external_imports.count || import_idx >= workspace.external_imports.entries.length || (!linux && iat_slot >= workspace.slot_calls.length) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1678,10 +1678,10 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            match !linux && iat_slot < workspace.pe_iat_calls.length {
+                            match !linux && iat_slot < workspace.slot_calls.length {
                                 true -> {
-                                    workspace.pe_iat_calls[iat_slot] = |pe_imports|::PeIatCallSite { text_offset: call_site_offset, import_index: import_idx };
-                                    workspace.pe_iat_call_count = iat_slot + 1u64;
+                                    workspace.slot_calls[iat_slot] = |thk|::SlotCallSite { text_offset: call_site_offset, import_index: import_idx };
+                                    workspace.slot_call_count = iat_slot + 1u64;
                                 },
                                 false -> {}
                             };
