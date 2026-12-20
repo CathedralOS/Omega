@@ -1,0 +1,16 @@
+data Site {
+    position: u32;
+}
+
+machine prev_pos(site: Site) -> u32 {
+    let pos: u64 = site.position as u64;
+    transition 0u64 > pos {
+        true -> site.position - 1u32,
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    let _v: u32 = prev_pos(Site { position: 1u32 });
+    42u8
+}

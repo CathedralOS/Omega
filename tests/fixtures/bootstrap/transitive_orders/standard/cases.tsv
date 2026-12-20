@@ -1917,3 +1917,7 @@ unbounded-product	refuse	2	0	* count
 unbounded-sum	refuse	2	0	+ extra
 difference-endpoint	exit	42
 difference-endpoint-missing-bound	refuse	2	0	..values.length
+pr304_pos_snap_and_safe_sum_ok	exit	42
+pr304_pos_snap_clobbered_bad	refuse	2	0	- 1u32
+pr304_pos_snap_reversed_gt_bad	refuse	2	0	- 1u32
+pr304_safe_sum_zero_len_bad	refuse	2	0	+ 1u64

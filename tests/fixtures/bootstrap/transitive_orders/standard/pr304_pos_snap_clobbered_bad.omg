@@ -1,0 +1,20 @@
+data Site {
+    position: u32;
+}
+
+machine prev_pos(site: @mutable Site) -> u32 {
+    let pos: u64 = site.position as u64;
+    transition pos > 0u64 {
+        true -> {
+            site.position = 0u32;
+            site.position - 1u32
+        },
+        false -> 0u32
+    }
+}
+
+public machine main() -> u8 {
+    mutable s: Site = Site { position: 1u32 };
+    let _v: u32 = prev_pos(@mutable s);
+    42u8
+}
