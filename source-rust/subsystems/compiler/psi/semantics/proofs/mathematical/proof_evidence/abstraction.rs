@@ -4,7 +4,10 @@
 //! constants. Turn explicitly selected assumptions into ordinary Pi/Lambda
 //! binders, retaining every independent assumption and checking both judgments.
 
-use crate::proof_evidence::verify_proof_evidence_judgment_with_signature;
+use crate::proof_evidence::{
+    verify_mathematical_proof_evidence_returning_signature,
+    verify_proof_evidence_judgment_with_signature,
+};
 use crate::typing::InferredTypes;
 use crate::{
     Budget, Context, CoreError, Declaration, MathematicalProofEvidence, Signature, Term, TermArena,
@@ -347,7 +350,7 @@ fn parameter_bindings(
         let declaration = declarations
             .get(index as usize)
             .ok_or(ProofEvidenceAbstractionError::UnknownAssumption(index))?;
-        if declaration.body.is_some() {
+        if !declaration.is_assumption() {
             return Err(ProofEvidenceAbstractionError::NotAnAssumption(index));
         }
         if declaration.level_arity != 0 {
@@ -500,6 +503,23 @@ pub(crate) fn abstract_proof_evidence_assumptions_with_signature(
     selected: &[u32],
     budget: &mut Budget,
 ) -> Result<AbstractedProofEvidence, ProofEvidenceAbstractionError> {
+    let (abstracted, _) = abstract_proof_evidence_assumptions_returning_signature(
+        arena,
+        proof_evidence,
+        checked,
+        selected,
+        budget,
+    )?;
+    Ok(abstracted)
+}
+
+fn abstract_proof_evidence_assumptions_returning_signature(
+    arena: &mut TermArena,
+    proof_evidence: &MathematicalProofEvidence,
+    checked: Option<(Signature, InferredTypes)>,
+    selected: &[u32],
+    budget: &mut Budget,
+) -> Result<(AbstractedProofEvidence, Option<Signature>), ProofEvidenceAbstractionError> {
     let source_slots = arena
         .len()
         .checked_add(1)
@@ -673,11 +693,19 @@ pub(crate) fn abstract_proof_evidence_assumptions_with_signature(
         term,
         expected,
     };
-    verify_mathematical_proof_evidence(rewrite.arena, &proof_evidence, rewrite.budget)?;
-    Ok(AbstractedProofEvidence {
-        proof_evidence,
-        retained_declarations,
-    })
+    let checked_abstracted = verify_mathematical_proof_evidence_returning_signature(
+        rewrite.arena,
+        &proof_evidence,
+        rewrite.budget,
+    )?
+    .map(|(sig, _)| sig);
+    Ok((
+        AbstractedProofEvidence {
+            proof_evidence,
+            retained_declarations,
+        },
+        checked_abstracted,
+    ))
 }
 
 /// Close the same subject and premise telescope for a type alone. The checked
@@ -709,7 +737,7 @@ pub fn abstract_judgment_type(
     let checked = arena
         .is_all_valid_and_interned()
         .then_some((signature, inferred));
-    let abstracted = abstract_proof_evidence_assumptions_with_signature(
+    let (abstracted, checked_abstracted) = abstract_proof_evidence_assumptions_returning_signature(
         arena,
         &MathematicalProofEvidence {
             signature: source.signature.to_vec(),
@@ -741,9 +769,14 @@ pub fn abstract_judgment_type(
             codomain: ty,
         });
     }
-    let context = Context::with_level_arity(source.level_arity).with_signature(
-        Signature::from_declarations(abstracted.proof_evidence.signature.clone()),
-    );
+    let abstracted_signature = match checked_abstracted {
+        Some(signature) => signature,
+        None => {
+            crate::signature::check_signature(arena, &abstracted.proof_evidence.signature, budget)?
+        }
+    };
+    let context =
+        Context::with_level_arity(source.level_arity).with_signature(abstracted_signature);
     infer_sort(arena, &context, ty, budget)?;
     Ok(AbstractedType {
         signature: abstracted.proof_evidence.signature,

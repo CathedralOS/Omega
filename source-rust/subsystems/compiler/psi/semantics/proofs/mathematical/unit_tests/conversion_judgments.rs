@@ -454,3 +454,220 @@ fn speculative_spine_preserves_dependent_argument_typing_on_fallback() {
         Ok(false),
     );
 }
+
+#[test]
+fn neutral_apply_id_elim_and_box_elim_compare_heads_and_carriers_before_dependent_subterms() {
+    let mut arena = TermArena::new();
+    let two_ty = two(&mut arena);
+    let zero = two_zero(&mut arena);
+    let empty_ty = empty(&mut arena);
+    let sort0 = type_sort(&mut arena, 0);
+    let squashed_two = squash(&mut arena, two_ty);
+    let squash_witness = squash_intro(&mut arena, two_ty, zero);
+
+    // P : Squash Two -> Type0 (assumption 0), p0 : P (squash_intro Two Zero) (assumption 1).
+    let family_ty = pi(&mut arena, squashed_two, sort0);
+    let family = arena.insert(Term::Constant {
+        declaration: 0,
+        levels: Vec::new(),
+    });
+    let family_at_witness = apply(&mut arena, family, squash_witness);
+    let v0 = arena.insert(Term::Variable(0));
+    let family_at_v0 = apply(&mut arena, family, v0);
+    let dependent_sigma = arena.insert(Term::Sigma {
+        domain: squashed_two,
+        codomain: family_at_v0,
+    });
+
+    // f_sigma : (Σ s : Squash Two. P s) -> Two (decl 2)
+    // f_two   : Two -> Two (decl 3)
+    // q_sigma : Id dependent_sigma pair_val pair_val (decl 4)
+    // q_two   : Id Two Zero Zero (decl 5)
+    // box_sq  : Box (Squash Two) (decl 6)
+    // box_emp : Box Empty (decl 7)
+    let p0 = arena.insert(Term::Constant {
+        declaration: 1,
+        levels: Vec::new(),
+    });
+    let pair_val = arena.insert(Term::Pair {
+        first: squash_witness,
+        second: p0,
+    });
+    let f_sigma_ty = pi(&mut arena, dependent_sigma, two_ty);
+    let f_two_ty = pi(&mut arena, two_ty, two_ty);
+    let id_sigma_ty = arena.insert(Term::Id {
+        ty: dependent_sigma,
+        left: pair_val,
+        right: pair_val,
+    });
+    let id_two_ty = arena.insert(Term::Id {
+        ty: two_ty,
+        left: zero,
+        right: zero,
+    });
+    let box_sq_ty = arena.insert(Term::Box { ty: squashed_two });
+    let box_emp_ty = arena.insert(Term::Box { ty: empty_ty });
+
+    let signature = check_signature(
+        &mut arena,
+        &[
+            Declaration::assumption(0, family_ty),
+            Declaration::assumption(0, family_at_witness),
+            Declaration::assumption(0, f_sigma_ty),
+            Declaration::assumption(0, f_two_ty),
+            Declaration::assumption(0, id_sigma_ty),
+            Declaration::assumption(0, id_two_ty),
+            Declaration::assumption(0, box_sq_ty),
+            Declaration::assumption(0, box_emp_ty),
+        ],
+        &mut default_budget(),
+    )
+    .expect("valid signature");
+    let context = Context::empty().with_signature(signature);
+
+    let f_sigma = arena.insert(Term::Constant {
+        declaration: 2,
+        levels: Vec::new(),
+    });
+    let f_two = arena.insert(Term::Constant {
+        declaration: 3,
+        levels: Vec::new(),
+    });
+    let q_sigma = arena.insert(Term::Constant {
+        declaration: 4,
+        levels: Vec::new(),
+    });
+    let q_two = arena.insert(Term::Constant {
+        declaration: 5,
+        levels: Vec::new(),
+    });
+    let box_sq = arena.insert(Term::Constant {
+        declaration: 6,
+        levels: Vec::new(),
+    });
+    let box_emp = arena.insert(Term::Constant {
+        declaration: 7,
+        levels: Vec::new(),
+    });
+
+    // 1. Neutral `Apply` with distinct functions whose domains differ: comparing `pair_val` vs `zero`
+    //    at `dependent_sigma` would crash with `NotAPair` if arguments were compared before functions.
+    let app_left = apply(&mut arena, f_sigma, pair_val);
+    let app_right = apply(&mut arena, f_two, zero);
+    assert_eq!(
+        convertible(
+            &mut arena,
+            &context,
+            app_left,
+            app_right,
+            two_ty,
+            &mut default_budget()
+        ),
+        Ok(false),
+    );
+    assert_eq!(
+        convertible(
+            &mut arena,
+            &context,
+            app_left,
+            app_left,
+            two_ty,
+            &mut default_budget()
+        ),
+        Ok(true),
+    );
+
+    // 2. Neutral `IdElim` over incompatible identity carriers (`dependent_sigma` vs `Two`):
+    //    comparing motives/endpoints before carriers would crash with `NotAPair`.
+    let id_sigma_motive_inner_dom = arena.insert(Term::Id {
+        ty: dependent_sigma,
+        left: pair_val,
+        right: v0,
+    });
+    let id_sigma_motive_inner = lambda(&mut arena, id_sigma_motive_inner_dom, two_ty);
+    let id_sigma_motive = lambda(&mut arena, dependent_sigma, id_sigma_motive_inner);
+    let id_elim_left = arena.insert(Term::IdElim {
+        motive: id_sigma_motive,
+        base: zero,
+        endpoint: pair_val,
+        proof: q_sigma,
+    });
+    let id_two_motive_inner_dom = arena.insert(Term::Id {
+        ty: two_ty,
+        left: zero,
+        right: v0,
+    });
+    let id_two_motive_inner = lambda(&mut arena, id_two_motive_inner_dom, two_ty);
+    let id_two_motive = lambda(&mut arena, two_ty, id_two_motive_inner);
+    let id_elim_right = arena.insert(Term::IdElim {
+        motive: id_two_motive,
+        base: zero,
+        endpoint: zero,
+        proof: q_two,
+    });
+    assert_eq!(
+        convertible(
+            &mut arena,
+            &context,
+            id_elim_left,
+            id_elim_right,
+            two_ty,
+            &mut default_budget()
+        ),
+        Ok(false),
+    );
+    assert_eq!(
+        convertible(
+            &mut arena,
+            &context,
+            id_elim_left,
+            id_elim_left,
+            two_ty,
+            &mut default_budget()
+        ),
+        Ok(true),
+    );
+
+    // 3. Neutral `BoxElim` over distinct strict payloads (`Squash Two` vs `Empty`):
+    //    must check payload equality before comparing motives/bodies.
+    let box_sq_motive = lambda(&mut arena, box_sq_ty, two_ty);
+    let box_sq_body = lambda(&mut arena, squashed_two, zero);
+    let box_elim_left = arena.insert(Term::BoxElim {
+        motive: box_sq_motive,
+        body: box_sq_body,
+        scrutinee: box_sq,
+    });
+    let box_emp_motive = lambda(&mut arena, box_emp_ty, two_ty);
+    let empty_elim_two = arena.insert(Term::EmptyElim {
+        ty: two_ty,
+        scrutinee: v0,
+    });
+    let box_emp_body = lambda(&mut arena, empty_ty, empty_elim_two);
+    let box_elim_right = arena.insert(Term::BoxElim {
+        motive: box_emp_motive,
+        body: box_emp_body,
+        scrutinee: box_emp,
+    });
+    assert_eq!(
+        convertible(
+            &mut arena,
+            &context,
+            box_elim_left,
+            box_elim_right,
+            two_ty,
+            &mut default_budget()
+        ),
+        Ok(false),
+    );
+    assert_eq!(
+        convertible(
+            &mut arena,
+            &context,
+            box_elim_left,
+            box_elim_left,
+            two_ty,
+            &mut default_budget()
+        ),
+        Ok(true),
+    );
+}

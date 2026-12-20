@@ -285,9 +285,23 @@ pub fn proof_evidence_type_signature_prefix(
                 ..
             } = row.kind
             {
-                let block_base = index.saturating_sub(mutual_index as usize);
-                required =
-                    required.max(block_base + 2 * num_mutual as usize + num_constructors as usize);
+                if num_mutual == 0 || mutual_index >= num_mutual {
+                    return Err(CoreError::InvalidInductiveDeclaration);
+                }
+                let block_base = index
+                    .checked_sub(mutual_index as usize)
+                    .ok_or(CoreError::InvalidInductiveDeclaration)?;
+                let block_len = (num_mutual as usize)
+                    .checked_mul(2)
+                    .and_then(|two_nm| two_nm.checked_add(num_constructors as usize))
+                    .ok_or(CoreError::InvalidInductiveDeclaration)?;
+                let block_end = block_base
+                    .checked_add(block_len)
+                    .ok_or(CoreError::InvalidInductiveDeclaration)?;
+                if block_end > proof_evidence.signature.len() {
+                    return Err(CoreError::InvalidInductiveDeclaration);
+                }
+                required = required.max(block_end);
             }
             pending.push(row.ty);
             pending.extend(row.body);

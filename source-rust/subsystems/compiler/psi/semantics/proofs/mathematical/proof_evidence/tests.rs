@@ -628,3 +628,105 @@ fn the_proof_evidence_records_its_exact_assumption_closure() {
         vec![0]
     );
 }
+
+#[test]
+fn inductive_level_arity_overflow_and_malformed_prefix_headers_fail_closed() {
+    let mut arena = TermArena::new();
+    let type_zero = type_sort(&mut arena, 0);
+    // An inductive at `level_arity == u32::MAX` must fail with `LevelOverflow`
+    // rather than wrapping `level_arity + 1` to `0` and admitting an unbound recursor level.
+    let void_const = arena.insert(term!(Constant => 0 => Vec::new()));
+    let motive_sort = arena.insert(Term::Sort(Sort::Type(Level::Parameter(u32::MAX))));
+    let motive_ty = pi(&mut arena, void_const, motive_sort);
+    let v0 = variable(&mut arena, 0);
+    let v1 = variable(&mut arena, 1);
+    let motive_applied = arena.insert(term!(Apply => v1 => v0));
+    let major_pi = pi(&mut arena, void_const, motive_applied);
+    let wrapped_rec_ty = pi(&mut arena, motive_ty, major_pi);
+    let overflow_block = vec![
+        Declaration::inductive(u32::MAX, 0, 0, type_zero),
+        Declaration::recursor(0, 0, wrapped_rec_ty),
+    ];
+    assert_eq!(
+        crate::check_signature(&mut arena, &overflow_block, &mut default_budget()).unwrap_err(),
+        CoreError::LevelOverflow,
+    );
+
+    // Malformed inductive header claiming an out-of-range block must fail closed
+    // in `proof_evidence_type_signature_prefix`.
+    let malformed = MathematicalProofEvidence::with_signature(
+        vec![Declaration::mutual_inductive(
+            0,
+            u32::MAX,
+            0,
+            0,
+            0,
+            type_zero,
+        )],
+        Vec::new(),
+        void_const,
+        void_const,
+    );
+    assert_eq!(
+        crate::proof_evidence_type_signature_prefix(&arena, &malformed),
+        Err(CoreError::InvalidInductiveDeclaration),
+    );
+}
+
+#[test]
+fn abstraction_rejects_inductive_declarations_and_preserves_recursor_iota_in_judgment_types() {
+    let mut arena = TermArena::new();
+    let type_zero = type_sort(&mut arena, 0);
+    let two = arena.insert(Term::Two);
+    let zero = arena.insert(Term::TwoZero);
+    let unit_const = arena.insert(term!(Constant => 0 => Vec::new()));
+    // Inductive Unit : Type0 with one constructor `tt : Unit` and recursor `Unit.rec`.
+    let mut signature =
+        crate::declare_inductive_family(&mut arena, 0, 0, 0, type_zero, &[unit_const]);
+    let tt = arena.insert(term!(Constant => 1 => Vec::new()));
+    let unit_rec = arena.insert(term!(Constant => 2 => vec![Level::Constant(1)]));
+
+    // Abstracting an inductive, constructor, or recursor as an assumption must be refused.
+    for non_assumption in [0u32, 1, 2] {
+        assert_eq!(
+            crate::quantify_declaration_parameters(
+                &mut arena,
+                &signature,
+                &[non_assumption],
+                unit_const,
+                &mut default_budget(),
+            ),
+            Err(crate::ProofEvidenceAbstractionError::NotAnAssumption(
+                non_assumption
+            )),
+        );
+    }
+
+    // Add an ordinary assumption `x : Unit` (index 3), and build a judgment type whose
+    // well-formedness relies on iota-reducing `Unit.rec (λ_. Type0) Two tt` to `Two`:
+    // `Id (Unit.rec (λ_. Type0) Two tt) TwoZero TwoZero`.
+    signature.push(Declaration::assumption(0, unit_const));
+    let motive = lambda(&mut arena, unit_const, type_zero);
+    let rec_motive = arena.insert(term!(Apply => unit_rec => motive));
+    let rec_minor = arena.insert(term!(Apply => rec_motive => two));
+    let computed_two = arena.insert(term!(Apply => rec_minor => tt));
+    let judgment_ty = arena.insert(Term::Id {
+        ty: computed_two,
+        left: zero,
+        right: zero,
+    });
+
+    let abstracted = crate::abstract_judgment_type(
+        &mut arena,
+        crate::MathematicalJudgmentType {
+            signature: &signature,
+            level_arity: 0,
+            context: &[],
+            ty: judgment_ty,
+        },
+        &[3],
+        &mut default_budget(),
+    )
+    .expect("abstract_judgment_type must preserve recursor iota reduction");
+    assert_eq!(abstracted.signature.len(), 3);
+}
