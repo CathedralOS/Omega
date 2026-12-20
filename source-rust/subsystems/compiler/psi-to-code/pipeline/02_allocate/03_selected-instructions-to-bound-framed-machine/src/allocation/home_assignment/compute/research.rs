@@ -19,7 +19,7 @@ mod solver;
 use super::{RegisterHomeError, ipra, placement};
 use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes};
 use register_model::{RegisterUnitId, ValidatedPhysicalRegisterModel};
-use selected_instructions::{FunctionLiveRanges, SelectedFunction, VirtualRegisterId};
+use selected_instructions::{FunctionLiveRanges, VirtualRegisterId};
 use solver::{Problem, View};
 
 pub(crate) fn compute_function_with_avoided_views(
