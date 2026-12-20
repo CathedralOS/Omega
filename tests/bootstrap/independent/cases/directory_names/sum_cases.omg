@@ -850,10 +850,18 @@ machine populate_sum_equality(
         2i32,
         "machine compare"
     );
-    let s15: |run|::StoreAndEncoderOutcome = |dir|::add_single_refuse_at(
+    // Reading a copy before activation is valid. Forwarding the same
+    // holder again after the comparison must still conflict at activation.
+    let read: |run|::StoreAndEncoderOutcome = |dir|::add_single_exit(
         move s14,
-        "sum-equality-retains-loans",
+        "sum-equality-before-activation",
         "data Mode [copy]{case First;case Second;}data Holder{mode:Mode;}machine blocked(holder:@mutable Holder)->bool{transition{_->next(holder,holder.mode==Mode::First)}machine next(holder:@mutable Holder,answer:bool)->bool{answer}}machine main()->u8{mutable holder:Holder;transition blocked(@mutable holder){true->42,_->7}}",
+        42i32
+    );
+    let s15: |run|::StoreAndEncoderOutcome = |dir|::add_single_refuse_at(
+        move read,
+        "sum-equality-retains-loans",
+        "data Mode [copy]{case First;case Second;}data Holder{mode:Mode;}machine blocked(holder:@mutable Holder)->bool{transition{_->next(holder,holder.mode==Mode::First,holder)}machine next(holder:@mutable Holder,answer:bool,other:@Holder)->bool{answer}}machine main()->u8{mutable holder:Holder;transition blocked(@mutable holder){true->42,_->7}}",
         1i32,
         "machine blocked"
     );

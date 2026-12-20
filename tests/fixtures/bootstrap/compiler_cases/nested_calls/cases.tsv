@@ -37,7 +37,8 @@ ordinary-tail-cycle	refuse	2
 unproved-entry	refuse	2
 unacknowledged-block	refuse	1
 forbidden-block	refuse	1
-overlapping-call-arguments	refuse	1
+forwarded-argument-read	exit	0
+overlapping-call-arguments	refuse	1	0	machine victim
 mutation-invalidates-fact	refuse	2
 forbidden-trap	refuse	2
 boolean-callee	refuse	1	0	true()
