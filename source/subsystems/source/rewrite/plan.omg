@@ -100,6 +100,11 @@ public data ApplyEditsResult [copy] {
     written_length: u64;
 }
 
+data LineScanResult [copy] {
+    offset: u64;
+    only_whitespace: bool;
+}
+
 machine bytes_equal(
     left: @[u8],
     right: @[u8]
@@ -572,123 +577,353 @@ public machine expand_inline_prefix_deletion(
     }
 }
 
+machine clamp_to_length(
+    offset: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
+    reaches none {
+    match offset <= limit {
+        true -> offset,
+        false -> limit
+    }
+}
+
+machine scan_left_line_bytes(
+    source: @[u8],
+    byte_index: u64
+) -> LineScanResult
+    requires byte_index <= source.length
+    ensures result.offset <= byte_index
+    reaches none
+    terminates by byte_index {
+    transition byte_index > 0u64 {
+        true -> {
+            let previous_byte: u8 = source[byte_index - 1u64];
+            transition previous_byte == 10u8 {
+                true -> LineScanResult { offset: byte_index, only_whitespace: true },
+                _ -> {
+                    transition previous_byte == 32u8 || previous_byte == 9u8 || previous_byte == 13u8 {
+                        true -> scan_left_line_bytes(source, byte_index - 1u64),
+                        _ -> LineScanResult { offset: byte_index, only_whitespace: false }
+                    }
+                }
+            }
+        },
+        _ -> LineScanResult { offset: 0u64, only_whitespace: true }
+    }
+}
+
+machine scan_right_line_bytes(
+    source: @[u8],
+    byte_index: u64
+) -> LineScanResult
+    requires byte_index <= source.length
+    ensures result.offset >= byte_index && result.offset <= source.length
+    reaches none
+    terminates by source.length - byte_index {
+    transition byte_index < source.length {
+        true -> {
+            let current_byte: u8 = source[byte_index];
+            transition current_byte == 10u8 {
+                true -> LineScanResult { offset: byte_index + 1u64, only_whitespace: true },
+                _ -> {
+                    transition current_byte == 32u8 || current_byte == 9u8 || current_byte == 13u8 {
+                        true -> scan_right_line_bytes(source, byte_index + 1u64),
+                        _ -> LineScanResult { offset: byte_index, only_whitespace: false }
+                    }
+                }
+            }
+        },
+        _ -> LineScanResult { offset: byte_index, only_whitespace: true }
+    }
+}
+
+machine strip_spaces_left_bounded(
+    source: @[u8],
+    byte_index: u64,
+    lower_bound: u64
+) -> u64
+    requires lower_bound <= byte_index && byte_index <= source.length
+    ensures result >= lower_bound && result <= byte_index
+    reaches none
+    terminates by byte_index - lower_bound {
+    transition byte_index > lower_bound {
+        true -> {
+            let previous_byte: u8 = source[byte_index - 1u64];
+            transition previous_byte == 32u8 || previous_byte == 9u8 {
+                true -> strip_spaces_left_bounded(source, byte_index - 1u64, lower_bound),
+                _ -> byte_index
+            }
+        },
+        _ -> byte_index
+    }
+}
+
+machine strip_spaces_right_bounded(
+    source: @[u8],
+    byte_index: u64,
+    upper_bound: u64
+) -> u64
+    requires byte_index <= upper_bound && upper_bound <= source.length
+    ensures result >= byte_index && result <= upper_bound
+    reaches none
+    terminates by upper_bound - byte_index {
+    transition byte_index < upper_bound {
+        true -> {
+            let current_byte: u8 = source[byte_index];
+            transition current_byte == 32u8 || current_byte == 9u8 {
+                true -> strip_spaces_right_bounded(source, byte_index + 1u64, upper_bound),
+                _ -> byte_index
+            }
+        },
+        _ -> byte_index
+    }
+}
+
+machine range_contains_newline(
+    source: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> bool
+    requires start_offset <= end_offset && end_offset <= source.length
+    reaches none
+    terminates by end_offset - start_offset {
+    transition start_offset < end_offset {
+        true -> {
+            transition source[start_offset] == 10u8 {
+                true -> true,
+                _ -> range_contains_newline(source, start_offset + 1u64, end_offset)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine range_is_horizontal_whitespace(
+    source: @[u8],
+    start_offset: u64,
+    end_offset: u64
+) -> bool
+    requires start_offset <= end_offset && end_offset <= source.length
+    reaches none
+    terminates by end_offset - start_offset {
+    transition start_offset < end_offset {
+        true -> {
+            let current_byte: u8 = source[start_offset];
+            transition current_byte == 32u8 || current_byte == 9u8 || current_byte == 13u8 {
+                true -> range_is_horizontal_whitespace(source, start_offset + 1u64, end_offset),
+                _ -> false
+            }
+        },
+        _ -> true
+    }
+}
+
 /// 1:1 port of `expand_clause_deletion_span` from `plan.rs`.
 public machine expand_clause_deletion_span(
     source: @[u8],
     raw: ByteSpan
 ) -> ByteSpan
     reaches none {
-    let start_clamped: u64 = match raw.start <= source.length {
-        true -> raw.start,
-        false -> source.length
-    };
-    let end_clamped: u64 = match raw.end <= source.length {
-        true -> raw.end,
-        false -> source.length
-    };
-    let left_scan: ByteSpan = scan_left_line(source, start_clamped);
-    // `left_scan.start` holds line_start; `left_scan.end` is 1 if only whitespace before, 0 otherwise.
-    let right_scan: ByteSpan = scan_right_line(source, end_clamped);
-    // `right_scan.end` holds line_end; `right_scan.start` is 1 if only whitespace after, 0 otherwise.
-    transition left_scan.end == 1u64 && right_scan.start == 1u64 {
-        true -> ByteSpan { start: left_scan.start, end: right_scan.end },
+    let start_clamped: u64 = clamp_to_length(raw.start, source.length);
+    let end_clamped: u64 = clamp_to_length(raw.end, source.length);
+    let left_scan: LineScanResult = scan_left_line_bytes(source, start_clamped);
+    let right_scan: LineScanResult = scan_right_line_bytes(source, end_clamped);
+    transition left_scan.only_whitespace && right_scan.only_whitespace {
+        true -> ByteSpan { start: left_scan.offset, end: right_scan.offset },
         _ -> {
-            transition left_scan.end == 0u64 {
+            transition !left_scan.only_whitespace {
                 true -> ByteSpan {
-                        start: strip_spaces_left(source, start_clamped),
+                        start: strip_spaces_left_bounded(source, start_clamped, 0u64),
                         end: end_clamped
                     },
                 _ -> ByteSpan {
                         start: start_clamped,
-                        end: strip_spaces_right(source, end_clamped)
+                        end: strip_spaces_right_bounded(source, end_clamped, source.length)
                     }
             }
         }
     }
+}
 
-    machine scan_left_line(
+/// 1:1 port of `expand_clause_deletion_groups` from `plan.rs`.
+machine expand_clause_deletion_groups(
+    source: @[u8],
+    edits: @mutable [PlannedEditRow]
+)
+    reaches none {
+    expand_from(source, edits, 0u64, edits.length, edits.length);
+
+    machine expand_from(
         source: @[u8],
-        byte_index: u64
-    ) -> ByteSpan
-        requires byte_index <= source.length
+        edits: @mutable [PlannedEditRow],
+        group_start: u64,
+        edit_count: u64,
+        remaining: u64
+    )
+        requires group_start <= edit_count && edit_count <= edits.length && remaining == edit_count - group_start
         reaches none
-        terminates by byte_index {
-        transition byte_index > 0u64 {
+        terminates by remaining {
+        transition group_start < edit_count {
             true -> {
-                let previous_byte: u8 = source[byte_index - 1u64];
-                transition previous_byte == 10u8 {
-                    true -> ByteSpan { start: byte_index, end: 1u64 },
+                let group_end: u64 = find_group_end(source, @edits[0u64..edit_count], group_start + 1u64);
+                let next_remaining: u64 = edit_count - group_end;
+                transition next_remaining < remaining {
+                    true -> {
+                        expand_same_line_group(source, edits, group_start, group_end);
+                        expand_from(source, edits, group_end, edit_count, next_remaining)
+                    },
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+
+    machine find_group_end(
+        source: @[u8],
+        edits: @[PlannedEditRow],
+        cursor: u64
+    ) -> u64
+        requires cursor > 0u64 && cursor <= edits.length
+        ensures result >= cursor && result <= edits.length
+        reaches none
+        terminates by edits.length - cursor {
+        transition cursor < edits.length {
+            true -> {
+                let previous_end: u64 = clamp_to_length(edits[cursor - 1u64].span.end, source.length);
+                let next_start: u64 = clamp_to_length(edits[cursor].span.start, source.length);
+                transition previous_end <= next_start && !range_contains_newline(source, previous_end, next_start) {
+                    true -> find_group_end(source, edits, cursor + 1u64),
+                    _ -> cursor
+                }
+            },
+            _ -> cursor
+        }
+    }
+
+    machine group_only_whitespace_between(
+        source: @[u8],
+        edits: @[PlannedEditRow],
+        current_index: u64,
+        group_end: u64
+    ) -> bool
+        requires current_index < group_end && group_end <= edits.length
+        reaches none
+        terminates by group_end - current_index {
+        let next_index: u64 = current_index + 1u64;
+        transition next_index < group_end {
+            true -> {
+                let previous_end: u64 = clamp_to_length(edits[current_index].span.end, source.length);
+                let next_start: u64 = clamp_to_length(edits[next_index].span.start, source.length);
+                transition previous_end <= next_start && range_is_horizontal_whitespace(source, previous_end, next_start) {
+                    true -> group_only_whitespace_between(source, edits, next_index, group_end),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine assign_whole_line_group(
+        source_length: u64,
+        edits: @mutable [PlannedEditRow],
+        current_index: u64,
+        group_end: u64,
+        previous_end: u64,
+        line_end: u64
+    )
+        requires current_index < group_end && group_end <= edits.length
+        reaches none
+        terminates by group_end - current_index {
+        let next_index: u64 = current_index + 1u64;
+        let is_last: bool = next_index == group_end;
+        let end_offset: u64 = match is_last {
+            true -> line_end,
+            false -> clamp_to_length(edits[current_index].span.end, source_length)
+        };
+        edits[current_index].span = ByteSpan { start: previous_end, end: end_offset };
+        transition is_last {
+            true -> {},
+            _ -> assign_whole_line_group(source_length, edits, next_index, group_end, end_offset, line_end)
+        }
+    }
+
+    machine assign_partial_line_group(
+        source: @[u8],
+        edits: @mutable [PlannedEditRow],
+        group_start: u64,
+        current_index: u64,
+        group_end: u64,
+        only_whitespace_before: bool,
+        line_leading_cleared: bool,
+        previous_expanded_end: u64
+    )
+        requires group_start <= current_index && current_index <= group_end && group_end <= edits.length && previous_expanded_end <= source.length
+        reaches none
+        terminates by group_end - current_index {
+        transition current_index < group_end {
+            true -> {
+                let raw_start: u64 = clamp_to_length(edits[current_index].span.start, source.length);
+                let raw_end: u64 = clamp_to_length(edits[current_index].span.end, source.length);
+                let acts_as_line_start: bool = (current_index == group_start && only_whitespace_before) || (line_leading_cleared && previous_expanded_end == raw_start);
+                let next_index: u64 = current_index + 1u64;
+                transition !acts_as_line_start {
+                    true -> {
+                        let lower_bound: u64 = match previous_expanded_end <= raw_start {
+                            true -> previous_expanded_end,
+                            false -> raw_start
+                        };
+                        let new_start: u64 = strip_spaces_left_bounded(source, raw_start, lower_bound);
+                        edits[current_index].span = ByteSpan { start: new_start, end: raw_end };
+                        assign_partial_line_group(source, edits, group_start, next_index, group_end, only_whitespace_before, false, raw_end)
+                    },
                     _ -> {
-                        transition previous_byte == 32u8 || previous_byte == 9u8 || previous_byte == 13u8 {
-                            true -> scan_left_line(source, byte_index - 1u64),
-                            _ -> ByteSpan { start: byte_index, end: 0u64 }
-                        }
+                        let next_limit: u64 = match next_index < group_end {
+                            true -> clamp_to_length(edits[next_index].span.start, source.length),
+                            false -> source.length
+                        };
+                        let safe_upper: u64 = match raw_end <= next_limit {
+                            true -> next_limit,
+                            false -> raw_end
+                        };
+                        let new_end: u64 = strip_spaces_right_bounded(source, raw_end, safe_upper);
+                        edits[current_index].span = ByteSpan { start: raw_start, end: new_end };
+                        assign_partial_line_group(source, edits, group_start, next_index, group_end, only_whitespace_before, line_leading_cleared, new_end)
                     }
                 }
             },
-            _ -> ByteSpan { start: 0u64, end: 1u64 }
+            _ -> {}
         }
     }
 
-    machine scan_right_line(
+    machine expand_same_line_group(
         source: @[u8],
-        byte_index: u64
-    ) -> ByteSpan
-        requires byte_index <= source.length
-        reaches none
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
-            true -> {
-                let current_byte: u8 = source[byte_index];
-                transition current_byte == 10u8 {
-                    true -> ByteSpan { start: 1u64, end: byte_index + 1u64 },
-                    _ -> {
-                        transition current_byte == 32u8 || current_byte == 9u8 || current_byte == 13u8 {
-                            true -> scan_right_line(source, byte_index + 1u64),
-                            _ -> ByteSpan { start: 0u64, end: byte_index }
-                        }
-                    }
-                }
-            },
-            _ -> ByteSpan { start: 1u64, end: byte_index }
-        }
-    }
-
-    machine strip_spaces_left(
-        source: @[u8],
-        byte_index: u64
-    ) -> u64
-        requires byte_index <= source.length
-        reaches none
-        terminates by byte_index {
-        transition byte_index > 0u64 {
-            true -> {
-                let previous_byte: u8 = source[byte_index - 1u64];
-                transition previous_byte == 32u8 || previous_byte == 9u8 {
-                    true -> strip_spaces_left(source, byte_index - 1u64),
-                    _ -> byte_index
-                }
-            },
-            _ -> 0u64
-        }
-    }
-
-    machine strip_spaces_right(
-        source: @[u8],
-        byte_index: u64
-    ) -> u64
-        requires byte_index <= source.length
-        reaches none
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
-            true -> {
-                let current_byte: u8 = source[byte_index];
-                transition current_byte == 32u8 || current_byte == 9u8 {
-                    true -> strip_spaces_right(source, byte_index + 1u64),
-                    _ -> byte_index
-                }
-            },
-            _ -> byte_index
+        edits: @mutable [PlannedEditRow],
+        group_start: u64,
+        group_end: u64
+    )
+        requires group_start < group_end && group_end <= edits.length
+        reaches none {
+        let first_start: u64 = clamp_to_length(edits[group_start].span.start, source.length);
+        let last_end: u64 = clamp_to_length(edits[group_end - 1u64].span.end, source.length);
+        let left_scan: LineScanResult = scan_left_line_bytes(source, first_start);
+        let right_scan: LineScanResult = scan_right_line_bytes(source, last_end);
+        let only_ws_between: bool = group_only_whitespace_between(source, @edits[..], group_start, group_end);
+        transition left_scan.only_whitespace && right_scan.only_whitespace && only_ws_between {
+            true -> assign_whole_line_group(source.length, edits, group_start, group_end, left_scan.offset, right_scan.offset),
+            _ ->
+                assign_partial_line_group(
+                    source,
+                    edits,
+                    group_start,
+                    group_start,
+                    group_end,
+                    left_scan.only_whitespace,
+                    left_scan.only_whitespace,
+                    left_scan.offset
+                )
         }
     }
 }
@@ -1442,7 +1677,7 @@ public machine plan_file_edits_slices(
                     transition starts_res.overflowed {
                         true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                         _ -> {
-                            let plan_status: u8 = process_candidates(
+                            let clause_status: u8 = process_clause_candidates(
                                 source,
                                 tokens,
                                 @line_starts_scratch[..],
@@ -1452,14 +1687,41 @@ public machine plan_file_edits_slices(
                                 @mutable edit_count,
                                 0u64
                             );
-                            transition plan_status != PLAN_OK {
-                                true -> PlannedEditsSliceResult { status: plan_status, edit_count: edit_count },
+                            transition clause_status != PLAN_OK {
+                                true -> PlannedEditsSliceResult { status: clause_status, edit_count: edit_count },
                                 _ -> {
                                     transition edit_count > out_edits.length {
                                         true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                                         _ -> {
-                                            let overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
-                                            PlannedEditsSliceResult { status: overlap_status, edit_count: edit_count }
+                                            let raw_overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
+                                            transition raw_overlap_status != PLAN_OK {
+                                                true -> PlannedEditsSliceResult { status: raw_overlap_status, edit_count: edit_count },
+                                                _ -> {
+                                                    expand_clause_deletion_groups(source, @mutable out_edits[0u64..edit_count]);
+                                                    let marker_status: u8 = process_call_marker_candidates(
+                                                        source,
+                                                        tokens,
+                                                        @line_starts_scratch[..],
+                                                        starts_res.line_count,
+                                                        candidates,
+                                                        out_edits,
+                                                        @mutable edit_count,
+                                                        0u64
+                                                    );
+                                                    transition marker_status != PLAN_OK {
+                                                        true -> PlannedEditsSliceResult { status: marker_status, edit_count: edit_count },
+                                                        _ -> {
+                                                            transition edit_count > out_edits.length {
+                                                                true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
+                                                                _ -> {
+                                                                    let overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
+                                                                    PlannedEditsSliceResult { status: overlap_status, edit_count: edit_count }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1471,7 +1733,64 @@ public machine plan_file_edits_slices(
         }
     }
 
-    machine process_candidates(
+    machine process_clause_candidates(
+        source: @[u8],
+        tokens: @[|lex|::CodeToken],
+        line_starts: @[u64],
+        line_count: u64,
+        candidates: @[RewriteCandidateRow],
+        out_edits: @mutable [PlannedEditRow],
+        edit_count: @mutable u64,
+        candidate_index: u64
+    ) -> u8
+        requires candidate_index <= candidates.length
+        reaches none
+        terminates by candidates.length - candidate_index {
+        transition candidate_index < candidates.length {
+            true -> {
+                let candidate: RewriteCandidateRow = candidates[candidate_index];
+                transition candidate.target_kind == TARGET_CALL_MARKER {
+                    true -> process_clause_candidates(source, tokens, line_starts, line_count, candidates, out_edits, edit_count, candidate_index + 1u64),
+                    _ -> {
+                        let resolved: SpanResolveResult = resolve_clause_target(source, tokens, candidate);
+                        transition resolved.status != PLAN_OK {
+                            true -> resolved.status,
+                            _ -> {
+                                let location: LineColumn = line_col_from_starts_slice(line_starts, line_count, source.length, resolved.span.start);
+                                let insert_status: u8 = insert_planned_edit_slice(
+                                    out_edits,
+                                    edit_count,
+                                    PlannedEditRow {
+                                        span: resolved.span,
+                                        rule: candidate.rule,
+                                        line: location.line,
+                                        column: location.column
+                                    }
+                                );
+                                transition insert_status != PLAN_OK {
+                                    true -> insert_status,
+                                    _ ->
+                                        process_clause_candidates(
+                                            source,
+                                            tokens,
+                                            line_starts,
+                                            line_count,
+                                            candidates,
+                                            out_edits,
+                                            edit_count,
+                                            candidate_index + 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> PLAN_OK
+        }
+    }
+
+    machine process_call_marker_candidates(
         source: @[u8],
         tokens: @[|lex|::CodeToken],
         line_starts: @[u64],
@@ -1492,33 +1811,20 @@ public machine plan_file_edits_slices(
                         let status: u8 = resolve_and_insert_call_markers_slice(source, tokens, line_starts, line_count, candidate, out_edits, edit_count);
                         transition status != PLAN_OK {
                             true -> status,
-                            _ -> process_candidates(source, tokens, line_starts, line_count, candidates, out_edits, edit_count, candidate_index + 1u64)
-                        }
-                    },
-                    _ -> {
-                        let resolved: SpanResolveResult = resolve_clause_target(source, tokens, candidate);
-                        transition resolved.status != PLAN_OK {
-                            true -> resolved.status,
-                            _ -> {
-                                let deletion: ByteSpan = expand_clause_deletion_span(source, resolved.span);
-                                let location: LineColumn = line_col_from_starts_slice(line_starts, line_count, source.length, resolved.span.start);
-                                let insert_status: u8 = insert_planned_edit_slice(
+                            _ ->
+                                process_call_marker_candidates(
+                                    source,
+                                    tokens,
+                                    line_starts,
+                                    line_count,
+                                    candidates,
                                     out_edits,
                                     edit_count,
-                                    PlannedEditRow {
-                                        span: deletion,
-                                        rule: candidate.rule,
-                                        line: location.line,
-                                        column: location.column
-                                    }
-                                );
-                                transition insert_status != PLAN_OK {
-                                    true -> insert_status,
-                                    _ -> process_candidates(source, tokens, line_starts, line_count, candidates, out_edits, edit_count, candidate_index + 1u64)
-                                }
-                            }
+                                    candidate_index + 1u64
+                                )
                         }
-                    }
+                    },
+                    _ -> process_call_marker_candidates(source, tokens, line_starts, line_count, candidates, out_edits, edit_count, candidate_index + 1u64)
                 }
             },
             _ -> PLAN_OK
