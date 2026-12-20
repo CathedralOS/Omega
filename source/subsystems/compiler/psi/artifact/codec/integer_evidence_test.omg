@@ -2,6 +2,9 @@ use integer_evidence.omg as evidence;
 use codec_entrypoints.omg as cep;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
+use {psi_artifact_wire}/verification/operation_evidence.omg as sites;
+use {psi_declaration_encoding}/declarations/places.omg;
 
 public trait IntegerEvidenceTests {
     machine run()
@@ -63,6 +66,86 @@ machine fill_contract_props_48(
             fill_contract_props_48(out, reverse, idx + 1u64)
         }
     }
+}
+
+public machine test_address_cast_uses_the_selected_model()
+    satisfies IntegerEvidenceTests::run
+    crashes? Trap {
+    let address: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_ADDRESS, width: 64 };
+    let count: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 64 };
+    mutable site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_INTEGER_EXACT_CAST,
+        sign: address.sign,
+        width: address.width,
+        first: count,
+        last: count,
+        left: 17,
+        ..
+    };
+    mutable expected: |evidence|::Payload;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    require_ok(expected.cursor.next_pos == 5 && expected.bytes[4] == 1);
+    site.first = address;
+    site.last = address;
+    require_ok(!|evidence|::encode_goal(@mutable expected, site));
+    site.sign = count.sign;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    require_ok(expected.cursor.next_pos == 5 && expected.bytes[4] == 1);
+    site.sign = |places|::INT_WIRE_SIGNED;
+    site.width = 32;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    // A 64-bit address must fit below the signed i32 maximum.
+    require_ok(expected.cursor.next_pos == 43 && expected.bytes[4] == 16 && expected.bytes[10] == address.sign);
+    require_ok(expected.bytes[29] == 255 && expected.bytes[30] == 127 && expected.bytes[31] == 0);
+}
+
+public machine test_address_goals_preserve_operand_types_and_result_bounds()
+    satisfies IntegerEvidenceTests::run
+    crashes? Trap {
+    let address: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_ADDRESS, width: 32 };
+    let count: |sites|::IntegerCarrier = |sites|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 64 };
+    mutable site: |sites|::IntegerSite = |sites|::IntegerSite {
+        operation: |operations|::OP_EXACT_INTEGER_ADD,
+        sign: address.sign,
+        width: address.width,
+        first: address,
+        last: count,
+        left: 17,
+        right: 42
+    };
+    mutable expected: |evidence|::Payload;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    // One upper bound. The two Value nodes retain the original order and
+    // types. The maximum is the address maximum even when the count is wider.
+    require_ok(expected.cursor.next_pos == 64 && expected.bytes[0] == 1 && expected.bytes[4] == 16);
+    require_ok(expected.bytes[10] == address.sign && expected.bytes[11] == 32 && expected.bytes[13] == 17);
+    require_ok(expected.bytes[22] == count.sign && expected.bytes[23] == 64 && expected.bytes[25] == 42);
+    require_ok(expected.bytes[51] == 255 && expected.bytes[52] == 0 && expected.bytes[56] == 0);
+    site.first = count;
+    site.last = address;
+    site.width = 128;
+    site.last.width = 128;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    require_ok(expected.bytes[10] == count.sign && expected.bytes[22] == address.sign && expected.bytes[23] == 128);
+    require_ok(expected.bytes[55] == 255 && expected.bytes[56] == 255 && expected.bytes[63] == 255);
+    site.operation = |operations|::OP_EXACT_INTEGER_SUBTRACT;
+    require_ok(!|evidence|::encode_goal(@mutable expected, site));
+    site.first = address;
+    site.last = count;
+    site.width = address.width;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    // Address minus count has only a lower bound. Address distance keeps
+    // both bounds and the two address operands, even for a narrower model.
+    require_ok(expected.bytes[0] == 1 && expected.bytes[9] == 1 && expected.bytes[32] == address.sign && expected.bytes[44] == count.sign);
+    site.last = address;
+    site.sign = count.sign;
+    site.width = count.width;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    require_ok(expected.bytes[0] == 3 && expected.bytes[32] == address.sign && expected.bytes[44] == address.sign);
+    require_ok(expected.bytes[115] == 255 && expected.bytes[116] == 0 && expected.bytes[124] == 7);
+    site.right = site.left;
+    require_ok(|evidence|::encode_goal(@mutable expected, site));
+    require_ok(expected.cursor.next_pos == 5 && expected.bytes[4] == 1);
 }
 
 public machine test_contract_prop_lists_unbounded_heapsort()

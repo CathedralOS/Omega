@@ -130,9 +130,10 @@ machine carrier(
     writer: @mutable Payload
 ) {
     let scalar_type: |scalar|::ScalarType = writer.carrier;
-    let sign: u8 = match scalar_type.signed {
-        true -> |places|::INT_WIRE_SIGNED,
-        false -> |places|::INT_WIRE_UNSIGNED
+    let sign: u8 = match {
+        scalar_type.is_address -> |places|::INT_WIRE_ADDRESS,
+        scalar_type.signed -> |places|::INT_WIRE_SIGNED,
+        _ -> |places|::INT_WIRE_UNSIGNED
     };
     tag(writer, sign);
     short(writer, scalar_type.width);
@@ -461,7 +462,85 @@ machine integer_type(
     match sign {
         |places|::INT_WIRE_SIGNED -> |scalar|::signed_type(width),
         |places|::INT_WIRE_UNSIGNED -> |scalar|::unsigned_type(width),
+        |places|::INT_WIRE_ADDRESS -> |scalar|::ScalarType {
+                tag: |places|::SCALAR_INTEGER,
+                width: width,
+                is_address: true,
+                ..
+            },
         _ -> |scalar|::ScalarType { .. }
+    }
+}
+
+// Address offsets have one address and one u64 operand. A distance
+// subtracts two addresses, so its result needs both u64 bounds.
+machine address_goal(
+    writer: @mutable Payload,
+    site: |evidence|::IntegerSite,
+    result: |scalar|::ScalarType,
+    right: |scalar|::ScalarType
+) -> bool {
+    let left: |scalar|::ScalarType = integer_type(site.first.sign, site.first.width);
+    let meta: |goal|::IntegerTypeMeta = model_type(result);
+    let shape: u8 = match site.operation {
+        |wire|::OP_EXACT_INTEGER_ADD -> |goal|::exact_add_goal_shape(meta, left.is_address, right.is_address, false, false),
+        |wire|::OP_EXACT_INTEGER_SUBTRACT -> |goal|::exact_sub_goal_shape(meta, result.is_address, false, site.left == site.right),
+        |wire|::OP_INTEGER_EXACT_CAST -> |goal|::exact_cast_goal_shape(model_type(left), meta),
+        _ -> |goal|::PROP_ERR
+    };
+    // An address never needs a negative lower bound. Casting to a
+    // signed integer needs at most its nonnegative magnitude bits.
+    let magnitude_bits: u16 = match result.signed {
+        true -> result.width -| 1,
+        false -> result.width
+    };
+    writer.carrier = left;
+    arithmetic_goal(
+        writer,
+        Arithmetic {
+            shape: shape,
+            op: math_operation(site.operation),
+            right_type: right,
+            unsigned_limit_width: magnitude_bits,
+            bounds: |goal|::FixedBounds { minimum: 0, .. },
+            ..
+        }
+    );
+    shape != |goal|::PROP_ERR && writer.cursor.ok
+
+    machine model_type(
+        ty: |scalar|::ScalarType
+    ) -> |goal|::IntegerTypeMeta {
+        mutable meta: |goal|::IntegerTypeMeta = fixed_type(ty);
+        match ty.is_address {
+            true -> {
+                meta.carrier = |goal|::CARRIER_ADDRESS;
+            },
+            false -> {}
+        };
+        meta
+    }
+}
+
+// Wire addresses span up to 128 bits. Their unsigned maximum occupies
+// two little-endian words, including when the high word is zero.
+machine unsigned_maximum(
+    writer: @mutable Payload,
+    width: u16
+) {
+    let bits: u64 = width as u64;
+    tag(writer, 1);
+    tag(writer, 0);
+    word(writer, mask(bits));
+    word(writer, mask(bits -| 64));
+
+    machine mask(
+        bits: u64
+    ) -> u64 {
+        transition bits >= 64 {
+            true -> 18446744073709551615u64,
+            false -> (1u64 << bits) -% 1
+        }
     }
 }
 
@@ -472,7 +551,7 @@ public machine encode_goal(
     site: |evidence|::IntegerSite
 ) -> bool {
     let scalar_type: |scalar|::ScalarType = integer_type(site.sign, site.width);
-    let source: |scalar|::ScalarType = integer_type(site.input_sign, site.input_width);
+    let source: |scalar|::ScalarType = integer_type(site.last.sign, site.last.width);
     let meta: |goal|::IntegerTypeMeta = fixed_type(scalar_type);
     let operation_kind: u8 = math_operation(site.operation);
     writer.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
@@ -480,6 +559,8 @@ public machine encode_goal(
     writer.left = site.left;
     writer.right = site.right;
     transition {
+        !|evidence|::admits_operands(site) -> false,
+        scalar_type.is_address || source.is_address || site.first.sign == |places|::INT_WIRE_ADDRESS -> address_goal(writer, site, scalar_type, source),
         scalar_type.tag != |places|::SCALAR_INTEGER || source.tag != |places|::SCALAR_INTEGER -> false,
         site.operation == |wire|::OP_INTEGER_EXACT_CAST -> {
             let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(meta);
@@ -638,6 +719,7 @@ data Arithmetic [copy] {
     right: i128;
     bounds: |goal|::FixedBounds;
     definitions: u32;
+    unsigned_limit_width: u16;
     right_type: |scalar|::ScalarType;
 }
 
@@ -716,7 +798,10 @@ machine comparison(
     match upper {
         true -> {
             count(writer, 1);
-            literal(writer, arithmetic_spec.bounds.maximum);
+            match arithmetic_spec.unsigned_limit_width == 0 {
+                true -> literal(writer, arithmetic_spec.bounds.maximum),
+                false -> unsigned_maximum(writer, arithmetic_spec.unsigned_limit_width)
+            };
         },
         false -> {}
     };
@@ -1242,6 +1327,7 @@ machine arithmetic(
                 left: left_min_witness.endpoint,
                 right: right_min_witness.endpoint,
                 bounds: bounds,
+                unsigned_limit_width: 0,
                 right_type: writer.carrier,
                 definitions: match same {
                     true -> 1,

@@ -319,17 +319,19 @@ machine bucket(
     }
 }
 
-// The goal starts immediately after the two IDs, relative to the evidence
-// section. Keep the operation at the same probe index as its owning seal.
-// Only catalog closure has both the artifact bytes and the decoded sites.
+// The declaration determines each operand's carrier. The second operand
+// can be a shift count or a count added to an address. A cast has one input.
+public data IntegerCarrier [copy] {
+    sign: u8;
+    width: u16;
+}
+
 public data IntegerSite [copy] {
     operation: u8;
     sign: u8;
     width: u16;
-    // The last input is the cast source or shift count. Its declaration
-    // can differ from the result and can follow the operation on the wire.
-    input_sign: u8;
-    input_width: u16;
+    first: IntegerCarrier;
+    last: IntegerCarrier;
     left: u64;
     right: u64;
 }
@@ -516,8 +518,7 @@ public machine bind_operands(
         },
         _ -> {
             let link: GoalLink = goals[head - 1];
-            let operands: u8 = |scalar|::row_for_tag(link.site.operation).operands;
-            let cast: bool = operands == |scalar|::OPERANDS_EXACT_CAST;
+            let cast: bool = link.site.operation == |scalar|::TAG_INTEGER_EXACT_CAST;
             let left: u64 = value_slot(values, sites, link.site.left);
             let last: u64 = match cast {
                 true -> left,
@@ -529,20 +530,25 @@ public machine bind_operands(
                 },
                 _ -> {
                     let first: ValueSlot = values[left];
-                    let input: ValueSlot = values[last];
+                    let second: ValueSlot = values[last];
+                    mutable site: IntegerSite = link.site;
+                    site.first = IntegerCarrier {
+                        sign: first.scalar_type.sub_tag,
+                        width: first.scalar_type.width_bits
+                    };
+                    site.last = IntegerCarrier {
+                        sign: second.scalar_type.sub_tag,
+                        width: second.scalar_type.width_bits
+                    };
                     transition {
-                        first.owner != sites.owner || input.owner != sites.owner || input.scalar_type.tag != |places|::SCALAR_INTEGER || input.scalar_type.sub_tag == 0 -> {
+                        first.owner != sites.owner || second.owner != sites.owner || first.pending || second.pending -> {
                             sites.ambiguous = true;
                         },
-                        !cast && !same_carrier(first, link.site) -> {
-                            sites.ambiguous = true;
-                        },
-                        operands == |scalar|::OPERANDS_BINARY_INT && !same_carrier(input, link.site) -> {
+                        first.scalar_type.tag != |places|::SCALAR_INTEGER || second.scalar_type.tag != |places|::SCALAR_INTEGER || !admits_operands(site) -> {
                             sites.ambiguous = true;
                         },
                         _ -> {
-                            goals[head - 1].site.input_sign = input.scalar_type.sub_tag;
-                            goals[head - 1].site.input_width = input.scalar_type.width_bits;
+                            goals[head - 1].site = site;
                             sites.goal_head = link.previous;
                             bind_operands(values, sites, goals, remaining - 1)
                         }
@@ -551,12 +557,37 @@ public machine bind_operands(
             }
         }
     }
+}
 
-    machine same_carrier(
-        value: ValueSlot,
-        site: IntegerSite
-    ) -> bool {
-        value.scalar_type.tag == |places|::SCALAR_INTEGER && value.scalar_type.sub_tag == site.sign && value.scalar_type.width_bits == site.width
+// Use the same count and address rules as scalar term formation. Equal
+// widths alone cannot establish whether an operand is a count or address.
+public machine admits_operands(
+    site: IntegerSite
+) -> bool {
+    let row: |scalar|::ProofBearingRow = |scalar|::row_for_tag(site.operation);
+    let result: IntegerCarrier = IntegerCarrier { sign: site.sign, width: site.width };
+    transition {
+        !row.valid || site.first.sign == 0 || site.last.sign == 0 -> false,
+        row.operands == |scalar|::OPERANDS_EXACT_CAST && (site.right != 0 || site.first.sign != site.last.sign || site.first.width != site.last.width) -> false,
+        site.sign == |places|::INT_WIRE_ADDRESS || site.first.sign == |places|::INT_WIRE_ADDRESS || site.last.sign == |places|::INT_WIRE_ADDRESS ->
+            |scalar|::admits_address_operands(site.operation, operand_type(result), operand_type(site.first), operand_type(site.last)),
+        row.operands == |scalar|::OPERANDS_EXACT_CAST -> true,
+        site.first.sign != site.sign || site.first.width != site.width -> false,
+        row.operands == |scalar|::OPERANDS_SHIFT -> true,
+        _ -> site.last.sign == site.sign && site.last.width == site.width
+    }
+}
+
+machine operand_type(
+    carrier: IntegerCarrier
+) -> |scalar|::IntegerOperand {
+    |scalar|::IntegerOperand {
+        width: match carrier.sign == |places|::INT_WIRE_ADDRESS || carrier.sign == |places|::INT_WIRE_SIGNED || carrier.sign == |places|::INT_WIRE_UNSIGNED {
+            true -> carrier.width,
+            false -> 0
+        },
+        signed: carrier.sign == |places|::INT_WIRE_SIGNED,
+        is_address: carrier.sign == |places|::INT_WIRE_ADDRESS
     }
 }
 

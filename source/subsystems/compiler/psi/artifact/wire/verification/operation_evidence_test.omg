@@ -832,12 +832,80 @@ public machine test_integer_sites_retain_distinct_input_types()
     sites.goal_head = 2;
     |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 2);
     require_true(!sites.exhausted && !sites.ambiguous && sites.goal_head == 0);
-    require_true(goals[0].site.input_sign == count.sub_tag && goals[0].site.input_width == count.width_bits);
-    require_true(goals[1].site.input_sign == count.sub_tag && goals[1].site.input_width == count.width_bits);
+    require_true(goals[0].site.last.sign == count.sub_tag && goals[0].site.last.width == count.width_bits);
+    require_true(goals[1].site.last.sign == count.sub_tag && goals[1].site.last.width == count.width_bits);
     goals[0].site.operation = |scalar|::TAG_EXACT_ADD;
     sites.goal_head = 1;
     |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 1);
     require_true(sites.ambiguous && !sites.exhausted);
+}
+
+public machine test_address_operations_distinguish_counts_from_addresses()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap {
+    let address: |evidence|::IntegerCarrier = |evidence|::IntegerCarrier { sign: |places|::INT_WIRE_ADDRESS, width: 64 };
+    let count: |evidence|::IntegerCarrier = |evidence|::IntegerCarrier { sign: |places|::INT_WIRE_UNSIGNED, width: 64 };
+    mutable sites: |evidence|::SiteMatches;
+    sites.owner = 7;
+    sites.work.limit = 64;
+    mutable values: [|evidence|::ValueSlot; 4];
+    |evidence|::declare_value(
+        @mutable values[..],
+        @mutable sites,
+        1,
+        |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: address.sign,
+            width_bits: address.width,
+            ..
+        }
+    );
+    |evidence|::declare_value(
+        @mutable values[..],
+        @mutable sites,
+        2,
+        |places|::ScalarTypeWire {
+            tag: |places|::SCALAR_INTEGER,
+            sub_tag: count.sign,
+            width_bits: count.width,
+            ..
+        }
+    );
+    mutable goals: [|evidence|::GoalLink; 1];
+    goals[0].site = |evidence|::IntegerSite {
+        operation: |scalar|::TAG_EXACT_ADD,
+        sign: address.sign,
+        width: address.width,
+        left: 1,
+        right: 2,
+        ..
+    };
+    sites.goal_head = 1;
+    |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 1);
+    require_true(!sites.exhausted && !sites.ambiguous && sites.goal_head == 0);
+    mutable site: |evidence|::IntegerSite = goals[0].site;
+    require_true(site.first.sign == address.sign && site.last.sign == count.sign);
+    require_true(site.first.width == address.width && site.last.width == count.width);
+    site.last = address;
+    require_true(!|evidence|::admits_operands(site));
+    site.first = count;
+    require_true(|evidence|::admits_operands(site));
+    site.operation = |scalar|::TAG_EXACT_SUB;
+    require_true(!|evidence|::admits_operands(site));
+    site.first = address;
+    site.last = count;
+    require_true(|evidence|::admits_operands(site));
+    site.last.width = 32;
+    require_true(!|evidence|::admits_operands(site));
+    site.last = address;
+    site.sign = count.sign;
+    require_true(|evidence|::admits_operands(site));
+    site.first.width = 32;
+    require_true(!|evidence|::admits_operands(site));
+    site.last.width = 32;
+    require_true(|evidence|::admits_operands(site));
+    site.operation = |scalar|::TAG_EXACT_MUL;
+    require_true(!|evidence|::admits_operands(site));
 }
 
 public machine test_finish_site_matches_unowned_seal_and_publication_error()
