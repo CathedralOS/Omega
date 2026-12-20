@@ -12,7 +12,13 @@ public data Range {
 }
 
 public domain Range::Held access HeldAccess;
-public domain Range::CheckedOut access CheckedOutAccess;
+public data Receipt {
+    base: u64;
+    length: u64;
+    reservation_base: u64;
+    reservation_length: u64;
+}
+public domain Receipt::CheckedOut access CheckedOutAccess;
 
 HeldAccess satisfies |layout|::AccessPolicy {
     machine plan(
@@ -35,7 +41,7 @@ CheckedOutAccess satisfies |layout|::AccessPolicy {
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
         reaches none {
-        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(commit)] });
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(commit_range)] });
         |access|::allow_writers(@mutable plan, schema, []);
         plan
     }
@@ -51,7 +57,7 @@ public data ReserveResult {
 }
 
 public data Writable [linear] {
-    receipt: Range in Range::CheckedOut;
+    receipt: Receipt in Receipt::CheckedOut;
     storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
 }
 
@@ -72,6 +78,10 @@ public data Protection [copy] {
 }
 
 boundary trait NativePages {
+    machine page_size(
+    ) -> u64
+        reaches |vm|::OsPageMemory;
+
     machine reserve(
         length: u64
     ) -> u64
@@ -97,11 +107,27 @@ boundary trait NativePages {
         reaches |vm|::OsPageMemory;
 }
 
+public machine page_size(
+) -> u64
+    reaches |vm|::OsPageMemory {
+    NativePages::page_size()
+}
+
 public machine reserve(
     byte_count: u64
 ) -> ReserveResult
     reaches |vm|::OsPageMemory {
-    let length: u64 = |vm|::page_round_up_4k(byte_count);
+    let unit: u64 = page_size();
+    let length: u64 = match unit > 0 && byte_count > 0 {
+        true -> {
+            let padding: u64 = (unit - (byte_count % unit)) % unit;
+            match byte_count <= 18446744073709551615u64 - padding {
+                true -> byte_count + padding,
+                false -> 0
+            }
+        },
+        false -> 0
+    };
     transition byte_count > 0 && length > 0 {
         true -> {
             let base: u64 = NativePages::reserve(length);
@@ -129,9 +155,29 @@ public machine commit(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let base: u64 = reservation.region.base;
     let length: u64 = reservation.region.length;
-    transition base != 0 && length != 0 && base <= 18446744073709551615u64 - length && NativePages::writable(base, length) {
+    commit_range(reservation, 0, length)
+}
+
+// Never round a subrange outward into its neighbors. The receipt retains
+// the entire reservation; only the selected interval becomes a writable grant.
+public machine commit_range(
+    reservation: Reservation,
+    offset: u64,
+    length: u64
+) -> CommitResult
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let origin: u64 = reservation.region.base;
+    let capacity: u64 = reservation.region.length;
+    let unit: u64 = page_size();
+    let base: u64 = match offset <= 18446744073709551615u64 - origin {
+        true -> origin + offset,
+        false -> 0
+    };
+    transition unit > 0 && offset % unit == 0 && length > 0 && length % unit == 0 && offset < capacity && length <= capacity - offset && base != 0
+            && base <= 18446744073709551615u64 - length && NativePages::writable(base, length) {
         true -> {
             let { region } = reservation;
             let storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |extent|::OsPageExtentProvider::grant(|extent|::Extent {
@@ -140,7 +186,12 @@ public machine commit(
             }) as + Granted + Vacant;
             CommitResult::Ok {
                 pages: Writable {
-                    receipt: Range { base: base, length: length } as + Range::CheckedOut,
+                    receipt: Receipt {
+                        base: base,
+                        length: length,
+                        reservation_base: origin,
+                        reservation_length: capacity
+                    } as + Receipt::CheckedOut,
                     storage: storage
                 }
             }
@@ -164,7 +215,10 @@ public machine retire(
             let applied: bool = NativePages::restrict_pages(base as u64, length, protection);
             RetireResult::Returned {
                 reservation: Reservation {
-                    region: Range { base: base as u64, length: length } as + Range::Held
+                    region: Range {
+                        base: receipt.reservation_base,
+                        length: receipt.reservation_length
+                    } as + Range::Held
                 },
                 applied: applied
             }

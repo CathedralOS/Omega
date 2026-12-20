@@ -76,19 +76,23 @@ empty. Linux clipboard and display protocols are window-system concerns.
 
 ### Reserving address space
 
-Use [pages](virtual_memory/pages.omg) for whole-region transitions on hosted
-targets. `reserve` reserves inaccessible address space; `commit` returns a
-writable, vacant extent and its receipt. A reservation alone is not storage.
+Use [pages](virtual_memory/pages.omg) to reserve inaccessible address space.
+`reserve` rounds the length up to a multiple of `page_size()`. Use `commit`
+for the entire reservation or `commit_range(reservation, offset, length)`
+for one writable interval. Both arguments are bytes and must be page-aligned.
+An empty or out-of-bounds request returns the reservation without granting
+storage. A successful call gives you a vacant extent and its receipt.
 Keep the receipt, retire any live contents and return the same complete extent
 to `retire` with `ReadOnly`, `NoAccess` or `Decommit`. Mismatched ranges
-return the original pair without changing page permissions.
+return the original pair without changing page permissions. A matching
+receipt applies protection only to the returned interval, then restores
+ownership of the entire reservation. Check out only one interval at a time.
 
 Check `applied`: even on OS failure the returned reservation permits only
 recommit or release. On Unix, decommit removes access and requests discard
 with MADV_DONTNEED; do not rely on zero contents after recommit or on
-immediate physical reclamation. Windows uses MEM_DECOMMIT. Length follows
-the allocator's 4 KiB rounding; larger native pages stay within the single
-OS reservation. No executable protection or partial-page operations.
+immediate physical reclamation. Windows uses MEM_DECOMMIT. On Linux ARM64 the page
+query uses libc to handle different kernel page sizes. No executable protection or partial-page operations.
 
 ### Loading a native library
 
