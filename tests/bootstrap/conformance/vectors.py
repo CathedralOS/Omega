@@ -1169,22 +1169,25 @@ def ocreq_multifile_cases():
     adapted = group.replace(b"run>", b"run, |checks|::setup>")
     fixture = (b"public data Buffer { value:u8; } public data Action = machine(buf:@mutable Buffer); "
                b"public machine setup<const Test:Action>() { mutable buf:Buffer; Test(@mutable buf); }")
-    for label, declaration, registration, expected in (
-        ("local-build-dep-group", b"run() crashes? Trap", group, 42),
-        ("local-build-dep-group-fixture", b"run(buf:@mutable Buffer)", adapted, 42),
-        ("refuse-local-build-dep-group-fixture", b"run(buf:@mutable u8)", adapted, None),
-        ("refuse-local-build-dep-group-missing", b"other()", group, None),
-        ("refuse-local-build-dep-group-duplicate", b"run()", group * 2, None),
-        ("refuse-local-build-dep-group-parameter", b"run(value:u8)", group, None),
-        ("refuse-local-build-dep-group-return", b"run()->u8", group, None),
+    forwarding = (b"public data Action = machine() crashes? Trap; "
+                  b"public machine setup<const Test:Action>() crashes? Trap { Test(); }")
+    for label, declaration, registration, adapter, expected in (
+        ("local-build-dep-group", b"run() crashes? Trap", group, b"", 42),
+        ("local-build-dep-group-fixture", b"run(buf:@mutable Buffer)", adapted, fixture, 42),
+        ("local-build-dep-group-forward", b"run() crashes? Trap", adapted, forwarding, 42),
+        ("refuse-local-build-dep-group-forward-arity", b"run()", adapted, fixture, None),
+        ("refuse-local-build-dep-group-forward-effect", b"run()", adapted, forwarding, None),
+        ("refuse-local-build-dep-group-fixture", b"run(buf:@mutable u8)", adapted, fixture, None),
+        ("refuse-local-build-dep-group-missing", b"other()", group, b"", None),
+        ("refuse-local-build-dep-group-duplicate", b"run()", group * 2, b"", None),
+        ("refuse-local-build-dep-group-parameter", b"run(value:u8)", group, b"", None),
+        ("refuse-local-build-dep-group-return", b"run()->u8", group, b"", None),
         ("refuse-local-build-dep-group-authority", b"run()",
-         group.replace(b"_ =", b"let tests: TestGroup =") + b"tests.inputs.private_filesystem = true;", None),
+         group.replace(b"_ =", b"let tests: TestGroup =") + b"tests.inputs.private_filesystem = true;", b"", None),
     ):
         build = (b"use checks.omg; machine build(builder: @mutable BuildPlan) {"
                  b'builder.product = BuildProduct::Package { name: "pkg" };' + registration + b"}")
-        checks = b"public trait Checks { machine " + declaration + b"; }"
-        if registration == adapted:
-            checks += fixture
+        checks = b"public trait Checks { machine " + declaration + b"; }" + adapter
         request, _ = ocreq_multi_package_request(
             [
                 {

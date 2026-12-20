@@ -8,7 +8,9 @@ empty edges, the `alpha_bootstrap_tape` product on the `alpha_bootstrap` profile
 and a BLAKE3 subject commitment. [main_ocreq.epsilon](../../conformance/omega/main_ocreq.epsilon)
 runs the compiler's `OmegaRequestStructure::check` validation, collects the selected
 sources, compiles them, and outputs the unwrapped tape on
-`Complete` or a single OCOUT V1 frame on failure.
+`Complete` or a single OCOUT V1 frame for an assigned failure code.
+Unassigned diagnostics, including service ceiling violations, halt
+without emitting bytes.
 
 For a named application with a local `build.omg`, the compiler executes
 the Build and selects the exact Product file and machine bound to
@@ -23,13 +25,17 @@ Product file ordinals and evaluates suppliers before their requesters.
 Each executed Package declaration must match its owner. A ground Build
 can register a Product dependency by canonical relative path within one
 workspace. Each edge requires the supplier's default alias, matching
-lineage and member paths, and exactly one registration. Local Builds with
-Build-purpose edges, service grants or provider selections still return
+lineage and member paths, and exactly one registration. Service grants
+apply to their own Product edges. D checks the service declaration identity
+and each edge crossed by a reachable call, including intermediary calls.
+Local Builds with Build-purpose edges or provider selections still return
 Incomplete.
 
 Application and dependency Builds can register local Unit requirements.
-Mutable fixture parameters require a same-file adapter whose static callback
-matches their types and effects. D checks these declarations even in files
+A parameterless requirement may use a forwarding adapter. Mutable fixture
+parameters require an adapter. In either case the same-file static callback
+must match the requirement’s arity, argument types and effects.
+D checks these declarations even in files
 imported only by the Build. Ordinary publication does not run tests. Test
 providers and private filesystem inputs remain outside this profile.
 The smoke program
