@@ -46,9 +46,15 @@ On Windows and macOS, [Desktop](window/desktop.omg) reports the native
 primary display dimensions (not window bounds) under `WindowManagement`.
 Windows follows the process's DPI context. Zero means unavailable.
 
-`ClipboardRead` and `ClipboardWrite` are separate permissions. Read into a
-nonempty caller buffer; the result is the UTF-8 byte count without a terminator
-or a negative value on failure. Write nonempty, NUL-free UTF-8. Supply the
+`ClipboardRead` and `ClipboardWrite` are separate permissions. Pass a nonempty
+buffer to `Desktop::try_read_text`. `Copied` gives the UTF-8 byte count without
+a terminator. `NeedsSpace` gives the required capacity and leaves the buffer
+unchanged. A retry observes fresh clipboard contents, so check its result too.
+`NoText` means the host supplied no text in the requested format. Ignore the
+buffer on `Failed`, including an empty destination or a conversion error.
+`Desktop::read_text` still returns the count or a negative value on failure.
+
+Write nonempty, NUL-free UTF-8. Supply the
 owning HWND on Windows (zero is rejected); macOS ignores this parameter and
 uses the first general pasteboard item's UTF-8 plain text flavor. Call on
 the UI thread. A failed publication after clearing can leave the clipboard

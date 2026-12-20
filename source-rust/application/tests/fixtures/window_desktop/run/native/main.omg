@@ -6,11 +6,16 @@ public machine main()
     blocks?
     reaches |presentation|::WindowManagement + |desktop|::ClipboardRead + |desktop|::ClipboardWrite + |exit|::ProcessExit {
     let screen: |desktop|::Size = |desktop|::Desktop::primary_display();
-    // Neither request can access the host clipboard.
+    // None of these requests can access the host clipboard.
     mutable scratch: [u8; 1];
     let empty: i64 = blocks? |desktop|::Desktop::read_text(@mutable scratch[0..0]);
+    let result: |desktop|::TextRead = blocks? |desktop|::Desktop::try_read_text(@mutable scratch[0..0]);
+    let rejected: bool = match result {
+        |desktop|::TextRead::Failed -> true,
+        _ -> false
+    };
     let invalid: bool = blocks? |desktop|::Desktop::write_text(0, "no\0suffix");
-    transition empty < 0 && !invalid && ((screen.width == 0) == (screen.height == 0)) {
+    transition empty < 0 && rejected && !invalid && ((screen.width == 0) == (screen.height == 0)) {
         true -> |exit|::ProcessExit::exit_process(0),
         false -> |exit|::ProcessExit::exit_process(1)
     }
