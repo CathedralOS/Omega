@@ -42,7 +42,6 @@ use {source_complexity}/lengths_and_summaries.omg as complexity_sum;
 use {source_complexity}/paths.omg as complexity_paths;
 use {source_complexity}/report.omg as complexity_rep;
 use {source_complexity}/work_algebra.omg as complexity_work;
-use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {cli_inspection}/machine_selection.omg as selection;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/console.omg;
@@ -57,7 +56,6 @@ const MAX_COMPLEXITY_MACHINES: u64 = 512u64;
 const MAX_COMPLEXITY_BLOCKS: u64 = 512u64;
 const MAX_COMPLEXITY_OPS: u64 = 10240u64;
 const MAX_COMPLEXITY_EDGES: u64 = 1024u64;
-const MAX_COMPLEXITY_NAMES: u64 = 32768u64;
 const MAX_CYCLE_SLOTS: u64 = 512u64;
 
 domain ComplexityWorkspace::ComplexityMemory;
@@ -110,14 +108,10 @@ data SingleAnalysisOutcome [copy] {
 }
 
 data ExtractCursor [copy] {
-    machine_count: u64;
     block_count: u64;
     op_count: u64;
     edge_count: u64;
-    param_count: u64;
-    arg_count: u64;
     cycle_count: u64;
-    name_used: u64;
 }
 
 machine write_stdout_chunks(
@@ -203,81 +197,6 @@ machine resolve_complexity_target(
                 }
             }
         }
-    }
-}
-
-machine append_name_segment_bytes(
-    pool: @|resolved_table|::NamePool,
-    name_id: u32,
-    output: @mutable [u8],
-    cursor: u64
-) -> u64
-    requires cursor <= output.length
-    ensures result <= output.length {
-    transition name_id == 0u32 {
-        true -> cursor,
-        false -> {
-            let slot: u64 = (name_id - 1u32) as u64;
-            transition slot >= (pool.count as u64) || slot >= |resolved_table|::MAX_NAMES {
-                true -> cursor,
-                false -> {
-                    let byte_start: u64 = pool.starts[slot] as u64;
-                    let byte_len: u64 = pool.lengths[slot] as u64;
-                    transition byte_start <= pool.bytes.length && byte_len <= pool.bytes.length - byte_start {
-                        true -> {
-                            let end: u64 = byte_start + byte_len;
-                            match byte_start <= end && end <= pool.bytes.length {
-                                true -> |src|::append_bytes(output, cursor, @pool.bytes[byte_start..end]),
-                                false -> cursor
-                            }
-                        },
-                        false -> cursor
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine write_segments_forward(
-    pool: @|resolved_table|::NamePool,
-    segments: @[u32],
-    remaining: u64,
-    output: @mutable [u8],
-    cursor: u64
-) -> u64
-    requires remaining <= segments.length
-    requires cursor <= output.length
-    ensures result <= output.length
-    terminates by remaining {
-    transition remaining == 0u64 {
-        true -> cursor,
-        false -> {
-            let next_cursor: u64 = append_name_segment_bytes(pool, segments[remaining - 1u64], output, cursor);
-            transition remaining == 1u64 {
-                true -> next_cursor,
-                false -> {
-                    let with_sep: u64 = |src|::append_bytes(output, next_cursor, "::");
-                    write_segments_forward(pool, segments, remaining - 1u64, output, with_sep)
-                }
-            }
-        }
-    }
-}
-
-machine format_symbol_display_name(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
-    symbol: u32,
-    output: @mutable [u8],
-    start_cursor: u64
-) -> u64
-    requires start_cursor <= output.length
-    ensures result <= output.length {
-    mutable segments: [u32; |resolved_table|::MAX_WALK_DEPTH];
-    let count: u64 = |selection|::display_segments(resolved, symbol, @mutable segments[..]);
-    transition count > 0u64 && count <= segments.length {
-        true -> write_segments_forward(@resolved.names, @segments[..], count, output, start_cursor),
-        false -> start_cursor
     }
 }
 
@@ -484,14 +403,10 @@ machine extract_machine_blocks_loop(
                         return_cleanup_count: 0u64
                     };
                     let next_cursor: ExtractCursor = ExtractCursor {
-                        machine_count: cursor.machine_count,
                         block_count: cursor.block_count + 1u64,
                         op_count: next_op_count,
                         edge_count: next_edge_count,
-                        param_count: cursor.param_count,
-                        arg_count: cursor.arg_count,
-                        cycle_count: cursor.cycle_count,
-                        name_used: cursor.name_used
+                        cycle_count: cursor.cycle_count
                     };
                     extract_machine_blocks_loop(program, block_start, block_offset + 1u32, block_count, ws, next_cursor)
                 }
@@ -501,50 +416,23 @@ machine extract_machine_blocks_loop(
 }
 
 machine extract_all_machines_loop(
-    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     machine_index: u64,
     total_machines: u64,
     ws: @mutable ExtractionWorkspace,
     cursor: ExtractCursor
-) -> ExtractCursor
+)
     requires machine_index <= total_machines
-    requires total_machines <= program.machines.length
+    requires total_machines <= program.machines.length && total_machines <= MAX_COMPLEXITY_MACHINES
     terminates by total_machines - machine_index {
-    transition machine_index == total_machines || cursor.machine_count >= MAX_COMPLEXITY_MACHINES {
-        true -> cursor,
+    transition machine_index == total_machines {
+        true -> {},
         false -> {
             let row: |lowered_ir|::LoweredMachine = program.machines[machine_index];
             let machine_id: u64 = machine_index + 1u64;
-            let name_start: u64 = cursor.name_used;
-            let next_name_used: u64 = match name_start <= MAX_COMPLEXITY_NAMES {
-                true -> format_symbol_display_name(resolved, row.sym_id, @mutable ws.name_bytes[..], name_start),
-                false -> name_start
-            };
-            let name_len: u64 = next_name_used -| name_start;
-            let slot: u64 = cursor.machine_count;
-            ws.machine_ids[slot] = machine_id;
-            ws.name_starts[slot] = name_start;
-            ws.name_lengths[slot] = name_len;
-
+            ws.machine_ids[machine_index] = machine_id;
             let blocks_start: u64 = cursor.block_count;
-            let after_blocks: ExtractCursor = extract_machine_blocks_loop(
-                program,
-                row.block_start,
-                0u32,
-                row.block_count,
-                ws,
-                ExtractCursor {
-                    machine_count: cursor.machine_count,
-                    block_count: cursor.block_count,
-                    op_count: cursor.op_count,
-                    edge_count: cursor.edge_count,
-                    param_count: cursor.param_count,
-                    arg_count: cursor.arg_count,
-                    cycle_count: cursor.cycle_count,
-                    name_used: next_name_used
-                }
-            );
+            let after_blocks: ExtractCursor = extract_machine_blocks_loop(program, row.block_start, 0u32, row.block_count, ws, cursor);
             let blocks_written: u64 = after_blocks.block_count -| blocks_start;
             let cycle_start: u64 = after_blocks.cycle_count;
             let detected_cycles: u64 = match blocks_start <= ws.blocks.length && blocks_written <= ws.blocks.length - blocks_start && cycle_start <= ws.cycle_blocks.length {
@@ -572,7 +460,7 @@ machine extract_all_machines_loop(
                         false -> 0u64
                     }
             };
-            ws.machines[slot] = |complexity_paths|::PathMachine {
+            ws.machines[machine_index] = |complexity_paths|::PathMachine {
                 machine_id: machine_id,
                 entry_block_id: entry_block_id,
                 blocks_start: blocks_start,
@@ -581,16 +469,12 @@ machine extract_all_machines_loop(
                 cycle_count: detected_cycles
             };
             let next_cursor: ExtractCursor = ExtractCursor {
-                machine_count: slot + 1u64,
                 block_count: after_blocks.block_count,
                 op_count: after_blocks.op_count,
                 edge_count: after_blocks.edge_count,
-                param_count: after_blocks.param_count,
-                arg_count: after_blocks.arg_count,
-                cycle_count: cycle_start +| detected_cycles,
-                name_used: next_name_used
+                cycle_count: cycle_start +| detected_cycles
             };
-            extract_all_machines_loop(resolved, program, machine_index + 1u64, total_machines, ws, next_cursor)
+            extract_all_machines_loop(program, machine_index + 1u64, total_machines, ws, next_cursor)
         }
     }
 }
@@ -797,166 +681,171 @@ machine analyze_checked_workspace(
     transition publication {
         AnalysisPublication::Refused -> fail_analysis(),
         AnalysisPublication::Ready { selected_id, fingerprint } -> {
-            let machine_total: u64 = checked_ref.lowered.machine_count as u64;
-            let bounded_machines: u64 = match machine_total <= checked_ref.lowered.machines.length {
-                true -> machine_total,
-                false -> checked_ref.lowered.machines.length
-            };
-            let extracted: ExtractCursor = extract_all_machines_loop(
-                @checked_ref.resolved,
-                @checked_ref.lowered,
-                0u64,
-                bounded_machines,
-                @mutable ws.extraction,
-                ExtractCursor {
-                    machine_count: 0u64,
-                    block_count: 0u64,
-                    op_count: 0u64,
-                    edge_count: 0u64,
-                    param_count: 0u64,
-                    arg_count: 0u64,
-                    cycle_count: 0u64,
-                    name_used: 0u64
+            let count: u64 = checked_ref.lowered.machine_count as u64;
+            transition {
+                count > checked_ref.lowered.machines.length || count > MAX_COMPLEXITY_MACHINES -> {
+                    |diagnostics|::report_error("complexity machine table exceeds available storage", request.verbose);
+                    fail_analysis()
+                },
+                !|selection|::pack_display_names(@checked_ref.resolved, @checked_ref.lowered, @mutable ws.extraction.name_bytes[..], @mutable ws.extraction.name_starts[..], @mutable ws.extraction.name_lengths[..]) -> {
+                    |diagnostics|::report_error("could not store complete complexity machine names", request.verbose);
+                    fail_analysis()
+                },
+                _ -> {
+                    mutable empty: ExtractCursor;
+                    extract_all_machines_loop(@checked_ref.lowered, 0u64, count, @mutable ws.extraction, empty);
+                    analyze_extraction(request, effective_limit, write_baseline, selected_id, fingerprint, count, ws)
                 }
-            );
+            }
+        }
+    }
+}
 
-            mutable entry_index: u64 = (selected_id as u64) -| 1u64;
-            mutable has_entry: bool = selected_id != 0u32 && entry_index < extracted.machine_count;
-            mutable entry_id: u64 = selected_id as u64;
-            mutable helper_failed: bool = false;
+machine analyze_extraction(
+    request: |args|::ComplexityRequest,
+    effective_limit: u64,
+    write_baseline: bool,
+    selected_id: u32,
+    fingerprint: [u8; 32],
+    machine_count: u64,
+    ws: @mutable ComplexityWorkspace
+) -> SingleAnalysisOutcome
+    reaches |process|::ProcessArguments + |process|::StandardError {
+    mutable entry_index: u64 = (selected_id as u64) -| 1u64;
+    mutable has_entry: bool = selected_id != 0u32 && entry_index < machine_count;
+    mutable entry_id: u64 = selected_id as u64;
+    mutable helper_failed: bool = false;
 
-            match request.has_helper {
-                true -> {
-                    mutable helper_bytes: [u8; 4096];
-                    match |argv|::ProcessArgumentReader::read_argument(request.helper_arg_index, @mutable helper_bytes[..]) {
-                        |argv|::ArgumentRead::Ok { length as helper_length } -> {
-                            match helper_length <= helper_bytes.length && extracted.machine_count <= ws.extraction.machine_ids.length && extracted.machine_count <= ws.extraction.name_starts.length
-                                    && extracted.machine_count <= ws.extraction.name_lengths.length {
-                                false -> {
-                                    |err|::ErrorConsole::write_line("cannot select complexity helper: invalid helper argument");
+    match request.has_helper {
+        true -> {
+            mutable helper_bytes: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(request.helper_arg_index, @mutable helper_bytes[..]) {
+                |argv|::ArgumentRead::Ok { length as helper_length } -> {
+                    match helper_length <= helper_bytes.length && machine_count <= ws.extraction.machine_ids.length && machine_count <= ws.extraction.name_starts.length
+                            && machine_count <= ws.extraction.name_lengths.length {
+                        false -> {
+                            |err|::ErrorConsole::write_line("cannot select complexity helper: invalid helper argument");
+                            helper_failed = true;
+                        },
+                        true -> {
+                            let selected: |helpers|::Selection = |src|::select_complexity_helper(
+                                @ws.extraction.name_bytes[..],
+                                @ws.extraction.machine_ids[..],
+                                @ws.extraction.name_starts[..],
+                                @ws.extraction.name_lengths[..],
+                                machine_count,
+                                @helper_bytes[..helper_length]
+                            );
+                            match selected {
+                                |helpers|::Selection::Found { machine_index, machine_id } -> {
+                                    has_entry = true;
+                                    entry_index = machine_index;
+                                    entry_id = machine_id;
+                                },
+                                |helpers|::Selection::Ambiguous -> {
+                                    |err|::ErrorConsole::write("ambiguous published helper ");
+                                    |err|::ErrorConsole::write(@helper_bytes[..helper_length]);
+                                    |err|::ErrorConsole::write_line(", specify its qualified path");
                                     helper_failed = true;
                                 },
-                                true -> {
-                                    let selected: |helpers|::Selection = |src|::select_complexity_helper(
-                                        @ws.extraction.name_bytes[..],
-                                        @ws.extraction.machine_ids[..],
-                                        @ws.extraction.name_starts[..],
-                                        @ws.extraction.name_lengths[..],
-                                        extracted.machine_count,
-                                        @helper_bytes[..helper_length]
-                                    );
-                                    match selected {
-                                        |helpers|::Selection::Found { machine_index, machine_id } -> {
-                                            has_entry = true;
-                                            entry_index = machine_index;
-                                            entry_id = machine_id;
-                                        },
-                                        |helpers|::Selection::Ambiguous -> {
-                                            |err|::ErrorConsole::write("ambiguous published helper ");
-                                            |err|::ErrorConsole::write(@helper_bytes[..helper_length]);
-                                            |err|::ErrorConsole::write_line(", specify its qualified path");
-                                            helper_failed = true;
-                                        },
-                                        |helpers|::Selection::NotFound -> {
-                                            |err|::ErrorConsole::write("no published helper named ");
-                                            |err|::ErrorConsole::write_line(@helper_bytes[..helper_length]);
-                                            helper_failed = true;
-                                        }
-                                    };
+                                |helpers|::Selection::NotFound -> {
+                                    |err|::ErrorConsole::write("no published helper named ");
+                                    |err|::ErrorConsole::write_line(@helper_bytes[..helper_length]);
+                                    helper_failed = true;
                                 }
                             };
-                        },
-                        _ -> {
-                            |err|::ErrorConsole::write_line("could not read --helper argument");
-                            helper_failed = true;
                         }
                     };
                 },
-                false -> {}
+                _ -> {
+                    |err|::ErrorConsole::write_line("could not read --helper argument");
+                    helper_failed = true;
+                }
             };
+        },
+        false -> {}
+    };
 
-            transition helper_failed || extracted.machine_count > ws.extraction.machines.length {
-                true -> fail_analysis(),
+    transition helper_failed || machine_count > ws.extraction.machines.length {
+        true -> fail_analysis(),
+        false -> {
+            let config: |complexity_paths|::WalkConfig = |complexity_paths|::WalkConfig {
+                depth_limit: |complexity_work|::MAX_DEPTH,
+                max_steps: effective_limit
+            };
+            let report: |complexity_rep|::ComplexityReport = |src|::analyze_complexity_report(
+                @ws.extraction.machines[..],
+                machine_count,
+                @ws.extraction.blocks[..],
+                @ws.extraction.header_params[..],
+                @ws.extraction.structural_params[..],
+                @ws.extraction.operations[..],
+                @ws.extraction.edges[..],
+                @ws.extraction.scalar_args[..],
+                @ws.extraction.view_args[..],
+                @ws.extraction.cleanup_actions[..],
+                @ws.extraction.cycle_blocks[..],
+                has_entry,
+                entry_index,
+                entry_id,
+                request.has_budget,
+                request.budget,
+                request.has_analysis_limit,
+                request.analysis_limit,
+                config,
+                @mutable ws.summary_table[..],
+                @mutable ws.partial_helpers[..]
+            );
+            let rendered: |complexity_rep|::RenderOutcome = match write_baseline {
+                true ->
+                    |src|::render_complexity_report_text(
+                        @report,
+                        @ws.extraction.name_bytes[..],
+                        @ws.extraction.name_starts[..],
+                        @ws.extraction.name_lengths[..],
+                        @ws.partial_helpers[..],
+                        @mutable ws.baseline_text[..]
+                    ),
+                false ->
+                    |src|::render_complexity_report_text(
+                        @report,
+                        @ws.extraction.name_bytes[..],
+                        @ws.extraction.name_starts[..],
+                        @ws.extraction.name_lengths[..],
+                        @ws.partial_helpers[..],
+                        @mutable ws.current_text[..]
+                    )
+            };
+            transition !rendered.ok {
+                true -> {
+                    |err|::ErrorConsole::write_line("complexity report exceeded output buffer");
+                    fail_analysis()
+                },
                 false -> {
-                    let config: |complexity_paths|::WalkConfig = |complexity_paths|::WalkConfig {
-                        depth_limit: |complexity_work|::MAX_DEPTH,
-                        max_steps: effective_limit
-                    };
-                    let report: |complexity_rep|::ComplexityReport = |src|::analyze_complexity_report(
-                        @ws.extraction.machines[..],
-                        extracted.machine_count,
-                        @ws.extraction.blocks[..],
-                        @ws.extraction.header_params[..],
-                        @ws.extraction.structural_params[..],
-                        @ws.extraction.operations[..],
-                        @ws.extraction.edges[..],
-                        @ws.extraction.scalar_args[..],
-                        @ws.extraction.view_args[..],
-                        @ws.extraction.cleanup_actions[..],
-                        @ws.extraction.cycle_blocks[..],
-                        has_entry,
-                        entry_index,
-                        entry_id,
-                        request.has_budget,
-                        request.budget,
-                        request.has_analysis_limit,
-                        request.analysis_limit,
-                        config,
-                        @mutable ws.summary_table[..],
-                        @mutable ws.partial_helpers[..]
-                    );
-                    let rendered: |complexity_rep|::RenderOutcome = match write_baseline {
-                        true ->
-                            |src|::render_complexity_report_text(
-                                @report,
-                                @ws.extraction.name_bytes[..],
-                                @ws.extraction.name_starts[..],
-                                @ws.extraction.name_lengths[..],
-                                @ws.partial_helpers[..],
-                                @mutable ws.baseline_text[..]
-                            ),
-                        false ->
-                            |src|::render_complexity_report_text(
-                                @report,
-                                @ws.extraction.name_bytes[..],
-                                @ws.extraction.name_starts[..],
-                                @ws.extraction.name_lengths[..],
-                                @ws.partial_helpers[..],
-                                @mutable ws.current_text[..]
-                            )
-                    };
-                    transition !rendered.ok {
+                    mutable sel_len: u64 = 0u64;
+                    match has_entry && entry_index < machine_count && entry_index < ws.extraction.name_starts.length && entry_index < ws.extraction.name_lengths.length {
                         true -> {
-                            |err|::ErrorConsole::write_line("complexity report exceeded output buffer");
-                            fail_analysis()
-                        },
-                        false -> {
-                            mutable sel_len: u64 = 0u64;
-                            match has_entry && entry_index < extracted.machine_count && entry_index < ws.extraction.name_starts.length && entry_index < ws.extraction.name_lengths.length {
+                            let nstart: u64 = ws.extraction.name_starts[entry_index];
+                            let nlen: u64 = ws.extraction.name_lengths[entry_index];
+                            match nstart <= ws.extraction.name_bytes.length && nlen <= ws.extraction.name_bytes.length - nstart && nlen <= 512u64 {
                                 true -> {
-                                    let nstart: u64 = ws.extraction.name_starts[entry_index];
-                                    let nlen: u64 = ws.extraction.name_lengths[entry_index];
-                                    match nstart <= ws.extraction.name_bytes.length && nlen <= ws.extraction.name_bytes.length - nstart && nlen <= 512u64 {
-                                        true -> {
-                                            match write_baseline {
-                                                true -> copy_slice(@ws.extraction.name_bytes[nstart..nstart + nlen], @mutable ws.baseline_selection[..], 0u64),
-                                                false -> copy_slice(@ws.extraction.name_bytes[nstart..nstart + nlen], @mutable ws.current_selection[..], 0u64)
-                                            };
-                                            sel_len = nlen;
-                                        },
-                                        false -> {}
+                                    match write_baseline {
+                                        true -> copy_slice(@ws.extraction.name_bytes[nstart..nstart + nlen], @mutable ws.baseline_selection[..], 0u64),
+                                        false -> copy_slice(@ws.extraction.name_bytes[nstart..nstart + nlen], @mutable ws.current_selection[..], 0u64)
                                     };
+                                    sel_len = nlen;
                                 },
                                 false -> {}
                             };
-                            SingleAnalysisOutcome {
-                                ok: true,
-                                report: report,
-                                text_length: rendered.written_length,
-                                selection_length: sel_len,
-                                fingerprint: fingerprint
-                            }
-                        }
+                        },
+                        false -> {}
+                    };
+                    SingleAnalysisOutcome {
+                        ok: true,
+                        report: report,
+                        text_length: rendered.written_length,
+                        selection_length: sel_len,
+                        fingerprint: fingerprint
                     }
                 }
             }

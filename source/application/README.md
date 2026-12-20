@@ -33,7 +33,10 @@ and selects a handler or prints [usage](arguments/usage.omg).
 `psi inspect` and `source complexity` use the same [machine selection](inspection/machine_selection.omg).
 It takes the resolved symbols, lowered program and requested path. A match
 identifies one declaration and its first executable specialization. Two
-different declarations with that path are ambiguous.
+different declarations with that path are ambiguous. For complexity,
+`pack_display_names` stores each complete path in a shared byte buffer.
+If the names or their row spans cannot fit, analysis stops before
+[helper selection](../subsystems/source/complexity/helper_selection.omg).
 
 For source inputs, `psi inspect`, `source analyze` and `source complexity`
 check the [published length](inspection/inspection.omg) before using a Psi

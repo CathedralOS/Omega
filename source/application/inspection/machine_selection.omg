@@ -1,6 +1,7 @@
 // Both source inspection and complexity select a published body by its
 // qualified source path. Multiple specializations of one declaration share
 // an identity. Equal paths on different declarations are ambiguous.
+use summary.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
@@ -10,14 +11,108 @@ public data Selection [copy] {
     case Found(machine_id: u32, symbol: u32);
 }
 
-// Complexity also renders names of callees outside the inspected product.
-// Collect leaf first so both rendering and lookup use the same path order.
-public machine display_segments(
+// Complexity also needs names of callees outside the inspected product.
+// Only a complete table may be used for lookup. An omitted name can make
+// an ambiguous helper look unique, and a prefix can match another helper.
+public machine pack_display_names(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
-    symbol: u32,
-    segments: @mutable [u32]
-) -> u64 {
-    collect(resolved, symbol, false, |symbols|::MAX_WALK_DEPTH, segments, 0u64)
+    program: @|lowered|::LoweredProgram,
+    bytes: @mutable [u8],
+    starts: @mutable [u64],
+    lengths: @mutable [u64]
+) -> bool {
+    let count: u64 = program.machine_count as u64;
+    transition count <= program.machines.length && count <= starts.length && count <= lengths.length {
+        false -> false,
+        true -> {
+            mutable segments: [u32; |symbols|::MAX_WALK_DEPTH];
+            pack(resolved, program, bytes, starts, lengths, @mutable segments[..], count, 0u64, 0u64)
+        }
+    }
+}
+
+machine pack(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|lowered|::LoweredProgram,
+    bytes: @mutable [u8],
+    starts: @mutable [u64],
+    lengths: @mutable [u64],
+    segments: @mutable [u32],
+    count: u64,
+    slot: u64,
+    cursor: u64
+) -> bool
+    requires count <= program.machines.length && count <= starts.length && count <= lengths.length
+    requires slot <= count && cursor <= bytes.length
+    terminates by count - slot {
+    transition slot == count {
+        true -> true,
+        false -> {
+            // A comparison reuses these slots for the candidate.
+            lengths[slot] = 0u64;
+            let symbol: u32 = program.machines[slot].sym_id;
+            let depth: u64 = collect(resolved, symbol, false, |symbols|::MAX_WALK_DEPTH, segments, 0u64);
+            let path: |summary|::SummaryWriteResult = write_path(@resolved.names, @segments[..], depth, bytes, cursor);
+            transition path.ok && path.written >= cursor && path.written <= bytes.length {
+                false -> false,
+                true -> {
+                    starts[slot] = cursor;
+                    lengths[slot] = path.written - cursor;
+                    pack(resolved, program, bytes, starts, lengths, segments, count, slot + 1u64, path.written)
+                }
+            }
+        }
+    }
+}
+
+machine write_path(
+    pool: @|symbols|::NamePool,
+    segments: @[u32],
+    count: u64,
+    bytes: @mutable [u8],
+    cursor: u64
+) -> |summary|::SummaryWriteResult
+    requires count <= segments.length && cursor <= bytes.length
+    terminates by count {
+    transition count == 0u64 {
+        true -> |summary|::SummaryWriteResult { ok: true, written: cursor },
+        false -> {
+            let part: |summary|::SummaryWriteResult = append_name(pool, segments[count - 1u64], bytes, cursor);
+            transition {
+                !part.ok || count == 1u64 -> part,
+                part.written > bytes.length -> |summary|::SummaryWriteResult { ok: false, written: cursor },
+                _ -> {
+                    let separator: |summary|::SummaryWriteResult = |summary|::append_bytes(bytes, part.written, "::");
+                    transition separator.ok && separator.written <= bytes.length {
+                        false -> |summary|::SummaryWriteResult { ok: false, written: cursor },
+                        true -> write_path(pool, segments, count - 1u64, bytes, separator.written)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_name(
+    pool: @|symbols|::NamePool,
+    name: u32,
+    bytes: @mutable [u8],
+    cursor: u64
+) -> |summary|::SummaryWriteResult
+    requires cursor <= bytes.length {
+    let slot: u64 = (name as u64) -| 1u64;
+    let refused: |summary|::SummaryWriteResult = |summary|::SummaryWriteResult { ok: false, written: cursor };
+    transition name == 0u32 || name > pool.count || slot >= |symbols|::MAX_NAMES {
+        true -> refused,
+        false -> {
+            let start: u64 = pool.starts[slot] as u64;
+            let end: u64 = start + (pool.lengths[slot] as u64);
+            transition start < end && end <= (pool.byte_len as u64) && end <= pool.bytes.length {
+                false -> refused,
+                true -> |summary|::append_bytes(bytes, cursor, @pool.bytes[start..end])
+            }
+        }
+    }
 }
 
 machine collect(
