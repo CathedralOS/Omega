@@ -238,7 +238,7 @@ class ConstructionInputTests(unittest.TestCase):
     def test_alpha_request_preserves_scopes_without_an_entry_hint(self):
         # A captured Build can select any Product entry. There is no
         # main.omg or alpha_main.omg in this application.
-        packages = (('app', 'app', 0), ('system', 'system', 2), ('core', 'source/library/core', 1))
+        packages = (('app', 'app', 0), ('system', 'source/library/lib', 2), ('core', 'source/library/core', 1))
         dependencies = {'app': ('system',), ('app', 'build'): ('system',)}
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
@@ -251,7 +251,9 @@ class ConstructionInputTests(unittest.TestCase):
                                    b'builder.product=BuildProduct::Application{name:"app"};'
                                    b'Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);}'),
                 'app/run.omg': b'public machine start() -> u8 { 47 }',
-                'system/api.omg': b'public machine service() {}',
+                'source/library/packages.tsv': b'system\tlib\n',
+                'source/library/lib/api.omg': b'public machine service() {}',
+                'source/library/lib/README': b'installed data',
                 'source/library/core/defaults/build.omg': b'machine build(builder:@mutable BuildPlan) {}',
             }.items():
                 file = repo / path
@@ -260,6 +262,10 @@ class ConstructionInputTests(unittest.TestCase):
             with patch.object(construct, 'CLI_PACKAGES', packages), patch.object(construct, 'CLI_DEPENDENCIES', dependencies):
                 request, _ = construct.compiler_input(True, snapshot=repo, target='alpha_bootstrap', ocreq=True)
                 self.assertEqual(construct.package_graph()[1], [(0, 1, 'system')])
+        start = request.index(b'\x06\0\0\0system') + 10
+        self.assertEqual(struct.unpack_from('<IB', request, start), (40, 5))
+        self.assertEqual(request[start + 37:start + 44], b'\x03\0\0\0lib')
+        self.assertIn(b'installed data', request)
         # Independently read the subject tail. Owner ordinals change with
         # snapshot content. The two scopes must target the same supplier.
         end = 16 + struct.unpack_from('<I', request, 8)[0]
