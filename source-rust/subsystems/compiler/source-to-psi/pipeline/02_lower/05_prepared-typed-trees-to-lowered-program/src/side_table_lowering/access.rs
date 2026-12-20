@@ -277,7 +277,7 @@ fn issuer(
     context: &SideTableContext<'_>,
     route: ExpressionHandle,
     application: Option<&[String]>,
-) -> Option<Issuer> {
+) -> Option<Vec<Issuer>> {
     let syntax = context.syntax;
     let expressions = &syntax.expressions;
     let ExpressionNode::Call(call) = expressions.expression(route) else {
@@ -312,6 +312,7 @@ fn issuer(
     };
     let path = expressions.identifier_path_members(*members);
     let source = path.first()?.source_span().source_id;
+    let mut applications: Vec<Issuer> = Vec::new();
     let mut bodies = Vec::new();
     let selected = context
         .resolved
@@ -368,6 +369,7 @@ fn issuer(
             })
             .collect::<Vec<_>>();
         let result_type = context.type_reference_type(requirement.return_type);
+        let qualified = format!("{owner}::{method}");
         for plan in &context.machine_plans {
             let machine = context.machine_decl(plan.source)?;
             let same_source = machine.name.source_span().source_id == declared_source;
@@ -442,10 +444,37 @@ fn issuer(
                 {
                     return None;
                 }
+                // Each closed provider method has its own callable, even when
+                // only its constant arguments differ. Keep its exact body on
+                // that route instead of granting every body the first route.
+                if generic_boundary_requirement
+                    && let Some(index) = plan.synthetic_spec
+                    && let Some(boundary) =
+                        context.synthetic_conformance_specs.get(index)?.boundary_id
+                {
+                    let entry = &context.boundaries.rows.get(boundary)?.declaration;
+                    if entry.callable != qualified {
+                        if let Some(route) = applications
+                            .iter_mut()
+                            .find(|route| route.name == entry.callable)
+                        {
+                            route.bodies.push(plan.machine_id);
+                        } else {
+                            applications.push(Issuer {
+                                name: entry.callable.clone(),
+                                declaration: Some(entry.state.clone()),
+                                exact_path: None,
+                                kind: RouteKind::Requirement { boundary: true },
+                                bodies: vec![plan.machine_id],
+                                schema: None,
+                            });
+                        }
+                        continue;
+                    }
+                }
                 bodies.push(plan.machine_id);
             }
         }
-        let qualified = format!("{owner}::{method}");
         let nominal_state = declaration
             .is_boundary
             .then(|| {
@@ -546,14 +575,15 @@ fn issuer(
             route_kind,
         )
     };
-    Some(Issuer {
+    applications.push(Issuer {
         name,
         declaration,
         exact_path,
         kind,
         bodies,
         schema,
-    })
+    });
+    Some(applications)
 }
 
 /// The nongeneric, lifetime-free case of requirement_schema_definition.
@@ -1449,10 +1479,16 @@ pub(super) fn declarations(
             super::contracts::domain_predicate(context, machine, definition, predicate_carrier)?;
         let application =
             application_index.map(|index| context.generic_access_domains[index].3.as_slice());
-        let routes = operands
-            .into_iter()
-            .map(|route| issuer(context, route, application).ok_or_else(|| unsupported(machine)))
-            .collect::<Checked<Vec<_>>>()?;
+        let issuers = |routes: Vec<ExpressionHandle>| -> Checked<Vec<Issuer>> {
+            let mut resolved = Vec::new();
+            for route in routes {
+                let entries =
+                    issuer(context, route, application).ok_or_else(|| unsupported(machine))?;
+                resolved.extend(entries);
+            }
+            Ok(resolved)
+        };
+        let routes = issuers(operands)?;
         let target_name = context.format_schema_type_reference(definition.target_type);
         let target_short = target_name
             .rsplit("::")
@@ -1469,13 +1505,7 @@ pub(super) fn declarations(
                         {
                             return Err(unsupported(machine));
                         }
-                        let callers = callers
-                            .into_iter()
-                            .map(|route| {
-                                issuer(context, route, application)
-                                    .ok_or_else(|| unsupported(machine))
-                            })
-                            .collect::<Checked<Vec<_>>>()?;
+                        let callers = issuers(callers)?;
                         Ok(AccessRule { region, callers })
                     })
                     .collect()

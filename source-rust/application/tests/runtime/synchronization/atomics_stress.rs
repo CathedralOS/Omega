@@ -1052,6 +1052,34 @@ public machine main() crashes? Trap {
 }
 
 #[test]
+fn boolean_atomic_updates_require_integer_storage() {
+    let scratch = ScratchDir::new("boolean-updates");
+    let root = scratch.path();
+    fs::write(root.join("build.omg"), hosted_build_plan("boolean_updates")).unwrap();
+    for method in ["fetch_add", "fetch_sub"] {
+        let source = format!(
+            "public machine main() {{
+                mutable flag: AtomicBool;
+                flag.store(false, Publish);
+                let _: bool = flag.{method}(true, ReceivePublish);
+            }}"
+        );
+        fs::write(root.join("main.omg"), source).unwrap();
+        let output = omega_command(root)
+            .args(["--check", "build.omg"])
+            .output()
+            .expect("check Boolean atomic update");
+        assert_no_ice(method, &output);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && stderr.contains("atomic read-modify-write requires an integer resident"),
+            "{method}: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn negative_refusal_twins_fail_closed_without_ice() {
     let scratch = ScratchDir::new("negative-twins");
     let app_dir = scratch.path().join("app");
