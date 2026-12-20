@@ -37,8 +37,7 @@ public machine inputs_resolve_instance_purpose(
     compilation_purpose: u8,
     import_scope: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     |bh|::resolve_instance_purpose(compilation_purpose, import_scope)
 }
 
@@ -48,8 +47,7 @@ public machine inputs_collect_required_handoff_instances_into(
     edges: @[|dg|::PackageDependencyEdge],
     out_entries: @mutable [|bh|::HandoffInstanceKey]
 ) -> |bh|::RequiredInstancesSliceResult
-    reaches none
-{
+    reaches none {
     |bh|::collect_required_handoff_instances_into(root_package, compilation_purpose, edges, out_entries)
 }
 
@@ -62,8 +60,7 @@ public machine inputs_validate_dependency_handoff_bundle_with_scratch(
     bundles: @[|bh|::HandoffBundleRow],
     seen_flags: @mutable [bool]
 ) -> |bh|::BundleValidationResult
-    reaches none
-{
+    reaches none {
     |bh|::validate_dependency_handoff_bundle_with_scratch(
         root_package,
         known_packages,
@@ -79,8 +76,7 @@ public machine inputs_validate_dependency_handoff_bundle_with_scratch(
 public machine inputs_is_snake_case(
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |dg|::is_snake_case(bytes)
 }
 
@@ -101,60 +97,6 @@ public machine inputs_snapshot_capture_mode(
 public machine inputs_is_local_package_root_excluded(
     component: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |pc|::is_local_package_root_excluded(component)
-}
-
-public machine inputs_validate_package_construction_with_scratch(
-    root_package: @|dg|::PackageKeyDigest,
-    root_role: u8,
-    packages: @[|pc|::PackageSourceRow],
-    dependencies: @[|dg|::PackageDependencyEdge],
-    string_pool: @[u8],
-    capture_entries: @[|pc|::CaptureEntryRow],
-    capture_paths: @[u8],
-    scratch: @mutable [bool]
-) -> |pc|::ConstructionValidationResult
-    reaches none
-{
-    |pc|::validate_package_construction_with_scratch(root_package, root_role, packages, dependencies, string_pool, capture_entries, capture_paths, scratch)
-}
-
-public machine inputs_validate_package_construction_indexed(
-    root_package: @|dg|::PackageKeyDigest,
-    root_role: u8,
-    packages: @[|pc|::PackageSourceRow],
-    dependencies: @[|dg|::PackageDependencyEdge],
-    string_pool: @[u8],
-    capture_entries: @[|pc|::CaptureEntryRow],
-    capture_paths: @[u8],
-    scratch: @mutable [bool],
-    digest_slots: @mutable [u64],
-    edge_req_indices: @mutable [u64],
-    edge_tgt_indices: @mutable [u64],
-    adj_head: @mutable [u64],
-    adj_next: @mutable [u64],
-    bfs_queue: @mutable [u64],
-    out_degree: @mutable [u64]
-) -> |pc|::ConstructionValidationResult
-    reaches none
-{
-    |pc|::validate_package_construction_indexed(
-        root_package,
-        root_role,
-        packages,
-        dependencies,
-        string_pool,
-        capture_entries,
-        capture_paths,
-        scratch,
-        digest_slots,
-        edge_req_indices,
-        edge_tgt_indices,
-        adj_head,
-        adj_next,
-        bfs_queue,
-        out_degree
-    )
 }

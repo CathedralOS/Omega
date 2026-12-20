@@ -8,8 +8,6 @@ and toolchain root disjointness validation from
 use build_handoffs.omg as handoffs;
 use dependency_graph.omg as graph;
 
-public const MAX_CONSTRUCTION_PACKAGES: u64 = 32u64;
-
 public const NODE_DIRECTORY: u8 = 0u8;
 public const NODE_FILE: u8 = 1u8;
 public const NODE_SYMLINK: u8 = 2u8;
@@ -70,8 +68,7 @@ public data ConstructionValidationResult [copy] {
 machine ascii_lowercase(
     byte_value: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match byte_value >= 65u8 && byte_value <= 90u8 {
         true -> byte_value + 32u8,
         false -> byte_value
@@ -82,8 +79,7 @@ public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition left.length != right.length {
         true -> false,
         _ -> check_at(left, right, 0u64)
@@ -96,8 +92,7 @@ public machine bytes_equal(
     ) -> bool
         requires left.length == right.length && byte_index <= left.length
         reaches none
-        terminates by left.length - byte_index
-    {
+        terminates by left.length - byte_index {
         transition byte_index < left.length {
             true -> {
                 transition left[byte_index] == right[byte_index] {
@@ -114,8 +109,7 @@ machine bytes_compare(
     left: @[u8],
     right: @[u8]
 ) -> i8
-    reaches none
-{
+    reaches none {
     let min_length: u64 = match left.length < right.length {
         true -> left.length,
         false -> right.length
@@ -130,8 +124,7 @@ machine bytes_compare(
     ) -> i8
         requires limit <= left.length && limit <= right.length && byte_index <= limit
         reaches none
-        terminates by limit - byte_index
-    {
+        terminates by limit - byte_index {
         transition byte_index < limit {
             true -> {
                 let left_byte: u8 = left[byte_index];
@@ -164,8 +157,7 @@ machine bytes_strictly_less_non_prefix(
     left: @[u8],
     right: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let min_length: u64 = match left.length < right.length {
         true -> left.length,
         false -> right.length
@@ -180,8 +172,7 @@ machine bytes_strictly_less_non_prefix(
     ) -> bool
         requires limit <= left.length && limit <= right.length && byte_index <= limit
         reaches none
-        terminates by limit - byte_index
-    {
+        terminates by limit - byte_index {
         transition byte_index < limit {
             true -> {
                 let left_byte: u8 = left[byte_index];
@@ -201,8 +192,7 @@ public machine path_has_component_prefix(
     candidate: @[u8],
     prefix: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition prefix.length == 0u64 {
         true -> true,
         _ -> {
@@ -237,8 +227,7 @@ public machine path_has_component_prefix(
 public machine is_local_package_root_excluded(
     component: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let dot_git: [u8; 4] = [46u8, 103u8, 105u8, 116u8];
     let build_dir: [u8; 5] = [98u8, 117u8, 105u8, 108u8, 100u8];
     let lock_file: [u8; 10] = [
@@ -262,8 +251,7 @@ public machine is_local_package_root_excluded(
         left: @[u8],
         right: @[u8]
     ) -> bool
-        reaches none
-    {
+        reaches none {
         transition left.length != right.length {
             true -> false,
             _ -> check_at(left, right, 0u64)
@@ -276,8 +264,7 @@ public machine is_local_package_root_excluded(
         ) -> bool
             requires left.length == right.length && byte_index <= left.length
             reaches none
-            terminates by left.length - byte_index
-        {
+            terminates by left.length - byte_index {
             transition byte_index < left.length {
                 true -> {
                     transition ascii_lowercase(left[byte_index]) == ascii_lowercase(right[byte_index]) {
@@ -298,8 +285,7 @@ machine first_component_end(
     requires byte_index <= relative_path.length
     ensures result <= relative_path.length
     reaches none
-    terminates by relative_path.length - byte_index
-{
+    terminates by relative_path.length - byte_index {
     transition byte_index < relative_path.length {
         true -> {
             transition relative_path[byte_index] == 47u8 {
@@ -315,8 +301,7 @@ machine capture_nodes_equal(
     parent_entry: CaptureEntryRow,
     child_entry: CaptureEntryRow
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition parent_entry.node_kind != child_entry.node_kind {
         true -> false,
         _ -> {
@@ -353,8 +338,7 @@ public machine compatible_nested_capture(
     child_entries: @[CaptureEntryRow],
     child_paths: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let ancestor_state: u8 = check_ancestors(parent_entries, parent_paths, relative_mount, 0u64, false);
     // 0 = conflict, 1 = disjoint (no child directory), 2 = child directory present
     transition ancestor_state == 0u8 {
@@ -376,8 +360,7 @@ public machine compatible_nested_capture(
     ) -> u8
         requires parent_index <= parent_entries.length
         reaches none
-        terminates by parent_entries.length - parent_index
-    {
+        terminates by parent_entries.length - parent_index {
         transition parent_index < parent_entries.length {
             true -> {
                 let entry: CaptureEntryRow = parent_entries[parent_index];
@@ -429,8 +412,7 @@ public machine compatible_nested_capture(
     ) -> bool
         requires parent_index <= parent_entries.length && child_index <= child_entries.length
         reaches none
-        terminates by parent_entries.length - parent_index
-    {
+        terminates by parent_entries.length - parent_index {
         transition parent_index < parent_entries.length {
             true -> {
                 let entry: CaptureEntryRow = parent_entries[parent_index];
@@ -503,27 +485,6 @@ public machine compatible_nested_capture(
     }
 }
 
-machine find_package_index(
-    packages: @[PackageSourceRow],
-    target: @|graph|::PackageKeyDigest,
-    package_index: u64
-) -> u64
-    requires package_index <= packages.length
-    ensures result <= packages.length
-    reaches none
-    terminates by packages.length - package_index
-{
-    transition package_index < packages.length {
-        true -> {
-            transition |handoffs|::compare_digest_bytes(@packages[package_index].package_digest, target) == 0i8 {
-                true -> package_index,
-                _ -> find_package_index(packages, target, package_index + 1u64)
-            }
-        },
-        _ -> packages.length
-    }
-}
-
 const MAX_U64: u64 = 18446744073709551615u64;
 
 machine clear_u64_slice(
@@ -533,8 +494,7 @@ machine clear_u64_slice(
 )
     requires count <= dst.length && index <= count
     reaches none
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         true -> {
             dst[index] = 0u64;
@@ -547,8 +507,7 @@ machine clear_u64_slice(
 machine hash_package_digest(
     digest: @|graph|::PackageKeyDigest
 ) -> u64
-    reaches none
-{
+    reaches none {
     let w0: u64 = (digest.bytes[0u64] as u64) | ((digest.bytes[1u64] as u64) << 8u64) | ((digest.bytes[2u64] as u64) << 16u64) | ((digest.bytes[3u64] as u64) << 24u64) | ((digest.bytes[4u64] as u64) << 32u64) | ((digest.bytes[5u64] as u64) << 40u64) | ((digest.bytes[6u64] as u64) << 48u64) | ((digest.bytes[7u64] as u64) << 56u64);
     let w1: u64 = (digest.bytes[8u64] as u64) | ((digest.bytes[9u64] as u64) << 8u64) | ((digest.bytes[10u64] as u64) << 16u64) | ((digest.bytes[11u64] as u64) << 24u64) | ((digest.bytes[12u64] as u64) << 32u64) | ((digest.bytes[13u64] as u64) << 40u64) | ((digest.bytes[14u64] as u64) << 48u64) | ((digest.bytes[15u64] as u64) << 56u64);
     let combined: u64 = w0 ^ w1;
@@ -566,8 +525,7 @@ machine insert_digest_indexed(
 ) -> u8
     requires package_index < packages.length && package_index < MAX_U64
     requires digest_slots.length > 0u64
-    reaches none
-{
+    reaches none {
     let start: u64 = hash_package_digest(@packages[package_index].package_digest) % digest_slots.length;
     probe_insert(packages, digest_slots, package_index, start, digest_slots.length)
 
@@ -581,8 +539,7 @@ machine insert_digest_indexed(
         requires package_index < packages.length && package_index < MAX_U64
         requires digest_slots.length > 0u64 && pos < digest_slots.length
         reaches none
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> 2u8,
             false -> {
@@ -621,8 +578,7 @@ machine lookup_digest_indexed(
     target: @|graph|::PackageKeyDigest
 ) -> u64
     ensures result <= packages.length
-    reaches none
-{
+    reaches none {
     transition packages.length == 0u64 || digest_slots.length == 0u64 {
         true -> packages.length,
         false -> {
@@ -641,8 +597,7 @@ machine lookup_digest_indexed(
         requires digest_slots.length > 0u64 && pos < digest_slots.length
         ensures result <= packages.length
         reaches none
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> packages.length,
             false -> {
@@ -678,8 +633,7 @@ public machine validate_toolchain_disjoint(
     string_pool: @[u8],
     toolchain_root: @[u8]
 ) -> ConstructionValidationResult
-    reaches none
-{
+    reaches none {
     check_at(packages, string_pool, toolchain_root, 0u64)
 
     machine check_at(
@@ -690,8 +644,7 @@ public machine validate_toolchain_disjoint(
     ) -> ConstructionValidationResult
         requires package_index <= packages.length
         reaches none
-        terminates by packages.length - package_index
-    {
+        terminates by packages.length - package_index {
         transition package_index < packages.length {
             true -> {
                 let row: PackageSourceRow = packages[package_index];
@@ -720,13 +673,26 @@ public machine validate_toolchain_disjoint(
     }
 }
 
-/// 1:1 port of `PackageCompilationInputs::new` validation:
-/// root role, metadata ownership, snake_case names/aliases, captured/preparing roots,
-/// duplicate identities/roots, overlapping roots (with `compatible_nested_capture`),
-/// dependency edge validity, root reachability (Product + root Build edges), and DAG cycle check.
-/// Accepts a caller-owned `scratch` slice of at least `packages.length` booleans,
-/// lifting the fixed 32-package limit.
-machine validate_package_construction_core(
+const UNVISITED: u8 = 0u8;
+const ACTIVE: u8 = 1u8;
+const COMPLETE: u8 = 2u8;
+
+public data PackageVisit [copy] {
+    cursor: u64;
+    last: u64;
+    parent: u64;
+    mark: u8;
+}
+
+public data DependencyLink [copy] {
+    target: u64;
+    next: u64;
+}
+
+/// Validate package roots and declarations, resolve each edge once, then
+/// walk the indexed graph from the root. Supply at least one digest slot
+/// and visit per package and one link per dependency. Scratch can be reused.
+public machine validate_package_construction(
     root_package: @|graph|::PackageKeyDigest,
     root_role: u8,
     packages: @[PackageSourceRow],
@@ -734,42 +700,20 @@ machine validate_package_construction_core(
     string_pool: @[u8],
     capture_entries: @[CaptureEntryRow],
     capture_paths: @[u8],
-    scratch: @mutable [bool],
-    use_index: bool,
     digest_slots: @mutable [u64],
-    edge_req_indices: @mutable [u64],
-    edge_tgt_indices: @mutable [u64],
-    adj_head: @mutable [u64],
-    adj_next: @mutable [u64],
-    bfs_queue: @mutable [u64],
-    out_degree: @mutable [u64]
+    nodes: @mutable [PackageVisit],
+    links: @mutable [DependencyLink]
 ) -> ConstructionValidationResult
-    reaches none
-{
+    reaches none {
     transition root_role == |graph|::DECL_WORKSPACE || root_role > |graph|::DECL_SHARED_LIBRARY {
         true -> ConstructionValidationResult { status: CONSTRUCT_ERR_INVALID_ROOT_ROLE, failing_index: 0u64 },
         _ -> {
-            let indexed_caps_ok: bool = (!use_index) || (packages.length < MAX_U64 && dependencies.length < MAX_U64 && packages.length <= digest_slots.length
-                && packages.length <= adj_head.length && packages.length <= bfs_queue.length && packages.length <= out_degree.length && dependencies.length <= edge_req_indices.length
-                && dependencies.length <= edge_tgt_indices.length && dependencies.length <= adj_next.length);
-            transition packages.length > scratch.length || !indexed_caps_ok {
+            transition packages.length >= MAX_U64 || dependencies.length > MAX_U64 - packages.length || packages.length > digest_slots.length
+                    || packages.length > nodes.length || dependencies.length > links.length {
                 true -> ConstructionValidationResult { status: CONSTRUCT_ERR_CAPACITY_EXCEEDED, failing_index: 0u64 },
                 _ -> {
-                    match use_index {
-                        true -> {
-                            clear_u64_slice(digest_slots, 0u64, digest_slots.length);
-                        },
-                        false -> {}
-                    };
-                    let package_check: ConstructionValidationResult = validate_packages(
-                        root_package,
-                        packages,
-                        string_pool,
-                        0u64,
-                        use_index,
-                        digest_slots,
-                        true
-                    );
+                    clear_u64_slice(digest_slots, 0u64, digest_slots.length);
+                    let package_check: ConstructionValidationResult = validate_packages(root_package, packages, string_pool, 0u64, digest_slots, true);
                     transition package_check.status != CONSTRUCT_OK {
                         true -> package_check,
                         _ -> {
@@ -784,65 +728,35 @@ machine validate_package_construction_core(
                             transition overlap_check.status != CONSTRUCT_OK {
                                 true -> overlap_check,
                                 _ -> {
-                                    let root_index: u64 = match use_index {
-                                        true -> lookup_digest_indexed(packages, @digest_slots[..], root_package),
-                                        false -> find_package_index(packages, root_package, 0u64)
-                                    };
+                                    let root_index: u64 = lookup_digest_indexed(packages, @digest_slots[..], root_package);
                                     transition root_index == packages.length {
                                         true -> ConstructionValidationResult {
                                                 status: CONSTRUCT_ERR_MISSING_ROOT_PACKAGE,
                                                 failing_index: 0u64
                                             },
                                         _ -> {
+                                            reset_nodes(nodes, packages.length, dependencies.length, 0u64);
                                             let dep_check: ConstructionValidationResult = validate_dependencies(
                                                 root_package,
                                                 packages,
                                                 dependencies,
                                                 string_pool,
                                                 0u64,
-                                                true,
-                                                use_index,
                                                 @digest_slots[..],
-                                                edge_req_indices,
-                                                edge_tgt_indices
+                                                nodes,
+                                                links
                                             );
                                             transition dep_check.status != CONSTRUCT_OK {
                                                 true -> dep_check,
                                                 _ -> {
-                                                    let reach_check: ConstructionValidationResult = match use_index {
-                                                        true ->
-                                                            validate_reachability_indexed(
-                                                                root_index,
-                                                                packages.length,
-                                                                dependencies,
-                                                                @edge_req_indices[..],
-                                                                @edge_tgt_indices[..],
-                                                                scratch,
-                                                                adj_head,
-                                                                adj_next,
-                                                                bfs_queue
-                                                            ),
-                                                        false -> validate_reachability(root_package, root_index, packages, dependencies, scratch)
-                                                    };
-                                                    transition reach_check.status != CONSTRUCT_OK {
-                                                        true -> reach_check,
-                                                        _ ->
-                                                            match use_index {
-                                                                true ->
-                                                                    validate_acyclic_indexed(
-                                                                        packages.length,
-                                                                        dependencies.length,
-                                                                        @edge_req_indices[..],
-                                                                        @edge_tgt_indices[..],
-                                                                        scratch,
-                                                                        adj_head,
-                                                                        adj_next,
-                                                                        bfs_queue,
-                                                                        out_degree
-                                                                    ),
-                                                                false -> validate_acyclic(packages, dependencies, scratch)
-                                                            }
-                                                    }
+                                                    nodes[root_index].mark = ACTIVE;
+                                                    walk(
+                                                        @mutable nodes[0u64..packages.length],
+                                                        @links[0u64..dependencies.length],
+                                                        root_index,
+                                                        packages.length,
+                                                        packages.length + dependencies.length
+                                                    )
                                                 }
                                             }
                                         }
@@ -856,38 +770,18 @@ machine validate_package_construction_core(
         }
     }
 
-    machine clear_flags(
-        flags: @mutable [bool],
-        index: u64,
-        count: u64
-    )
-        requires count <= flags.length && index <= count
-        reaches none
-        terminates by count - index
-    {
-        transition index < count {
-            true -> {
-                flags[index] = false;
-                clear_flags(flags, index + 1u64, count)
-            },
-            _ -> {}
-        }
-    }
-
     machine validate_packages(
         root_package: @|graph|::PackageKeyDigest,
         packages: @[PackageSourceRow],
         string_pool: @[u8],
         package_index: u64,
-        use_index: bool,
         digest_slots: @mutable [u64],
         roots_sorted_so_far: bool
     ) -> ConstructionValidationResult
         requires package_index <= packages.length
-        requires !use_index || (packages.length < MAX_U64 && packages.length <= digest_slots.length)
+        requires packages.length < MAX_U64 && packages.length <= digest_slots.length
         reaches none
-        terminates by packages.length - package_index
-    {
+        terminates by packages.length - package_index {
         transition package_index < packages.length {
             true -> {
                 let row: PackageSourceRow = packages[package_index];
@@ -956,37 +850,10 @@ machine validate_package_construction_core(
                                                                     }
                                                                 }
                                                         };
-                                                        transition use_index && roots_strictly_ascending {
-                                                            true -> {
-                                                                let ins: u8 = insert_digest_indexed(packages, digest_slots, package_index);
-                                                                transition ins == 0u8 {
-                                                                    true ->
-                                                                        validate_packages(
-                                                                            root_package,
-                                                                            packages,
-                                                                            string_pool,
-                                                                            package_index + 1u64,
-                                                                            use_index,
-                                                                            digest_slots,
-                                                                            true
-                                                                        ),
-                                                                    false ->
-                                                                        match ins == 1u8 {
-                                                                            true ->
-                                                                                ConstructionValidationResult {
-                                                                                    status: CONSTRUCT_ERR_DUPLICATE_PACKAGE_IDENTITY,
-                                                                                    failing_index: package_index
-                                                                                },
-                                                                            false ->
-                                                                                ConstructionValidationResult {
-                                                                                    status: CONSTRUCT_ERR_CAPACITY_EXCEEDED,
-                                                                                    failing_index: package_index
-                                                                                }
-                                                                        }
-                                                                }
-                                                            },
-                                                            false -> {
-                                                                let dup_check: u8 = check_prior_duplicates(
+                                                        let prior: u8 = match roots_strictly_ascending {
+                                                            true -> CONSTRUCT_OK,
+                                                            false ->
+                                                                check_prior_duplicates(
                                                                     packages,
                                                                     string_pool,
                                                                     @row.package_digest,
@@ -994,31 +861,28 @@ machine validate_package_construction_core(
                                                                     acquired_root,
                                                                     package_index,
                                                                     0u64
-                                                                );
-                                                                transition dup_check != CONSTRUCT_OK {
-                                                                    true -> ConstructionValidationResult { status: dup_check, failing_index: package_index },
-                                                                    _ -> {
-                                                                        let ins_ok: bool = match use_index {
-                                                                            false -> true,
-                                                                            true -> insert_digest_indexed(packages, digest_slots, package_index) == 0u8
+                                                                )
+                                                        };
+                                                        transition prior != CONSTRUCT_OK {
+                                                            true -> ConstructionValidationResult { status: prior, failing_index: package_index },
+                                                            false -> {
+                                                                let inserted: u8 = insert_digest_indexed(packages, digest_slots, package_index);
+                                                                transition inserted == 0u8 {
+                                                                    true ->
+                                                                        validate_packages(
+                                                                            root_package,
+                                                                            packages,
+                                                                            string_pool,
+                                                                            package_index + 1u64,
+                                                                            digest_slots,
+                                                                            roots_strictly_ascending
+                                                                        ),
+                                                                    false -> {
+                                                                        let status: u8 = match inserted == 1u8 {
+                                                                            true -> CONSTRUCT_ERR_DUPLICATE_PACKAGE_IDENTITY,
+                                                                            false -> CONSTRUCT_ERR_CAPACITY_EXCEEDED
                                                                         };
-                                                                        transition !ins_ok {
-                                                                            true ->
-                                                                                ConstructionValidationResult {
-                                                                                    status: CONSTRUCT_ERR_CAPACITY_EXCEEDED,
-                                                                                    failing_index: package_index
-                                                                                },
-                                                                            false ->
-                                                                                validate_packages(
-                                                                                    root_package,
-                                                                                    packages,
-                                                                                    string_pool,
-                                                                                    package_index + 1u64,
-                                                                                    use_index,
-                                                                                    digest_slots,
-                                                                                    roots_strictly_ascending
-                                                                                )
-                                                                        }
+                                                                        ConstructionValidationResult { status: status, failing_index: package_index }
                                                                     }
                                                                 }
                                                             }
@@ -1043,8 +907,7 @@ machine validate_package_construction_core(
         source_root: @[u8],
         string_pool: @[u8]
     ) -> u8
-        reaches none
-    {
+        reaches none {
         transition !row.has_preparing_source {
             true -> CONSTRUCT_OK,
             _ -> {
@@ -1081,8 +944,7 @@ machine validate_package_construction_core(
     ) -> u8
         requires limit_index <= packages.length && prior_index <= limit_index
         reaches none
-        terminates by limit_index - prior_index
-    {
+        terminates by limit_index - prior_index {
         transition prior_index < limit_index {
             true -> {
                 let prior: PackageSourceRow = packages[prior_index];
@@ -1135,8 +997,7 @@ machine validate_package_construction_core(
     ) -> bool
         requires package_index >= 1u64 && package_index <= packages.length
         reaches none
-        terminates by packages.length - package_index
-    {
+        terminates by packages.length - package_index {
         transition package_index < packages.length {
             false -> true,
             true -> {
@@ -1171,8 +1032,7 @@ machine validate_package_construction_core(
     ) -> ConstructionValidationResult
         requires child_index <= packages.length
         reaches none
-        terminates by packages.length - child_index
-    {
+        terminates by packages.length - child_index {
         transition child_index < packages.length {
             true -> {
                 let pair_check: u8 = check_child_against_parents(packages, string_pool, capture_entries, capture_paths, child_index, 0u64);
@@ -1195,8 +1055,7 @@ machine validate_package_construction_core(
     ) -> u8
         requires child_index < packages.length && parent_index <= packages.length
         reaches none
-        terminates by packages.length - parent_index
-    {
+        terminates by packages.length - parent_index {
         transition parent_index < packages.length {
             true -> {
                 transition parent_index == child_index {
@@ -1272,25 +1131,80 @@ machine validate_package_construction_core(
         }
     }
 
-    machine compare_dependency_scope_key(
-        left_edge: |graph|::PackageDependencyEdge,
-        left_alias: @[u8],
-        right_edge: |graph|::PackageDependencyEdge,
-        right_alias: @[u8]
+    // PackageCompilationInputs keeps separate, alias-ordered product and
+    // build dependencies. Only rows of the same requester share this list.
+    machine compare_alias(
+        prior: |graph|::PackageDependencyEdge,
+        string_pool: @[u8],
+        purpose: u8,
+        alias_bytes: @[u8]
     ) -> i8
-        reaches none
-    {
-        let requester_cmp: i8 = |handoffs|::compare_digest_bytes(@left_edge.requester, @right_edge.requester);
-        match requester_cmp != 0i8 {
-            true -> requester_cmp,
+        reaches none {
+        let start: u64 = prior.alias_offset;
+        let length: u64 = prior.alias_len;
+        match prior.purpose != purpose {
+            true ->
+                match prior.purpose < purpose {
+                    true -> -1i8,
+                    false -> 1i8
+                },
             false ->
-                match left_edge.purpose != right_edge.purpose {
-                    true ->
-                        match left_edge.purpose < right_edge.purpose {
-                            true -> -1i8,
-                            false -> 1i8
-                        },
-                    false -> bytes_compare(left_alias, right_alias)
+                match start <= string_pool.length && length <= string_pool.length - start {
+                    true -> bytes_compare(@string_pool[start..start + length], alias_bytes),
+                    false -> 0i8
+                }
+        }
+    }
+
+    machine link_dependency(
+        dependencies: @[|graph|::PackageDependencyEdge],
+        string_pool: @[u8],
+        alias_bytes: @[u8],
+        node: @mutable PackageVisit,
+        links: @mutable [DependencyLink],
+        edge_index: u64,
+        target: u64,
+        previous: u64,
+        current: u64,
+        remaining: u64
+    ) -> bool
+        requires edge_index < dependencies.length && dependencies.length <= links.length
+        reaches none
+        terminates by remaining {
+        let order: i8 = match current < edge_index {
+            true -> compare_alias(dependencies[current], string_pool, dependencies[edge_index].purpose, alias_bytes),
+            false -> 1i8
+        };
+        transition order < 0i8 {
+            true ->
+                match current < edge_index && remaining > 0u64 {
+                    true -> {
+                        let next: u64 = links[current].next;
+                        link_dependency(dependencies, string_pool, alias_bytes, node, links, edge_index, target, current, next, remaining - 1u64)
+                    },
+                    false -> false
+                },
+            false ->
+                match order == 0i8 {
+                    true -> false,
+                    false -> {
+                        links[edge_index] = DependencyLink { target: target, next: current };
+                        match previous < edge_index {
+                            true -> {
+                                links[previous].next = edge_index;
+                            },
+                            false -> {
+                                node.cursor = edge_index;
+                            }
+                        };
+                        match current == dependencies.length {
+                            true -> {
+                                node.last = edge_index;
+                            },
+                            false -> {}
+                        };
+                        true
+                    }
                 }
         }
     }
@@ -1301,17 +1215,14 @@ machine validate_package_construction_core(
         dependencies: @[|graph|::PackageDependencyEdge],
         string_pool: @[u8],
         edge_index: u64,
-        strictly_sorted_so_far: bool,
-        use_index: bool,
         digest_slots: @[u64],
-        edge_req_indices: @mutable [u64],
-        edge_tgt_indices: @mutable [u64]
+        nodes: @mutable [PackageVisit],
+        links: @mutable [DependencyLink]
     ) -> ConstructionValidationResult
         requires edge_index <= dependencies.length
-        requires !use_index || (dependencies.length <= edge_req_indices.length && dependencies.length <= edge_tgt_indices.length)
+        requires dependencies.length <= links.length && packages.length <= nodes.length
         reaches none
-        terminates by dependencies.length - edge_index
-    {
+        terminates by dependencies.length - edge_index {
         transition edge_index < dependencies.length {
             true -> {
                 let edge: |graph|::PackageDependencyEdge = dependencies[edge_index];
@@ -1331,20 +1242,14 @@ machine validate_package_construction_core(
                                     failing_index: edge_index
                                 },
                             _ -> {
-                                let req_index: u64 = match use_index {
-                                    true -> lookup_digest_indexed(packages, digest_slots, @edge.requester),
-                                    false -> find_package_index(packages, @edge.requester, 0u64)
-                                };
+                                let req_index: u64 = lookup_digest_indexed(packages, digest_slots, @edge.requester);
                                 transition req_index == packages.length {
                                     true -> ConstructionValidationResult {
                                             status: CONSTRUCT_ERR_MISSING_REQUESTER,
                                             failing_index: edge_index
                                         },
                                     _ -> {
-                                        let tgt_index: u64 = match use_index {
-                                            true -> lookup_digest_indexed(packages, digest_slots, @edge.target),
-                                            false -> find_package_index(packages, @edge.target, 0u64)
-                                        };
+                                        let tgt_index: u64 = lookup_digest_indexed(packages, digest_slots, @edge.target);
                                         transition tgt_index == packages.length {
                                             true -> ConstructionValidationResult {
                                                     status: CONSTRUCT_ERR_MISSING_TARGET,
@@ -1363,14 +1268,38 @@ machine validate_package_construction_core(
                                                             failing_index: edge_index
                                                         },
                                                     _ -> {
-                                                        match use_index {
-                                                            true -> {
-                                                                edge_req_indices[edge_index] = req_index;
-                                                                edge_tgt_indices[edge_index] = tgt_index;
-                                                            },
-                                                            false -> {}
+                                                        // Already ordered aliases append in constant time.
+                                                        let last: u64 = nodes[req_index].last;
+                                                        let append: bool = match last < edge_index {
+                                                            true -> compare_alias(dependencies[last], string_pool, edge.purpose, alias_bytes) < 0i8,
+                                                            false -> true
                                                         };
-                                                        match edge_index == 0u64 {
+                                                        let previous: u64 = match append {
+                                                            true -> last,
+                                                            false -> dependencies.length
+                                                        };
+                                                        let current: u64 = match append {
+                                                            true -> dependencies.length,
+                                                            false -> nodes[req_index].cursor
+                                                        };
+                                                        let unique: bool = link_dependency(
+                                                            dependencies,
+                                                            string_pool,
+                                                            alias_bytes,
+                                                            @mutable nodes[req_index],
+                                                            links,
+                                                            edge_index,
+                                                            tgt_index,
+                                                            previous,
+                                                            current,
+                                                            edge_index
+                                                        );
+                                                        transition unique {
+                                                            false ->
+                                                                ConstructionValidationResult {
+                                                                    status: CONSTRUCT_ERR_DUPLICATE_ALIAS,
+                                                                    failing_index: edge_index
+                                                                },
                                                             true ->
                                                                 validate_dependencies(
                                                                     root_package,
@@ -1378,109 +1307,10 @@ machine validate_package_construction_core(
                                                                     dependencies,
                                                                     string_pool,
                                                                     edge_index + 1u64,
-                                                                    true,
-                                                                    use_index,
                                                                     digest_slots,
-                                                                    edge_req_indices,
-                                                                    edge_tgt_indices
-                                                                ),
-                                                            false ->
-                                                                match strictly_sorted_so_far {
-                                                                    true -> {
-                                                                        let previous_edge: |graph|::PackageDependencyEdge = dependencies[edge_index - 1u64];
-                                                                        let prev_start: u64 = previous_edge.alias_offset;
-                                                                        let prev_length: u64 = previous_edge.alias_len;
-                                                                        let key_order: i8 = match prev_start <= string_pool.length && prev_length <= string_pool.length - prev_start {
-                                                                            true ->
-                                                                                compare_dependency_scope_key(
-                                                                                    previous_edge,
-                                                                                    @string_pool[prev_start..(prev_start + prev_length)],
-                                                                                    edge,
-                                                                                    alias_bytes
-                                                                                ),
-                                                                            false -> 1i8
-                                                                        };
-                                                                        match key_order < 0i8 {
-                                                                            true ->
-                                                                                validate_dependencies(
-                                                                                    root_package,
-                                                                                    packages,
-                                                                                    dependencies,
-                                                                                    string_pool,
-                                                                                    edge_index + 1u64,
-                                                                                    true,
-                                                                                    use_index,
-                                                                                    digest_slots,
-                                                                                    edge_req_indices,
-                                                                                    edge_tgt_indices
-                                                                                ),
-                                                                            false ->
-                                                                                match key_order == 0i8 {
-                                                                                    true ->
-                                                                                        ConstructionValidationResult {
-                                                                                            status: CONSTRUCT_ERR_DUPLICATE_ALIAS,
-                                                                                            failing_index: edge_index
-                                                                                        },
-                                                                                    false ->
-                                                                                        match has_duplicate_alias(
-                                                                                                dependencies,
-                                                                                                string_pool,
-                                                                                                edge,
-                                                                                                alias_bytes,
-                                                                                                edge_index,
-                                                                                                0u64
-                                                                                            ) {
-                                                                                            true ->
-                                                                                                ConstructionValidationResult {
-                                                                                                    status: CONSTRUCT_ERR_DUPLICATE_ALIAS,
-                                                                                                    failing_index: edge_index
-                                                                                                },
-                                                                                            _ ->
-                                                                                                validate_dependencies(
-                                                                                                    root_package,
-                                                                                                    packages,
-                                                                                                    dependencies,
-                                                                                                    string_pool,
-                                                                                                    edge_index + 1u64,
-                                                                                                    false,
-                                                                                                    use_index,
-                                                                                                    digest_slots,
-                                                                                                    edge_req_indices,
-                                                                                                    edge_tgt_indices
-                                                                                                )
-                                                                                        }
-                                                                                }
-                                                                        }
-                                                                    },
-                                                                    false ->
-                                                                        match has_duplicate_alias(
-                                                                                dependencies,
-                                                                                string_pool,
-                                                                                edge,
-                                                                                alias_bytes,
-                                                                                edge_index,
-                                                                                0u64
-                                                                            ) {
-                                                                            true ->
-                                                                                ConstructionValidationResult {
-                                                                                    status: CONSTRUCT_ERR_DUPLICATE_ALIAS,
-                                                                                    failing_index: edge_index
-                                                                                },
-                                                                            _ ->
-                                                                                validate_dependencies(
-                                                                                    root_package,
-                                                                                    packages,
-                                                                                    dependencies,
-                                                                                    string_pool,
-                                                                                    edge_index + 1u64,
-                                                                                    false,
-                                                                                    use_index,
-                                                                                    digest_slots,
-                                                                                    edge_req_indices,
-                                                                                    edge_tgt_indices
-                                                                                )
-                                                                        }
-                                                                }
+                                                                    nodes,
+                                                                    links
+                                                                )
                                                         }
                                                     }
                                                 }
@@ -1497,756 +1327,108 @@ machine validate_package_construction_core(
         }
     }
 
-    machine has_duplicate_alias(
-        dependencies: @[|graph|::PackageDependencyEdge],
-        string_pool: @[u8],
-        current_edge: |graph|::PackageDependencyEdge,
-        current_alias: @[u8],
-        limit_index: u64,
-        prior_index: u64
-    ) -> bool
-        requires limit_index <= dependencies.length && prior_index <= limit_index
-        reaches none
-        terminates by limit_index - prior_index
-    {
-        transition prior_index < limit_index {
-            true -> {
-                let prior: |graph|::PackageDependencyEdge = dependencies[prior_index];
-                let same_scope: bool = prior.purpose == current_edge.purpose && |handoffs|::compare_digest_bytes(@prior.requester, @current_edge.requester) == 0i8;
-                transition !same_scope {
-                    true -> has_duplicate_alias(dependencies, string_pool, current_edge, current_alias, limit_index, prior_index + 1u64),
-                    _ -> {
-                        let start: u64 = prior.alias_offset;
-                        let length: u64 = prior.alias_len;
-                        transition start <= string_pool.length && length <= string_pool.length - start {
-                            false -> false,
-                            true -> {
-                                let end: u64 = start + length;
-                                transition bytes_equal(@string_pool[start..end], current_alias) {
-                                    true -> true,
-                                    _ -> has_duplicate_alias(dependencies, string_pool, current_edge, current_alias, limit_index, prior_index + 1u64)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine validate_reachability(
-        root_package: @|graph|::PackageKeyDigest,
-        root_index: u64,
-        packages: @[PackageSourceRow],
-        dependencies: @[|graph|::PackageDependencyEdge],
-        reachable: @mutable [bool]
-    ) -> ConstructionValidationResult
-        requires packages.length <= reachable.length && root_index < packages.length
-        reaches none
-    {
-        clear_flags(reachable, 0u64, packages.length);
-        reachable[root_index] = true;
-        propagate_reachability(root_package, packages, dependencies, reachable, 0u64);
-        find_unreachable(packages.length, @reachable[..], 0u64)
-
-        machine propagate_round(
-            root_package: @|graph|::PackageKeyDigest,
-            packages: @[PackageSourceRow],
-            dependencies: @[|graph|::PackageDependencyEdge],
-            reachable: @mutable [bool],
-            edge_index: u64,
-            marked_any: bool
-        ) -> bool
-            requires packages.length <= reachable.length && edge_index <= dependencies.length
-            reaches none
-            terminates by dependencies.length - edge_index
-        {
-            transition edge_index < dependencies.length {
-                true -> {
-                    let edge: |graph|::PackageDependencyEdge = dependencies[edge_index];
-                    let allowed_edge: bool = edge.purpose == |graph|::PURPOSE_PRODUCT || |handoffs|::compare_digest_bytes(@edge.requester, root_package) == 0i8;
-                    transition !allowed_edge {
-                        true -> propagate_round(root_package, packages, dependencies, reachable, edge_index + 1u64, marked_any),
-                        _ -> {
-                            let req_index: u64 = find_package_index(packages, @edge.requester, 0u64);
-                            let target_index: u64 = find_package_index(packages, @edge.target, 0u64);
-                            transition req_index < packages.length && target_index < packages.length {
-                                false -> propagate_round(root_package, packages, dependencies, reachable, edge_index + 1u64, marked_any),
-                                true -> {
-                                    transition reachable[req_index] && (!reachable[target_index]) {
-                                        true -> {
-                                            reachable[target_index] = true;
-                                            propagate_round(root_package, packages, dependencies, reachable, edge_index + 1u64, true)
-                                        },
-                                        _ -> propagate_round(root_package, packages, dependencies, reachable, edge_index + 1u64, marked_any)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> marked_any
-            }
-        }
-
-        machine propagate_reachability(
-            root_package: @|graph|::PackageKeyDigest,
-            packages: @[PackageSourceRow],
-            dependencies: @[|graph|::PackageDependencyEdge],
-            reachable: @mutable [bool],
-            round_index: u64
-        )
-            requires packages.length <= reachable.length && round_index <= packages.length
-            reaches none
-            terminates by packages.length - round_index
-        {
-            transition round_index < packages.length {
-                true -> {
-                    let changed: bool = propagate_round(root_package, packages, dependencies, reachable, 0u64, false);
-                    transition changed {
-                        true -> propagate_reachability(root_package, packages, dependencies, reachable, round_index + 1u64),
-                        _ -> {}
-                    }
-                },
-                _ -> {}
-            }
-        }
-
-        machine find_unreachable(
-            package_count: u64,
-            reachable: @[bool],
-            package_index: u64
-        ) -> ConstructionValidationResult
-            requires package_count <= reachable.length && package_index <= package_count
-            reaches none
-            terminates by package_count - package_index
-        {
-            transition package_index < package_count {
-                true -> {
-                    transition !reachable[package_index] {
-                        true -> ConstructionValidationResult {
-                                status: CONSTRUCT_ERR_UNREACHABLE_PACKAGE,
-                                failing_index: package_index
-                            },
-                        _ -> find_unreachable(package_count, reachable, package_index + 1u64)
-                    }
-                },
-                _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
-            }
-        }
-    }
-
-    machine validate_acyclic(
-        packages: @[PackageSourceRow],
-        dependencies: @[|graph|::PackageDependencyEdge],
-        peeled: @mutable [bool]
-    ) -> ConstructionValidationResult
-        requires packages.length <= peeled.length
-        reaches none
-    {
-        clear_flags(peeled, 0u64, packages.length);
-        peel_rounds(packages, dependencies, peeled, 0u64);
-        find_cycle_member(packages.length, @peeled[..], 0u64)
-
-        machine all_outgoing_peeled(
-            packages: @[PackageSourceRow],
-            dependencies: @[|graph|::PackageDependencyEdge],
-            peeled: @[bool],
-            node_index: u64,
-            edge_index: u64
-        ) -> bool
-            requires packages.length <= peeled.length && node_index < packages.length && edge_index <= dependencies.length
-            reaches none
-            terminates by dependencies.length - edge_index
-        {
-            transition edge_index < dependencies.length {
-                true -> {
-                    let edge: |graph|::PackageDependencyEdge = dependencies[edge_index];
-                    let is_outgoing: bool = |handoffs|::compare_digest_bytes(@edge.requester, @packages[node_index].package_digest) == 0i8;
-                    transition !is_outgoing {
-                        true -> all_outgoing_peeled(packages, dependencies, peeled, node_index, edge_index + 1u64),
-                        _ -> {
-                            let target_index: u64 = find_package_index(packages, @edge.target, 0u64);
-                            transition target_index < packages.length {
-                                false -> all_outgoing_peeled(packages, dependencies, peeled, node_index, edge_index + 1u64),
-                                true -> {
-                                    transition peeled[target_index] {
-                                        false -> false,
-                                        true -> all_outgoing_peeled(packages, dependencies, peeled, node_index, edge_index + 1u64)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> true
-            }
-        }
-
-        machine peel_one_round(
-            packages: @[PackageSourceRow],
-            dependencies: @[|graph|::PackageDependencyEdge],
-            peeled: @mutable [bool],
-            package_index: u64,
-            peeled_any: bool
-        ) -> bool
-            requires packages.length <= peeled.length && package_index <= packages.length
-            reaches none
-            terminates by packages.length - package_index
-        {
-            transition package_index < packages.length {
-                true -> {
-                    transition peeled[package_index] {
-                        true -> peel_one_round(packages, dependencies, peeled, package_index + 1u64, peeled_any),
-                        _ -> {
-                            transition all_outgoing_peeled(packages, dependencies, @peeled[..], package_index, 0u64) {
-                                true -> {
-                                    peeled[package_index] = true;
-                                    peel_one_round(packages, dependencies, peeled, package_index + 1u64, true)
-                                },
-                                _ -> peel_one_round(packages, dependencies, peeled, package_index + 1u64, peeled_any)
-                            }
-                        }
-                    }
-                },
-                _ -> peeled_any
-            }
-        }
-
-        machine peel_rounds(
-            packages: @[PackageSourceRow],
-            dependencies: @[|graph|::PackageDependencyEdge],
-            peeled: @mutable [bool],
-            round_index: u64
-        )
-            requires packages.length <= peeled.length && round_index <= packages.length
-            reaches none
-            terminates by packages.length - round_index
-        {
-            transition round_index < packages.length {
-                true -> {
-                    let changed: bool = peel_one_round(packages, dependencies, peeled, 0u64, false);
-                    transition changed {
-                        true -> peel_rounds(packages, dependencies, peeled, round_index + 1u64),
-                        _ -> {}
-                    }
-                },
-                _ -> {}
-            }
-        }
-
-        machine find_cycle_member(
-            package_count: u64,
-            peeled: @[bool],
-            package_index: u64
-        ) -> ConstructionValidationResult
-            requires package_count <= peeled.length && package_index <= package_count
-            reaches none
-            terminates by package_count - package_index
-        {
-            transition package_index < package_count {
-                true -> {
-                    transition !peeled[package_index] {
-                        true -> ConstructionValidationResult {
-                                status: CONSTRUCT_ERR_DEPENDENCY_CYCLE,
-                                failing_index: package_index
-                            },
-                        _ -> find_cycle_member(package_count, peeled, package_index + 1u64)
-                    }
-                },
-                _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
-            }
-        }
-    }
-
-    machine validate_reachability_indexed(
-        root_index: u64,
-        package_count: u64,
-        dependencies: @[|graph|::PackageDependencyEdge],
-        edge_req_indices: @[u64],
-        edge_tgt_indices: @[u64],
-        reachable: @mutable [bool],
-        adj_head: @mutable [u64],
-        adj_next: @mutable [u64],
-        bfs_queue: @mutable [u64]
-    ) -> ConstructionValidationResult
-        requires root_index < package_count
-        requires package_count <= reachable.length && package_count <= adj_head.length && package_count <= bfs_queue.length
-        requires dependencies.length <= edge_req_indices.length && dependencies.length <= edge_tgt_indices.length && dependencies.length <= adj_next.length
-        requires dependencies.length < MAX_U64
-        reaches none
-    {
-        clear_flags(reachable, 0u64, package_count);
-        clear_u64_slice(adj_head, 0u64, package_count);
-        clear_u64_slice(adj_next, 0u64, dependencies.length);
-        build_forward_adj(root_index, package_count, dependencies, edge_req_indices, adj_head, adj_next, 0u64);
-        reachable[root_index] = true;
-        bfs_queue[0u64] = root_index;
-        bfs_loop(dependencies.length, edge_tgt_indices, @adj_head[..], @adj_next[..], reachable, bfs_queue, package_count, 0u64, 1u64);
-        find_unreachable_indexed(package_count, @reachable[..], 0u64)
-
-        machine build_forward_adj(
-            root_index: u64,
-            package_count: u64,
-            dependencies: @[|graph|::PackageDependencyEdge],
-            edge_req_indices: @[u64],
-            adj_head: @mutable [u64],
-            adj_next: @mutable [u64],
-            edge_index: u64
-        )
-            requires edge_index <= dependencies.length && dependencies.length < MAX_U64
-            requires dependencies.length <= edge_req_indices.length && dependencies.length <= adj_next.length
-            requires package_count <= adj_head.length
-            reaches none
-            terminates by dependencies.length - edge_index
-        {
-            transition edge_index < dependencies.length {
-                false -> {},
-                true -> {
-                    let edge: |graph|::PackageDependencyEdge = dependencies[edge_index];
-                    let req: u64 = edge_req_indices[edge_index];
-                    let allowed_edge: bool = edge.purpose == |graph|::PURPOSE_PRODUCT || req == root_index;
-                    match allowed_edge && req < package_count {
-                        true -> {
-                            adj_next[edge_index] = adj_head[req];
-                            adj_head[req] = edge_index + 1u64;
-                        },
-                        false -> {}
-                    };
-                    build_forward_adj(root_index, package_count, dependencies, edge_req_indices, adj_head, adj_next, edge_index + 1u64)
-                }
-            }
-        }
-
-        machine bfs_visit_adj(
-            edge_count: u64,
-            edge_tgt_indices: @[u64],
-            adj_next: @[u64],
-            reachable: @mutable [bool],
-            bfs_queue: @mutable [u64],
-            package_count: u64,
-            cur: u64,
-            tail: u64
-        ) -> u64
-            requires edge_count <= edge_tgt_indices.length && edge_count <= adj_next.length
-            requires tail <= package_count && package_count <= reachable.length && package_count <= bfs_queue.length
-            ensures result >= tail && result <= package_count
-            reaches none
-            terminates by cur
-        {
-            transition cur == 0u64 {
-                true -> tail,
-                false -> {
-                    let edge_index: u64 = cur - 1u64;
-                    transition edge_index < edge_count {
-                        false -> tail,
-                        true -> {
-                            let tgt: u64 = edge_tgt_indices[edge_index];
-                            let next_cur: u64 = adj_next[edge_index];
-                            let next_tail: u64 = match tgt < package_count && !reachable[tgt] && tail < package_count {
-                                true -> {
-                                    reachable[tgt] = true;
-                                    bfs_queue[tail] = tgt;
-                                    tail + 1u64
-                                },
-                                false -> tail
-                            };
-                            transition next_cur < cur {
-                                true -> bfs_visit_adj(edge_count, edge_tgt_indices, adj_next, reachable, bfs_queue, package_count, next_cur, next_tail),
-                                false -> next_tail
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        machine bfs_loop(
-            edge_count: u64,
-            edge_tgt_indices: @[u64],
-            adj_head: @[u64],
-            adj_next: @[u64],
-            reachable: @mutable [bool],
-            bfs_queue: @mutable [u64],
-            package_count: u64,
-            head: u64,
-            tail: u64
-        )
-            requires head <= tail && tail <= package_count
-            requires package_count <= adj_head.length && package_count <= reachable.length && package_count <= bfs_queue.length
-            requires edge_count <= edge_tgt_indices.length && edge_count <= adj_next.length
-            reaches none
-            terminates by package_count - head
-        {
-            transition head < tail {
-                false -> {},
-                true -> {
-                    let node: u64 = bfs_queue[head];
-                    let new_tail: u64 = match node < package_count {
-                        true -> bfs_visit_adj(edge_count, edge_tgt_indices, adj_next, reachable, bfs_queue, package_count, adj_head[node], tail),
-                        false -> tail
-                    };
-                    bfs_loop(edge_count, edge_tgt_indices, adj_head, adj_next, reachable, bfs_queue, package_count, head + 1u64, new_tail)
-                }
-            }
-        }
-
-        machine find_unreachable_indexed(
-            package_count: u64,
-            reachable: @[bool],
-            package_index: u64
-        ) -> ConstructionValidationResult
-            requires package_count <= reachable.length && package_index <= package_count
-            reaches none
-            terminates by package_count - package_index
-        {
-            transition package_index < package_count {
-                true -> {
-                    transition !reachable[package_index] {
-                        true -> ConstructionValidationResult {
-                                status: CONSTRUCT_ERR_UNREACHABLE_PACKAGE,
-                                failing_index: package_index
-                            },
-                        _ -> find_unreachable_indexed(package_count, reachable, package_index + 1u64)
-                    }
-                },
-                _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
-            }
-        }
-    }
-
-    machine validate_acyclic_indexed(
+    machine reset_nodes(
+        nodes: @mutable [PackageVisit],
         package_count: u64,
         edge_count: u64,
-        edge_req_indices: @[u64],
-        edge_tgt_indices: @[u64],
-        peeled: @mutable [bool],
-        adj_head: @mutable [u64],
-        adj_next: @mutable [u64],
-        bfs_queue: @mutable [u64],
-        out_degree: @mutable [u64]
-    ) -> ConstructionValidationResult
-        requires package_count <= peeled.length && package_count <= adj_head.length && package_count <= bfs_queue.length && package_count <= out_degree.length
-        requires edge_count <= edge_req_indices.length && edge_count <= edge_tgt_indices.length && edge_count <= adj_next.length && edge_count < MAX_U64
+        index: u64
+    )
+        requires index <= package_count && package_count <= nodes.length
         reaches none
-    {
-        clear_flags(peeled, 0u64, package_count);
-        clear_u64_slice(adj_head, 0u64, package_count);
-        clear_u64_slice(out_degree, 0u64, package_count);
-        clear_u64_slice(adj_next, 0u64, edge_count);
-        build_reverse_adj(package_count, edge_count, edge_req_indices, edge_tgt_indices, adj_head, adj_next, out_degree, 0u64);
-        let initial_tail: u64 = seed_zero_out_degree(package_count, @out_degree[..], peeled, bfs_queue, 0u64, 0u64);
-        kahn_loop(edge_count, edge_req_indices, @adj_head[..], @adj_next[..], peeled, bfs_queue, out_degree, package_count, 0u64, initial_tail);
-        find_cycle_member_indexed(package_count, @peeled[..], 0u64)
-
-        machine build_reverse_adj(
-            package_count: u64,
-            edge_count: u64,
-            edge_req_indices: @[u64],
-            edge_tgt_indices: @[u64],
-            adj_head: @mutable [u64],
-            adj_next: @mutable [u64],
-            out_degree: @mutable [u64],
-            edge_index: u64
-        )
-            requires edge_index <= edge_count && edge_count < MAX_U64
-            requires edge_count <= edge_req_indices.length && edge_count <= edge_tgt_indices.length && edge_count <= adj_next.length
-            requires package_count <= adj_head.length && package_count <= out_degree.length
-            reaches none
-            terminates by edge_count - edge_index
-        {
-            transition edge_index < edge_count {
-                false -> {},
-                true -> {
-                    let req: u64 = edge_req_indices[edge_index];
-                    let tgt: u64 = edge_tgt_indices[edge_index];
-                    match req < package_count && tgt < package_count {
-                        true -> {
-                            let cur_deg: u64 = out_degree[req];
-                            match cur_deg < MAX_U64 {
-                                true -> {
-                                    out_degree[req] = cur_deg + 1u64;
-                                },
-                                false -> {}
-                            };
-                            adj_next[edge_index] = adj_head[tgt];
-                            adj_head[tgt] = edge_index + 1u64;
-                        },
-                        false -> {}
-                    };
-                    build_reverse_adj(package_count, edge_count, edge_req_indices, edge_tgt_indices, adj_head, adj_next, out_degree, edge_index + 1u64)
-                }
+        terminates by package_count - index {
+        transition index < package_count {
+            false -> {},
+            true -> {
+                nodes[index] = PackageVisit {
+                    cursor: edge_count,
+                    last: edge_count,
+                    parent: package_count,
+                    mark: UNVISITED
+                };
+                reset_nodes(nodes, package_count, edge_count, index + 1u64)
             }
         }
+    }
 
-        machine seed_zero_out_degree(
-            package_count: u64,
-            out_degree: @[u64],
-            peeled: @mutable [bool],
-            bfs_queue: @mutable [u64],
-            node_index: u64,
-            tail: u64
-        ) -> u64
-            requires node_index <= package_count && tail <= package_count
-            requires package_count <= out_degree.length && package_count <= peeled.length && package_count <= bfs_queue.length
-            ensures result <= package_count
-            reaches none
-            terminates by package_count - node_index
-        {
-            transition node_index < package_count {
-                false -> tail,
-                true -> {
-                    let next_tail: u64 = match out_degree[node_index] == 0u64 && tail < package_count {
-                        true -> {
-                            peeled[node_index] = true;
-                            bfs_queue[tail] = node_index;
-                            tail + 1u64
-                        },
-                        false -> tail
-                    };
-                    seed_zero_out_degree(package_count, out_degree, peeled, bfs_queue, node_index + 1u64, next_tail)
-                }
-            }
-        }
-
-        machine kahn_visit_reverse(
-            edge_count: u64,
-            edge_req_indices: @[u64],
-            adj_next: @[u64],
-            peeled: @mutable [bool],
-            bfs_queue: @mutable [u64],
-            out_degree: @mutable [u64],
-            package_count: u64,
-            cur: u64,
-            tail: u64
-        ) -> u64
-            requires edge_count <= edge_req_indices.length && edge_count <= adj_next.length
-            requires tail <= package_count && package_count <= peeled.length && package_count <= bfs_queue.length && package_count <= out_degree.length
-            ensures result >= tail && result <= package_count
-            reaches none
-            terminates by cur
-        {
-            transition cur == 0u64 {
-                true -> tail,
-                false -> {
-                    let edge_index: u64 = cur - 1u64;
-                    transition edge_index < edge_count {
-                        false -> tail,
-                        true -> {
-                            let req: u64 = edge_req_indices[edge_index];
-                            let next_cur: u64 = adj_next[edge_index];
-                            let next_tail: u64 = match req < package_count {
-                                false -> tail,
-                                true -> {
-                                    let cur_deg: u64 = out_degree[req];
-                                    match cur_deg > 0u64 {
-                                        false -> tail,
-                                        true -> {
-                                            let rem_deg: u64 = cur_deg - 1u64;
-                                            out_degree[req] = rem_deg;
-                                            match rem_deg == 0u64 && !peeled[req] && tail < package_count {
-                                                true -> {
-                                                    peeled[req] = true;
-                                                    bfs_queue[tail] = req;
-                                                    tail + 1u64
-                                                },
-                                                false -> tail
-                                            }
-                                        }
+    // Each step consumes one edge or finishes one package. Parent indices
+    // form the active path. A back edge identifies a package on the cycle.
+    machine walk(
+        nodes: @mutable [PackageVisit],
+        links: @[DependencyLink],
+        current: u64,
+        first_cycle: u64,
+        remaining: u64
+    ) -> ConstructionValidationResult
+        requires current < nodes.length
+        reaches none
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> ConstructionValidationResult { status: CONSTRUCT_ERR_INVALID_SPAN, failing_index: current },
+            false -> {
+                let cursor: u64 = nodes[current].cursor;
+                transition cursor < links.length {
+                    true -> {
+                        let link: DependencyLink = links[cursor];
+                        nodes[current].cursor = link.next;
+                        let target: u64 = link.target;
+                        transition target < nodes.length {
+                            false -> ConstructionValidationResult { status: CONSTRUCT_ERR_MISSING_TARGET, failing_index: cursor },
+                            true ->
+                                match nodes[target].mark == UNVISITED {
+                                    true -> {
+                                        nodes[target].mark = ACTIVE;
+                                        nodes[target].parent = current;
+                                        walk(nodes, links, target, first_cycle, remaining - 1u64)
+                                    },
+                                    false -> {
+                                        let cycle: u64 = match nodes[target].mark == ACTIVE && first_cycle == nodes.length {
+                                            true -> target,
+                                            false -> first_cycle
+                                        };
+                                        walk(nodes, links, current, cycle, remaining - 1u64)
                                     }
                                 }
-                            };
-                            transition next_cur < cur {
-                                true ->
-                                    kahn_visit_reverse(
-                                        edge_count,
-                                        edge_req_indices,
-                                        adj_next,
-                                        peeled,
-                                        bfs_queue,
-                                        out_degree,
-                                        package_count,
-                                        next_cur,
-                                        next_tail
-                                    ),
-                                false -> next_tail
-                            }
+                        }
+                    },
+                    false -> {
+                        nodes[current].mark = COMPLETE;
+                        let parent: u64 = nodes[current].parent;
+                        transition parent < nodes.length {
+                            true -> walk(nodes, links, parent, first_cycle, remaining - 1u64),
+                            false -> finish(@nodes[..], first_cycle, 0u64)
                         }
                     }
                 }
             }
         }
+    }
 
-        machine kahn_loop(
-            edge_count: u64,
-            edge_req_indices: @[u64],
-            adj_head: @[u64],
-            adj_next: @[u64],
-            peeled: @mutable [bool],
-            bfs_queue: @mutable [u64],
-            out_degree: @mutable [u64],
-            package_count: u64,
-            head: u64,
-            tail: u64
-        )
-            requires head <= tail && tail <= package_count
-            requires package_count <= adj_head.length
-                && package_count <= peeled.length
-                && package_count <= bfs_queue.length
-                && package_count <= out_degree.length
-            requires edge_count <= edge_req_indices.length && edge_count <= adj_next.length
-            reaches none
-            terminates by package_count - head
-        {
-            transition head < tail {
-                false -> {},
-                true -> {
-                    let node: u64 = bfs_queue[head];
-                    let new_tail: u64 = match node < package_count {
-                        true -> kahn_visit_reverse(edge_count, edge_req_indices, adj_next, peeled, bfs_queue, out_degree, package_count, adj_head[node], tail),
-                        false -> tail
-                    };
-                    kahn_loop(edge_count, edge_req_indices, adj_head, adj_next, peeled, bfs_queue, out_degree, package_count, head + 1u64, new_tail)
-                }
-            }
-        }
-
-        machine find_cycle_member_indexed(
-            package_count: u64,
-            peeled: @[bool],
-            package_index: u64
-        ) -> ConstructionValidationResult
-            requires package_count <= peeled.length && package_index <= package_count
-            reaches none
-            terminates by package_count - package_index
-        {
-            transition package_index < package_count {
-                true -> {
-                    transition !peeled[package_index] {
-                        true -> ConstructionValidationResult {
-                                status: CONSTRUCT_ERR_DEPENDENCY_CYCLE,
-                                failing_index: package_index
-                            },
-                        _ -> find_cycle_member_indexed(package_count, peeled, package_index + 1u64)
-                    }
+    // Construction diagnoses unreachable input rows before cycles.
+    machine finish(
+        nodes: @[PackageVisit],
+        first_cycle: u64,
+        index: u64
+    ) -> ConstructionValidationResult
+        requires index <= nodes.length
+        reaches none
+        terminates by nodes.length - index {
+        transition index < nodes.length {
+            true ->
+                match nodes[index].mark == UNVISITED {
+                    true -> ConstructionValidationResult {
+                            status: CONSTRUCT_ERR_UNREACHABLE_PACKAGE,
+                            failing_index: index
+                        },
+                    false -> finish(nodes, first_cycle, index + 1u64)
                 },
-                _ -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
-            }
+            false ->
+                match first_cycle < nodes.length {
+                    true -> ConstructionValidationResult {
+                            status: CONSTRUCT_ERR_DEPENDENCY_CYCLE,
+                            failing_index: first_cycle
+                        },
+                    false -> ConstructionValidationResult { status: CONSTRUCT_OK, failing_index: 0u64 }
+                }
         }
     }
-}
-
-/// Indexed O(P + E) variant of `validate_package_construction_with_scratch` using
-/// caller-owned arbitrary/prime open-addressed digest slots (`digest_slots.length >= packages.length`),
-/// pre-resolved edge endpoint tables (`edge_req_indices`/`edge_tgt_indices`/`adj_next` >= `dependencies.length`),
-/// and BFS/Kahn scratch (`scratch`/`adj_head`/`bfs_queue`/`out_degree` >= `packages.length`).
-/// Clears dirty scratch on entry and produces exact error parity with `validate_package_construction_with_scratch`.
-public machine validate_package_construction_indexed(
-    root_package: @|graph|::PackageKeyDigest,
-    root_role: u8,
-    packages: @[PackageSourceRow],
-    dependencies: @[|graph|::PackageDependencyEdge],
-    string_pool: @[u8],
-    capture_entries: @[CaptureEntryRow],
-    capture_paths: @[u8],
-    scratch: @mutable [bool],
-    digest_slots: @mutable [u64],
-    edge_req_indices: @mutable [u64],
-    edge_tgt_indices: @mutable [u64],
-    adj_head: @mutable [u64],
-    adj_next: @mutable [u64],
-    bfs_queue: @mutable [u64],
-    out_degree: @mutable [u64]
-) -> ConstructionValidationResult
-    reaches none
-{
-    validate_package_construction_core(
-        root_package,
-        root_role,
-        packages,
-        dependencies,
-        string_pool,
-        capture_entries,
-        capture_paths,
-        scratch,
-        true,
-        digest_slots,
-        edge_req_indices,
-        edge_tgt_indices,
-        adj_head,
-        adj_next,
-        bfs_queue,
-        out_degree
-    )
-}
-
-/// 1:1 port of `PackageCompilationInputs::new` validation:
-/// root role, metadata ownership, snake_case names/aliases, captured/preparing roots,
-/// duplicate identities/roots, overlapping roots (with `compatible_nested_capture`),
-/// dependency edge validity, root reachability (Product + root Build edges), and DAG cycle check.
-/// Accepts a caller-owned `scratch` slice of at least `packages.length` booleans,
-/// lifting the fixed 32-package limit.
-public machine validate_package_construction_with_scratch(
-    root_package: @|graph|::PackageKeyDigest,
-    root_role: u8,
-    packages: @[PackageSourceRow],
-    dependencies: @[|graph|::PackageDependencyEdge],
-    string_pool: @[u8],
-    capture_entries: @[CaptureEntryRow],
-    capture_paths: @[u8],
-    scratch: @mutable [bool]
-) -> ConstructionValidationResult
-    reaches none
-{
-    mutable no_digest_slots: [u64; 0] = [];
-    mutable no_edge_req: [u64; 0] = [];
-    mutable no_edge_tgt: [u64; 0] = [];
-    mutable no_adj_head: [u64; 0] = [];
-    mutable no_adj_next: [u64; 0] = [];
-    mutable no_bfs_queue: [u64; 0] = [];
-    mutable no_out_degree: [u64; 0] = [];
-    validate_package_construction_core(
-        root_package,
-        root_role,
-        packages,
-        dependencies,
-        string_pool,
-        capture_entries,
-        capture_paths,
-        scratch,
-        false,
-        @mutable no_digest_slots[..],
-        @mutable no_edge_req[..],
-        @mutable no_edge_tgt[..],
-        @mutable no_adj_head[..],
-        @mutable no_adj_next[..],
-        @mutable no_bfs_queue[..],
-        @mutable no_out_degree[..]
-    )
-}
-
-/// Fixed-32 compatibility wrapper over `validate_package_construction_with_scratch`.
-public machine validate_package_construction(
-    root_package: @|graph|::PackageKeyDigest,
-    root_role: u8,
-    packages: @[PackageSourceRow],
-    dependencies: @[|graph|::PackageDependencyEdge],
-    string_pool: @[u8],
-    capture_entries: @[CaptureEntryRow],
-    capture_paths: @[u8]
-) -> ConstructionValidationResult
-    reaches none
-{
-    mutable scratch: [bool; 32];
-    validate_package_construction_with_scratch(
-        root_package,
-        root_role,
-        packages,
-        dependencies,
-        string_pool,
-        capture_entries,
-        capture_paths,
-        @mutable scratch[..]
-    )
 }
