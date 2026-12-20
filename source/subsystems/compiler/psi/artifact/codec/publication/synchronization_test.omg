@@ -1872,3 +1872,99 @@ public machine test_acyclic_sync_closure_and_callback_target_resolution()
     require_true(!|sync|::callback_target_descriptors_admitted(false, true, true, |sync|::CALLBACK_TARGET_DECLARATION));
     require_true(!|sync|::callback_target_descriptors_admitted(false, true, true, |sync|::CALLBACK_TARGET_OPAQUE));
 }
+
+public machine test_non_waiting_terminating_callback_admission()
+    satisfies SynchronizationTests::run
+    crashes? Trap {
+    // Mirrors `#24596` `linear/flow.rs::pure_callback_contract`.
+    let services: [|sync|::ServiceWaitWakeRow; 3] = [
+        |sync|::ServiceWaitWakeRow {
+            service_id: 1u64,
+            is_wait_wake: false,
+            has_wait_wake_parent: false
+        },
+        |sync|::ServiceWaitWakeRow {
+            service_id: 2u64,
+            is_wait_wake: true,
+            has_wait_wake_parent: false
+        },
+        |sync|::ServiceWaitWakeRow {
+            service_id: 3u64,
+            is_wait_wake: false,
+            has_wait_wake_parent: true
+        }
+    ];
+    let non_waiting_reach: [u64; 1] = [1u64];
+    let wait_wake_reach: [u64; 1] = [2u64];
+    let wait_wake_child_reach: [u64; 1] = [3u64];
+    let unknown_reach: [u64; 1] = [99u64];
+    let empty_reach: [u64; 0] = [];
+
+    let tokenless_with_premises: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
+        caller_holds_tokens: false,
+        envelope_suspends: false,
+        envelope_blocks: false,
+        envelope_invocations_empty: false,
+        envelope_termination_ok: true,
+        proof_may_suspend: false,
+        proof_may_block: false,
+        proof_synchronous_entries_empty: false,
+        proof_terminates: true,
+        proof_termination_premises_empty: false,
+        has_trap_crash_route: true,
+        touches_linear_sync_token: false
+    };
+    let holding_tokens_with_premises: |sync|::PureCallbackContractInput = |sync|::PureCallbackContractInput {
+        caller_holds_tokens: true,
+        envelope_suspends: false,
+        envelope_blocks: false,
+        envelope_invocations_empty: true,
+        envelope_termination_ok: true,
+        proof_may_suspend: false,
+        proof_may_block: false,
+        proof_synchronous_entries_empty: true,
+        proof_terminates: true,
+        proof_termination_premises_empty: false,
+        has_trap_crash_route: false,
+        touches_linear_sync_token: false
+    };
+
+    // Tokenless caller admits non-WaitWake reach, sync entries, Trap, and discharged premises.
+    require_true(|sync|::pure_callback_contract_admitted_non_waiting(
+        tokenless_with_premises,
+        @non_waiting_reach[..],
+        @non_waiting_reach[..],
+        @non_waiting_reach[..],
+        @services[..]
+    ));
+    // Negative twins: WaitWake service, WaitWake parent, or unknown service fails closed.
+    require_true(!|sync|::pure_callback_contract_admitted_non_waiting(
+        tokenless_with_premises,
+        @wait_wake_reach[..],
+        @empty_reach[..],
+        @empty_reach[..],
+        @services[..]
+    ));
+    require_true(!|sync|::pure_callback_contract_admitted_non_waiting(
+        tokenless_with_premises,
+        @empty_reach[..],
+        @wait_wake_child_reach[..],
+        @empty_reach[..],
+        @services[..]
+    ));
+    require_true(!|sync|::pure_callback_contract_admitted_non_waiting(
+        tokenless_with_premises,
+        @empty_reach[..],
+        @empty_reach[..],
+        @unknown_reach[..],
+        @services[..]
+    ));
+    // Caller holding live tokens still refuses non-empty termination premises.
+    require_true(!|sync|::pure_callback_contract_admitted_non_waiting(
+        holding_tokens_with_premises,
+        @empty_reach[..],
+        @empty_reach[..],
+        @empty_reach[..],
+        @services[..]
+    ));
+}
