@@ -2848,6 +2848,15 @@ fn number_global_values(
     tables: &MachineTables,
     scalar_qualifications: &terminal_psi::ScalarQualificationCatalog,
 ) {
+    // Substitution across a parking call can extend a live range into its
+    // sealed suspension frontier, even for two literals in the same block.
+    // Only number values where dominance also preserves the frontier.
+    if machine
+        .operations()
+        .any(|operation| operation.suspension_crossing.is_some())
+    {
+        return;
+    }
     let protected = protected_values(machine, tables, scalar_qualifications);
     let mut const_operands: IdTable<ValueId, Option<GvnOperand>> = tables.values.map(|_, _| None);
     for block in &machine.blocks {

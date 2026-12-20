@@ -2,7 +2,7 @@ use {omega}/language/core/concurrency/activation.omg;
 use {omega}/language/core/concurrency/task.omg;
 use {omega}/language/core/types/never.omg;
 
-machine worker(input: u32) -> u32 reaches none { input +% 1u32 }
+public machine worker(input: u32) -> u32 reaches none { input +% 1u32 }
 machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
 
 machine start<'storage>(backing: @'storage mutable [u8]) -> u32

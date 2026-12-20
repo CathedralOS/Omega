@@ -167,6 +167,23 @@ pub(crate) fn assemble(source: &ObjectPublication) -> Result<FunctionObjectSecti
     )
     .map_err(Error::ForeignCalls)?;
     let mut text_bytes = fixed_activations::resolved_text(source, &foreign_calls)?.into_owned();
+    // The resolved activation routines and switch stubs form a single
+    // object-local code range before any literal pools are appended.
+    if !source.fixed_activations().is_empty() {
+        let offset = source.object().text_section.bytes().len();
+        let size = text_bytes
+            .len()
+            .checked_sub(offset)
+            .filter(|size| *size > 0)
+            .ok_or(Error::Mismatch("fixed activation code has no extent"))?;
+        object.layout.symbols.insert(SymbolPlan {
+            name: "omega_fixed_activation_code".into(),
+            section: SymbolSection::Section(SectionKind::Text),
+            offset,
+            size,
+            kind: SymbolKind::Function,
+        });
+    }
     let private_identities =
         private_addresses::identities(&foreign_calls, &text.unresolved_image_addresses, text.psi)?;
     private_addresses::declare(&private_identities, &mut object)?;

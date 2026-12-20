@@ -143,7 +143,53 @@ pub(crate) fn validate_terminal_image(
     }
     let compiler_regions =
         CompilerRegionIndex::new(&output.executable_regions.regions, placed_region_fields);
+    let mut activation_regions = 0;
+    for namespace in namespaces(artifact) {
+        let publication = namespace.artifact.publication();
+        if !publication.fixed_activations().is_empty() {
+            let invalid = || {
+                Diagnostic::error("fixed activation code differs from its issued object range")
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+            };
+            let issued = namespace.artifact.emission_input.sections();
+            let start = publication.object().text_section.bytes().len();
+            let (handle, symbol) = issued
+                .object
+                .layout
+                .symbols
+                .iter()
+                .find(|(_, symbol)| symbol.name == "omega_fixed_activation_code")
+                .ok_or_else(invalid)?;
+            let linked = namespace.symbol(handle).map_err(|_| invalid())?;
+            let offset = namespace.text_offset(start)?;
+            let end = start.checked_add(symbol.size).ok_or_else(invalid)?;
+            if symbol.offset != start
+                || symbol.size == 0
+                || symbol.kind != native_object::SymbolKind::Function
+                || symbol.section
+                    != native_object::SymbolSection::Section(native_object::SectionKind::Text)
+                || !object.layout.symbols.is_valid(linked)
+                || compiler_regions.count_matching(
+                    native_object::object_symbol_name(object, linked),
+                    offset,
+                    symbol.size,
+                    placed_region_fields,
+                ) != 1
+                || issued.text_bytes.get(start..end).ok_or_else(invalid)?
+                    != output
+                        .final_text_bytes
+                        .get(offset..namespace.text_offset(end)?)
+                        .ok_or_else(invalid)?
+            {
+                return Err(invalid());
+            }
+            activation_regions += 1;
+        }
+    }
     let expected_region_count = artifact.functions.len()
+        + activation_regions
         + artifact
             .private_functions
             .iter()

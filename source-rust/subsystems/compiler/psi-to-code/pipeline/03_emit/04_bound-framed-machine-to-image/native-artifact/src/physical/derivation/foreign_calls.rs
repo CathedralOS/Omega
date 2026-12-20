@@ -314,10 +314,6 @@ pub(super) fn derive_normalized_foreign_child(
             let Some(home) = rejoin.record.call.result.structural_home() else {
                 return Err("normalized foreign D41 child changed its structural result custody");
             };
-            let target_vocabulary::TargetStructuralHomeLayout::Aggregate(shape) = home.layout
-            else {
-                return Err("normalized foreign D41 child changed its structural result layout");
-            };
             let placement = foreign
                 .binding
                 .boundary_entry_plan
@@ -329,6 +325,16 @@ pub(super) fn derive_normalized_foreign_child(
                 .and_then(|binding| binding.call_origins().function(occurrence.machine()))
                 .and_then(|function| function.structural_types.as_ref())
                 .ok_or("normalized foreign D41 child lost its structural declarations")?;
+            let geometry =
+                calling_conventions::terminal_layout::NativeGeometry::with_storage_inputs(
+                    retained_types,
+                    retained_types.storage_inputs(),
+                )
+                .map_err(|_| "foreign result declarations have invalid identities")?;
+            let shape = home
+                .layout
+                .checked_shape(result.structural_type, &geometry)
+                .ok_or("normalized foreign D41 child changed its structural result layout")?;
             let declared_codec =
                 TargetBoundaryResult::declared_reference_codec(result.structural_type, |id| {
                     result_geometry.declaration(id).ok()
