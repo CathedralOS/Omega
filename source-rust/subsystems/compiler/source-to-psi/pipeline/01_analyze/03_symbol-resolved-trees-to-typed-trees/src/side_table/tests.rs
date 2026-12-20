@@ -978,6 +978,29 @@ fn type_fixture(source: &str, layout_fixture: bool) -> TypedSyntaxProgram {
 }
 
 #[test]
+fn inline_implementation_members_keep_their_application() {
+    let source = r#"
+        trait Tag { machine mark(); }
+        Choice<const Index: u64> satisfies Tag { machine mark() {} }
+        data Holder<const Policy: Tag> [copy] { value: u64; }
+        machine read(item: Holder<Choice<7u64>>) -> u64 {
+            let copied: Holder<Choice<7u64>> = item;
+            copied.value
+        }
+    "#;
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.refusals());
+    let invalid = parse_resolve_and_type(&source.replace("7u64>> = item", "8u64>> = item"));
+    assert!(
+        invalid.typing_diagnostics().iter().any(|error| error
+            .message
+            .contains("these types select different implementations")),
+        "{:?}",
+        invalid.typing_diagnostics()
+    );
+}
+
+#[test]
 fn const_implementation_arguments_preserve_identity_at_destinations() {
     let source = r#"
         trait Tag<T> {}
@@ -992,6 +1015,23 @@ fn const_implementation_arguments_preserve_identity_at_destinations() {
     "#;
     let valid = parse_resolve_and_type(source);
     assert!(valid.is_ok(), "{:?}", valid.refusals());
+    // Empty implementations of the same schema carry no distinct selections.
+    let alias = parse_resolve_and_type(&source.replace("First<u32>> = item", "Second> = item"));
+    assert!(alias.is_ok(), "{:?}", alias.refusals());
+
+    // Each inline member has its own declaration even when the bodies match.
+    let source = source
+        .replace("trait Tag<T> {}", "trait Tag<T> { machine mark(); }")
+        .replace(
+            "satisfies Tag<T> {}",
+            "satisfies Tag<T> { machine mark() {} }",
+        )
+        .replace(
+            "satisfies Tag<u32> {}",
+            "satisfies Tag<u32> { machine mark() {} }",
+        );
+    let same = parse_resolve_and_type(&source);
+    assert!(same.is_ok(), "{:?}", same.refusals());
     let invalid = parse_resolve_and_type(&source.replace("First<u32>> = item", "Second> = item"));
     assert!(
         invalid.typing_diagnostics().iter().any(|error| {
@@ -2961,7 +3001,7 @@ fn unescape_prelude_string_literal(raw: &str) -> String {
 
 fn load_installed_build_prelude(repo_root: &std::path::Path) -> Vec<(String, String)> {
     let prelude_path = repo_root.join(
-        "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed_prelude.omg",
+        "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/installed_prelude.omg",
     );
     let text = std::fs::read_to_string(&prelude_path)
         .unwrap_or_else(|error| panic!("failed reading {}: {error}", prelude_path.display()));

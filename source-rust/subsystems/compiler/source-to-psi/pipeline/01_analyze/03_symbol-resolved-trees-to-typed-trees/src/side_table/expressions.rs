@@ -474,8 +474,8 @@ impl<'input> SideTableTyper<'input> {
             | TypeKind::PolicyInteger => None,
         }
     }
-
-    // Dependent integer expressions may still need preparation. A selected
+    // Compare the resulting conformance value, including the application of
+    // any machine declared by the constructor itself.
     // implementation is already a nominal identity, including its arguments.
     pub(super) fn const_arguments_compatible(&self, expected: TypeId, actual: TypeId) -> bool {
         let pool = &self.typed.type_pool;
@@ -485,11 +485,18 @@ impl<'input> SideTableTyper<'input> {
             _ if self.implementation_argument(expected) || self.implementation_argument(actual) => {
                 if expected == actual {
                     true
-                } else if let (Some(exp_id), Some(act_id)) = (
+                } else if let (Some(expected_identity), Some(actual_identity)) = (
                     self.instantiate_conformance_identity(expected),
                     self.instantiate_conformance_identity(actual),
                 ) {
-                    exp_id == act_id
+                    // The interned applications differ. An inline member is specialized
+                    // by that application, even when its declaration ordinal is the same.
+                    expected_identity == actual_identity
+                        && expected_identity.2.iter().all(|(_, member)| match member {
+                            ConformanceMemberIdentity::OwnMember(..) => false,
+                            ConformanceMemberIdentity::Selected(_)
+                            | ConformanceMemberIdentity::TraitDefault { .. } => true,
+                        })
                 } else {
                     false
                 }

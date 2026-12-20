@@ -5006,8 +5006,8 @@ fn stage05_publication_and_refusal_twins() {
         ),
         (
             "atomic_bounded_fetch",
-            "99 as +AtMost<100>",
-            "99 as +AtMost<101>",
+            "store(99 as + AtMost<100>",
+            "store(99 as + AtMost<101>",
             CheckingRefusalKind::RuleViolation,
             "exact resident type",
         ),
