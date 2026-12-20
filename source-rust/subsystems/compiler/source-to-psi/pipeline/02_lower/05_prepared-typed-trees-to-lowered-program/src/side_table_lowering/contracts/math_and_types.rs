@@ -487,6 +487,16 @@ pub(super) fn try_lower_boolean_equality_proposition(
         ExpressionNode::Boolean(value) => Some(*value),
         _ => None,
     };
+    // A call can return a scalar. Typed non-Boolean operands belong to scalar equality.
+    if [left, right].into_iter().any(|operand| {
+        matches!(
+            context.syntax.expressions.expression(operand),
+            ExpressionNode::Call(_)
+        ) && infer_operand_scalar_hint(context, scope, operand)
+            .is_some_and(|scalar| scalar != ScalarType::Boolean)
+    }) {
+        return Ok(None);
+    }
     let left_is_prop = is_proposition_like_expr(context, left);
     let right_is_prop = is_proposition_like_expr(context, right);
     let left_is_bool = !left_is_prop
