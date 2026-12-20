@@ -12969,6 +12969,23 @@ fn attach_static_callback_conformance_questions(
             if !state_sig.contracts.is_empty() {
                 continue;
             }
+            // A direct call elsewhere can specialize the same visitor with
+            // different premises. Other binders retain the full check.
+            let selected =
+                context
+                    .prepared
+                    .record_visitors
+                    .iter()
+                    .filter_map(|&(visit, visitor)| {
+                        (visit == spec_id
+                            && context
+                                .prepared
+                                .specialization(visitor)?
+                                .declaration_symbol_id
+                                == poly_sym)
+                            .then_some(visitor)
+                    });
+            let has_selection = selected.clone().next().is_some();
             for target_plan in &context.machine_plans {
                 if target_plan.state_index != 0 {
                     continue;
@@ -12977,7 +12994,12 @@ fn attach_static_callback_conformance_questions(
                     .spec_id
                     .and_then(|sid| context.prepared.specialization(sid))
                     .is_some_and(|entry| entry.declaration_symbol_id == poly_sym);
-                if !matches_sym {
+                if !matches_sym
+                    || (has_selection
+                        && !selected
+                            .clone()
+                            .any(|visitor| Some(visitor) == target_plan.spec_id))
+                {
                     continue;
                 }
                 let callee = target_plan.machine_id;

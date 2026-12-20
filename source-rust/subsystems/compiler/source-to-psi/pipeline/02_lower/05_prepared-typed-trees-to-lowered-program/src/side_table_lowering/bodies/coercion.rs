@@ -1295,6 +1295,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             && let Some(result @ ValueType::Record(target, after, _)) = argument.result
             && carrier == target
             && before.domains != after.domains
+            && after.domains.is_subset_of(&before.domains)
             && matches!(
                 self.context.syntax.expressions.expression(handle),
                 ExpressionNode::Cast(_)

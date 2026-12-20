@@ -1061,7 +1061,7 @@ pub(super) fn close_specializations(
                         }
                         continue;
                     }
-                    if callee_machine.is_some() {
+                    let visitors = if callee_machine.is_some() {
                         seed_reflection_visitor_specializations(
                             inputs.with_index(index),
                             callee_symbol_id,
@@ -1070,8 +1070,10 @@ pub(super) fn close_specializations(
                             explicit_static_args,
                             prepared,
                             worklist,
-                        );
-                    }
+                        )
+                    } else {
+                        Vec::new()
+                    };
                     if matches!(
                         callee_template.body_source,
                         MachineBodySource::ConformanceMember { .. }
@@ -1523,6 +1525,14 @@ pub(super) fn close_specializations(
                                 },
                             );
                         }
+                    }
+                    if !visitors.is_empty()
+                        && let Some(PreparedCallTarget::Machine { spec_id }) =
+                            prepared.closed_call_target(caller_spec, local_index)
+                    {
+                        prepared
+                            .record_visitors
+                            .extend(visitors.into_iter().map(|visitor| (spec_id, visitor)));
                     }
                 } else if let Some(binding) = prepared
                     .provider_binding(callee_symbol_id, Some(caller_spec))
