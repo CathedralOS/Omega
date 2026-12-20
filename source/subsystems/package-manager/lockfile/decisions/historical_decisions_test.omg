@@ -680,3 +680,36 @@ public machine test_historical_decisions_in_slice_40_rows_and_full_u64_decimal()
     let ovf_u64: |hd|::DecimalParseOutcome = |ep|::decisions_parse_canonical_decimal_slice("18446744073709551616");
     assert_true(ovf_u64.status == |hd|::ERR_INVALID_FRAMING);
 }
+
+public machine test_decisions_recovery_buffer_atomicity()
+    satisfies HistoricalDecisionsTests::run
+    crashes? Trap {
+    let src: [u8; 32] = fill_digest(0x11u8);
+    let sentinel_digest: [u8; 32] = fill_digest(0xEEu8);
+    let limits: |hd|::PolicyLimits = |hd|::PolicyLimits { maximum_bytes: 4096u64, maximum_decisions: 16u64 };
+
+    mutable out: [|tc|::CanonicalDecisionRecord; 4] = zero_value::<[|tc|::CanonicalDecisionRecord; 4]>();
+    out[0u64] = |tc|::CanonicalDecisionRecord {
+        subject_kind: |hd|::SUBJ_ROW,
+        digest: sentinel_digest,
+        disposition: |hd|::DISP_REJECT
+    };
+
+    // Row 0 valid, row 1 out of order -> ERR_NON_CANONICAL_DECISIONS without mutating out[0].
+    let bad_order: @[u8] = "omega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 3333333333333333333333333333333333333333333333333333333333333333\ndecisions 2\ndecision row bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb accept\ndecision root-role accept\nend\n";
+    let res_order: |tc|::DecisionsTextRecoveryResult = |tc|::recover_decisions_text(bad_order, @src, limits, 4096u64, @mutable out[..]);
+    assert_true(res_order.status == |hd|::ERR_NON_CANONICAL_DECISIONS && res_order.decision_count == 0u64);
+    assert_true(out[0u64].subject_kind == |hd|::SUBJ_ROW && out[0u64].disposition == |hd|::DISP_REJECT && |tc|::digests_equal(
+        @out[0u64].digest,
+        @sentinel_digest
+    ));
+
+    // Row 0 valid, trailing bytes after end\n -> ERR_INVALID_FRAMING without mutating out[0].
+    let bad_trailer: @[u8] = "omega-policy-decisions 2\nsource 1111111111111111111111111111111111111111111111111111111111111111\nbaseline none\ncomparison 3333333333333333333333333333333333333333333333333333333333333333\ndecisions 1\ndecision root-role accept\nend\nextra\n";
+    let res_trailer: |tc|::DecisionsTextRecoveryResult = |tc|::recover_decisions_text(bad_trailer, @src, limits, 4096u64, @mutable out[..]);
+    assert_true(res_trailer.status == |hd|::ERR_INVALID_FRAMING && res_trailer.decision_count == 0u64);
+    assert_true(out[0u64].subject_kind == |hd|::SUBJ_ROW && out[0u64].disposition == |hd|::DISP_REJECT && |tc|::digests_equal(
+        @out[0u64].digest,
+        @sentinel_digest
+    ));
+}

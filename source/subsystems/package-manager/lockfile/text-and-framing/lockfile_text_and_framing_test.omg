@@ -1171,3 +1171,101 @@ public machine test_unbounded_slice_framed_writer_and_reader_512()
     // Negative twin: legacy reader_finish rejects >256 total_len while reader_finish_slice accepts it
     assert_true(|tf|::reader_finish(r) == |tf|::ERR_TRAILING_BYTES);
 }
+
+public machine test_acceptance_wire_encode_and_recover_atomicity()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap {
+    let pool: @[u8] = "callable body\nsecond body\nno_newline";
+    mutable k1: [u8; 32] = zero_value::<[u8; 32]>();
+    mutable k2: [u8; 32] = zero_value::<[u8; 32]>();
+    k1[31u64] = 1u8;
+    k2[31u64] = 2u8;
+    let valid_rows: [|aw|::CanonicalAcceptanceRow; 2] = [
+        |aw|::CanonicalAcceptanceRow {
+            kind: |aw|::ROW_KIND_CALLABLE,
+            key: k1,
+            meaning_offset: 0u64,
+            meaning_length: 14u64
+        },
+        |aw|::CanonicalAcceptanceRow {
+            kind: |aw|::ROW_KIND_CALLABLE,
+            key: k2,
+            meaning_offset: 14u64,
+            meaning_length: 12u64
+        }
+    ];
+
+    mutable full_out: [u8; 512] = zero_value::<[u8; 512]>();
+    let enc_full: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(@valid_rows[..], 2u64, pool, 512u64, @mutable full_out[..]);
+    let enc_len: u64 = enc_full.written;
+    assert_true(enc_full.status == |lab|::TEXT_OK);
+    transition enc_len > 20u64 && enc_len <= full_out.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // 1. Encode into 1-byte-short buffer preserves sentinels; exact-fit succeeds.
+            mutable short_buf: [u8; 512] = zero_value::<[u8; 512]>();
+            short_buf[0u64] = 0xA5u8;
+            short_buf[enc_len - 2u64] = 0x5Au8;
+            let enc_short: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
+                @valid_rows[..],
+                2u64,
+                pool,
+                512u64,
+                @mutable short_buf[0u64..enc_len - 1u64]
+            );
+            assert_true(enc_short.status == |lab|::ERR_INVALID_FRAMING && enc_short.written == 0u64);
+            assert_true(short_buf[0u64] == 0xA5u8 && short_buf[enc_len - 2u64] == 0x5Au8);
+
+            // Encode with max_bytes 1 byte short preserves sentinels.
+            let enc_lim: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(@valid_rows[..], 2u64, pool, enc_len - 1u64, @mutable short_buf[..]);
+            assert_true(enc_lim.status == |lab|::ERR_INVALID_FRAMING && enc_lim.written == 0u64);
+            assert_true(short_buf[0u64] == 0xA5u8 && short_buf[enc_len - 2u64] == 0x5Au8);
+
+            // Encode with invalid second row (missing trailing LF) preserves sentinels.
+            let bad_second: [|aw|::CanonicalAcceptanceRow; 2] = [
+                valid_rows[0u64],
+                |aw|::CanonicalAcceptanceRow {
+                    kind: |aw|::ROW_KIND_CALLABLE,
+                    key: k2,
+                    meaning_offset: 26u64,
+                    meaning_length: 10u64
+                }
+            ];
+            let enc_bad: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(@bad_second[..], 2u64, pool, 512u64, @mutable short_buf[..]);
+            assert_true(enc_bad.status == |lab|::ERR_INVALID_FRAMING && enc_bad.written == 0u64);
+            assert_true(short_buf[0u64] == 0xA5u8 && short_buf[enc_len - 2u64] == 0x5Au8);
+
+            // Exact-fit encode succeeds.
+            let enc_exact: |aw|::AcceptanceEncodeResult = |aw|::encode_acceptance_section(
+                @valid_rows[..],
+                2u64,
+                pool,
+                enc_len,
+                @mutable short_buf[0u64..enc_len]
+            );
+            assert_true(enc_exact.status == |lab|::TEXT_OK && enc_exact.written == enc_len);
+
+            // 2. Recover with tampered trailer after valid rows preserves rows_out[0] sentinel.
+            mutable bad_doc: [u8; 512] = full_out;
+            bad_doc[enc_len - 2u64] = 88u8;
+            mutable sentinel_key: [u8; 32] = zero_value::<[u8; 32]>();
+            sentinel_key[0u64] = 0xEEu8;
+            mutable rows_out: [|aw|::CanonicalAcceptanceRow; 2] = zero_value::<[|aw|::CanonicalAcceptanceRow; 2]>();
+            rows_out[0u64] = |aw|::CanonicalAcceptanceRow {
+                kind: |aw|::ROW_KIND_DOMAIN_ISSUANCE,
+                key: sentinel_key,
+                meaning_offset: 99u64,
+                meaning_length: 7u64
+            };
+            let rec_bad: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(@bad_doc[0u64..enc_len], 8u64, 4096u64, @mutable rows_out[..]);
+            assert_true(rec_bad.status == |lab|::ERR_INVALID_FRAMING && rec_bad.row_count == 0u64);
+            assert_true(rows_out[0u64].kind == |aw|::ROW_KIND_DOMAIN_ISSUANCE && rows_out[0u64].key[0u64] == 0xEEu8 && rows_out[0u64].meaning_offset == 99u64);
+
+            // Valid recovery succeeds and populates both rows.
+            let rec_ok: |aw|::AcceptanceWireRecoveryResult = |aw|::recover_acceptance_section(@full_out[0u64..enc_len], 8u64, 4096u64, @mutable rows_out[..]);
+            assert_true(rec_ok.status == |lab|::TEXT_OK && rec_ok.row_count == 2u64 && rows_out[0u64].key[31u64] == 1u8 && rows_out[1u64].key[31u64] == 2u8);
+        }
+    }
+}
