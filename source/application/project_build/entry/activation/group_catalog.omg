@@ -37,7 +37,6 @@ public machine prepare(
             mutable sizes: [u64; 512];
             let rows: @[|tickets|::GroupTag] = @registrations.tags.rows[..tags];
             transition {
-                base > output.text.length || bytes > output.text.length - base -> false,
                 !count_tags(rows, @mutable sizes[..count], 0) -> false,
                 !index_groups(registrations, @sizes[..count], operands.length, @mutable output.groups[..count], 0, 0) -> false,
                 !index_tags(rows, base, bytes, @mutable output.groups[..count], @mutable output.tags[..tags], 0) -> false,
@@ -129,26 +128,28 @@ machine requirement(
             let end: u64 = start + (names.lengths[slot] as u64);
             transition start >= end || end >(names.byte_len as u64) || end > names.bytes.length {
                 true -> |selection|::Text { .. },
-                false -> components(@names.bytes[..end], start, start, start)
+                false -> components(@names.bytes[..], end, start, start, start)
             }
         }
     }
 
     machine components(
         path: @[u8],
+        end: u64,
         previous: u64,
         current: u64,
         i: u64
     ) -> |selection|::Text
-        requires i <= path.length
-        terminates by path.length - i
+        requires i <= end && end <= path.length
+        terminates by end - i
     {
         transition {
-            i == path.length && previous < current && current < i -> |selection|::Text { start: previous, end: i },
-            i == path.length -> |selection|::Text { .. },
-            path[i] != 58 -> components(path, previous, current, i + 1),
-            i == current || path.length - i < 2 || path[i + 1] != 58 -> |selection|::Text { .. },
-            _ -> components(path, current, i + 2, i + 2)
+            i == end && previous < current && current < i -> |selection|::Text { start: previous, end: i },
+            i == end -> |selection|::Text { .. },
+            path[i] != 58 -> components(path, end, previous, current, i + 1),
+            i == current || i + 1 >= end || i + 1 >= path.length -> |selection|::Text { .. },
+            path[i + 1] != 58 -> |selection|::Text { .. },
+            _ -> components(path, end, current, i + 2, i + 2)
         }
     }
 }

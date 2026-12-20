@@ -34,15 +34,16 @@ public machine plan(
             let text: @[u8] = @catalog.text[..catalog.used];
             let groups: @[|selection|::Group] = @catalog.groups[..count];
             let tags: @[|selection|::Text] = @catalog.tags[..catalog.tag_count];
-            transition |selection|::select_all(text, groups, tags, @request.selectors[..operands], selected) {
+            let selectors: @[|selection|::Selector] = @request.selectors[..operands];
+            transition |selection|::select_all(text, groups, tags, selectors, selected) {
                 |selection|::Selection::Selected -> Outcome::Ready,
                 |selection|::Selection::Skipped -> Outcome::Empty,
                 |selection|::Selection::InvalidRegistration -> invalid(),
                 |selection|::Selection::Unknown { operand } -> {
-                    transition operand < operands {
+                    transition operand < selectors.length {
                         false -> invalid(),
                         true -> {
-                            |diagnostic|::unknown(text, request.selectors[operand], groups, tags);
+                            |diagnostic|::report(text, selectors, groups, tags, operand);
                             Outcome::Failed
                         }
                     }
@@ -60,8 +61,8 @@ public machine report_unregistered(
 {
     let groups: [|selection|::Group; 0] = [];
     let tags: [|selection|::Text; 0] = [];
-    match request.count > 0 && request.used <= request.text.length {
-        true -> |diagnostic|::unknown(@request.text[..request.used], request.selectors[0], @groups[..], @tags[..]),
+    match request.count > 0 && request.count <= request.selectors.length && request.used <= request.text.length {
+        true -> |diagnostic|::report(@request.text[..request.used], @request.selectors[..request.count], @groups[..], @tags[..], 0),
         false -> {}
     }
 }

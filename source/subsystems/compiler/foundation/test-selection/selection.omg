@@ -215,6 +215,17 @@ public machine select_group(
     }
 }
 
+// Diagnostic renderers can check a single operand against the same roster
+// used for scheduling, even when an earlier operand was already refused.
+public machine is_registered(
+    text: @[u8],
+    groups: @[Group],
+    tags: @[Text],
+    selector: Selector
+) -> bool {
+    registered(text, groups, tags, selector, 0)
+}
+
 machine first_unknown(
     text: @[u8],
     groups: @[Group],
@@ -229,7 +240,7 @@ machine first_unknown(
 {
     transition {
         i >= selectors.length -> i,
-        !registered(text, groups, tags, selectors[i], 0) -> i,
+        !is_registered(text, groups, tags, selectors[i]) -> i,
         _ -> first_unknown(text, groups, tags, selectors, i + 1)
     }
 }

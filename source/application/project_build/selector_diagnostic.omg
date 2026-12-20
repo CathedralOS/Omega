@@ -4,7 +4,33 @@ use {compiler_foundation}/test-selection/selection.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
 
-public machine unknown(
+public machine report(
+    text: @[u8],
+    selectors: @[|selection|::Selector],
+    groups: @[|selection|::Group],
+    tags: @[|selection|::Text],
+    operand: u64
+)
+    reaches |process|::StandardError
+    requires operand <=
+    selectors.length
+    terminates by
+    selectors.length - operand
+{
+    transition operand < selectors.length {
+        false -> {},
+        true -> {
+            let selector: |selection|::Selector = selectors[operand];
+            match |selection|::is_registered(text, groups, tags, selector) {
+                true -> {},
+                false -> unknown(text, selector, groups, tags)
+            };
+            report(text, selectors, groups, tags, operand + 1)
+        }
+    }
+}
+
+machine unknown(
     text: @[u8],
     selector: |selection|::Selector,
     groups: @[|selection|::Group],
