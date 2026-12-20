@@ -357,4 +357,69 @@ public machine test_check_execution_components_wasm_and_error_precedence()
     let targets: [u64; 1] = [10u64];
     let bad_mask_snp: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(bad_mask_req, @targets[..], 1u64, @mutable rows[..]);
     require_true(bad_mask_snp.status == |sv|::ERR_UNKNOWN_VALIDATOR && bad_mask_snp.unavailable_validator == |sv|::VALIDATOR_INVALID);
+
+    // 7. Undersized out_rows fails atomically with ERR_CAPACITY, row_count == 0, and zero mutations.
+    let sentinel: |sv|::StageValidationRow = |sv|::StageValidationRow {
+        validator: |sv|::VALIDATOR_INVALID,
+        stage: |sv|::STAGE_INVALID,
+        has_target: true,
+        target_id: 999u64,
+        result: |sv|::RESULT_FAILED,
+        failure_kind: |sv|::FAIL_INVALID_INPUT,
+        inapplicable_reason: |sv|::INAPPLICABLE_NONE,
+        failing_component_index: 77u64
+    };
+    mutable cap_rows: [|sv|::StageValidationRow; 5] = [sentinel, sentinel, sentinel, sentinel, sentinel];
+    let two_targets: [u64; 2] = [10u64, 20u64];
+
+    let snp_portable_cap: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(every_only, @two_targets[..], 0u64, @mutable cap_rows[0u64..2u64]);
+    require_true(snp_portable_cap.status == |sv|::ERR_CAPACITY && snp_portable_cap.row_count == 0u64);
+    require_true(cap_rows[0].target_id == 999u64 && cap_rows[1].target_id == 999u64);
+
+    let snp_multi_cap: |sv|::StagesNotProducedOutcome = |sv|::stages_not_produced(every_only, @two_targets[..], 2u64, @mutable cap_rows[..]);
+    require_true(snp_multi_cap.status == |sv|::ERR_CAPACITY && snp_multi_cap.row_count == 0u64);
+    require_true(cap_rows[0].target_id == 999u64 && cap_rows[4].target_id == 999u64);
+
+    let check_every_cap: |sv|::CheckRequestOutcome = |sv|::check_request(
+        every_only,
+        11u64,
+        |sv|::ARTIFACT_DIRECT,
+        false,
+        true,
+        true,
+        @comps_ok[..],
+        2u64,
+        @mutable cap_rows[0u64..2u64]
+    );
+    require_true(check_every_cap.status == |sv|::ERR_CAPACITY && check_every_cap.row_count == 0u64 && check_every_cap.failed_count == 0u64);
+    require_true(cap_rows[0].target_id == 999u64 && cap_rows[1].target_id == 999u64);
+
+    let named_two: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 5u8, every: false };
+    let check_two_cap: |sv|::CheckRequestOutcome = |sv|::check_request(
+        named_two,
+        12u64,
+        |sv|::ARTIFACT_DIRECT,
+        true,
+        true,
+        true,
+        @comps_ok[..],
+        2u64,
+        @mutable cap_rows[0u64..1u64]
+    );
+    require_true(check_two_cap.status == |sv|::ERR_CAPACITY && check_two_cap.row_count == 0u64 && check_two_cap.failed_count == 0u64);
+    require_true(cap_rows[0].target_id == 999u64);
+
+    let check_two_ok: |sv|::CheckRequestOutcome = |sv|::check_request(
+        named_two,
+        12u64,
+        |sv|::ARTIFACT_DIRECT,
+        true,
+        true,
+        true,
+        @comps_ok[..],
+        2u64,
+        @mutable cap_rows[0u64..2u64]
+    );
+    require_true(check_two_ok.status == |sv|::ERR_NONE && check_two_ok.row_count == 2u64 && check_two_ok.failed_count == 0u64);
+    require_true(cap_rows[0].validator == |sv|::VALIDATOR_TARGET_OPERATION_CORRESPONDENCE && cap_rows[1].validator == |sv|::VALIDATOR_FACT_TRANSPORT_ACCOUNTING);
 }
