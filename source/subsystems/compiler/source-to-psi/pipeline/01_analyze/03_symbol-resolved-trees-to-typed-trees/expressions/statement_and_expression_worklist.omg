@@ -693,7 +693,7 @@ machine drain_expr_worklist(
                     },
                     |local_ty|::LT_ERR_REPEATED_BINDER ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, decl_status as u32),
-                    _ -> {}
+                    _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0u64, 0u64, local_sym, decl_status as u32)
                 };
             }
         }

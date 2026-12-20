@@ -492,7 +492,12 @@ public machine verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
     let slot_path_valid: bool = match slot_path {
         |read_slot|::SlotReadPath::Unavailable -> false,
         |read_slot|::SlotReadPath::UnknownContents -> false,
-        _ -> true
+        |read_slot|::SlotReadPath::ArrivalBacking -> true,
+        |read_slot|::SlotReadPath::ReferentCarrier -> true,
+        |read_slot|::SlotReadPath::ExactSlot -> true,
+        |read_slot|::SlotReadPath::ReferentContents -> true,
+        |read_slot|::SlotReadPath::AccessPrefix -> true,
+        |read_slot|::SlotReadPath::RootProjection -> true
     };
     let expansion_accepted: bool = expand_storage_equations_loop(expansion_equations, expansion_entries_scratch, 0u64, 0u64);
     let dedup_summary: |storage_expand|::StorageAlternativesSummary = |storage_expand|::dedup_storage_alternatives(
@@ -507,7 +512,9 @@ public machine verify_dataflow_storage_transfer_cases_and_lifetimes_slices(
     );
     let flow_location_resolved: bool = match flow_location {
         |storage_expand|::FlowLocation::Unavailable -> false,
-        _ -> true
+        |storage_expand|::FlowLocation::CanonicalPacket -> true,
+        |storage_expand|::FlowLocation::Resolved -> true,
+        |storage_expand|::FlowLocation::Original -> true
     };
     let stage5_ok: bool = slot_path_valid && expansion_accepted && flow_location_resolved;
 
