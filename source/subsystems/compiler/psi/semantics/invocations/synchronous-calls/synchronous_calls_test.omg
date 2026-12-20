@@ -330,4 +330,12 @@ public machine test_installed_bounds_and_condition_demand()
     let a4: u64 = |sc|::include_condition_subject(@rows[..], |sc|::SUBJ_APPLICATION, 7u64, false, @mutable visited[..]);
     require_true(a3 == 512u64);
     require_true(a4 == 0u64);
+
+    // Step-worker override (`#24423`) takes precedence over entry bridge and bindings.
+    let step_workers: [|sc|::BoundaryBinding; 1] = [|sc|::BoundaryBinding { boundary: 5u64, machine: 99u64 }];
+    let fallback_bindings: [|sc|::BoundaryBinding; 1] = [|sc|::BoundaryBinding { boundary: 5u64, machine: 12u64 }];
+    let hit: |sc|::LookupU64 = |sc|::lookup_boundary_callee_with_step_workers(@step_workers[..], true, 5u64, 42u64, @fallback_bindings[..], 5u64);
+    let miss: |sc|::LookupU64 = |sc|::lookup_boundary_callee_with_step_workers(@step_workers[..], true, 7u64, 42u64, @fallback_bindings[..], 7u64);
+    require_true(hit.found && hit.value == 99u64);
+    require_true(miss.found && miss.value == 42u64);
 }

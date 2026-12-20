@@ -245,6 +245,24 @@ public machine lookup_boundary_callee(
     }
 }
 
+// Mirrors `synchronous_calls.rs::SynchronousCallGraph::boundary_callee` (`#24423`):
+// checks `step_worker` bindings first so prepared steps inherit the selected
+// worker's synchronous entry requirements before falling back to entry bridges.
+public machine lookup_boundary_callee_with_step_workers(
+    step_workers: @[BoundaryBinding],
+    has_bridge: bool,
+    bridge_boundary: u64,
+    bridge_machine: u64,
+    bindings: @[BoundaryBinding],
+    boundary: u64
+) -> LookupU64 {
+    let worker_lookup: LookupU64 = bsearch_binding(step_workers, boundary, 0u64, step_workers.length);
+    match worker_lookup.found {
+        true -> worker_lookup,
+        false -> lookup_boundary_callee(has_bridge, bridge_boundary, bridge_machine, bindings, boundary)
+    }
+}
+
 data PushEdgesResult [copy] {
     ok: bool;
     pending_len: u64;

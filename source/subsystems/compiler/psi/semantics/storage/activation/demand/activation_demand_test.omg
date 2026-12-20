@@ -416,3 +416,83 @@ public machine test_unbounded_4200_machines_caller_demand_and_heapsort()
         }
     }
 }
+
+public machine test_local_provider_boundary_frame_demand()
+    satisfies ActivationDemandTests::run
+    crashes? Trap {
+    let machines: [|ad|::FrameMachineRow; 3] = [
+        |ad|::FrameMachineRow {
+            has_declaration: true,
+            frame_identity: 10u64,
+            call_start: 0u64,
+            call_len: 1u64,
+            crossing_start: 0u64,
+            crossing_len: 0u64
+        },
+        |ad|::FrameMachineRow {
+            has_declaration: true,
+            frame_identity: 20u64,
+            call_start: 1u64,
+            call_len: 0u64,
+            crossing_start: 0u64,
+            crossing_len: 0u64
+        },
+        |ad|::FrameMachineRow {
+            has_declaration: true,
+            frame_identity: 30u64,
+            call_start: 1u64,
+            call_len: 1u64,
+            crossing_start: 0u64,
+            crossing_len: 0u64
+        }
+    ];
+    let calls: [|ad|::FrameCallRow; 2] = [
+        |ad|::FrameCallRow {
+            kind: |ad|::CALL_LOCAL_PROVIDER_BOUNDARY,
+            target_or_contract: 77u64
+        },
+        |ad|::FrameCallRow {
+            kind: |ad|::CALL_LOCAL_PROVIDER_BOUNDARY,
+            target_or_contract: 88u64
+        }
+    ];
+    let descs: [|ad|::CallableDescRow; 1] = [|ad|::CallableDescRow { contract: 77u64, machine: 1u64 }];
+    let crossings: [|ad|::CrossingRow; 0] = [];
+    mutable seen: [bool; 3] = [false, false, false];
+    mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable children: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable out_frames: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable out_crossings: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Selected non-suspending local provider body (boundary 77 -> machine 1) is included in demand.
+    let ok_res: |ad|::DemandResult = |ad|::project_caller_demand(
+        @machines[..],
+        @calls[..],
+        @descs[..],
+        @crossings[..],
+        0u64,
+        @mutable seen[..],
+        @mutable queue[..],
+        @mutable children[..],
+        @mutable out_frames[..],
+        @mutable out_crossings[..],
+        16u64
+    );
+    require_true(ok_res.status == |ad|::DEMAND_OK && ok_res.frame_count == 2u64 && out_frames[0u64] == 10u64 && out_frames[1u64] == 20u64);
+
+    // Local provider boundary with no selected non-suspending body (88) fails closed.
+    let err_res: |ad|::DemandResult = |ad|::project_caller_demand(
+        @machines[..],
+        @calls[..],
+        @descs[..],
+        @crossings[..],
+        2u64,
+        @mutable seen[..],
+        @mutable queue[..],
+        @mutable children[..],
+        @mutable out_frames[..],
+        @mutable out_crossings[..],
+        16u64
+    );
+    require_true(err_res.status == |ad|::DEMAND_ERR_FOREIGN_BOUNDARY);
+}
