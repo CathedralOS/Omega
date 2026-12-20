@@ -159,7 +159,12 @@ public machine copy_cells_to(
 ) -> u8 {
     transition (dst.length != len || start > |st|::U64_MAX_VALUE - len || start + len > cells.length) {
         true -> |st|::BS_ERR_MALFORMED,
-        false -> copy_cells_loop(cells, start, dst, len, 0u64)
+        false -> {
+            transition (!validate_cells_window(cells, start, start + len)) {
+                true -> |st|::BS_ERR_MALFORMED,
+                false -> copy_cells_loop(cells, start, dst, len, 0u64)
+            }
+        }
     }
 }
 

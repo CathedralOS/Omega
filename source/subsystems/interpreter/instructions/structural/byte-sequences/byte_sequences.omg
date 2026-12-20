@@ -225,7 +225,7 @@ public machine view_replace_byte(
                             let storage_index: u64 = view.window_start + byte_index;
                             transition (view.ref_count == 1u64) {
                                 true -> {
-                                    transition (storage_index >= backing_buf.length) {
+                                    transition (storage_index >= backing_buf.length || view.window_end > backing_buf.length) {
                                         true -> ReplaceByteResult {
                                                 status: |st|::BS_ERR_BOUNDS,
                                                 copied_on_write: false,
