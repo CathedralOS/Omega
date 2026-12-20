@@ -577,7 +577,7 @@ machine build_option(
     options: @mutable |compile|::BuildOptions
 ) -> BuildStep {
     transition {
-        |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "-h") -> set_build_switch(@mutable options.help, token.length),
+        |tokens|::bytes_equal(token, "--help") -> set_build_switch(@mutable options.help, token.length),
         |tokens|::bytes_equal(token, "--offline") -> set_build_switch(@mutable options.offline, token.length),
         |tokens|::bytes_equal(token, "--check") -> set_build_switch(@mutable options.check_only, token.length),
         |tokens|::bytes_equal(token, "--floor-only") -> set_build_switch(@mutable options.floor_only, token.length),

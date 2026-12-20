@@ -42,8 +42,7 @@ machine parse_file(
                     transition {
                         literal -> finish_parse(args, true, |request|::Invocation::ParseSource { length: length }),
                         |tokens|::bytes_equal(token, "--") -> parse_file(args, output, true),
-                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") ->
-                            finish_parse(args, false, |request|::Invocation::ParseHelp),
+                        |tokens|::bytes_equal(token, "--help") -> finish_parse(args, false, |request|::Invocation::ParseHelp),
                         length > 0 && token[0] == 45 -> |request|::Invocation::ParseUsage,
                         _ -> finish_parse(args, false, |request|::Invocation::ParseSource { length: length })
                     }

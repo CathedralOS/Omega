@@ -81,7 +81,7 @@ machine parse_rewrite_loop(
                             state.literal = true;
                             parse_rewrite_loop(args, output, state)
                         },
-                        !state.literal && (|tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help")) -> |request|::Invocation::RewriteHelp,
+                        !state.literal && |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::RewriteHelp,
                         !state.literal && |tokens|::bytes_equal(token, "--check") -> {
                             match state.check {
                                 true -> |request|::Invocation::RewriteUsage,

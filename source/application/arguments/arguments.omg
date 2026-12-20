@@ -61,9 +61,8 @@ public machine parse(
                         |tokens|::bytes_equal(token, "source") -> |source|::source_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "psi") -> |inspect|::psi_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "run") -> |run|::parse_run(@mutable args, output, inputs),
-                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") || |tokens|::bytes_equal(token, "help") ->
-                            |request|::Invocation::Help,
-                        |tokens|::bytes_equal(token, "--version") || |tokens|::bytes_equal(token, "-V") -> parse_version(@mutable args, output),
+                        |tokens|::bytes_equal(token, "--help") -> |request|::Invocation::Help,
+                        |tokens|::bytes_equal(token, "--version") -> parse_version(@mutable args, output),
                         // Let the bare compile parser own flag recognition and file paths.
                         args.index > 0 -> {
                             args.index = args.index - 1;
