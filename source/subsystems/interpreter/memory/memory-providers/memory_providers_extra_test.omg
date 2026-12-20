@@ -2915,3 +2915,416 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
     );
     assert_true(retire_outcome.status == |run_ops|::RUN_OK && !retire_outcome.cleaned_binding.has_resident && residents[10u64].kind == |run_ops|::RUN_RESIDENT_EMPTY);
 }
+
+public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
+    satisfies InterpreterMemoryProvidersExtraTests::run
+    crashes? Trap {
+    // 1. flat_spans_swap_remove fails closed atomically on malformed removed or surviving spans.
+    let live_segment_a: |resident|::PathSegment = |resident|::PathSegment { kind: 1u8, identity: 11u64 };
+    let live_segment_b: |resident|::PathSegment = |resident|::PathSegment { kind: 1u8, identity: 22u64 };
+    mutable segments: [|resident|::PathSegment; 260];
+    mutable scratch: [|resident|::PathSegment; 260];
+    segments[10u64] = live_segment_a;
+    segments[11u64] = live_segment_b;
+
+    mutable spans: [|resident|::SegmentSpan; 4] = [
+        |resident|::SegmentSpan { start: 10u64, len: 2u64 },
+        |resident|::SegmentSpan { start: 20u64, len: 2u64 },
+        |resident|::SegmentSpan { start: 258u64, len: 5u64 },
+        |resident|::SegmentSpan { start: 0u64, len: 0u64 }
+    ];
+    let bad_state: |resident|::FlatSegmentSpansState = |resident|::FlatSegmentSpansState { span_count: 3u64, segment_count: 259u64 };
+
+    // Removing an out-of-bounds span leaves spans untouched.
+    let bad_removed: |resident|::FlatSpanMutationResult = |resident|::flat_spans_swap_remove(
+        bad_state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @mutable scratch[..],
+        2u64
+    );
+    assert_true(bad_removed.status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(bad_removed.state.span_count == 3u64 && bad_removed.state.segment_count == 259u64);
+    assert_true(spans[2u64].start == 258u64 && spans[2u64].len == 5u64);
+
+    // Removing a valid interior span when another surviving span is out of bounds during compaction
+    // must fail atomically without mutating spans or truncating segments.
+    let bad_surviving: |resident|::FlatSpanMutationResult = |resident|::flat_spans_swap_remove(
+        bad_state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @mutable scratch[..],
+        1u64
+    );
+    assert_true(bad_surviving.status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(bad_surviving.state.span_count == 3u64 && bad_surviving.state.segment_count == 259u64);
+    assert_true(spans[0u64].start == 10u64 && spans[1u64].start == 20u64 && spans[2u64].start == 258u64);
+    assert_true(segments[10u64].identity == 11u64 && segments[11u64].identity == 22u64);
+
+    // Fixing the malformed surviving span allows compaction to succeed and preserve surviving segments.
+    spans[2u64] = |resident|::SegmentSpan { start: 250u64, len: 1u64 };
+    segments[250u64] = |resident|::PathSegment { kind: 2u8, identity: 33u64 };
+    let good_compact: |resident|::FlatSpanMutationResult = |resident|::flat_spans_swap_remove(
+        bad_state,
+        @mutable spans[..],
+        @mutable segments[..],
+        @mutable scratch[..],
+        1u64
+    );
+    assert_true(good_compact.status == |resident|::RESIDENT_OK);
+    assert_true(good_compact.state.span_count == 2u64 && good_compact.state.segment_count == 3u64);
+    assert_true(spans[0u64].start == 0u64 && spans[0u64].len == 2u64 && spans[1u64].start == 2u64 && spans[1u64].len == 1u64);
+    assert_true(segments[0u64].identity == 11u64 && segments[1u64].identity == 22u64 && segments[2u64].identity == 33u64);
+
+    // 2. Dynamic provider storage rejects duplicate live host-backed backing_allocation_id rows.
+    let extent_meta: |supply|::ProviderExtentMeta = |supply|::ProviderExtentMeta {
+        has_provider_issuance: true,
+        address_space: 1u64,
+        era: 1u64,
+        base: 4096u64,
+        length: 64u64
+    };
+    let admission_meta: |supply|::ProviderAdmissionMeta = |supply|::ProviderAdmissionMeta { receipt_id: 9u64, profile_identity: 10u64 };
+    let duplicate_row: |supply|::DynamicAllocationRow = |supply|::DynamicAllocationRow {
+        live: true,
+        is_host_backing: true,
+        backing_allocation_id: 500u64,
+        extent: extent_meta,
+        admission: admission_meta
+    };
+    mutable dup_allocations: [|supply|::DynamicAllocationRow; 4] = [
+        duplicate_row,
+        |supply|::empty_dynamic_allocation_row(),
+        duplicate_row,
+        |supply|::empty_dynamic_allocation_row()
+    ];
+    let empty_desc_row: |supply|::DynamicDescriptorRow = |supply|::empty_dynamic_descriptor_row();
+    mutable dup_descriptors: [|supply|::DynamicDescriptorRow; 4] = [empty_desc_row, empty_desc_row, empty_desc_row, empty_desc_row];
+    dup_descriptors[0u64] = |supply|::DynamicDescriptorRow {
+        live: true,
+        owner_place_id: 10u64,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 0u64,
+            length: 16u64,
+            has_resident: false,
+            resident_slot: 0u64
+        }
+    };
+    let dup_request: |supply|::ProviderStorageRequest = |supply|::ProviderStorageRequest {
+        base: 4096u64,
+        length: 16u64,
+        boundary_id: 1u64,
+        provider_machine_id: 2u64
+    };
+    let dup_supply: |supply|::ProviderStorageSupply = |supply|::ProviderStorageSupply {
+        extent: extent_meta,
+        admission: admission_meta,
+        backing_allocation_id: 500u64,
+        backing_byte_length: 64u64,
+        loan_restriction_ok: true
+    };
+    let dup_outcome: |supply|::BindSupplyOutcome = |supply|::bind_dynamic_provider_storage_unbounded(
+        20u64,
+        dup_request,
+        dup_supply,
+        @mutable dup_allocations[..],
+        @mutable dup_descriptors[..]
+    );
+    assert_true(dup_outcome.status == |supply|::SUPPLY_ERR_ALLOCATION_OVERLAP);
+    assert_true(!dup_descriptors[1u64].live);
+
+    // 3. Asymmetric run merge validates liveness, binding length, and resident completeness.
+    let live_alloc: |storage|::AllocationSlotMeta = |storage|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 64u64 };
+    let dead_alloc: |storage|::AllocationSlotMeta = |storage|::empty_alloc_slot();
+    let allocs_array: [|storage|::AllocationSlotMeta; 8] = make_alloc_table_two(live_alloc, dead_alloc);
+    let complete_resident: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
+        kind: |run_ops|::RUN_RESIDENT_LIVE,
+        window_alloc_slot: 0u64,
+        window_offset: 0u64,
+        window_length: 8u64,
+        element_count: 2u64,
+        has_vacancies: false,
+        has_claims: false,
+        has_affine: false,
+        initialized_by: 77u64,
+        compatibility_tag: 5u64
+    };
+    let vacant_resident: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
+        kind: |run_ops|::RUN_RESIDENT_LIVE,
+        window_alloc_slot: 0u64,
+        window_offset: 0u64,
+        window_length: 8u64,
+        element_count: 2u64,
+        has_vacancies: true,
+        has_claims: false,
+        has_affine: false,
+        initialized_by: 77u64,
+        compatibility_tag: 5u64
+    };
+    let right_resident_bad_compat: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
+        kind: |run_ops|::RUN_RESIDENT_LIVE,
+        window_alloc_slot: 0u64,
+        window_offset: 8u64,
+        window_length: 8u64,
+        element_count: 2u64,
+        has_vacancies: false,
+        has_claims: false,
+        has_affine: false,
+        initialized_by: 77u64,
+        compatibility_tag: 6u64
+    };
+    let right_resident_bad_count: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
+        kind: |run_ops|::RUN_RESIDENT_LIVE,
+        window_alloc_slot: 0u64,
+        window_offset: 8u64,
+        window_length: 8u64,
+        element_count: 3u64,
+        has_vacancies: false,
+        has_claims: false,
+        has_affine: false,
+        initialized_by: 77u64,
+        compatibility_tag: 5u64
+    };
+    let right_resident_ok: |run_ops|::ResidentRunSlot = |run_ops|::ResidentRunSlot {
+        kind: |run_ops|::RUN_RESIDENT_LIVE,
+        window_alloc_slot: 0u64,
+        window_offset: 8u64,
+        window_length: 8u64,
+        element_count: 2u64,
+        has_vacancies: false,
+        has_claims: false,
+        has_affine: false,
+        initialized_by: 77u64,
+        compatibility_tag: 5u64
+    };
+    let empty_slot: |run_ops|::ResidentRunSlot = |run_ops|::empty_resident_run_slot();
+    let residents_array: [|run_ops|::ResidentRunSlot; 8] = [
+        complete_resident,
+        vacant_resident,
+        right_resident_bad_compat,
+        right_resident_bad_count,
+        right_resident_ok,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    let unbound_empty: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4104u64,
+        length: 0u64,
+        count: 0u64,
+        has_binding: false,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 0u64,
+            length: 0u64,
+            has_resident: false,
+            resident_slot: 0u64
+        }
+    };
+    let bound_dead_alloc: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4096u64,
+        length: 8u64,
+        count: 2u64,
+        has_binding: true,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 1u64,
+            offset: 0u64,
+            length: 8u64,
+            has_resident: false,
+            resident_slot: 0u64
+        }
+    };
+    let bound_vacant_resident: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4096u64,
+        length: 8u64,
+        count: 2u64,
+        has_binding: true,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 0u64,
+            length: 8u64,
+            has_resident: true,
+            resident_slot: 1u64
+        }
+    };
+    let bound_good_left: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4096u64,
+        length: 8u64,
+        count: 2u64,
+        has_binding: true,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 0u64,
+            length: 8u64,
+            has_resident: true,
+            resident_slot: 0u64
+        }
+    };
+
+    // Dead binding merged with unbound empty run must fail in both fixed and slice paths.
+    let dead_asym_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
+        left_has_live_loan: false,
+        right_has_live_loan: false,
+        requirements_satisfied: true,
+        left: bound_dead_alloc,
+        right: unbound_empty,
+        left_claim_count: 1u64,
+        left_claims_match_storage_field: true,
+        right_claim_count: 1u64,
+        right_claims_match_storage_field: true,
+        receipt_count: 2u64
+    };
+    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, dead_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    mutable residents_slice: [|run_ops|::ResidentRunSlot; 8] = residents_array;
+    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], dead_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    // Incomplete resident (vacant field) merged with unbound empty run on either side must fail.
+    let vacant_right_asym_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
+        left_has_live_loan: false,
+        right_has_live_loan: false,
+        requirements_satisfied: true,
+        left: unbound_empty,
+        right: bound_vacant_resident,
+        left_claim_count: 1u64,
+        left_claims_match_storage_field: true,
+        right_claim_count: 1u64,
+        right_claims_match_storage_field: true,
+        receipt_count: 2u64
+    };
+    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, vacant_right_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], vacant_right_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    // Valid complete resident merged with unbound empty run succeeds.
+    let valid_asym_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
+        left_has_live_loan: false,
+        right_has_live_loan: false,
+        requirements_satisfied: true,
+        left: bound_good_left,
+        right: unbound_empty,
+        left_claim_count: 1u64,
+        left_claims_match_storage_field: true,
+        right_claim_count: 1u64,
+        right_claims_match_storage_field: true,
+        receipt_count: 2u64
+    };
+    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, valid_asym_req).status == |run_ops|::RUN_OK);
+    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], valid_asym_req).status == |run_ops|::RUN_OK);
+
+    // 4. Both-bound merge refuses nonzero-length zero-count sides, leaked residents,
+    // mismatched compatibility tags, and mismatched resident element counts.
+    let zero_count_nonzero_len: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4104u64,
+        length: 4u64,
+        count: 0u64,
+        has_binding: true,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 8u64,
+            length: 4u64,
+            has_resident: false,
+            resident_slot: 0u64
+        }
+    };
+    let bad_empty_side_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
+        left_has_live_loan: false,
+        right_has_live_loan: false,
+        requirements_satisfied: true,
+        left: bound_good_left,
+        right: zero_count_nonzero_len,
+        left_claim_count: 1u64,
+        left_claims_match_storage_field: true,
+        right_claim_count: 1u64,
+        right_claims_match_storage_field: true,
+        receipt_count: 2u64
+    };
+    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, bad_empty_side_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], bad_empty_side_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    let bound_right_bad_compat: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4104u64,
+        length: 8u64,
+        count: 2u64,
+        has_binding: true,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 8u64,
+            length: 8u64,
+            has_resident: true,
+            resident_slot: 2u64
+        }
+    };
+    let bad_compat_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
+        left_has_live_loan: false,
+        right_has_live_loan: false,
+        requirements_satisfied: true,
+        left: bound_good_left,
+        right: bound_right_bad_compat,
+        left_claim_count: 1u64,
+        left_claims_match_storage_field: true,
+        right_claim_count: 1u64,
+        right_claims_match_storage_field: true,
+        receipt_count: 2u64
+    };
+    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, bad_compat_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], bad_compat_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    let bound_right_bad_count: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4104u64,
+        length: 8u64,
+        count: 2u64,
+        has_binding: true,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 8u64,
+            length: 8u64,
+            has_resident: true,
+            resident_slot: 3u64
+        }
+    };
+    let bad_count_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
+        left_has_live_loan: false,
+        right_has_live_loan: false,
+        requirements_satisfied: true,
+        left: bound_good_left,
+        right: bound_right_bad_count,
+        left_claim_count: 1u64,
+        left_claims_match_storage_field: true,
+        right_claim_count: 1u64,
+        right_claims_match_storage_field: true,
+        receipt_count: 2u64
+    };
+    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, bad_count_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], bad_count_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
+    // Matching compatibility tags and element counts succeed in both fixed and slice paths.
+    let bound_right_ok: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
+        base: 4104u64,
+        length: 8u64,
+        count: 2u64,
+        has_binding: true,
+        binding: |storage|::ProviderStorageBinding {
+            allocation_slot: 0u64,
+            offset: 8u64,
+            length: 8u64,
+            has_resident: true,
+            resident_slot: 4u64
+        }
+    };
+    let good_both_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
+        left_has_live_loan: false,
+        right_has_live_loan: false,
+        requirements_satisfied: true,
+        left: bound_good_left,
+        right: bound_right_ok,
+        left_claim_count: 1u64,
+        left_claims_match_storage_field: true,
+        right_claim_count: 1u64,
+        right_claims_match_storage_field: true,
+        receipt_count: 2u64
+    };
+    let merged_fixed: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(allocs_array, residents_array, good_both_req);
+    assert_true(merged_fixed.status == |run_ops|::RUN_OK && merged_fixed.merged.count == 4u64 && merged_fixed.merged.length == 16u64);
+    let merged_slice: |run_ops|::MergeRunSliceResult = |run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], good_both_req);
+    assert_true(merged_slice.status == |run_ops|::RUN_OK && merged_slice.merged.count == 4u64 && merged_slice.merged.length == 16u64);
+}

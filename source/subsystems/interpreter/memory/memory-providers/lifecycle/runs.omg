@@ -831,6 +831,8 @@ machine merge_resident_slots(
     right_binding: |storage|::ProviderStorageBinding,
     merged_window: |storage|::ProviderStorageBinding,
     merged_base: u64,
+    left_count: u64,
+    right_count: u64,
     total_count: u64
 ) -> MergeRunResult {
     transition (left_binding.resident_slot < |storage|::MAX_SLOTS) {
@@ -847,7 +849,10 @@ machine merge_resident_slots(
                             transition (left_slot.kind == RUN_RESIDENT_EMPTY || left_slot.kind != right_slot.kind) {
                                 true -> fail_merge(RUN_ERR_MALFORMED, residents),
                                 false -> {
-                                    transition (left_slot.kind == RUN_RESIDENT_LIVE && left_slot.initialized_by != right_slot.initialized_by) {
+                                    let live_plan_mismatch: bool = left_slot.kind == RUN_RESIDENT_LIVE && (left_slot.initialized_by != right_slot.initialized_by
+                                        || left_slot.compatibility_tag != right_slot.compatibility_tag);
+                                    let count_mismatch: bool = left_slot.element_count != left_count || right_slot.element_count != right_count;
+                                    transition (live_plan_mismatch || count_mismatch) {
                                         true -> fail_merge(RUN_ERR_CONTENT_MISMATCH, residents),
                                         false -> {
                                             transition (left_slot.element_count <= U64_MAX_RUN - right_slot.element_count) {
@@ -948,25 +953,13 @@ machine merge_both_bindings(
                         false -> {
                             transition (left.count == 0u64 && right.count == 0u64) {
                                 true -> {
-                                    let chosen: |storage|::ProviderStorageBinding = match (left.length == 0u64) {
-                                        true -> rb,
-                                        false -> lb
-                                    };
-                                    MergeRunResult {
-                                        status: RUN_OK,
-                                        merged: RunDescriptor {
-                                            base: merged_base,
-                                            length: total_len,
-                                            count: total_count,
-                                            has_binding: true,
-                                            binding: chosen
-                                        },
-                                        residents: residents
-                                    }
-                                },
-                                false -> {
-                                    transition (left.count == 0u64) {
-                                        true ->
+                                    transition (lb.has_resident || rb.has_resident || (left.length != 0u64 && right.length != 0u64)) {
+                                        true -> fail_merge(RUN_ERR_CONTENT_MISMATCH, residents),
+                                        false -> {
+                                            let chosen: |storage|::ProviderStorageBinding = match (left.length == 0u64) {
+                                                true -> rb,
+                                                false -> lb
+                                            };
                                             MergeRunResult {
                                                 status: RUN_OK,
                                                 merged: RunDescriptor {
@@ -974,13 +967,19 @@ machine merge_both_bindings(
                                                     length: total_len,
                                                     count: total_count,
                                                     has_binding: true,
-                                                    binding: rb
+                                                    binding: chosen
                                                 },
                                                 residents: residents
-                                            },
-                                        false -> {
-                                            transition (right.count == 0u64) {
-                                                true ->
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (left.count == 0u64) {
+                                        true -> {
+                                            transition (left.length != 0u64 || lb.has_resident) {
+                                                true -> fail_merge(RUN_ERR_CONTENT_MISMATCH, residents),
+                                                false ->
                                                     MergeRunResult {
                                                         status: RUN_OK,
                                                         merged: RunDescriptor {
@@ -988,10 +987,31 @@ machine merge_both_bindings(
                                                             length: total_len,
                                                             count: total_count,
                                                             has_binding: true,
-                                                            binding: lb
+                                                            binding: rb
                                                         },
                                                         residents: residents
-                                                    },
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (right.count == 0u64) {
+                                                true -> {
+                                                    transition (right.length != 0u64 || rb.has_resident) {
+                                                        true -> fail_merge(RUN_ERR_CONTENT_MISMATCH, residents),
+                                                        false ->
+                                                            MergeRunResult {
+                                                                status: RUN_OK,
+                                                                merged: RunDescriptor {
+                                                                    base: merged_base,
+                                                                    length: total_len,
+                                                                    count: total_count,
+                                                                    has_binding: true,
+                                                                    binding: lb
+                                                                },
+                                                                residents: residents
+                                                            }
+                                                    }
+                                                },
                                                 false -> {
                                                     transition (lb.allocation_slot != rb.allocation_slot) {
                                                         true -> fail_merge(RUN_ERR_CONTENT_MISMATCH, residents),
@@ -1024,6 +1044,8 @@ machine merge_both_bindings(
                                                                                         rb,
                                                                                         merged_window,
                                                                                         merged_base,
+                                                                                        left.count,
+                                                                                        right.count,
                                                                                         total_count
                                                                                     ),
                                                                                 false -> {
@@ -1110,28 +1132,18 @@ public machine merge_run_plan(
                                                                 false -> {
                                                                     transition (left.has_binding && !right.has_binding) {
                                                                         true -> {
-                                                                            transition (right.count == 0u64 && right.length == 0u64) {
+                                                                            let left_live_ok: bool = run_binding_is_live(allocs, residents, left.binding)
+                                                                                && left.binding.length == left.length;
+                                                                            transition (right.count == 0u64 && right.length == 0u64 && left_live_ok) {
                                                                                 false -> fail_merge(RUN_ERR_CONTENT_MISMATCH, residents),
-                                                                                true ->
-                                                                                    MergeRunResult {
-                                                                                        status: RUN_OK,
-                                                                                        merged: RunDescriptor {
-                                                                                            base: merged_base,
-                                                                                            length: total_len,
-                                                                                            count: total_count,
-                                                                                            has_binding: true,
-                                                                                            binding: left.binding
-                                                                                        },
-                                                                                        residents: residents
-                                                                                    }
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            transition (!left.has_binding && right.has_binding) {
                                                                                 true -> {
-                                                                                    transition (left.count == 0u64 && left.length == 0u64) {
-                                                                                        false -> fail_merge(RUN_ERR_CONTENT_MISMATCH, residents),
-                                                                                        true ->
+                                                                                    let left_complete: u8 = require_complete_run_resident(
+                                                                                        residents,
+                                                                                        left.binding
+                                                                                    );
+                                                                                    transition (left_complete != RUN_OK) {
+                                                                                        true -> fail_merge(left_complete, residents),
+                                                                                        false ->
                                                                                             MergeRunResult {
                                                                                                 status: RUN_OK,
                                                                                                 merged: RunDescriptor {
@@ -1139,10 +1151,45 @@ public machine merge_run_plan(
                                                                                                     length: total_len,
                                                                                                     count: total_count,
                                                                                                     has_binding: true,
-                                                                                                    binding: right.binding
+                                                                                                    binding: left.binding
                                                                                                 },
                                                                                                 residents: residents
                                                                                             }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            transition (!left.has_binding && right.has_binding) {
+                                                                                true -> {
+                                                                                    let right_live_ok: bool = run_binding_is_live(
+                                                                                        allocs,
+                                                                                        residents,
+                                                                                        right.binding
+                                                                                    ) && right.binding.length == right.length;
+                                                                                    transition (left.count == 0u64 && left.length == 0u64 && right_live_ok) {
+                                                                                        false -> fail_merge(RUN_ERR_CONTENT_MISMATCH, residents),
+                                                                                        true -> {
+                                                                                            let right_complete: u8 = require_complete_run_resident(
+                                                                                                residents,
+                                                                                                right.binding
+                                                                                            );
+                                                                                            transition (right_complete != RUN_OK) {
+                                                                                                true -> fail_merge(right_complete, residents),
+                                                                                                false ->
+                                                                                                    MergeRunResult {
+                                                                                                        status: RUN_OK,
+                                                                                                        merged: RunDescriptor {
+                                                                                                            base: merged_base,
+                                                                                                            length: total_len,
+                                                                                                            count: total_count,
+                                                                                                            has_binding: true,
+                                                                                                            binding: right.binding
+                                                                                                        },
+                                                                                                        residents: residents
+                                                                                                    }
+                                                                                            }
+                                                                                        }
                                                                                     }
                                                                                 },
                                                                                 false ->
@@ -2459,6 +2506,8 @@ machine merge_resident_slots_slice(
     right_binding: |storage|::ProviderStorageBinding,
     merged_window: |storage|::ProviderStorageBinding,
     merged_base: u64,
+    left_count: u64,
+    right_count: u64,
     total_count: u64
 ) -> MergeRunSliceResult {
     transition (left_binding.resident_slot < residents.length) {
@@ -2475,7 +2524,10 @@ machine merge_resident_slots_slice(
                             transition (left_slot.kind == RUN_RESIDENT_EMPTY || left_slot.kind != right_slot.kind) {
                                 true -> fail_merge_slice(RUN_ERR_MALFORMED),
                                 false -> {
-                                    transition (left_slot.kind == RUN_RESIDENT_LIVE && left_slot.initialized_by != right_slot.initialized_by) {
+                                    let live_plan_mismatch: bool = left_slot.kind == RUN_RESIDENT_LIVE && (left_slot.initialized_by != right_slot.initialized_by
+                                        || left_slot.compatibility_tag != right_slot.compatibility_tag);
+                                    let count_mismatch: bool = left_slot.element_count != left_count || right_slot.element_count != right_count;
+                                    transition (live_plan_mismatch || count_mismatch) {
                                         true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
                                         false -> {
                                             transition (left_slot.element_count <= U64_MAX_RUN - right_slot.element_count) {
@@ -2572,24 +2624,13 @@ machine merge_both_bindings_slice(
                         false -> {
                             transition (left.count == 0u64 && right.count == 0u64) {
                                 true -> {
-                                    let chosen_binding: |storage|::ProviderStorageBinding = match (left.length == 0u64) {
-                                        true -> right_binding,
-                                        false -> left_binding
-                                    };
-                                    MergeRunSliceResult {
-                                        status: RUN_OK,
-                                        merged: RunDescriptor {
-                                            base: merged_base,
-                                            length: total_length,
-                                            count: total_count,
-                                            has_binding: true,
-                                            binding: chosen_binding
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    transition (left.count == 0u64) {
-                                        true ->
+                                    transition (left_binding.has_resident || right_binding.has_resident || (left.length != 0u64 && right.length != 0u64)) {
+                                        true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                        false -> {
+                                            let chosen_binding: |storage|::ProviderStorageBinding = match (left.length == 0u64) {
+                                                true -> right_binding,
+                                                false -> left_binding
+                                            };
                                             MergeRunSliceResult {
                                                 status: RUN_OK,
                                                 merged: RunDescriptor {
@@ -2597,12 +2638,18 @@ machine merge_both_bindings_slice(
                                                     length: total_length,
                                                     count: total_count,
                                                     has_binding: true,
-                                                    binding: right_binding
+                                                    binding: chosen_binding
                                                 }
-                                            },
-                                        false -> {
-                                            transition (right.count == 0u64) {
-                                                true ->
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (left.count == 0u64) {
+                                        true -> {
+                                            transition (left.length != 0u64 || left_binding.has_resident) {
+                                                true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                false ->
                                                     MergeRunSliceResult {
                                                         status: RUN_OK,
                                                         merged: RunDescriptor {
@@ -2610,9 +2657,29 @@ machine merge_both_bindings_slice(
                                                             length: total_length,
                                                             count: total_count,
                                                             has_binding: true,
-                                                            binding: left_binding
+                                                            binding: right_binding
                                                         }
-                                                    },
+                                                    }
+                                            }
+                                        },
+                                        false -> {
+                                            transition (right.count == 0u64) {
+                                                true -> {
+                                                    transition (right.length != 0u64 || right_binding.has_resident) {
+                                                        true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                        false ->
+                                                            MergeRunSliceResult {
+                                                                status: RUN_OK,
+                                                                merged: RunDescriptor {
+                                                                    base: merged_base,
+                                                                    length: total_length,
+                                                                    count: total_count,
+                                                                    has_binding: true,
+                                                                    binding: left_binding
+                                                                }
+                                                            }
+                                                    }
+                                                },
                                                 false -> {
                                                     transition (left_binding.allocation_slot != right_binding.allocation_slot) {
                                                         true -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
@@ -2645,6 +2712,8 @@ machine merge_both_bindings_slice(
                                                                                         right_binding,
                                                                                         merged_window,
                                                                                         merged_base,
+                                                                                        left.count,
+                                                                                        right.count,
                                                                                         total_count
                                                                                     ),
                                                                                 false -> {
@@ -2739,27 +2808,21 @@ public machine merge_run_plan_slice(
                                                                 false -> {
                                                                     transition (left.has_binding && !right.has_binding) {
                                                                         true -> {
-                                                                            transition (right.count == 0u64 && right.length == 0u64) {
+                                                                            let left_live_ok: bool = run_binding_is_live_slice(
+                                                                                allocations,
+                                                                                @residents[..],
+                                                                                left.binding
+                                                                            ) && left.binding.length == left.length;
+                                                                            transition (right.count == 0u64 && right.length == 0u64 && left_live_ok) {
                                                                                 false -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
-                                                                                true ->
-                                                                                    MergeRunSliceResult {
-                                                                                        status: RUN_OK,
-                                                                                        merged: RunDescriptor {
-                                                                                            base: merged_base,
-                                                                                            length: total_length,
-                                                                                            count: total_count,
-                                                                                            has_binding: true,
-                                                                                            binding: left.binding
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        },
-                                                                        false -> {
-                                                                            transition (!left.has_binding && right.has_binding) {
                                                                                 true -> {
-                                                                                    transition (left.count == 0u64 && left.length == 0u64) {
-                                                                                        false -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
-                                                                                        true ->
+                                                                                    let left_complete: u8 = require_complete_run_resident_slice(
+                                                                                        @residents[..],
+                                                                                        left.binding
+                                                                                    );
+                                                                                    transition (left_complete != RUN_OK) {
+                                                                                        true -> fail_merge_slice(left_complete),
+                                                                                        false ->
                                                                                             MergeRunSliceResult {
                                                                                                 status: RUN_OK,
                                                                                                 merged: RunDescriptor {
@@ -2767,9 +2830,43 @@ public machine merge_run_plan_slice(
                                                                                                     length: total_length,
                                                                                                     count: total_count,
                                                                                                     has_binding: true,
-                                                                                                    binding: right.binding
+                                                                                                    binding: left.binding
                                                                                                 }
                                                                                             }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false -> {
+                                                                            transition (!left.has_binding && right.has_binding) {
+                                                                                true -> {
+                                                                                    let right_live_ok: bool = run_binding_is_live_slice(
+                                                                                        allocations,
+                                                                                        @residents[..],
+                                                                                        right.binding
+                                                                                    ) && right.binding.length == right.length;
+                                                                                    transition (left.count == 0u64 && left.length == 0u64 && right_live_ok) {
+                                                                                        false -> fail_merge_slice(RUN_ERR_CONTENT_MISMATCH),
+                                                                                        true -> {
+                                                                                            let right_complete: u8 = require_complete_run_resident_slice(
+                                                                                                @residents[..],
+                                                                                                right.binding
+                                                                                            );
+                                                                                            transition (right_complete != RUN_OK) {
+                                                                                                true -> fail_merge_slice(right_complete),
+                                                                                                false ->
+                                                                                                    MergeRunSliceResult {
+                                                                                                        status: RUN_OK,
+                                                                                                        merged: RunDescriptor {
+                                                                                                            base: merged_base,
+                                                                                                            length: total_length,
+                                                                                                            count: total_count,
+                                                                                                            has_binding: true,
+                                                                                                            binding: right.binding
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                        }
                                                                                     }
                                                                                 },
                                                                                 false ->

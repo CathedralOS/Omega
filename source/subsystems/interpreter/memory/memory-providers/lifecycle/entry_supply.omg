@@ -188,19 +188,42 @@ machine scan_dynamic_allocations(
                 false -> {
                     transition row.is_host_backing && row.backing_allocation_id == supply.backing_allocation_id {
                         true -> {
-                            let same_ext: bool = extent_equals(row.extent, supply.extent);
-                            let same_receipt: bool = row.admission.receipt_id == supply.admission.receipt_id;
-                            let same_profile: bool = row.admission.profile_identity == supply.admission.profile_identity;
-                            transition !same_ext || !same_receipt || !same_profile {
+                            transition found_existing {
                                 true ->
                                     ScanAllocationsOutcome {
-                                        status: SUPPLY_ERR_ADMISSION_CHANGED,
+                                        status: SUPPLY_ERR_ALLOCATION_OVERLAP,
                                         found_existing: false,
                                         existing_slot: 0u64,
                                         has_vacant: false,
                                         vacant_slot: 0u64
                                     },
-                                false -> scan_dynamic_allocations(allocations, cursor + 1u64, limit, supply, supply_end, true, cursor, has_vacant, vacant_slot)
+                                false -> {
+                                    let same_ext: bool = extent_equals(row.extent, supply.extent);
+                                    let same_receipt: bool = row.admission.receipt_id == supply.admission.receipt_id;
+                                    let same_profile: bool = row.admission.profile_identity == supply.admission.profile_identity;
+                                    transition !same_ext || !same_receipt || !same_profile {
+                                        true ->
+                                            ScanAllocationsOutcome {
+                                                status: SUPPLY_ERR_ADMISSION_CHANGED,
+                                                found_existing: false,
+                                                existing_slot: 0u64,
+                                                has_vacant: false,
+                                                vacant_slot: 0u64
+                                            },
+                                        false ->
+                                            scan_dynamic_allocations(
+                                                allocations,
+                                                cursor + 1u64,
+                                                limit,
+                                                supply,
+                                                supply_end,
+                                                true,
+                                                cursor,
+                                                has_vacant,
+                                                vacant_slot
+                                            )
+                                    }
+                                }
                             }
                         },
                         false -> {
