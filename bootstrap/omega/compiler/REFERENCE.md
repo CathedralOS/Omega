@@ -373,9 +373,9 @@ No result survives into a later request. The
 [preflight test](../../../tests/bootstrap/independent/hosted/build_rows/build_preflight.epsilon)
 reverses import order and changes bytes without changing any file bounds.
 
-Build lookup retains up to 8,192 data declarations and type aliases combined
+Build lookup retains up to 16,384 data declarations and type aliases combined
 across imported files and the appended Build. Record fields and sum cases
-share a pool of 32,768 members. Each file still has 4,096 roots and 16,384
+share a pool of 65,536 members. Each file still has 4,096 roots and 16,384
 members. The [data storage controls](../../../tests/bootstrap/independent/hosted/build_rows/build_data_rows.epsilon)
 check both limits and the source spans of declarations across file boundaries.
 Run them like the type-row control below, substituting `build_data_rows.epsilon`.

@@ -535,7 +535,7 @@ machine OmegaParser::path_rows_fit(@mutable self, needed: i32) -> i32 {
 // their own table. Each table therefore covers the entire Build pool.
 machine OmegaParser::data_member_fits(@mutable self) -> i32 {
     return (self.data_member_count - self.unit_first_data_member < 16384) &&
-        (self.data_member_count < 32768);
+        (self.data_member_count < 65536);
 }
 
 machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) {
@@ -14435,9 +14435,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine pooled_data(is_public: i32, is_opaque: i32, count: i32) {
-        transition count < 8192 {
+        transition count < 16384 {
             true -> begin_data_bounded(is_public, is_opaque)
-            _ -> resource_failure(OmegaParserResource::Roots, 8192, count + 1)
+            _ -> resource_failure(OmegaParserResource::Roots, 16384, count + 1)
         }
     }
 
@@ -17929,7 +17929,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let local: i32 = self.data_member_count - self.unit_first_data_member;
         transition local >= 16384 {
             true -> resource_failure(OmegaParserResource::DataMembers, 16384, local + 1)
-            _ -> resource_failure(OmegaParserResource::DataMembers, 32768, self.data_member_count + 1)
+            _ -> resource_failure(OmegaParserResource::DataMembers, 65536, self.data_member_count + 1)
         }
     }
     machine path_rows_exhausted(needed: i32) {

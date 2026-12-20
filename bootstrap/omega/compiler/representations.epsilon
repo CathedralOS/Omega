@@ -1728,9 +1728,9 @@ data OmegaParser {
     pending_boundary_keyword: OmegaRelativeSpan;
     members: [OmegaRelativeSpan; 131072];
     uses: [OmegaUseSyntax; 16384];
-    data_items: [OmegaDataSyntax; 8192];
+    data_items: [OmegaDataSyntax; 16384];
     type_alias_count: i32;
-    type_aliases: [OmegaTypeAliasSyntax; 8192];
+    type_aliases: [OmegaTypeAliasSyntax; 16384];
     requirements: [OmegaRequirementSyntax; 16384];
     // Build lookup retains signatures from earlier files. Each free
     // machine has at least one state, even with its body deferred.
@@ -1779,12 +1779,12 @@ data OmegaParser {
     struct_literal_pending_head: i32;
     struct_literal_pending_tail: i32;
     suspended_continuation: i32;
-    data_members: [OmegaDataMemberSyntax; 32768];
-    data_fields: [OmegaDataFieldSyntax; 32768];
+    data_members: [OmegaDataMemberSyntax; 65536];
+    data_fields: [OmegaDataFieldSyntax; 65536];
     // Every machine parameter and payload field owns at least one type row.
     // Their sparse backing tables cover the same pooled Build row interval.
     data_payload_fields: [OmegaDataFieldSyntax; 262144];
-    data_cases: [OmegaDataCaseSyntax; 32768];
+    data_cases: [OmegaDataCaseSyntax; 65536];
     type_domains: [OmegaTypeDomainSyntax; 16384];
     // A Build can retain distinct, source-anchored type rows across files.
     type_references: [OmegaTypeReferenceSyntax; 262144];
