@@ -3006,8 +3006,19 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
     machine scalar_slice_upper(kind: i32, right_expr: i32, strict: i32) {
         let slot: i32 = self.resolve_exit_upper_slice(source, state_index, right_expr);
         transition (kind == 64) && (slot >= 0) {
-            true -> field_bound_scan(-1, -1, slot, 1, strict, 0)
+            true -> scalar_slice_upper_param(slot, strict)
             _ -> 0
+        }
+    }
+    machine scalar_slice_upper_param(slot: i32, strict: i32) {
+        transition (self.result_param_upper[target] >= 0) &&
+            (self.result_param_upper[target] < arg_count) &&
+            (self.prove_result_param_upper(source, state_index, before,
+                self.parser.call_arguments[first_arg + self.result_param_upper[target]],
+                slot, 1, (strict == 1) && (self.result_param_strict[target] == 0),
+                self.value_guard.condition, self.value_guard.truth, 8) == 1) {
+            true -> 1
+            _ -> field_bound_scan(-1, -1, slot, 1, strict, 0)
         }
     }
     machine scalar_param_lower(kind: i32, right_expr: i32, strict: i32) {

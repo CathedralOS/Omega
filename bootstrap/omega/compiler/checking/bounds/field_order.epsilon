@@ -157,7 +157,92 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
         return (self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict) == 1) ||
             ((llit >= 0) && (llit <= 2147483647 - strict) &&
              (self.prove_place_bound(source, state, before, root, offset, bound.right_field,
-                 self.field_types[bound.right_field], llit + strict, -1, guard, truth) == 1));
+                 self.field_types[bound.right_field], llit + strict, -1, guard, truth) == 1)) ||
+            ((strict == 0) && (self.assigned_field_matches_scalar(state, before, left, root, offset) == 1));
+    }
+}
+
+// A scalar equals the unsigned record field at `root@offset` when the latest
+// store to that field on the current path assigned a structurally identical
+// value, the stored operands are unchanged since, and no later statement or
+// call can write the field. A store inside a nested arm that is not on the
+// active path, or any overlapping write, ends the search without a proof.
+machine OmegaScalarCompiler::assigned_field_matches_scalar(
+    @mutable self, state: i32, before: i32, scalar_expr: i32, root: i32, offset: i32
+) -> i32 {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+    transition (scalar_expr >= 0) && (root >= 0) && (offset >= 0) &&
+        (before > 0) && (before < body.statement_count) {
+        true -> step(body.first_statement, before - 1, self.enclosing_match_edges[body.first_statement + before])
+        _ -> 0
+    }
+    machine step(base: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> inspect(base, cursor, active_edge, self.parser.statements[base + cursor])
+            _ -> 0
+        }
+    }
+    machine inspect(base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::Assignment -> assign_stmt(base, cursor, active_edge,
+                self.parser.assignment_statements[row.item_index])
+            OmegaStatementKind::Assembly -> asm_stmt(base, cursor, active_edge,
+                self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::LocalData -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::Call -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::MatchTest -> match_test(base, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> match_otherwise(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::MatchEnd -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> step(base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> step(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine match_test(base: i32, cursor: i32, active_edge: i32) {
+        transition active_edge == base + cursor + 1 {
+            true -> step(base, cursor - 1, self.enclosing_match_edges[base + cursor])
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine match_otherwise(base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= base) {
+            true -> step(base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
+            _ -> step(base, cursor - 1, active_edge)
+        }
+    }
+    machine asm_stmt(base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+        transition (self.place_roots[tgt] != root) ||
+            ((self.place_offsets[tgt] >= 0) &&
+             ((self.place_offsets[tgt] + self.place_extent[tgt] <= offset) ||
+              (offset + 8 <= self.place_offsets[tgt]))) {
+            true -> step(base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine assign_stmt(base: i32, cursor: i32, active_edge: i32, arow: OmegaAssignmentStatementSyntax) {
+        let tgt: i32 = arow.target;
+        transition (self.place_roots[tgt] != root) ||
+            ((self.place_offsets[tgt] >= 0) &&
+             ((self.place_offsets[tgt] + self.place_extent[tgt] <= offset) ||
+              (offset + 8 <= self.place_offsets[tgt]))) {
+            true -> step(base, cursor - 1, active_edge)
+            _ -> exact(base, cursor, active_edge, tgt, arow.value)
+        }
+    }
+    machine exact(base: i32, cursor: i32, active_edge: i32, tgt: i32, rhs: i32) {
+        transition (self.place_offsets[tgt] == offset) && (self.place_extent[tgt] > 0) &&
+            (self.index_plans[tgt].schema == 0) &&
+            (self.enclosing_match_edges[base + cursor] == active_edge) &&
+            (omega_unsigned_width(self.place_types[tgt]) > 0) &&
+            (self.call_effects.preserves_since(state, cursor + 1, before - 1, root, offset) == 1) &&
+            ((self.same_unsigned_value(rhs, scalar_expr) == 1) || (self.same_scalar_place(rhs, scalar_expr) == 1)) &&
+            (self.expr_unchanged_between(state, cursor + 1, before, rhs) == 1) {
+            true -> 1
+            _ -> 0
+        }
     }
 }
 
@@ -824,7 +909,8 @@ machine OmegaScalarCompiler::prove_field_scalar_order(
     }
     machine check_right(lroot: i32, loff: i32) {
         transition (strict == 0) &&
-            (self.scalar_matches_preserved_field(state, before, right, lroot, loff, bound.field) == 1) {
+            ((self.scalar_matches_preserved_field(state, before, right, lroot, loff, bound.field) == 1) ||
+             (self.assigned_field_matches_scalar(state, before, right, lroot, loff) == 1)) {
             true -> 1
             _ -> right_cell(lroot, loff, self.ordered_scalar_cell(source, state, before, right, 1, 1))
         }

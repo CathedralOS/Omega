@@ -13560,7 +13560,9 @@ machine OmegaScalarCompiler::prove_place_bound(
         let is_ne: i32 = (1 - is_bool) * flag_want;
         let gval: i32 = (is_bool * flag_want) + ((1 - is_bool) * bound.minimum);
         let gfield: i32 = bound.maximum;
-        let goff: i32 = (gfield >= 0) * bound.ceiling_high;
+        let is_slice_flag: i32 = (gfield < 0) && (is_bool == 0) && (bound.ceiling_high == 8);
+        let goff: i32 = ((gfield >= 0) * bound.ceiling_high) + (is_slice_flag * 8);
+        let gkind: i32 = (is_slice_flag * 64) + ((1 - is_slice_flag) * self.cond_guard_place_type(flag_slot, gfield));
         transition ((((bound_strict == 3) && (minimum == 1) && (maximum < 0)) ||
                 ((bound_strict == 4) && (minimum <= 0) && (maximum >= 0) &&
                  (bound.right < 0) && (bound.right_offset >= 0) && (bound.right_offset <= maximum)) ||
@@ -13569,7 +13571,7 @@ machine OmegaScalarCompiler::prove_place_bound(
             (bound.root == root) && (bound.offset == offset) && (bound.field == field) &&
             (self.preserve_entry_place(state_index, before, flag_slot, goff) == 1) &&
             (self.place_cond_guard_discharged(state_index, before, flag_slot, goff, gfield,
-                self.cond_guard_place_type(flag_slot, gfield), is_ne, gval, guard, truth) == 1)) {
+                gkind, is_ne, gval, guard, truth) == 1)) {
             true -> 1
             _ -> contract(index + 1)
         }

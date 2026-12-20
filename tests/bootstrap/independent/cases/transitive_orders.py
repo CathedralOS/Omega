@@ -47317,6 +47317,294 @@ public machine main() -> u8 { 42u8 }
     return encoded_programs, encoded_refusals
 
 
+
+def slice_flag_nonzero_assigned_field_and_transfer_slice_upper_pr202_cases():
+    programs = []
+    refusals = []
+
+    # 1. Conditional nonzero divisor whose flag is a slice length (`locals.length == 0 || slots.length > 0`)
+    pos_slice_flag = b"""
+machine reduce(locals: @[u64], slots: @[u64], idx: u64, acc: u64) -> u64
+    requires idx <= locals.length
+    requires locals.length == 0u64 || slots.length > 0u64
+    terminates by locals.length - idx {
+    transition idx < locals.length {
+        false -> acc,
+        true -> {
+            let rem: u64 = locals[idx] % slots.length;
+            reduce(locals, slots, idx + 1u64, acc +% rem)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let locals: [u64; 2] = [5u64, 7u64];
+    let slots: [u64; 3] = [0u64, 0u64, 0u64];
+    let total: u64 = reduce(@locals[..], @slots[..], 0u64, 39u64);
+    transition total == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+"""
+    programs.append(("pr202_slice_flag_nonzero_divisor", pos_slice_flag, 42))
+
+    neg_slice_flag_unguarded = b"""
+machine reduce_bad(locals: @[u64], slots: @[u64]) -> u64
+    requires locals.length == 0u64 || slots.length > 0u64 {
+    9u64 % slots.length
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr202_slice_flag_nonzero_unguarded_refused",
+        neg_slice_flag_unguarded,
+        neg_slice_flag_unguarded.index(b"% slots.length"),
+    ))
+
+    neg_slice_flag_wrong_guard = b"""
+machine reduce_bad(locals: @[u64], other: @[u64], slots: @[u64], idx: u64) -> u64
+    requires locals.length == 0u64 || slots.length > 0u64 {
+    transition idx < other.length {
+        false -> 0u64,
+        true -> 9u64 % slots.length
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr202_slice_flag_nonzero_wrong_guard_refused",
+        neg_slice_flag_wrong_guard,
+        neg_slice_flag_wrong_guard.index(b"% slots.length"),
+    ))
+
+    # 2. Field equality through the latest same-path store of an identical expression
+    pos_assigned = b"""
+data Cursor [copy] {
+    count: u64;
+}
+
+machine advance(state: @mutable Cursor, idx: u64, limit: u64) -> u64
+    requires idx <= limit
+    requires state.count == idx
+    terminates by limit - idx {
+    match idx < limit {
+        false -> state.count,
+        true -> {
+            state.count = idx + 1u64;
+            advance(state, idx + 1u64, limit)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable cur: Cursor = Cursor { count: 5u64 };
+    cur.count = 0u64;
+    let done: u64 = advance(@mutable cur, 0u64, 42u64);
+    transition done == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+"""
+    programs.append(("pr202_assigned_field_equals_call_arg", pos_assigned, 42))
+
+    neg_assigned_other_expr = b"""
+data Cursor [copy] {
+    count: u64;
+}
+
+machine need(state: @mutable Cursor, idx: u64) -> u64
+    requires state.count == idx {
+    idx
+}
+
+machine bad_expr(state: @mutable Cursor, idx: u64) -> u64
+    requires idx < 100u64 {
+    state.count = idx + 2u64;
+    need(state, idx + 1u64)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr202_assigned_field_other_expr_refused",
+        neg_assigned_other_expr,
+        neg_assigned_other_expr.rindex(b"need(state, idx + 1u64)"),
+    ))
+
+    neg_assigned_clobbered = b"""
+data Cursor [copy] {
+    count: u64;
+}
+
+machine need(state: @mutable Cursor, idx: u64) -> u64
+    requires state.count == idx {
+    idx
+}
+
+machine clobber(state: @mutable Cursor) {
+    state.count = 7u64;
+}
+
+machine bad_clobber(state: @mutable Cursor, idx: u64) -> u64 {
+    state.count = idx;
+    clobber(state);
+    need(state, idx)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr202_assigned_field_clobbered_by_call_refused",
+        neg_assigned_clobbered,
+        neg_assigned_clobbered.rindex(b"need(state, idx)"),
+    ))
+
+    neg_assigned_operand_changed = b"""
+data Cursor [copy] {
+    count: u64;
+}
+
+machine need(state: @mutable Cursor, idx: u64) -> u64
+    requires state.count == idx {
+    idx
+}
+
+machine bad_operand(state: @mutable Cursor, idx: u64) -> u64 {
+    mutable k: u64 = idx;
+    state.count = k;
+    k = 5u64;
+    need(state, k)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr202_assigned_field_operand_changed_refused",
+        neg_assigned_operand_changed,
+        neg_assigned_operand_changed.rindex(b"need(state, k)"),
+    ))
+
+    neg_assigned_nested_arm = b"""
+data Cursor [copy] {
+    count: u64;
+}
+
+machine need(state: @mutable Cursor, idx: u64) -> u64
+    requires state.count == idx {
+    idx
+}
+
+machine bad_arm(state: @mutable Cursor, idx: u64, flag: bool) -> u64 {
+    match flag {
+        true -> {
+            state.count = idx;
+        },
+        false -> {}
+    };
+    need(state, idx)
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr202_assigned_field_nested_arm_refused",
+        neg_assigned_nested_arm,
+        neg_assigned_nested_arm.rindex(b"need(state, idx)"),
+    ))
+
+    # 3. Transition-target result contract `result <= slice.length` through the target's parameter ceiling
+    pos_transfer = b"""
+machine compact(arr: @mutable [u64], len: u64) -> u64
+    requires len <= arr.length
+    ensures result <= len {
+    transition len > 0u64 {
+        true -> len - 1u64,
+        false -> 0u64
+    }
+}
+
+machine walk(out_buf: @mutable [u64], out_len: u64, budget: u64) -> u64
+    requires out_len <= out_buf.length
+    ensures result <= out_buf.length
+    terminates by budget {
+    transition budget == 0u64 {
+        true -> compact(out_buf, out_len),
+        false -> walk(out_buf, out_len, budget - 1u64)
+    }
+}
+
+public machine main() -> u8 {
+    mutable buf: [u64; 50];
+    let kept: u64 = walk(@mutable buf[..], 43u64, 3u64);
+    transition kept == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
+"""
+    programs.append(("pr202_transfer_slice_upper_via_param", pos_transfer, 42))
+
+    neg_transfer_missing = b"""
+machine compact(arr: @mutable [u64], len: u64) -> u64
+    ensures result <= len {
+    len
+}
+
+machine walk_bad(out_buf: @mutable [u64], out_len: u64, budget: u64) -> u64
+    ensures result <= out_buf.length {
+    transition budget == 0u64 {
+        true -> compact(out_buf, out_len),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr202_transfer_slice_upper_missing_order_refused",
+        neg_transfer_missing,
+        neg_transfer_missing.index(b"ensures result <= out_buf.length"),
+    ))
+
+    neg_transfer_strict = b"""
+machine compact(arr: @mutable [u64], len: u64) -> u64
+    requires len <= arr.length
+    ensures result <= len {
+    len
+}
+
+machine walk_strict_bad(out_buf: @mutable [u64], out_len: u64, budget: u64) -> u64
+    requires out_len <= out_buf.length
+    ensures result < out_buf.length {
+    transition budget == 0u64 {
+        true -> compact(out_buf, out_len),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+    refusals.append((
+        "pr202_transfer_slice_upper_strict_refused",
+        neg_transfer_strict,
+        neg_transfer_strict.index(b"ensures result < out_buf.length"),
+    ))
+
+    encoded_programs = []
+    for name, src, code in programs:
+        pkt, _, _, _ = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        encoded_programs.append((name, pkt, code))
+    encoded_refusals = []
+    for name, src, rel_off in refusals:
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        encoded_refusals.append((name, pkt, (2, rows[0][1] + rel_off)))
+    return encoded_programs, encoded_refusals
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -47932,6 +48220,9 @@ if __name__ == "__main__":
     b8_pr201_pos, b8_pr201_neg = cond_nonzero_field_lit_nonzero_match_and_call_entry_slice_pr201_cases()
     programs.extend(b8_pr201_pos)
     refusals.extend(b8_pr201_neg)
+    b9_pr202_pos, b9_pr202_neg = slice_flag_nonzero_assigned_field_and_transfer_slice_upper_pr202_cases()
+    programs.extend(b9_pr202_pos)
+    refusals.extend(b9_pr202_neg)
     run_cases(__doc__, programs, refusals)
 
 
