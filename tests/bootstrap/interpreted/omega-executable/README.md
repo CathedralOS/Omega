@@ -8,12 +8,17 @@ empty edges, the `alpha_bootstrap_tape` product on the `alpha_bootstrap` profile
 and a BLAKE3 subject commitment. [main_ocreq.epsilon](../../conformance/omega/main_ocreq.epsilon)
 runs the compiler's `OmegaRequestStructure::check` validation, collects the selected
 sources, compiles them, and outputs the unwrapped tape on
-`Complete` or a single OCOUT V1 frame on failure. The adapter supports default-build
-applications with a single file or a multi-file root containing `main.omg`,
-plus default-build dependencies reached through Product edges. The target's
-ProgramEntry rule fixes the entry machine name to `main`, so the route—not an
-adapter—selects the entry. The emitted tape halts Alpha with `main`'s return
-value, expected to be [42](../../conformance/omega/expected.txt).
+`Complete` or a single OCOUT V1 frame on failure.
+
+For a named application with a local `build.omg`, the compiler executes
+the Build and selects the exact Product file and machine bound to
+`alpha_bootstrap::ProgramEntry`. This currently covers one package with a
+single Build stage, without dependency registrations or service providers.
+An unresolved Build cannot fall back to `main`.
+
+Default-build applications use the sole source file or `main.omg` and can
+reach default-build dependencies through Product edges. The smoke program
+returns [42](../../conformance/omega/expected.txt).
 
 The test [execution driver](execution_driver.delta) frames the Epsilon source
 and sealed stdin for the interpreted Omega gate. Passing `--diagnostic` keeps
@@ -172,7 +177,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 9,800 | `a66d3ea1371d511797bba6cac75d4bd5000389cbfe755c705edb4f0aedbfdaa1` |
+| `main_ocreq.epsilon` | 10,364 | `5033d6873abc0024bac33d49aa12578238ad4495a7db5a895863fe35cf0541a4` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
