@@ -515,3 +515,106 @@ public machine test_subject_encoding_transactional_atomicity_and_scratch_latch()
     assert_true(|sse|::encode_subject_envelope(@mutable env_exact, 5u64, good_root, 1u64, 2u64, 0u64, limits) == |fs|::ENC_OK);
     assert_true(!env_exact.failed && env_exact.len == env_measure.len && env_exact.lineage_validations == 1u64);
 }
+
+public machine test_counting_git_resolution_scp_port_and_identity_parity()
+    satisfies SubjectEncodingTests::run
+    crashes? Trap {
+    let git_lin: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
+        tag: |fs|::TAG_LIN_GIT,
+        transport: |fs|::TAG_TRANSPORT_HTTPS,
+        has_user: false,
+        has_port: false,
+        port: 0u16,
+        utf8_valid: true,
+        digest_byte: 0u8,
+        seg0_len: 0u64,
+        seg0_fill: 0u8,
+        seg1_len: 4u64,
+        seg1_fill: 104u8,
+        seg2_len: 5u64,
+        seg2_fill: 114u8
+    };
+    let git_res: |fs|::EncResolution = |fs|::EncResolution {
+        tag: |fs|::TAG_RES_GIT,
+        git_hex_len: 40u64,
+        commit_fill: 97u8,
+        tree_fill: 98u8,
+        content_byte: 0xCCu8
+    };
+    let git_src: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity {
+        key: |fs|::EncPackageKey { name_len: 4u64, name_fill: 112u8, lineage: git_lin },
+        resolution: git_res
+    };
+
+    // 1. Counting encoder measures Git source identities cleanly without failing on budget_max == 0.
+    mutable real_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
+    assert_true(|fs|::encode_source_identity(@mutable real_enc, git_src, 64u64) == |fs|::ENC_OK);
+    mutable count_enc: |fs|::BoundedEncoder = |fs|::encoder_counting(256u64);
+    assert_true(|fs|::encode_source_identity(@mutable count_enc, git_src, 64u64) == |fs|::ENC_OK);
+    assert_true(count_enc.len == real_enc.len && count_enc.reserved == 0u64 && count_enc.budget_used == 0u64);
+
+    match real_enc.len > 1u64 {
+        true -> {
+            mutable short_count: |fs|::BoundedEncoder = |fs|::encoder_counting(real_enc.len - 1u64);
+            assert_true(|fs|::encode_source_identity(@mutable short_count, git_src, 64u64) == |fs|::ENC_ERR_RECORD_OR_BUDGET);
+            assert_true(short_count.failed && short_count.len == 0u64 && short_count.budget_used == 0u64);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // 2. SCP-like Git transport rejects explicit port, while portless SCP-like succeeds.
+    let scp_with_port: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
+        tag: |fs|::TAG_LIN_GIT,
+        transport: |fs|::TAG_TRANSPORT_SCP_LIKE,
+        has_user: true,
+        has_port: true,
+        port: 22u16,
+        utf8_valid: true,
+        digest_byte: 0u8,
+        seg0_len: 3u64,
+        seg0_fill: 103u8,
+        seg1_len: 4u64,
+        seg1_fill: 104u8,
+        seg2_len: 5u64,
+        seg2_fill: 114u8
+    };
+    let scp_no_port: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
+        tag: |fs|::TAG_LIN_GIT,
+        transport: |fs|::TAG_TRANSPORT_SCP_LIKE,
+        has_user: true,
+        has_port: false,
+        port: 0u16,
+        utf8_valid: true,
+        digest_byte: 0u8,
+        seg0_len: 3u64,
+        seg0_fill: 103u8,
+        seg1_len: 4u64,
+        seg1_fill: 104u8,
+        seg2_len: 5u64,
+        seg2_fill: 114u8
+    };
+    mutable scp_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
+    assert_true(|fs|::encode_source_lineage(@mutable scp_enc, scp_with_port, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
+    assert_true(!scp_enc.failed && scp_enc.len == 0u64);
+    assert_true(|fs|::encode_source_lineage(@mutable scp_enc, scp_no_port, 64u64) == |fs|::ENC_OK);
+    assert_true(scp_enc.len > 0u64);
+
+    // 3. Mismatched lineage and resolution tags fail closed without mutating encoder state.
+    let mismatch_git_bundled: |fs|::EncSourceIdentity = |fs|::EncSourceIdentity {
+        key: |fs|::EncPackageKey { name_len: 4u64, name_fill: 112u8, lineage: git_lin },
+        resolution: |fs|::EncResolution {
+            tag: |fs|::TAG_RES_BUNDLED,
+            git_hex_len: 0u64,
+            commit_fill: 0u8,
+            tree_fill: 0u8,
+            content_byte: 1u8
+        }
+    };
+    mutable parity_enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
+    fill_enc_buf_sentinel(@mutable parity_enc, 0u64, 165u8);
+    assert_true(|fs|::encode_source_identity(@mutable parity_enc, mismatch_git_bundled, 64u64) == |fs|::ENC_ERR_INVALID_TAG);
+    assert_true(!parity_enc.failed && parity_enc.len == 0u64 && parity_enc.budget_used == 0u64);
+    assert_true(enc_buf_is_sentinel(@parity_enc, 0u64, 165u8));
+}
