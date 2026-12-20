@@ -412,7 +412,7 @@ public machine test_successor_uses_the_normalized_dependency_alias_for_each_impo
     mutable input: |authored|::EntryImports;
     let path: [|ids|::Identifier; 1] = [name(13, 22)];
     let root: |ids|::Identifier = name(5, 11);
-    check(|authored|::request("use {system}/time/time_host.omg;", 5, 6, root, @path[..], 7, @mutable input));
+    check(|authored|::request("use {system}/time_host.omg;", 5, 6, root, @path[..], 7, @mutable input));
     check(|authored|::request("use {clocks}/time_host.omg as timer;", 5, 6, root, @path[..], 8, @mutable input));
     check(|supplied|::select(@plan, @input, 0) in |supplied|::Selection::Direct);
     check(|supplied|::select(@plan, @input, 1) in |supplied|::Selection::Missing);
@@ -696,7 +696,7 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
             mutable imports: |authored|::EntryImports;
             check(request("use {clock}/time_host.omg as time;", 5, 21, 6, @mutable imports));
             check(request("use {clock}/virtual_memory.omg;", 5, 26, 7, @mutable imports));
-            check(request("use {system}/time/time_host.omg;", 6, 22, 8, @mutable imports));
+            check(request("use {system}/time_host.omg;", 6, 22, 8, @mutable imports));
             check(request("use {clock}/build.omg;", 5, 17, 9, @mutable imports));
             check(request("use {clock}/missing.omg;", 5, 19, 10, @mutable imports));
             check(request("use {clock}/time_host.omg as again;", 5, 21, 11, @mutable imports));
@@ -1101,6 +1101,24 @@ public machine test_child_provider_and_native_requests_require_returned_accounti
     check(buffers.packages.requires_admission);
 }
 
+// Both ceiling checks use the same two path components. Only the
+// identifier after the second slash names the service module.
+machine capture_time_import(
+    table: @mutable |ceilings|::Table
+) -> bool {
+    let src: @[u8] = "use {system}/time/time_host.omg;";
+    let members: [|ids|::Identifier; 2] = [name(13, 17), name(18, 27)];
+    let items: [|imports|::UseItem; 1] = [|imports|::UseItem { root: name(5, 11), components: |rel|::page_handle_span(0, 2, 1), alias: members[1], span: |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: src.length } },.. }];
+    |services|::capture(src, @items[..], @members[..], table, 0)
+
+    machine name(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
+    }
+}
+
 public machine test_deferred_product_service_ceilings_resolve_canonically_and_fail_closed(
     buffers: @mutable |staged|::Buffers
 )
@@ -1162,23 +1180,14 @@ public machine test_deferred_product_service_ceilings_resolve_canonically_and_fa
         alias_len: alias_write.next_pos
     };
     buffers.packages.length = 1;
-    // Build parsed import `use {system}/time/time_host.omg;` (source: "use {system}/time/time_host.omg;").
-    let src: @[u8] = "use {system}/time/time_host.omg;";
-    mutable import_items: [|imports|::UseItem; 1];
-    import_items[0] = |imports|::UseItem {
-        root: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 5, end: 11 } }),
-        components: |rel|::page_handle_span(0, 1, 1),
-        alias: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } }),
-        span: |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: 26 } },
-        ..
-    };
-    mutable import_members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } })];
     mutable files: |authored|::EntryImports;
     check(|local|::begin("main.omg", @mutable files));
     check(!|services|::reserve(@mutable buffers.packages, @mutable files));
-    check(|services|::capture(src, @import_items[..], @import_members[..], @mutable buffers.packages.ceilings, 0));
+    check(capture_time_import(@mutable buffers.packages.ceilings));
     check(|services|::reserve(@mutable buffers.packages, @mutable files));
     check(files.local_count == 1 && files.owners[0] == 1);
+    let path: |custody|::TextSpan = files.local_paths[0];
+    check(|views|::view_bytes_equal(@files.paths[..], |views|::FieldSpan { offset: path.start, length: path.len }, "time/time_host.omg"));
     check(
         match buffers.packages.ceilings.services[0].identity {
             |ceilings|::Identity::Selected { page, member } -> page == 1 && |views|::view_bytes_equal(@buffers.packages.ceilings.names[..], member, "TimeHost"),
@@ -1202,16 +1211,6 @@ public machine test_deferred_product_service_ceilings_unimported_alias_fails_clo
     buffers.packages.ceilings.used = bad.next_pos;
     buffers.packages.ceilings.services[0].name = |views|::FieldSpan { offset: 0, length: 19 };
     buffers.packages.ceilings.services[0].identity = |ceilings|::Identity::Deferred;
-    let src: @[u8] = "use {system}/time/time_host.omg;";
-    mutable import_items: [|imports|::UseItem; 1];
-    import_items[0] = |imports|::UseItem {
-        root: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 5, end: 11 } }),
-        components: |rel|::page_handle_span(0, 1, 1),
-        alias: |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } }),
-        span: |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 0, end: 26 } },
-        ..
-    };
-    mutable import_members: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: 13, end: 22 } })];
-    check(!|services|::capture(src, @import_items[..], @import_members[..], @mutable buffers.packages.ceilings, 0));
+    check(!capture_time_import(@mutable buffers.packages.ceilings));
     check(buffers.packages.ceilings.services[0].identity in |ceilings|::Identity::Deferred);
 }
