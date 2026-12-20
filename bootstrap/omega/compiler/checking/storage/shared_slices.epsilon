@@ -610,11 +610,59 @@ machine OmegaScalarCompiler::ordered_scalar_cell(
     @mutable self, source: @[u8], state_index: i32, before: i32, expression: i32,
     allow_narrow: i32, allow_local: i32
 ) -> i32 {
-    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
-    transition row.kind {
-        OmegaExpressionKind::Path -> path(row, OmegaIndexView::Plain)
-        OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
-        _ -> -1
+    transition allow_local == 1 {
+        true -> check_fwd()
+        _ -> dispatch_kind(self.parser.expressions[expression])
+    }
+    machine check_fwd() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::ForwardedReference -> fwd_ref(self.value_payloads[expression])
+            _ -> dispatch_kind(self.parser.expressions[expression])
+        }
+    }
+    machine dispatch_kind(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Path -> path(row, OmegaIndexView::Plain)
+            OmegaExpressionKind::Unary -> deref_unary(self.parser.unary_expressions[row.payload0])
+            OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
+            _ -> -1
+        }
+    }
+    machine fwd_ref(slot: i32) {
+        transition (slot >= 0) && (slot < 65536) {
+            true -> ref_carrier(slot, self.scalar_referent(self.parameter_types[slot]))
+            _ -> -1
+        }
+    }
+    machine deref_unary(unary: OmegaUnaryExpressionSyntax) {
+        transition unary.operator {
+            OmegaUnaryOperatorKind::Dereference -> deref_operand(self.parser.expressions[unary.operand])
+            _ -> -1
+        }
+    }
+    machine deref_operand(inner: OmegaExpressionSyntax) {
+        transition inner.kind {
+            OmegaExpressionKind::Path -> deref_path(inner)
+            _ -> -1
+        }
+    }
+    machine deref_path(inner: OmegaExpressionSyntax) {
+        transition (inner.payload1 == 1) && (inner.payload2 == 0) && (inner.payload3 == 1) {
+            true -> deref_slot(self.slice_formal(source, state_index, before, self.parser.members[inner.payload0]))
+            _ -> -1
+        }
+    }
+    machine deref_slot(cell: i32) {
+        transition (cell >= 0) && (cell < 65536) {
+            true -> ref_carrier(cell, self.scalar_referent(self.parameter_types[cell]))
+            _ -> -1
+        }
+    }
+    machine ref_carrier(cell: i32, rkind: i32) {
+        transition (rkind > 0) && ((rkind == 64) || ((allow_narrow == 1) && (omega_unsigned_width(rkind) > 0))) {
+            true -> cell
+            _ -> -1
+        }
     }
     machine cast(row: OmegaCastExpressionSyntax) {
         transition row.kind {
@@ -4238,7 +4286,9 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine literal_param_check(lit: i32, p: i32, end: i32) {
-        transition (p != slot) && (omega_unsigned_width(self.parameter_types[p]) > 0) &&
+        transition (p != slot) &&
+            ((omega_unsigned_width(self.parameter_types[p]) > 0) ||
+             (omega_unsigned_width(self.scalar_referent(self.parameter_types[p])) > 0)) &&
             (self.preserve_entry_place(state_index, before, p, 0) == 1) {
             true -> literal_param_try(lit, p, end)
             _ -> literal_param_floor(lit, p + 1, end)
@@ -7625,6 +7675,54 @@ machine OmegaScalarCompiler::prove_index_via_slice_peer(
         transition row.kind {
             OmegaEntryBoundKind::EqualOrder -> check_eq(cursor, row)
             OmegaEntryBoundKind::InclusiveOrder -> check_incl(cursor, row)
+            OmegaEntryBoundKind::SliceExtent{term, relation, fact_width} -> check_extent(cursor, row, term, relation)
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine check_extent(cursor: i32, row: OmegaEntryBound, term: i32, relation: OmegaSumRelation) {
+        transition (row.root == slot) && (row.offset == 8) {
+            true -> check_extent_term(cursor, self.equation_terms[term], omega_sum_entails(relation, OmegaSumRelation::Strict))
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine check_extent_term(cursor: i32, node: OmegaEquationTerm, rel_strict: i32) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> check_extent_add(cursor, self.equation_terms[left], self.equation_terms[right], rel_strict)
+            OmegaEquationTerm::SliceLength{peer} -> try_extent_peer(cursor, peer, rel_strict)
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine check_extent_add(cursor: i32, a: OmegaEquationTerm, b: OmegaEquationTerm, rel_strict: i32) {
+        transition a {
+            OmegaEquationTerm::SliceLength{peer} -> check_extent_const(cursor, peer, b, rel_strict)
+            OmegaEquationTerm::Constant{k} -> check_extent_swap(cursor, k, b, rel_strict)
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine check_extent_const(cursor: i32, peer: i32, b: OmegaEquationTerm, rel_strict: i32) {
+        transition b {
+            OmegaEquationTerm::Constant{k} -> try_extent_slack(cursor, peer, k, rel_strict)
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine check_extent_swap(cursor: i32, k: i32, b: OmegaEquationTerm, rel_strict: i32) {
+        transition b {
+            OmegaEquationTerm::SliceLength{peer} -> try_extent_slack(cursor, peer, k, rel_strict)
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine try_extent_slack(cursor: i32, peer: i32, k: i32, rel_strict: i32) {
+        transition (k >= 0) && (k <= 2147483646) {
+            true -> try_extent_peer(cursor, peer, k + rel_strict)
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine try_extent_peer(cursor: i32, peer: i32, slack: i32) {
+        transition (peer >= 0) && (peer < 65536) && (peer != slot) &&
+            (omega_slice_element(self.view_cell_type(peer)) > 0) &&
+            (self.preserve_entry_place(state_index, before, peer, 8) == 1) &&
+            (self.prove_index_at_slice_plus_slack(source, state_index, before, index, peer, guard, truth, slack, strict, 4) == 1) {
+            true -> 1
             _ -> scan(cursor + 1)
         }
     }
@@ -7667,6 +7765,139 @@ machine OmegaScalarCompiler::prove_index_via_slice_peer(
         transition ok {
             1 -> 1
             _ -> scan(cursor + 1)
+        }
+    }
+}
+
+// Prove `index <=/< peer.length + slack` (strict=1 means `<`, strict=0 means `<=`)
+// when an entry SliceExtent establishes `peer.length + slack <= slot.length`.
+// Peels checked exact unsigned constant additions `+ C` (reducing slack by C)
+// and splits JoinedMatchValue / MatchExpr across every arm when peer.length is immutable.
+machine OmegaScalarCompiler::prove_index_at_slice_plus_slack(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    index: i32, peer: i32, guard: i32, truth: i32, slack: i32, strict: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (slack >= 0) && (self.derived_order_depth < 3) {
+        true -> direct()
+        _ -> 0
+    }
+    machine direct() {
+        transition slack < strict {
+            true -> direct_run(1)
+            _ -> direct_run(0)
+        }
+    }
+    machine direct_run(need_strict: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_index_at_length(source, state_index, before, index, peer, guard, truth, need_strict);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
+            _ -> peel_src(self.immutable_value_source(index))
+        }
+    }
+    machine peel_src(src: i32) {
+        transition src >= 0 {
+            true -> peel_kind(src)
+            _ -> 0
+        }
+    }
+    machine peel_kind(src: i32) {
+        transition self.value_kinds[src] {
+            OmegaCheckedValueKind::ExactAddition -> peel_add(self.parser.binary_expressions[self.value_payloads[src]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> peel_word(self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> peel_word(self.parser.binary_expressions[self.parser.expressions[src].payload0])
+            OmegaCheckedValueKind::JoinedMatchValue -> split_joined(self.value_payloads[src])
+            OmegaCheckedValueKind::MatchExpr -> split_match(self.parser.expressions[src])
+            _ -> 0
+        }
+    }
+    machine peel_word(brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Add -> peel_add(brow)
+            _ -> 0
+        }
+    }
+    machine peel_add(brow: OmegaBinaryExpressionSyntax) {
+        let kr: i32 = self.interval_literal(brow.right);
+        let kl: i32 = self.interval_literal(brow.left);
+        transition (kr >= 0) && (kr <= slack) &&
+            (self.prove_index_at_slice_plus_slack(source, state_index, before, brow.left, peer, guard, truth, slack - kr, strict, depth - 1) == 1) {
+            true -> 1
+            _ -> (kl >= 0) && (kl <= slack) &&
+                (self.prove_index_at_slice_plus_slack(source, state_index, before, brow.right, peer, guard, truth, slack - kl, strict, depth - 1) == 1)
+        }
+    }
+    machine split_joined(test: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let end: i32 = self.parser.match_ends[test];
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) &&
+            (self.immutable_slice_length_cell(state_index, peer, 8, -1) == 1) {
+            true -> j_walk(test, body.first_statement, test + 1, end, 0)
+            _ -> 0
+        }
+    }
+    machine j_walk(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> j_inspect(test, first_stmt, cursor, limit, found, self.parser.statements[cursor])
+            _ -> found
+        }
+    }
+    machine j_inspect(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::CaseArmBody -> j_walk(test, first_stmt, self.parser.arm_scope_ends[cursor], limit, found)
+            OmegaStatementKind::ArmResult -> j_check_arm(test, first_stmt, cursor, limit, found, row.item_index)
+            _ -> j_walk(test, first_stmt, cursor + 1, limit, found)
+        }
+    }
+    machine j_check_arm(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> j_prove_arm(test, first_stmt, cursor, limit, found, expr)
+            _ -> j_walk(test, first_stmt, cursor + 1, limit, found)
+        }
+    }
+    machine j_prove_arm(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> j_prove_expr(test, first_stmt, cursor, limit, expr)
+            _ -> j_join_close(test, first_stmt, cursor, limit, found)
+        }
+    }
+    machine j_prove_expr(test: i32, first_stmt: i32, cursor: i32, limit: i32, expr: i32) {
+        transition self.prove_index_at_slice_plus_slack(source, state_index, cursor - first_stmt, expr, peer, -1, 0, slack, strict, depth - 1) {
+            1 -> j_walk(test, first_stmt, cursor + 1, limit, 1)
+            _ -> 0
+        }
+    }
+    machine j_join_close(test: i32, first_stmt: i32, cursor: i32, limit: i32, found: i32) {
+        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+            true -> j_walk(test, first_stmt, cursor + 1, limit, found)
+            _ -> 0
+        }
+    }
+    machine split_match(row: OmegaExpressionSyntax) {
+        transition (self.immutable_slice_length_cell(state_index, peer, 8, -1) == 1) &&
+            ((row.payload1 < 0) || (self.prove_index_at_slice_plus_slack(source, state_index, before, row.payload1, peer, -1, 0, slack, strict, depth - 1) == 1)) {
+            true -> m_arms_start(row)
+            _ -> 0
+        }
+    }
+    machine m_arms_start(row: OmegaExpressionSyntax) {
+        transition row.payload1 >= 0 {
+            true -> m_arms(row.payload0, 1)
+            _ -> m_arms(row.payload0, 0)
+        }
+    }
+    machine m_arms(idx: i32, found: i32) {
+        transition idx >= 0 {
+            true -> m_arm(self.parser.match_arms[idx])
+            _ -> found
+        }
+    }
+    machine m_arm(choice: OmegaValueMatchArm) {
+        transition self.prove_index_at_slice_plus_slack(source, state_index, before, choice.value, peer, -1, 0, slack, strict, depth - 1) {
+            1 -> m_arms(choice.next_arm, 1)
+            _ -> 0
         }
     }
 }
