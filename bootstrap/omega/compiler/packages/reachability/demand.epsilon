@@ -21,7 +21,7 @@ machine OmegaScalarCompiler::reset_file_index(@mutable self, source: @[u8], coun
         self.construction.file_heads[self.construction.build_bucket] = self.construction.file_links[count - 1];
         transition true { true -> drain(self.construction.demand_tail) }
     }
-    // Each set bit has one queue entry, including any unvisited suffix.
+    // Each pending or included file has exactly one queue entry.
     machine drain(remaining: i32) {
         transition remaining > 0 { true -> forget(remaining - 1) _ -> ready() }
     }
@@ -76,7 +76,10 @@ machine OmegaScalarCompiler::enqueue_demanded_unit(@mutable self, unit: i32, lim
         _ -> {}
     }
     machine retain() {
-        self.parser.sources.unit_demanded[unit] = 1;
+        // Pending (2) suppresses duplicate requests but is not included (1)
+        // in the parsed prefix until the queue is expanded. Several lookups
+        // may request the same file before the next declaration pass.
+        self.parser.sources.unit_demanded[unit] = 2;
         self.construction.demand_queue[self.construction.demand_tail] = unit;
         self.construction.demand_tail = self.construction.demand_tail + 1;
     }
@@ -200,7 +203,22 @@ machine OmegaScalarCompiler::scan_unit_imports(@mutable self, source: @[u8], uni
         }
     }
     machine resolved() {
-        self.enqueue_demanded_unit(self.imported_file(source, self.parser.uses[0], unit), limit);
+        transition true { true -> target(self.imported_file(source, self.parser.uses[0], unit)) }
+    }
+    // A Build names its direct Product files. Preserve local import
+    // closure, but a Product file's import from a different package
+    // requires a declaration lookup before it enters this Build's parse.
+    // Product validation continues to follow every resolved import.
+    machine target(file: i32) {
+        transition (file >= 0) && ((self.build.checking_scope == 0) ||
+            (unit == self.build.stage_unit) ||
+            (self.parser.sources.units[file].package == self.parser.sources.units[unit].package)) {
+            true -> include(file)
+            _ -> advance(0)
+        }
+    }
+    machine include(file: i32) {
+        self.enqueue_demanded_unit(file, limit);
         transition true { true -> advance(0) }
     }
     machine punctuation(depth: i32) {
@@ -222,7 +240,7 @@ machine OmegaScalarCompiler::scan_unit_imports(@mutable self, source: @[u8], uni
     }
 }
 
-// A unit is marked demanded exactly when queued. Visit the entire queue
+// Promote each queued file to included on its visit. Drain the queue
 // even after a failed preflight, so discovery order cannot decide which
 // error is reported. Any failure restores ordinary source-order validation.
 machine OmegaScalarCompiler::expand_demanded_units(@mutable self, source: @[u8], limit: i32) -> OmegaUnitPreflight {
@@ -235,6 +253,7 @@ machine OmegaScalarCompiler::expand_demanded_units(@mutable self, source: @[u8],
     }
     machine visit(unit: i32, preflight: OmegaUnitPreflight) {
         self.construction.demand_head = self.construction.demand_head + 1;
+        self.parser.sources.unit_demanded[unit] = 1;
         transition self.scan_unit_demands(source, unit, limit) {
             1 -> step(preflight)
             _ -> step(OmegaUnitPreflight::Required)

@@ -1421,6 +1421,41 @@ def ocreq_multifile_cases():
         ], edges=[(1, 1, b"pkg", 0)], root_package=1)
         yield label, request, expected
 
+    # A supplier imports tests whose implementation-only dependencies
+    # need not enter Build checking. Referencing another package in the
+    # requirement itself must load the exact declaring file and its peers.
+    settings = (b"use {omega}/build/dependency.omg;use checks.omg;"
+                b"machine build(builder:@mutable BuildPlan){"
+                b'builder.product=BuildProduct::Package{name:"pkg"};'
+                b'_ = Build::dependency(builder,|dependency|::from_source(Source::Path{location:"../io"}));'
+                + group + b"}")
+    imports = b"use {io}/read.omg;use {io}/write.omg;"
+    both = b"reaches |read|::Read + |write|::Write"
+    for label, reach, read, write, expected in (
+        ("build-demand-indirect", both, b"public boundary trait Read{}", b"public boundary trait Write{}", 42),
+        ("build-demand-unused", b"reaches none", b"machine broken(", b"public boundary trait Write{}", 42),
+        ("refuse-local-build-demand-invalid", both, b"machine broken(", b"public boundary trait Write{}", None),
+        ("refuse-local-build-demand-private", both, b"public boundary trait Read{}", b"boundary trait Write{}", None),
+        ("refuse-local-build-demand-wrong", both, b"public boundary trait Read{}", b"public boundary trait Other{}", None),
+    ):
+        checks = imports + b"public trait Checks {machine run() " + reach + b";}"
+        io = dict(name=b"io", member=b"src/io", lineage_payload=ws_lineage(b"src/io"), build=2, role=1,
+                  snapshots=[(2, b"read.omg", (0, read)), (2, b"write.omg", (0, write))])
+        pkg = dict(name=b"pkg", member=b"src/pkg", lineage_payload=ws_lineage(b"src/pkg"), build=1, role=1,
+                   snapshots=[(2, b"build.omg", (0, settings)), (2, b"checks.omg", (0, checks))])
+        ordered = sorted([io, pkg], key=lambda row: blake3_package_key(row["name"], row["lineage_payload"]))
+        ordered.append(dict(owner=2, build=2, role=2, snapshots=[(2, b"main.omg", (0, b"machine main()->u8 {42}"))]))
+        edges = [(ordered.index(pkg), 1, b"io", ordered.index(io)), (2, 1, b"pkg", ordered.index(pkg))]
+        request, _ = ocreq_multi_package_request(ordered, edges, root_package=2)
+        yield label, request, expected
+
+        if label == "build-demand-unused":
+            # Reaching that same file in the Product still checks it.
+            ordered[2]["snapshots"] = [(2, b"main.omg", (0, b"use {io}/read.omg;machine main()->u8 {42}"))]
+            edges.insert(-1, (2, 1, b"io", ordered.index(io)))
+            request, _ = ocreq_multi_package_request(ordered, edges, root_package=2)
+            yield "refuse-product-demand-invalid", request, None
+
     # Refusal: executable .omg in dependency package.
     req_exec, _ = ocreq_multi_package_request(
         [
