@@ -526,6 +526,146 @@ machine unwrap_literal_source(
     }
 }
 
+// Establishes a target byte-sequence domain on a shared view (or sub-slice)
+// projected from a byte-domain field on a shared record borrow.
+// Sub-slicing applies `bp_set_subslice`, preserving only subset-closed
+// predicates (`NoNul`, `AsciiOnly`) and dropping `ValidUtf8` / `NonEmpty`.
+machine byte_field_qualification(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    block_idx: u32,
+    inst: |lpir|::LoweredInst,
+    slot: u64
+) -> bool {
+    let source: u64 = inst.arg_a as u64;
+    let domain: u64 = inst.imm_u64;
+    let carrier: u32 = |tside|::reference_carrier(@typed.pool, inst.type_id);
+    let carrier_kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    transition {
+        source == 0u64 || source > slot || slot >= program.insts.length || inst.arg_b != 0u32 -> false,
+        domain == 0u64 || domain > typed.domain_predicates.length || domain > typed.sym_types.length -> false,
+        |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, inst.type_id) != |tside|::REF_ACCESS_SHARED ->
+            false,
+        (carrier_kind != |tside|::TY_KIND_SLICE && carrier_kind != |tside|::TY_KIND_ARRAY) || |tside|::type_data_a(@typed.pool, carrier) != |tside|::TYPE_U8 ->
+            false,
+        program.insts[source - 1u64].type_id != inst.type_id || typed.sym_types[domain - 1u64] != carrier -> false,
+        _ -> {
+            let mask: u8 = typed.domain_predicates[domain - 1u64].byte_mask;
+            let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
+            transition mask == 0u8 || !required.some {
+                true -> false,
+                false -> trace_field(program, typed, block_idx, source, slot + 1u64, false, required.set, 16u32)
+            }
+        }
+    }
+
+    machine field_implies(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        field_inst: |lpir|::LoweredInst,
+        max_inst: u64,
+        windowed: bool,
+        required: |predicates|::ByteSequencePredicateSet
+    ) -> bool {
+        let recv_id: u64 = field_inst.arg_a as u64;
+        transition recv_id == 0u64 || recv_id >= max_inst || recv_id > program.insts.length {
+            true -> false,
+            false -> {
+                let recv: |lpir|::LoweredInst = program.insts[recv_id - 1u64];
+                let recv_ty: u32 = recv.type_id;
+                let recv_is_shared: bool = (recv.op == |lpir|::OP_PARAM || recv.op == |lpir|::OP_LOAD_LOCAL) && |tside|::type_kind(@typed.pool, recv_ty) == |tside|::TY_KIND_REFERENCE
+                    && |tside|::type_data_b(@typed.pool, recv_ty) == |tside|::REF_ACCESS_SHARED;
+                let record_ty: u32 = |tside|::type_data_a(@typed.pool, recv_ty);
+                let record_kind: u8 = |tside|::type_kind(@typed.pool, record_ty);
+                let owner: u64 = |tside|::type_data_a(@typed.pool, record_ty) as u64;
+                transition !recv_is_shared || (record_kind != |tside|::TY_KIND_DATA && record_kind != |tside|::TY_KIND_GENERIC_INSTANCE) || owner == 0u64
+                        || owner > program.records.length {
+                    true -> false,
+                    false ->
+                        match program.records[owner - 1u64] {
+                            |lpir|::SourceRecord::Fields { first, count } -> {
+                                let field_off: u64 = field_inst.arg_b as u64;
+                                let field_idx: u64 = (first as u64) +| field_off;
+                                transition field_inst.imm_u64 != 0u64 || field_off >= (count as u64) || field_idx >= program.field_count || field_idx >= program.fields.length {
+                                    true -> false,
+                                    false -> {
+                                        let field_sym: u64 = program.fields[field_idx].symbol as u64;
+                                        transition field_sym == 0u64 || field_sym > typed.byte_field_domains.length {
+                                            true -> false,
+                                            false -> {
+                                                let src_dom: u64 = typed.byte_field_domains[field_sym - 1u64] as u64;
+                                                transition src_dom == 0u64 || src_dom > typed.domain_predicates.length {
+                                                    true -> false,
+                                                    false -> {
+                                                        let src_mask: u8 = typed.domain_predicates[src_dom - 1u64].byte_mask;
+                                                        let established: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(src_mask);
+                                                        transition src_mask == 0u8 || !established.some {
+                                                            true -> false,
+                                                            false -> {
+                                                                let effective: |predicates|::ByteSequencePredicateSet = match windowed {
+                                                                    true -> |predicates|::bp_set_subslice(established.set),
+                                                                    false -> established.set
+                                                                };
+                                                                |predicates|::bp_set_implies(effective, required)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine trace_field(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        block_idx: u32,
+        current: u64,
+        max_inst: u64,
+        windowed: bool,
+        required: |predicates|::ByteSequencePredicateSet,
+        remaining: u32
+    ) -> bool
+        terminates by remaining {
+        transition remaining == 0u32 || current == 0u64 || current >= max_inst || current > program.insts.length {
+            true -> false,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[current - 1u64];
+                transition {
+                    row.op == |lpir|::OP_FIELD_READ -> field_implies(program, typed, row, current, windowed, required),
+                    row.op == |lpir|::OP_COLLECTION_WINDOW && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                        trace_field(program, typed, block_idx, row.arg_a as u64, current, true, required, remaining - 1u32),
+                    row.op == |lpir|::OP_BORROW && row.arg_b == |tside|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                        trace_field(program, typed, block_idx, row.arg_a as u64, current, windowed, required, remaining - 1u32),
+                    row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current -> {
+                        let inner: u32 = |tside|::reference_carrier(@typed.pool, row.type_id);
+                        let inner_kind: u8 = |tside|::type_kind(@typed.pool, inner);
+                        match (inner_kind == |tside|::TY_KIND_SLICE || inner_kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(@typed.pool, inner) == |tside|::TYPE_U8 {
+                            true -> trace_field(program, typed, block_idx, row.arg_a as u64, current, windowed, required, remaining - 1u32),
+                            false -> false
+                        }
+                    },
+                    row.op == |lpir|::OP_LOAD_LOCAL -> {
+                        let init: u64 = |value_origins|::resolve_immutable_local_init(program, block_idx, current as u32) as u64;
+                        match init > 0u64 && init < current {
+                            true -> trace_field(program, typed, block_idx, init, current, windowed, required, remaining - 1u32),
+                            false -> false
+                        }
+                    },
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
 // Typing matched the field and domain. Check the decoded literal, not the
 // spelling of its source token. Only a known sealed observation is evidence.
 machine literal_qualification(

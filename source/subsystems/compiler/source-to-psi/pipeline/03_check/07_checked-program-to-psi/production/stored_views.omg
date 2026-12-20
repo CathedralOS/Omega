@@ -80,11 +80,163 @@ public machine qualified_literal(
                     let bits: u8 = typed.domain_predicates[domain - 1].byte_mask;
                     let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(bits);
                     transition {
-                        source.op != |ir|::OP_CONST_BYTES || source.imm_u64 != 0 || source.type_id != inst.type_id || !|types|::accepts_byte_literal(@typed.pool, inst.type_id, source.arg_b as u64) ->
-                            false,
-                        end > program.literal_count || end > program.literal_bytes.length || bits == 0 || !required.some -> false,
-                        _ -> |predicates|::bp_set_holds_for(required.set, @program.literal_bytes[start..end])
+                        bits == 0 || !required.some -> false,
+                        source.op == |ir|::OP_CONST_BYTES && source.imm_u64 == 0 && source.type_id == inst.type_id && |types|::accepts_byte_literal(@typed.pool, inst.type_id, source.arg_b as u64) && end <= program.literal_count && end <= program.literal_bytes.length ->
+                            |predicates|::bp_set_holds_for(required.set, @program.literal_bytes[start..end]),
+                        _ -> qualified_byte_field(typed, program, slot, id, false, required.set, 16u32)
                     }
+                }
+            }
+        }
+    }
+
+    machine find_block_start(
+        program: @|ir|::LoweredProgram,
+        slot: u64,
+        block_index: u64,
+        limit: u64
+    ) -> u64
+        requires block_index <= limit && limit <= program.
+        blocks.length
+        terminates by limit - block_index {
+        transition block_index == limit {
+            true -> program.insts.length,
+            false -> {
+                let blk: |ir|::LoweredBlock = program.blocks[block_index];
+                let first: u64 = blk.inst_start as u64;
+                let count: u64 = blk.inst_count as u64;
+                transition first <= slot && first <= program.insts.length && count <= program.insts.length - first && (slot - first) < count {
+                    true -> first,
+                    false -> find_block_start(program, slot, block_index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine find_immutable_init(
+        program: @|ir|::LoweredProgram,
+        local_id: u32,
+        start: u64,
+        cursor: u64
+    ) -> u64
+        requires start <= cursor && cursor <= program.insts.length
+        terminates by cursor - start {
+        transition cursor == start {
+            true -> 0u64,
+            false -> {
+                let prev: u64 = cursor - 1u64;
+                let cand: |ir|::LoweredInst = program.insts[prev];
+                transition cand.op == |ir|::OP_STORE_LOCAL && cand.arg_a == local_id && cand.arg_b > 0u32 {
+                    true -> cand.arg_b as u64,
+                    false -> find_immutable_init(program, local_id, start, prev)
+                }
+            }
+        }
+    }
+
+    machine qualified_byte_field(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @|ir|::LoweredProgram,
+        cast_slot: u64,
+        current: u64,
+        windowed: bool,
+        required: |predicates|::ByteSequencePredicateSet,
+        remaining: u32
+    ) -> bool
+        terminates by remaining {
+        transition remaining == 0u32 || current == 0u64 || current > cast_slot || current > program.insts.length {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredInst = program.insts[current - 1u64];
+                transition {
+                    row.op == |ir|::OP_FIELD_READ -> {
+                        let recv_id: u64 = row.arg_a as u64;
+                        transition recv_id == 0u64 || recv_id >= current || recv_id > program.insts.length {
+                            true -> false,
+                            false -> {
+                                let recv: |ir|::LoweredInst = program.insts[recv_id - 1u64];
+                                let recv_is_shared: bool = (recv.op == |ir|::OP_PARAM || recv.op == |ir|::OP_LOAD_LOCAL) && |types|::type_kind(
+                                    @typed.pool,
+                                    recv.type_id
+                                ) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, recv.type_id) == |types|::REF_ACCESS_SHARED;
+                                let rec_ty: u32 = |types|::type_data_a(@typed.pool, recv.type_id);
+                                let rec_kind: u8 = |types|::type_kind(@typed.pool, rec_ty);
+                                let owner: u64 = |types|::type_data_a(@typed.pool, rec_ty) as u64;
+                                transition !recv_is_shared || (rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE)
+                                        || owner == 0u64 || owner > program.records.length {
+                                    true -> false,
+                                    false ->
+                                        match program.records[owner - 1u64] {
+                                            |ir|::SourceRecord::Fields { first, count } -> {
+                                                let field_off: u64 = row.arg_b as u64;
+                                                let field_idx: u64 = (first as u64) +| field_off;
+                                                transition row.imm_u64 != 0u64 || field_off >= (count as u64) || field_idx >= program.field_count
+                                                        || field_idx >= program.fields.length {
+                                                    true -> false,
+                                                    false -> {
+                                                        let field_sym: u64 = program.fields[field_idx].symbol as u64;
+                                                        let src_dom: u64 = match field_sym > 0u64 && field_sym <= typed.byte_field_domains.length {
+                                                            true -> typed.byte_field_domains[field_sym - 1u64] as u64,
+                                                            false -> 0u64
+                                                        };
+                                                        transition src_dom == 0u64 || src_dom > typed.domain_predicates.length {
+                                                            true -> false,
+                                                            false -> {
+                                                                let src_mask: u8 = typed.domain_predicates[src_dom - 1u64].byte_mask;
+                                                                let established: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(src_mask);
+                                                                transition src_mask == 0u8 || !established.some {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        let effective: |predicates|::ByteSequencePredicateSet = match windowed {
+                                                                            true -> |predicates|::bp_set_subslice(established.set),
+                                                                            false -> established.set
+                                                                        };
+                                                                        |predicates|::bp_set_implies(effective, required)
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            _ -> false
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    row.op == |ir|::OP_COLLECTION_WINDOW && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                        qualified_byte_field(typed, program, current - 1u64, row.arg_a as u64, true, required, remaining - 1u32),
+                    row.op == |ir|::OP_BORROW && row.arg_b == |types|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                        qualified_byte_field(typed, program, current - 1u64, row.arg_a as u64, windowed, required, remaining - 1u32),
+                    row.op == |ir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current -> {
+                        let inner: u32 = |types|::reference_carrier(@typed.pool, row.type_id);
+                        let inner_kind: u8 = |types|::type_kind(@typed.pool, inner);
+                        match (inner_kind == |types|::TY_KIND_SLICE || inner_kind == |types|::TY_KIND_ARRAY) && |types|::type_data_a(@typed.pool, inner) == |types|::TYPE_U8 {
+                            true -> qualified_byte_field(typed, program, current - 1u64, row.arg_a as u64, windowed, required, remaining - 1u32),
+                            false -> false
+                        }
+                    },
+                    row.op == |ir|::OP_LOAD_LOCAL -> {
+                        let local_id: u32 = row.arg_a;
+                        let local_slot: u64 = (local_id as u64) -| 1u64;
+                        let block_limit: u64 = match (program.block_count as u64) <= program.blocks.length {
+                            true -> program.block_count as u64,
+                            false -> program.blocks.length
+                        };
+                        let blk_start: u64 = find_block_start(program, current - 1u64, 0u64, block_limit);
+                        transition local_id > 0u32 && local_slot < program.locals.length && !program.locals[local_slot].is_mutable && blk_start <= current - 1u64 {
+                            true -> {
+                                let init: u64 = find_immutable_init(program, local_id, blk_start, current - 1u64);
+                                transition init > 0u64 && init < current {
+                                    true -> qualified_byte_field(typed, program, current - 1u64, init, windowed, required, remaining - 1u32),
+                                    false -> false
+                                }
+                            },
+                            false -> false
+                        }
+                    },
+                    _ -> false
                 }
             }
         }
