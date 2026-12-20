@@ -7954,6 +7954,14 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.match_frames[frame].named_patterns = 0;
         self.match_frames[frame].reading_pattern = 0;
         self.match_frames[frame].reading_arm_guard = 0;
+        // Boolean and guarded arms keep the condition without reading a
+        // pattern. Do not retain a previous match's path or destructuring
+        // fields when this depth is reused, including across source units.
+        self.match_frames[frame].pending_pattern.kind = OmegaTransitionGuardKind::Always;
+        self.match_frames[frame].pending_pattern.path_member_count = 0;
+        self.match_frames[frame].pending_pattern.pattern_field_count = 0;
+        self.match_frames[frame].pending_pattern.start = self.scan.token_start;
+        self.match_frames[frame].pending_pattern.end = self.scan.token_end;
         self.match_frames[frame].pending_guard = -1;
         self.match_frames[frame].first_arm = -1;
         self.match_frames[frame].last_arm = -1;

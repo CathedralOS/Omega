@@ -30,7 +30,30 @@ public machine populate_construction(
         0u64
     );
 
-    let s02: |run|::StoreAndEncoderOutcome = add_forward(move s01, "forward-dependency", caller, good_unused, provider, true, true, 42i32, 0u64, 0u64);
+    // Both matches reuse depth zero. Only the second machine is reached.
+    // Its Boolean condition must not demand the first machine's recursive type.
+    let reused: |run|::StoreAndEncoderOutcome = add_two_pkg_two_unit(
+        move s01,
+        "match-frame-reuse",
+        caller,
+        "data Unused { case Dead; case Other(prev: Unused); } machine hidden(n: Unused) -> u8 { let x: u8 = match n { Unused::Other { prev } -> 1u8, Unused::Dead -> 2u8 }; x } public machine answer() -> u8 { let y: u8 = match true { true -> 42u8, false -> 1u8 }; y }",
+        true,
+        42i32,
+        0u64,
+        0u64
+    );
+    let demanded: |run|::StoreAndEncoderOutcome = add_two_pkg_two_unit(
+        move reused,
+        "match-frame-real-demand",
+        caller,
+        "data Used { case Dead; case Other(prev: Used); } public machine answer() -> u8 { mutable n: Used; let y: u8 = match true { true -> 42u8, false -> 1u8 }; y }",
+        false,
+        2i32,
+        1u64,
+        0u64
+    );
+
+    let s02: |run|::StoreAndEncoderOutcome = add_forward(move demanded, "forward-dependency", caller, good_unused, provider, true, true, 42i32, 0u64, 0u64);
     let s03: |run|::StoreAndEncoderOutcome = add_forward(move s02, "forward-missing-edge", caller, good_unused, provider, false, false, 1i32, 0u64, 0u64);
     let s04: |run|::StoreAndEncoderOutcome = add_forward(
         move s03,
