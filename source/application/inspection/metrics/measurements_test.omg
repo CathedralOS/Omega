@@ -141,6 +141,11 @@ machine err_is(
                 |meas|::MeasurementErrorKind::DuplicateOrEmptyCases -> true,
                 _ -> false
             },
+        |meas|::MeasurementErrorKind::BufferOverflow ->
+            match expected {
+                |meas|::MeasurementErrorKind::BufferOverflow -> true,
+                _ -> false
+            },
         _ -> false
     }
 }
@@ -431,4 +436,223 @@ public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binar
         |meas|::compare_measurements(bad_env_doc, @id_pool[..], identity, false, "", "", @mutable out[..], @mutable seen[..]).error,
         |meas|::MeasurementErrorKind::InvalidDeclaredEnvironment
     ));
+}
+
+machine fill_byte_loop(
+    buf: @mutable [u8],
+    value: u8,
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    match idx < buf.length {
+        false -> {},
+        true -> {
+            buf[idx] = value;
+            fill_byte_loop(buf, value, idx + 1u64)
+        }
+    }
+}
+
+machine copy_slice_loop(
+    dst: @mutable [u8],
+    src: @[u8],
+    idx: u64
+)
+    requires dst.length == src.length
+    requires idx <= src.length
+    terminates by src.length - idx {
+    match idx < src.length {
+        false -> {},
+        true -> {
+            dst[idx] = src[idx];
+            copy_slice_loop(dst, src, idx + 1u64)
+        }
+    }
+}
+
+machine find_first_byte_loop(
+    buf: @[u8],
+    target: u8,
+    idx: u64
+) -> u64
+    requires idx <= buf.length
+    ensures result <= buf.length
+    terminates by buf.length - idx {
+    match idx < buf.length {
+        false -> buf.length,
+        true ->
+            match buf[idx] == target {
+                true -> idx,
+                false -> find_first_byte_loop(buf, target, idx + 1u64)
+            }
+    }
+}
+
+machine all_byte_loop(
+    buf: @[u8],
+    expected: u8,
+    idx: u64
+) -> bool
+    requires idx <= buf.length
+    terminates by buf.length - idx {
+    match idx < buf.length {
+        false -> true,
+        true ->
+            match buf[idx] == expected {
+                false -> false,
+                true -> all_byte_loop(buf, expected, idx + 1u64)
+            }
+    }
+}
+
+public machine test_transactional_output_c1_control_rejection_and_percent_overflow()
+    satisfies ComplexityMeasurementsTests::run
+    crashes? Trap {
+    let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
+    let identity: |meas|::MeasurementIdentity = sample_identity();
+    mutable seen: [|sum|::TextSpan; 8];
+
+    // 1. Late failure (duplicate case on row 2) leaves sentinel output buffer completely untouched.
+    let dup_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nnoise\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000\nnoise\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
+    mutable sentinel_out: [u8; 1024];
+    fill_byte_loop(@mutable sentinel_out[..], 204u8, 0u64);
+    let dup_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+        dup_doc,
+        @id_pool[..],
+        identity,
+        false,
+        "",
+        "",
+        @mutable sentinel_out[..],
+        @mutable seen[..]
+    );
+    assert_true(!dup_res.ok && dup_res.written == 0u64 && err_is(dup_res.error, |meas|::MeasurementErrorKind::DuplicateOrEmptyCases));
+    assert_true(all_byte_loop(@sentinel_out[..], 204u8, 0u64));
+
+    // 2. Exact-fit vs 1-byte-short buffer overflow leaves sentinel buffer untouched.
+    let valid_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nramp\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
+    let ok_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+        valid_doc,
+        @id_pool[..],
+        identity,
+        false,
+        "",
+        "",
+        @mutable sentinel_out[..],
+        @mutable seen[..]
+    );
+    assert_true(ok_res.ok && ok_res.written > 0u64 && ok_res.written <= 1024u64);
+    let exact_len: u64 = ok_res.written;
+    match exact_len > 0u64 && exact_len <= 1024u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            fill_byte_loop(@mutable sentinel_out[..], 187u8, 0u64);
+            let short_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+                valid_doc,
+                @id_pool[..],
+                identity,
+                false,
+                "",
+                "",
+                @mutable sentinel_out[0u64..exact_len - 1u64],
+                @mutable seen[..]
+            );
+            assert_true(!short_res.ok && short_res.written == 0u64 && err_is(short_res.error, |meas|::MeasurementErrorKind::BufferOverflow));
+            assert_true(all_byte_loop(@sentinel_out[..], 187u8, 0u64));
+
+            let exact_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+                valid_doc,
+                @id_pool[..],
+                identity,
+                false,
+                "",
+                "",
+                @mutable sentinel_out[0u64..exact_len],
+                @mutable seen[..]
+            );
+            assert_true(exact_res.ok && exact_res.written == exact_len);
+        }
+    };
+
+    // 3. Unicode C1 control (U+009B = 0xC2 0x9B, 8-bit CSI) and invalid UTF-8 (0xFF) in
+    //    hardware metadata are rejected, while valid non-control UTF-8 ("café" = 0xC3 0xA9) is accepted.
+    let hw_template: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpuXX\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\nramp\t32\t20000\t20000\t20000\t20000\t90\t90\t50\t50\t20000\t20000";
+    mutable hw_doc_buf: [u8; 1024];
+    copy_slice_loop(@mutable hw_doc_buf[0u64..hw_template.length], hw_template, 0u64);
+    let x_pos: u64 = find_first_byte_loop(@hw_doc_buf[0u64..hw_template.length], 88u8, 0u64);
+    match x_pos <= hw_template.length - 2u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            // Patch "XX" -> 0xC2 0x9B (U+009B C1 CSI control): must fail closed.
+            hw_doc_buf[x_pos] = 194u8;
+            hw_doc_buf[x_pos + 1u64] = 155u8;
+            assert_true(err_is(
+                |meas|::compare_measurements(
+                    @hw_doc_buf[0u64..hw_template.length],
+                    @id_pool[..],
+                    identity,
+                    false,
+                    "",
+                    "",
+                    @mutable sentinel_out[..],
+                    @mutable seen[..]
+                ).error,
+                |meas|::MeasurementErrorKind::InvalidDeclaredHardware
+            ));
+
+            // Patch "XX" -> 0xFF 0x61 (invalid UTF-8): must fail closed.
+            hw_doc_buf[x_pos] = 255u8;
+            hw_doc_buf[x_pos + 1u64] = 97u8;
+            assert_true(err_is(
+                |meas|::compare_measurements(
+                    @hw_doc_buf[0u64..hw_template.length],
+                    @id_pool[..],
+                    identity,
+                    false,
+                    "",
+                    "",
+                    @mutable sentinel_out[..],
+                    @mutable seen[..]
+                ).error,
+                |meas|::MeasurementErrorKind::InvalidDeclaredHardware
+            ));
+
+            // Patch "XX" -> 0xC3 0xA9 (U+00E9 'é', valid non-control UTF-8): must succeed.
+            hw_doc_buf[x_pos] = 195u8;
+            hw_doc_buf[x_pos + 1u64] = 169u8;
+            assert_true(|meas|::compare_measurements(
+                @hw_doc_buf[0u64..hw_template.length],
+                @id_pool[..],
+                identity,
+                false,
+                "",
+                "",
+                @mutable sentinel_out[..],
+                @mutable seen[..]
+            ).ok);
+        }
+    };
+
+    // 4. Relative percent overflow (> u64::MAX hundredths) fails closed with InvalidMeasurementRow
+    //    instead of silently clamping to +184467440737095516.15%.
+    // b_sum = 2e15, a_ref = 1e15 -> rel_num = 2e30; a_sum = 2, b_ref = 1 -> rel_den = 2 -> ratio = 1e30 -> hundredths = 1e34 > u64::MAX.
+    let overflow_doc: @[u8] = "format\tomega-complexity-measurements-v2\ntarget\tlinux_x86_64\ncompiler\t1111111111111111111111111111111111111111111111111111111111111111\t0.1.0-dev\tunrecorded\nselection\tentry\tapp::main[m1]\tapp::main[m1]\npsi\t2222222222222222222222222222222222222222222222222222222222222222\t3333333333333333333333333333333333333333333333333333333333333333\noptimizations\t4444444444444444444444444444444444444444444444444444444444444444\t5555555555555555555555555555555555555555555555555555555555555555\nbinaries\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\ndeclared_hardware\tcpu\ndeclared_environment\tenv\ncase\tn\ta1_ns\tb1_ns\tb2_ns\ta2_ns\ta_cycles\tb_cycles\ta_ref_ns\tb_ref_ns\taa1_ns\taa2_ns\novf\t2\t0.001\t1000000000000\t1000000000000\t0.001\t1\t1\t1000000000000\t0.001\t20000\t20000";
+    fill_byte_loop(@mutable sentinel_out[..], 221u8, 0u64);
+    let ovf_res: |meas|::MeasurementCompareResult = |meas|::compare_measurements(
+        overflow_doc,
+        @id_pool[..],
+        identity,
+        false,
+        "",
+        "",
+        @mutable sentinel_out[..],
+        @mutable seen[..]
+    );
+    assert_true(!ovf_res.ok && ovf_res.written == 0u64 && err_is(ovf_res.error, |meas|::MeasurementErrorKind::InvalidMeasurementRow));
+    assert_true(all_byte_loop(@sentinel_out[..], 221u8, 0u64));
 }

@@ -171,6 +171,9 @@ public machine test_reporting_metrics_rate_and_outcome_twins()
     // Positive twins: exact throughput rates, tier classification, and saved-program exit codes.
     assert_true(|crm|::compute_units_per_second(5000u64, 1000u64) == 5000000u64);
     assert_true(|crm|::compute_units_per_second(250u64, 500000u64) == 500u64);
+    // Large units (> u64::MAX / 1_000_000) retain exact quotient via u128 arithmetic instead of truncating to 0.
+    assert_true(|crm|::compute_units_per_second(20000000000000u64, 100000000000000u64) == 200000u64);
+    assert_true(|crm|::compute_units_per_second(18446744073709551615u64, 1u64) == 18446744073709551615u64);
     let high_tier: |crm|::RateDisplayTier = |crm|::classify_rate_tier(|crm|::compute_units_per_second(5000u64, 1000u64));
     assert_true(|crm|::rate_tier_label(high_tier).length == 3u64);
     assert_true(|crm|::boundary_flow_label(|crm|::classify_boundary_flow(true, true)).length == 6u64);

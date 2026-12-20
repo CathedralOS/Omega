@@ -378,15 +378,6 @@ public machine artifact_bytes_within_limit(
     }
 }
 
-machine scale_microsecond_units(
-    value: u64
-) -> u64 {
-    transition value <= 18446744073709u64 {
-        true -> value * 1000000u64,
-        false -> 18446744073709551615u64
-    }
-}
-
 public machine compute_units_per_second(
     units: u64,
     microseconds: u64
@@ -394,9 +385,11 @@ public machine compute_units_per_second(
     transition microseconds == 0u64 || units == 0u64 {
         true -> 0u64,
         false -> {
-            transition units <= 18446744073709u64 {
-                true -> (units * 1000000u64) / microseconds,
-                false -> scale_microsecond_units(units / microseconds)
+            let scaled: u128 = (units as u128) * 1000000u128;
+            let rate: u128 = scaled / (microseconds as u128);
+            transition rate <= 18446744073709551615u128 {
+                true -> rate as u64,
+                false -> 18446744073709551615u64
             }
         }
     }
