@@ -32,6 +32,10 @@ public data CallGraph {
     overflowed: bool;
     // 1-based head edge index per caller slot (0 = no outgoing edges).
     head: [u32; |ir|::MAX_LOWERED_MACHINES];
+    // One-based edge from the highest caller slot seen for each callee.
+    // The checked edge itself identifies the caller, so starting another
+    // machine never requires clearing the index.
+    edge_by_callee: [u32; |ir|::MAX_LOWERED_MACHINES];
     // Progress scratch indexes the checked edge pool by one-based ID.
     edge_next: [u32; MAX_CALL_EDGES];
     edge_kind: [u8; MAX_CALL_EDGES];
@@ -396,8 +400,18 @@ machine add_csr_edge(
         },
         _ -> {}
     };
-    let head_edge: u64 = graph.head[caller_slot] as u64;
-    let existing: u64 = find_edge(graph, calls, head_edge, callee_slot, MAX_CALL_EDGES);
+    // loop_machines visits callers in increasing order. Only an out-of-order
+    // record can need an edge older than the indexed one.
+    let indexed: u64 = graph.edge_by_callee[callee_slot] as u64;
+    let indexed_caller: u64 = match indexed > 0 && indexed <= MAX_CALL_EDGES {
+        true -> calls.edges[indexed - 1].caller_slot as u64,
+        false -> 0
+    };
+    let existing: u64 = match {
+        indexed == 0 || indexed_caller < caller_slot -> 0,
+        indexed_caller == caller_slot -> indexed,
+        _ -> find_edge(graph, calls, graph.head[caller_slot] as u64, callee_slot, MAX_CALL_EDGES)
+    };
     transition existing > 0u64 && existing <= MAX_CALL_EDGES {
         true -> {
             let slot: u64 = existing - 1u64;
@@ -420,6 +434,12 @@ machine add_csr_edge(
                     graph.edge_kind[next_slot] = kind;
                     calls.count = next_slot + 1u64;
                     graph.head[caller_slot] = (next_slot + 1u64) as u32;
+                    match indexed == 0 || indexed_caller < caller_slot {
+                        true -> {
+                            graph.edge_by_callee[callee_slot] = (next_slot + 1u64) as u32;
+                        },
+                        false -> {}
+                    };
                 },
                 false -> {
                     graph.overflowed = true;

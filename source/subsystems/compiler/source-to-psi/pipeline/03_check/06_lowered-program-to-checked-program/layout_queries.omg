@@ -155,20 +155,22 @@ machine composite_geometry(
                                     kind == |tside|::TY_KIND_ARRAY -> {
                                         let elem_ty: u32 = |tside|::type_data_a(pool, ty);
                                         let length: u64 = |tside|::type_data_b(pool, ty) as u64;
-                                        frames[depth] = LayoutFrame { kind: LAYOUT_FRAME_ARRAY, length: length, .. };
+                                        let next_frame: LayoutFrame = LayoutFrame { kind: LAYOUT_FRAME_ARRAY, length: length, .. };
+                                        frames[depth] = next_frame;
                                         eval_type(program, pool, frames, elem_ty, depth + 1u64, fuel - 1u64)
                                     },
                                     kind == |tside|::TY_KIND_DATA -> {
                                         let owner: u32 = |tside|::type_data_a(pool, ty);
                                         transition |lpir|::record_for(program, owner) {
                                             |lpir|::SourceRecord::Fields { first, count } -> {
-                                                frames[depth] = LayoutFrame {
+                                                let next_frame: LayoutFrame = LayoutFrame {
                                                     kind: LAYOUT_FRAME_RECORD,
                                                     field_index: first as u64,
                                                     field_rem: count as u64,
                                                     max_align: 1u64,
                                                     ..
                                                 };
+                                                frames[depth] = next_frame;
                                                 advance_frame(program, pool, frames, depth, fuel - 1u64)
                                             },
                                             |lpir|::SourceRecord::Cases { first, count } -> {
@@ -181,7 +183,7 @@ machine composite_geometry(
                                                             true -> 1u64,
                                                             false -> 2u64
                                                         };
-                                                        frames[depth] = LayoutFrame {
+                                                        let next_frame: LayoutFrame = LayoutFrame {
                                                             kind: LAYOUT_FRAME_SUM_ALIGN,
                                                             max_align: 1u64,
                                                             case_start: case_start,
@@ -189,6 +191,7 @@ machine composite_geometry(
                                                             tag_size: tag_size,
                                                             ..
                                                         };
+                                                        frames[depth] = next_frame;
                                                         advance_frame(program, pool, frames, depth, fuel - 1u64)
                                                     }
                                                 }
@@ -286,7 +289,7 @@ machine composite_geometry(
                                         transition payload_offset.known {
                                             false -> |tside|::PrimitiveGeometry::Unknown,
                                             true -> {
-                                                frames[frame_idx] = LayoutFrame {
+                                                let next_frame: LayoutFrame = LayoutFrame {
                                                     kind: LAYOUT_FRAME_SUM_END,
                                                     offset: payload_offset.bytes,
                                                     max_align: frame.max_align,
@@ -297,6 +300,7 @@ machine composite_geometry(
                                                     max_end: payload_offset.bytes,
                                                     ..
                                                 };
+                                                frames[frame_idx] = next_frame;
                                                 advance_frame(program, pool, frames, frame_idx, fuel - 1u64)
                                             }
                                         }
