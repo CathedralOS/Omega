@@ -60,7 +60,11 @@ public machine bi_shr_bits(
 ) -> |bn|::BigInt {
     transition value.overflow != 0 || value.len > 16 {
         true -> |bn|::bi_overflow(),
-        _ -> check_zero(value, bits)
+        _ -> {
+            mutable normalized: |bn|::BigInt = value;
+            |bn|::bi_normalize(@mutable normalized);
+            check_zero(normalized, bits)
+        }
     }
 
     machine check_zero(
@@ -196,7 +200,13 @@ public machine bi_bitwise(
 ) -> |bn|::BigInt {
     transition left.overflow != 0 || right.overflow != 0 || left.len > 16 || right.len > 16 || operation > 2u8 {
         true -> |bn|::bi_overflow(),
-        _ -> run_bitwise(left, right, operation)
+        _ -> {
+            mutable norm_left: |bn|::BigInt = left;
+            mutable norm_right: |bn|::BigInt = right;
+            |bn|::bi_normalize(@mutable norm_left);
+            |bn|::bi_normalize(@mutable norm_right);
+            run_bitwise(norm_left, norm_right, operation)
+        }
     }
 
     machine run_bitwise(
@@ -668,7 +678,16 @@ public machine bi_cmp_shifted_mag(
 ) -> u8 {
     transition left.overflow != 0 || right.overflow != 0 || left.len > 16 || right.len > 16 {
         true -> |bn|::CMP_UNORDERED,
-        _ -> compare_valid(left, right, right_shift_bits)
+        _ -> {
+            mutable norm_left: |bn|::BigInt = left;
+            mutable norm_right: |bn|::BigInt = right;
+            |bn|::bi_normalize(@mutable norm_left);
+            |bn|::bi_normalize(@mutable norm_right);
+            transition norm_left.overflow != 0 || norm_right.overflow != 0 || norm_left.len > 16 || norm_right.len > 16 {
+                true -> |bn|::CMP_UNORDERED,
+                _ -> compare_valid(norm_left, norm_right, right_shift_bits)
+            }
+        }
     }
 
     machine compare_valid(
