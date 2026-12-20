@@ -111,6 +111,77 @@ fn build_project(source: &str, expected_sum: &str, target: &str, flags: &[&str])
 const GROUP: &str = "    _ = builder.tests.group::<|app|::Tests::arithmetic>();";
 
 #[test]
+fn a_group_selects_the_declared_trait_across_files_and_aliases() {
+    let build = r#"use selected.omg;
+use other.omg as extra;
+use imported.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "roster" };
+    _ = builder.tests.group::<|selected|::Tests::run>();
+}"#;
+    let selected = r#"public trait Tests { machine run() crashes? Trap; }
+machine chosen() satisfies Tests::run crashes? Trap { }"#;
+    let other = r#"trait Tests { machine run() crashes? Trap; }
+machine unrelated() satisfies Tests::run crashes? Trap { crash Trap; }"#;
+    let imported = r#"use selected.omg as cases;
+machine imported_test() satisfies |cases|::Tests::run crashes? Trap { }"#;
+    let scratch = project::stage(
+        "registered-trait-identity",
+        &[
+            ("build.omg", build),
+            ("selected.omg", selected),
+            ("other.omg", other),
+            ("imported.omg", imported),
+        ],
+    );
+    let (success, report) = project::status(&project::omega(
+        scratch.path(),
+        &["run", "--tests", "--target", "linux_x86_64", "build.omg"],
+    ));
+    assert!(success, "{report}");
+    assert!(report.contains("test `chosen`"), "{report}");
+    assert!(report.contains("test `imported_test`"), "{report}");
+    assert!(!report.contains("test `unrelated`"), "{report}");
+    assert_eq!(
+        report.matches("passed on Psi interpreter").count(),
+        2,
+        "{report}"
+    );
+}
+
+#[test]
+fn a_group_cannot_use_an_alias_imported_by_another_file() {
+    let build = r#"use selected.omg;
+use imported.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "roster" };
+    _ = builder.tests.group::<|cases|::Tests::run>();
+}"#;
+    let selected = r#"public trait Tests { machine run(); }
+machine chosen() satisfies Tests::run { }"#;
+    let imported = r#"use selected.omg as cases;
+machine imported_test() satisfies |cases|::Tests::run { }"#;
+    let scratch = project::stage(
+        "registered-trait-author",
+        &[
+            ("build.omg", build),
+            ("selected.omg", selected),
+            ("imported.omg", imported),
+        ],
+    );
+    let (success, report) = project::status(&project::omega(
+        scratch.path(),
+        &["run", "--tests", "--target", "linux_x86_64", "build.omg"],
+    ));
+    assert!(!success, "{report}");
+    assert!(
+        report.contains("Product operand requires one admitted file alias"),
+        "{report}"
+    );
+    assert!(!report.contains("test plan for"), "{report}");
+}
+
+#[test]
 fn shared_test_roots_run_distinct_entries_and_isolate_a_rejected_sibling() {
     let build = r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {

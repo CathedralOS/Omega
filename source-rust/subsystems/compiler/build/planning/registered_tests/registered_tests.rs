@@ -608,7 +608,7 @@ fn discover_registered_test_roots(
 
     struct ParsedTestGroup<'a> {
         operand_span: source_text::SourceSpan,
-        qualifier: Option<String>,
+        operand_path: &'a str,
         trait_name: String,
         trait_args: Vec<String>,
         method_name: String,
@@ -634,7 +634,7 @@ fn discover_registered_test_roots(
                     .with_source_span(event.request.source_span),
             ]);
         };
-        let Some((qualifier, trait_name, trait_args, method_name)) =
+        let Some((_, trait_name, trait_args, method_name)) =
             split_test_group_path(&operand.path, operand.application.as_deref())
         else {
             return Err(vec![
@@ -663,7 +663,7 @@ fn discover_registered_test_roots(
         group_configs.push(config);
         parsed_groups.push(ParsedTestGroup {
             operand_span: operand.source_span,
-            qualifier: qualifier.map(str::to_owned),
+            operand_path: &operand.path,
             trait_name: trait_name.to_owned(),
             trait_args,
             method_name: method_name.to_owned(),
@@ -677,62 +677,64 @@ fn discover_registered_test_roots(
 
     let stage_source = stage.source();
     let mut timings = source_compiler::CompileTimings::default();
-    let request = source_compiler::SideTablePipelineRequest::from_stage_source(
-        &stage_source,
-        None,
-        &mut timings,
-    )?;
-    let syntax = &request.resolution.syntax;
-    let files = request
-        .resolution
-        .sources
-        .as_deref()
-        .unwrap_or(&stage_source.parsed.files);
-    let bindings = &request.resolution.top_level_bindings;
+    let indexed =
+        source_compiler::registered_tests::index_test_declarations(&stage_source, &mut timings)?;
+    let syntax = &indexed.ast;
+    let files = &stage_source.parsed.files;
+    let names = source_compiler::compile_product::ProductNames {
+        sources: files,
+        resolved: &indexed.side_table,
+    };
+    let operand_error = |span, reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
+                .with_source_span(span),
+        ]
+    };
     let mut roots = Vec::new();
     let mut notes = Vec::new();
     let mut unrunnable_diagnostics: Vec<(String, usize, usize, Diagnostic)> = Vec::new();
     let subject = stage_source.product.subject;
     let mut registered = std::collections::HashSet::new();
     for parsed in &parsed_groups {
-        let target_source = parsed.qualifier.as_deref().and_then(|alias| {
-            let owner_source = files
-                .get(parsed.operand_span.source_id)
-                .and_then(|file| files.rejoined_source_id(file))
-                .unwrap_or(parsed.operand_span.source_id);
-            bindings
-                .iter()
-                .find_map(|binding| {
-                    if binding.reference_source() != owner_source {
-                        return None;
-                    }
-                    let (bound_alias, target) = binding.file_alias_target()?;
-                    (bound_alias == alias).then_some(target)
+        // Resolve the registration once, in the file that issued it. Each
+        // satisfier can refer to the same declaration through its own alias.
+        let (target_source, _) = names
+            .resolve(parsed.operand_span.source_id, parsed.operand_path)
+            .map_err(|reason| operand_error(parsed.operand_span, reason))?;
+        let mut declarations = syntax.root_item_handles().iter().filter_map(|&handle| {
+            let syntax_trees::item::Item::Trait(declaration) = syntax.root_item(handle) else {
+                return None;
+            };
+            let source = declaration.name.source_span().source_id;
+            if declaration.name.as_str(syntax) != parsed.trait_name
+                || !files.source_is_selected(source)
+                || !files.get(source).is_some_and(|file| {
+                    file.dependency_scope == source_provenance::DependencyScope::Product
+                        && match target_source {
+                            Some(target) => source == target,
+                            None => file.package_identity == subject,
+                        }
                 })
-                .or_else(|| {
-                    let mut targets = bindings.iter().filter_map(|binding| {
-                        let (bound_alias, target) = binding.file_alias_target()?;
-                        (bound_alias == alias).then_some(target)
-                    });
-                    let target = targets.next()?;
-                    targets.all(|other| other == target).then_some(target)
-                })
+            {
+                return None;
+            }
+            indexed.item_symbol(handle)
         });
-
-        // A registration exists even if a filter or its final settings leave
-        // it out of this run. Compare the requirement application, excluding
-        // the adapter and settings. Aliases of one file share its identity.
-        let unresolved = parsed
-            .qualifier
-            .as_deref()
-            .filter(|_| target_source.is_none());
-        if !registered.insert((
-            target_source,
-            unresolved,
-            &parsed.trait_name,
-            &parsed.trait_args,
-            &parsed.method_name,
-        )) {
+        let (Some(group_trait), None) = (declarations.next(), declarations.next()) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "test group `{}` must identify one trait declaration",
+                    parsed.group_name
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
+                .with_source_span(parsed.operand_span),
+            ]);
+        };
+        // Registration identity excludes the adapter and settings, even when
+        // this particular invocation filters the group out.
+        if !registered.insert((group_trait, &parsed.trait_args, &parsed.method_name)) {
             return Err(vec![
                 Diagnostic::error("test group registration repeats the same requirement")
                     .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)
@@ -741,37 +743,9 @@ fn discover_registered_test_roots(
         }
 
         if let Some(adapter) = &parsed.adapter {
-            let (adapter_qualifier, adapter_leaf) = if let Some(stripped) =
-                adapter.path.strip_prefix('|')
-                && let Some((alias, tail)) = stripped.split_once("|::")
-            {
-                (Some(alias), tail)
-            } else {
-                (None, adapter.path.as_str())
-            };
-            let adapter_target_source = adapter_qualifier.and_then(|alias| {
-                let owner_source = files
-                    .get(adapter.source_span.source_id)
-                    .and_then(|file| files.rejoined_source_id(file))
-                    .unwrap_or(adapter.source_span.source_id);
-                bindings
-                    .iter()
-                    .find_map(|binding| {
-                        if binding.reference_source() != owner_source {
-                            return None;
-                        }
-                        let (bound_alias, target) = binding.file_alias_target()?;
-                        (bound_alias == alias).then_some(target)
-                    })
-                    .or_else(|| {
-                        let mut targets = bindings.iter().filter_map(|binding| {
-                            let (bound_alias, target) = binding.file_alias_target()?;
-                            (bound_alias == alias).then_some(target)
-                        });
-                        let target = targets.next()?;
-                        targets.all(|other| other == target).then_some(target)
-                    })
-            });
+            let (adapter_target_source, adapter_leaf) = names
+                .resolve(adapter.source_span.source_id, &adapter.path)
+                .map_err(|reason| operand_error(adapter.source_span, reason))?;
             let adapter_owner_pkg = files
                 .get(adapter.source_span.source_id)
                 .and_then(|file| file.package_identity)
@@ -801,9 +775,6 @@ fn discover_registered_test_roots(
                     }
                     if let Some(required_source) = adapter_target_source {
                         return span.source_id == required_source;
-                    }
-                    if adapter_qualifier.is_some() {
-                        return false;
                     }
                     if let Some(owner) = adapter_owner_pkg
                         && file.package_identity != Some(owner)
@@ -865,12 +836,12 @@ fn discover_registered_test_roots(
                 .satisfies_clauses(machine.satisfies)
                 .iter()
                 .any(|clause| {
-                    let clause_trait = clause.trait_name.as_str(syntax);
-                    let clause_trait_leaf =
-                        clause_trait.rsplit("::").next().unwrap_or(clause_trait);
-                    let clause_req = clause.requirement.as_ref().map(|req| req.as_str(syntax));
-                    if clause_trait_leaf != parsed.trait_name.as_str()
-                        || clause_req != Some(parsed.method_name.as_str())
+                    if indexed
+                        .side_table
+                        .satisfied_trait(clause.trait_name.source_span())
+                        != Some(group_trait)
+                        || clause.requirement.as_ref().map(|req| req.as_str(syntax))
+                            != Some(parsed.method_name.as_str())
                     {
                         return false;
                     }
@@ -880,25 +851,7 @@ fn discover_registered_test_roots(
                         .iter()
                         .filter_map(|&arg| format_syntax_type_ref_leaf(syntax, arg))
                         .collect();
-                    if clause_args != parsed.trait_args {
-                        return false;
-                    }
-                    let Some(required_source) = target_source else {
-                        return true;
-                    };
-                    if machine_span.source_id == required_source {
-                        return true;
-                    }
-                    if let Some(stripped) = clause_trait.strip_prefix('|')
-                        && let Some((clause_alias, _)) = stripped.split_once("|::")
-                    {
-                        return bindings.iter().any(|binding| {
-                            binding.reference_source() == machine_span.source_id
-                                && binding.file_alias_target()
-                                    == Some((clause_alias, required_source))
-                        });
-                    }
-                    true
+                    clause_args == parsed.trait_args
                 });
             if !matches_requirement {
                 continue;
