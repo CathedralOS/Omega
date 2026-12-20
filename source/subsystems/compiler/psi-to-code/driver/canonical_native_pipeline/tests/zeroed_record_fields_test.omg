@@ -5049,3 +5049,230 @@ public machine test_byte_sequence_literal_lowering(
     );
     require_ok(s3.ok && s3.next_dest == 11u64);
 }
+
+public machine test_runtime_indexed_record_element_replace_lowering(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
+    let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
+    let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
+    let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+
+    // Place 1: [Mix; 2] backing array (fields 0..6)
+    // Place 2: @mutable [Mix] view descriptor (fields 6..8)
+    // Place 3: local Mix { a: u8, b: u32, c: u8 } source value (fields 8..11)
+    mutable locals: |places|::LocalFields;
+    locals.layout.first[0] = 0;
+    locals.layout.first[1] = 6;
+    locals.layout.first[2] = 8;
+    locals.layout.field_count = 11;
+    locals.layout.fields[0] = u8_type;
+    locals.layout.fields[1] = u32_type;
+    locals.layout.fields[2] = u8_type;
+    locals.layout.fields[3] = u8_type;
+    locals.layout.fields[4] = u32_type;
+    locals.layout.fields[5] = u8_type;
+    locals.layout.fields[6] = addr_type;
+    locals.layout.fields[7] = u64_type;
+    locals.layout.fields[8] = u8_type;
+    locals.layout.fields[9] = u32_type;
+    locals.layout.fields[10] = u8_type;
+    locals.layout.frame_required[0] = true;
+    locals.layout.byte_views = |sets|::single(2);
+    locals.next_register = 20;
+
+    mutable args: [u64; 3];
+    args[0] = 11u64;
+    args[1] = 12u64;
+    args[2] = 13u64;
+
+    // 1. Establish zeroed [Mix; 2] (place 1) with materialized frame address.
+    let zero_arr: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 1,
+        kind: |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL,
+        left: 1,
+        right: 100,
+        constant: 6,
+        constant_high: 3,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s1: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        zero_arr,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        0,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s1.ok && s1.next_dest == 13);
+
+    // 2. Establish @mutable [Mix] view (place 2) over place 1.
+    let borrow_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 2,
+        kind: |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW,
+        left: 2,
+        right: 1,
+        constant: 2,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        runtime_index: |scalar_body|::RuntimeIndex { field: 1, .. },
+        ..
+    };
+    let s2: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        borrow_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        13,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s2.ok && s2.next_dest == 14);
+
+    // 3. Establish local Mix source record (place 3) with args [11, 12, 13].
+    let rec_op: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 3,
+        kind: |structural|::OP_ESTABLISH_RECORD,
+        left: 3,
+        right: 101,
+        constant: 3,
+        argument_start: 0,
+        argument_count: 3,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        ..
+    };
+    let s3: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..],
+        @mutable locals,
+        rec_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        14,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s3.ok && s3.next_dest == 14);
+
+    // Negative twin 1: nonzero extent on mutable record view write fails closed.
+    let bad_view_extent: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 4,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        left: 2,
+        right: 3,
+        constant: 12,
+        constant_high: 3,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        runtime_index: |scalar_body|::RuntimeIndex {
+            value: 5,
+            measurement: 6,
+            obligation: 7,
+            extent: 2,
+            carrier: u64_type,
+            ..
+        },
+        ..
+    };
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        bad_view_extent,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        14,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+
+    // Negative twin 2: stride too small for field c (offset 8 + size 1 > 8) fails closed.
+    mutable bad_view_stride: |scalar_body|::ScalarOperation = bad_view_extent;
+    bad_view_stride.runtime_index.extent = 0;
+    bad_view_stride.constant = 8;
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        bad_view_stride,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        14,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+
+    // Positive 1: @mutable [Mix] runtime-indexed whole-record write emits CONST(12), MUL, ADD, and 3 STORE_FIELD ops (0/1B, 4/4B, 8/1B).
+    mutable view_replace_op: |scalar_body|::ScalarOperation = bad_view_extent;
+    view_replace_op.runtime_index.extent = 0;
+    let s4: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        view_replace_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        14,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s4.ok && s4.next_dest == 20);
+    require_ok(bufs.bridge_workspace.input_program.operations[14].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[14].immediate_magnitude == 12);
+    require_ok(bufs.bridge_workspace.input_program.operations[15].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
+    require_ok(bufs.bridge_workspace.input_program.operations[16].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    let st0: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[17];
+    let st1: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[18];
+    let st2: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[19];
+    require_ok(st0.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && st0.storage_byte_offset == 0 && st0.storage_access_bytes == 1 && st0.right_value_id == 11);
+    require_ok(st1.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && st1.storage_byte_offset == 4 && st1.storage_access_bytes == 4 && st1.right_value_id == 12);
+    require_ok(st2.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && st2.storage_byte_offset == 8 && st2.storage_access_bytes == 1 && st2.right_value_id == 13);
+
+    // Negative twin 3: fixed record array write with mismatched extent (3 != 2) fails closed.
+    let bad_arr_extent: |scalar_body|::ScalarOperation = |scalar_body|::ScalarOperation {
+        id: 5,
+        kind: |block_wire|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+        left: 1,
+        right: 3,
+        constant: 3,
+        constant_high: 0,
+        result: |scalar_body|::ScalarValue { scalar_type: unit_type, .. },
+        runtime_index: |scalar_body|::RuntimeIndex { value: 5, obligation: 8, extent: 3, carrier: u64_type, .. },
+        ..
+    };
+    require_ok(!|places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        bad_arr_extent,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        20,
+        @mutable bufs.bridge_workspace.input_program
+    ).ok);
+
+    // Positive 2: [Mix; 2] fixed record array runtime-indexed write emits CONST(12), MUL, ADD, and 3 STORE_FIELD ops.
+    mutable arr_replace_op: |scalar_body|::ScalarOperation = bad_arr_extent;
+    arr_replace_op.runtime_index.extent = 2;
+    let s5: |places|::FieldStep = |places|::lower(
+        @bufs.publish_input.blocks.records,
+        @args[..0],
+        @mutable locals,
+        arr_replace_op,
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        false,
+        20,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(s5.ok && s5.next_dest == 26);
+    require_ok(bufs.bridge_workspace.input_program.operations[20].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[20].immediate_magnitude == 12);
+    require_ok(bufs.bridge_workspace.input_program.operations[21].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
+    require_ok(bufs.bridge_workspace.input_program.operations[22].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    let ast0: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[23];
+    let ast1: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[24];
+    let ast2: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[25];
+    require_ok(ast0.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && ast0.storage_byte_offset == 0 && ast0.storage_access_bytes == 1 && ast0.right_value_id == 11);
+    require_ok(ast1.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && ast1.storage_byte_offset == 4 && ast1.storage_access_bytes == 4 && ast1.right_value_id == 12);
+    require_ok(ast2.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD && ast2.storage_byte_offset == 8 && ast2.storage_access_bytes == 1 && ast2.right_value_id == 13);
+}

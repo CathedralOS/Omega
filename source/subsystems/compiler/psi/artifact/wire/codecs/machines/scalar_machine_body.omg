@@ -2823,7 +2823,7 @@ public machine read_operands(
             }
         },
         op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE -> {
-            transition |local_records|::has_open_views(locals) {
+            transition op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT && |local_records|::has_open_views(locals) {
                 true -> false,
                 false -> {
                     mutable store: |stores|::StructuralStore;
@@ -2836,16 +2836,40 @@ public machine read_operands(
                                 false -> true,
                                 true -> {
                                     let target: |local_records|::Place = locals.slots[store.destination - 1];
-                                    let indexed: bool = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIXED_INDEX;
-                                    op.constant = match indexed {
-                                        true -> target.fields_per_element,
-                                        false -> target.count
-                                    };
-                                    op.constant_high = match indexed {
-                                        true -> store.path.segments[0].u64_a *| target.fields_per_element,
-                                        false -> 0
-                                    };
-                                    entry || |sets|::contains (locals.addressed, store.destination)
+                                    let fixed_indexed: bool = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_FIXED_INDEX;
+                                    let runtime_indexed: bool = store.path.len == 1 && store.path.segments[0].tag == |places|::SEG_RUNTIME_INDEX;
+                                    transition runtime_indexed {
+                                        true -> {
+                                            locals.ordered = locals.ordered || !entry;
+                                            let idx_val: u64 = store.path.segments[0].u64_a;
+                                            let obl_id: u64 = store.path.segments[0].u64_b;
+                                            transition target.byte_view {
+                                                true -> {
+                                                    op.constant = target.view_stride;
+                                                    op.constant_high = target.view_field_count;
+                                                    op.runtime_index = RuntimeIndex { value: idx_val, obligation: obl_id, .. };
+                                                    idx_val != 0 && obl_id != 0 && view_copy_fields_match(locals, layout, target, store.value.place, 0)
+                                                },
+                                                false -> {
+                                                    op.constant = target.fields_per_element;
+                                                    op.constant_high = 0;
+                                                    op.runtime_index = RuntimeIndex { value: idx_val, obligation: obl_id, extent: target.extent, .. };
+                                                    idx_val != 0 && obl_id != 0 && target.extent != 0 && target.fields_per_element > 0
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            op.constant = match fixed_indexed {
+                                                true -> target.fields_per_element,
+                                                false -> target.count
+                                            };
+                                            op.constant_high = match fixed_indexed {
+                                                true -> store.path.segments[0].u64_a *| target.fields_per_element,
+                                                false -> 0
+                                            };
+                                            entry || |sets|::contains (locals.addressed, store.destination)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -5784,10 +5808,14 @@ machine check_array_reads(
             let slice: bool = operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
             let view_write: bool = operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
             let view_copy: bool = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.runtime_index.value != 0;
+            let view_replace: bool = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && operation.runtime_index.value != 0
+                && operation.runtime_index.extent == 0;
+            let array_replace: bool = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && operation.runtime_index.value != 0
+                && operation.runtime_index.extent != 0;
             let array_write: bool = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
             let field_store: bool = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
-            let read: bool = slice || view || view_write || view_copy || measure || observation || array_write || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ
-                || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+            let read: bool = slice || view || view_write || view_copy || view_replace || array_replace || measure || observation || array_write
+                || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
                 false -> operation.record_result.place
@@ -5831,17 +5859,32 @@ machine check_array_reads(
                     }
                 },
                 !read -> true,
-                view_copy -> {
+                view_copy || view_replace -> {
                     let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
                     let block_first: u64 = match slot < table.rows.length {
                         true -> table.rows[slot].first_op,
                         false -> index
                     };
-                    let meas_id: u64 = latest_view_measurement(ops, block_first, index, operation.right, runtime.value);
+                    let view_place: u64 = match view_replace {
+                        true -> place,
+                        false -> operation.right
+                    };
+                    let meas_id: u64 = latest_view_measurement(ops, block_first, index, view_place, runtime.value);
                     let length_ty: ScalarType = visible_type(table, slot, params, body, ops, index, meas_id);
                     ops[index].runtime_index.carrier = carrier;
                     ops[index].runtime_index.measurement = meas_id;
                     same_type(carrier, unsigned_type(64)) && meas_id != 0 && same_type(length_ty, carrier) && runtime.obligation != 0
+                },
+                array_replace -> {
+                    match place >(body.layout.parameters.span.count as u64) && place <= definitions.storage.length {
+                        true -> {
+                            definitions.storage[place - 1] = true;
+                        },
+                        false -> {}
+                    };
+                    let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);
+                    ops[index].runtime_index.carrier = carrier;
+                    fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
                 },
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || slice || view_write -> {
                     let carrier: ScalarType = visible_type(table, slot, params, body, ops, index, runtime.value);

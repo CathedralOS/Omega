@@ -2534,6 +2534,94 @@ machine emit_element_view_write(
     }
 }
 
+machine emit_record_view_write(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let a: u64 = inst.arg_a as u64;
+    let b: u64 = inst.arg_b as u64;
+    let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
+    transition a == 0 || a > slot || b == 0 || b > slot || inst.imm_u64 == 0 || inst.imm_u64 > slot {
+        true -> invalid,
+        false -> {
+            let ty: u32 = program.insts[a - 1].type_id;
+            let source: |projection|::Place = workspace.value_places[a - 1];
+            let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
+            let declared: u64 = |collection_views|::declared_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
+            let rhs: |projection|::Place = workspace.value_places[inst.imm_u64 - 1];
+            let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                id: state.next_value_id,
+                scalar_type: |scalar_body|::unsigned_type(64)
+            };
+            let guard: |checked_verdict|::GuardedIndex = verdict.guarded_index[slot];
+            let limit: u64 = match declared != 0 && guard.collection == inst.arg_a && guard.index == inst.arg_b {
+                true -> measured.id,
+                false -> 0
+            };
+            transition {
+                declared == 0 || declared > workspace.input.structural_types.length || |collection_views|::scalar_slice(@typed.pool, ty) || !|projection|::nominal(@typed.pool, inst.type_id) ->
+                    invalid,
+                workspace.input.structural_types[declared - 1].multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED -> invalid,
+                source.access != |declaration|::ACCESS_MUTABLE_BORROW || |projection|::whole(source) == 0 -> invalid,
+                inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
+                rhs.id == 0 || rhs.id == source.id || rhs.access != |declaration|::ACCESS_OWNED || rhs.storage != declared -> invalid,
+                verdict.index_minimum_length[slot] == 0 && limit == 0 -> invalid,
+                workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
+                !|collection_views|::measure(@mutable workspace.input, source, |structural|::OP_ELEMENT_VIEW_LENGTH, state.next_op_id, measured) ->
+                    block_state_error(CANONICAL_PUB_CAPACITY),
+                _ -> {
+                    let index: u64 = workspace.val_remap[b - 1];
+                    let bound: |facts|::OperandFact = |evidence|::fact(
+                        verdict,
+                        inst.arg_b,
+                        index,
+                        @workspace.input,
+                        @workspace.changed_homes[..],
+                        state.first_op
+                    );
+                    let obligation: u64 = state.next_obligation_id;
+                    transition !|measured_index|::prove_element(
+                            @mutable workspace.input,
+                            state.machine_id,
+                            index,
+                            obligation,
+                            measured.id,
+                            verdict.index_minimum_length[slot],
+                            bound,
+                            limit
+                        ) {
+                        true -> invalid,
+                        false -> {
+                            mutable path: |projection|::Projection;
+                            path.segments[0] = |canonical_publish|::PublishedPathSeg {
+                                tag: |declaration|::SEG_RUNTIME_INDEX,
+                                u64_a: index,
+                                u64_b: obligation,
+                                ..
+                            };
+                            path.count = 1;
+                            mutable next: MachineBlockState = block_state_with_op_and_value(
+                                state,
+                                increment_u64_clamped(state.next_op_id),
+                                increment_u64_clamped(state.next_value_id)
+                            );
+                            next.next_obligation_id = increment_u64_clamped(obligation);
+                            emit_replacement(typed, program, slot, |projection|::whole(source), @path, next, workspace)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine emit_measure(
     slot: u64,
     source: |projection|::Place,
@@ -3611,6 +3699,8 @@ machine emit_place(
             emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
         inst.op == |lowered_ir|::OP_INDEX_WRITE && a != 0 && a <= slot && |collection_views|::scalar_slice(@typed.pool, program.insts[a - 1].type_id) ->
             emit_element_view_write(typed, verdict, program, slot, state, workspace),
+        inst.op == |lowered_ir|::OP_INDEX_WRITE && a != 0 && a <= slot && |collection_views|::declared_element(@typed.pool, program.insts[a - 1].type_id, workspace.value_places[a - 1], @workspace.storage_types, @workspace.input) != 0 ->
+            emit_record_view_write(typed, verdict, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_INDEX_WRITE -> emit_array_access(typed, verdict, program, slot, state, workspace),
         a == 0 || a > program.locals.length || a >(program.local_count as u64) || a - 1 < local_start || a - 1 - local_start >= local_count -> invalid,
         _ -> {

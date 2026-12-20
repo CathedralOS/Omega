@@ -173,6 +173,23 @@ machine walk(
                 |scalar|::record_copy(write.kind) -> {
                     transition {
                         write.left != place -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
+                        write.runtime_index.value != 0 -> {
+                            // Writing an element through a mutable record view
+                            // leaves the view's [pointer, length] descriptor intact.
+                            // Reading a view element or writing a runtime-indexed
+                            // fixed record array invalidates field tracking.
+                            transition write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && write.runtime_index.extent == 0 {
+                                true -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
+                                false -> invalid
+                            }
+                        },
+                        write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE -> {
+                            transition {
+                                field < write.constant_high || field >= write.constant_high +| write.constant ->
+                                    walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
+                                _ -> walk(table, body, args, ops, write.right, field -| write.constant_high, block, end - 1, remaining - 1)
+                            }
+                        },
                         field >= write.constant -> invalid,
                         _ -> walk(table, body, args, ops, write.right, write.constant_high +| field, block, end - 1, remaining - 1)
                     }

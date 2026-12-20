@@ -427,6 +427,7 @@ machine copy_leaves(
     transition {
         source == 0 || source > locals.arrays.length || source > locals.homes.length || source > locals.layout.array_elements.length -> false,
         target == 0 || target == source || target > locals.layout.array_elements.length -> false,
+        op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.runtime_index.value != 0 -> store_indexed_record(locals, op, operations, cursor),
         op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
             target <= locals.homes.length && op.constant > 0 && op.constant == locals.homes[source - 1].count && op.constant_high <= locals.homes[target -1].count
                 && op.constant <= locals.homes[target -1].count - op.constant_high && copy_record(
@@ -453,6 +454,136 @@ machine copy_leaves(
                 false -> 0
             };
             (locals.homes[source - 1].count == 0 || pointer != 0) && install_array(locals, target, array, pointer, arguments, operations, cursor)
+        }
+    }
+}
+
+machine store_indexed_record(
+    locals: @mutable LocalFields,
+    op: @|body|::ScalarOperation,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool {
+    let source: u64 = op.right;
+    let target: u64 = op.left;
+    let index: |body|::RuntimeIndex = op.runtime_index;
+    let is_view: bool = |sets|::contains (locals.layout.byte_views, target);
+    let field_count: u64 = match is_view {
+        true -> op.constant_high,
+        false -> op.constant
+    };
+    transition {
+        source == 0 || target == 0 || target == source || |sets|::contains (locals.layout.byte_views, source) || target > locals.homes.length || source > locals.homes.length ->
+            false,
+        field_count == 0 || field_count != locals.homes[source - 1].count -> false,
+        index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS || index.obligation == 0 -> false,
+        is_view && (index.extent != 0 || index.measurement == 0 || !|body|::same_type(index.carrier, |body|::unsigned_type(64))) -> false,
+        !is_view && (index.extent == 0 || index.measurement != 0 || op.constant_high != 0 || index.extent *| field_count != locals.homes[target -1].count) ->
+            false,
+        _ -> {
+            let last_field: LocalField = match is_view {
+                true -> LocalField { .. },
+                false -> field_at(locals, target, field_count -| 1)
+            };
+            let align: u64 = locals.homes[target -1].alignment as u64;
+            let stride: u64 = match is_view {
+                true -> op.constant,
+                false ->
+                    match last_field.place != 0 && align > 0 && align <= 8 {
+                        true -> |zeroed|::compute_aligned_stride((last_field.byte_offset as u64) +| (last_field.byte_size as u64), align),
+                        false -> 0
+                    }
+            };
+            let base: u64 = match is_view {
+                true -> byte_pointer(locals, target),
+                false -> locals.homes[target -1].address
+            };
+            let dest: u64 = $cursor;
+            let reg: u64 = locals.next_register;
+            let pointer: u64 = match stride == 1 {
+                true -> reg,
+                false -> reg +| 2
+            };
+            let mul_at: u64 = dest +| 1;
+            let at: u64 = dest +| (pointer -| reg);
+            transition {
+                stride == 0 || stride > 512 || base == 0 -> false,
+                dest >= operations.length || at >= operations.length || (stride != 1 && mul_at >= operations.length) -> false,
+                reg == 0 || pointer >= |ir|::MAX_ABSTRACT_VREGS || base >= reg || index.value >= reg -> false,
+                _ -> {
+                    let offset: u64 = match stride == 1 {
+                        true -> index.value,
+                        false -> {
+                            operations[dest] = constant(reg, stride);
+                            operations[mul_at] = address_math(op.id, |ir|::ADMIT_OP_MUL, reg +| 1, index.value, reg);
+                            reg +| 1
+                        }
+                    };
+                    operations[at] = address_math(op.id, |ir|::ADMIT_OP_ADD, pointer, base, offset);
+                    locals.next_register = pointer +| 1;
+                    $cursor = at +| 1;
+                    store_fields(locals, operations, cursor, pointer, stride, target, source, is_view, field_count, 0)
+                }
+            }
+        }
+    }
+
+    machine store_fields(
+        locals: @mutable LocalFields,
+        operations: @mutable [|ir|::AdmittedOpInput],
+        cursor: @mutable u64,
+        element_address: u64,
+        stride: u64,
+        target: u64,
+        source: u64,
+        is_view: bool,
+        field_count: u64,
+        position: u64
+    ) -> bool
+        requires position <= field_count
+        terminates by field_count - position
+    {
+        transition position == field_count {
+            true -> true,
+            false -> {
+                let src_field: LocalField = field_at(locals, source, position);
+                let array_match: bool = match is_view {
+                    true -> true,
+                    false -> {
+                        let dst_layout: LocalField = field_at(locals, target, position);
+                        dst_layout.place != 0 && dst_layout.byte_offset == src_field.byte_offset && dst_layout.byte_size == src_field.byte_size
+                            && |body|::same_type(
+                            |body|::local_field_type(@locals.layout, source, position),
+                            |body|::local_field_type(@locals.layout, target, position)
+                        )
+                    }
+                };
+                transition {
+                    !array_match || src_field.place == 0 || src_field.byte_size == 0 || src_field.byte_size > 8 || (src_field.byte_offset as u64) > stride -| (src_field.byte_size as u64) ->
+                        false,
+                    _ -> {
+                        let val_reg: u64 = operand(locals, src_field, operations, cursor);
+                        transition val_reg == 0 || val_reg >= |ir|::MAX_ABSTRACT_VREGS {
+                            true -> false,
+                            false -> {
+                                let dst_field: LocalField = LocalField {
+                                    address: element_address,
+                                    byte_offset: src_field.byte_offset,
+                                    byte_size: src_field.byte_size,
+                                    ..
+                                };
+                                let step: FieldStep = access_field(operations, $cursor, dst_field, val_reg, 0, |ir|::SCALAR_TYPE_UNIT);
+                                $cursor = step.next_dest;
+                                transition step.ok {
+                                    true ->
+                                        store_fields(locals, operations, cursor, element_address, stride, target, source, is_view, field_count, position + 1),
+                                    false -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2730,9 +2861,10 @@ public machine lower(
         |body|::record_copy(op.kind) -> {
             mutable cursor: u64 = dest;
             let view: bool = |sets|::contains (locals.layout.byte_views, op.left);
-            let whole: bool = !view || (op.constant == 2 && op.constant_high == 0 && |sets|::contains (locals.layout.byte_views, op.right));
+            let view_replace: bool = view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.runtime_index.value != 0 && op.runtime_index.extent == 0;
+            let whole: bool = !view || view_replace || (op.constant == 2 && op.constant_high == 0 && |sets|::contains (locals.layout.byte_views, op.right));
             let ok: bool = unit && whole && copy_leaves(locals, @op, arguments, @mutable out_input.operations[..], @mutable cursor);
-            match ok && view && op.left > 0 && op.left <= locals.homes.length {
+            match ok && view && !view_replace && op.left > 0 && op.left <= locals.homes.length {
                 true -> {
                     locals.homes[op.left - 1].reference = true;
                 },
