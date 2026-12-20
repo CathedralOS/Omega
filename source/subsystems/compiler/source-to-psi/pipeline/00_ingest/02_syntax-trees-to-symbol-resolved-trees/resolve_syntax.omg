@@ -98,6 +98,7 @@ const WORK_STATIC_ARGUMENT: u8 = 10u8;
 const WORK_SHARED_REFEREE: u8 = 11u8;
 const WORK_CALLEE: u8 = 12u8;
 const WORK_CONST_ARG: u8 = 13u8;
+const WORK_WITNESS_SLOT: u8 = 14u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -281,6 +282,32 @@ machine insert_symbol_raw(
     span_end: u64
 ) -> u32 {
     |rside|::insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end)
+}
+
+// A named opening introduces a type in this scope. It has no declaration
+// row in the package's generic parameter span.
+machine bind_opened_witness(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    name: |ids|::Identifier,
+    scope: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name_id: u32 = intern_type_binder(source, arena, name, resolved);
+    transition name_id == 0 || !is_ok(resolved) {
+        true -> SYMBOL_NONE,
+        false -> {
+            let prior: u32 = |rside|::find_child_by_name_and_kind(resolved, scope, name_id, KIND_GENERIC_PARAM);
+            let span: |rel|::SyntaxSpan = name.source_span.span;
+            transition prior == SYMBOL_NONE {
+                true -> insert_symbol_raw(resolved, KIND_GENERIC_PARAM, scope, name_id, false, |rside|::NO_ROOT_DECLARATION, span.start, span.end),
+                false -> {
+                    record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start, span.end, prior, SYMBOL_NONE);
+                    SYMBOL_NONE
+                }
+            }
+        }
+    }
 }
 
 machine bind_runtime_name(
@@ -3700,15 +3727,28 @@ machine enqueue_application(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     let id: u64 = target as u64;
-    transition id > 0 && id <= MAX_SYMBOLS && arguments.count == resolved.type_parameters[id - 1].count && !resolved.generic_binders[id - 1].plain_types {
-        true -> push_arguments(source, tables, target, arguments, scope, stack, resolved, arguments.count),
+    transition id > 0 && id <= MAX_SYMBOLS && arguments.count <= resolved.type_parameters[id - 1].count && !resolved.generic_binders[id - 1].plain_types {
+        true -> push_arguments(source, tables, target, resolved.type_parameters[id - 1], arguments, scope, stack, resolved, arguments.count),
         false -> enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved)
+    }
+
+    // Explicit openings use declaration positions. Omitted witnesses do
+    // not shift public arguments into const or implementation slots.
+    machine witness_slot(
+        tables: @|trees|::SyntaxTreeTables,
+        formals: |rel|::PageHandleSpan,
+        offset: u32
+    ) -> bool {
+        let first: u64 = formals.start.arena_index as u64;
+        let position: u64 = first + (offset as u64);
+        first > 0 && offset < formals.count && position <= (tables.generics.type_count as u64) && position <= tables.generics.types.length && tables.generics.types[position - 1].kind in |decl|::TypeParameterKind::SomeType
     }
 
     machine push_arguments(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         target: u32,
+        formals: |rel|::PageHandleSpan,
         arguments: |rel|::PageHandleSpan,
         scope: u32,
         stack: @mutable WorkStack,
@@ -3726,7 +3766,10 @@ machine enqueue_application(
                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
                     _ -> {
                         let handle: |rel|::PageHandle = tables.type_references.arguments[slot];
-                        let binder: u32 = |implementations|::formal_binder(resolved, target, offset);
+                        let binder: u32 = match arguments.count == formals.count {
+                            true -> |implementations|::formal_binder(resolved, target, offset),
+                            false -> SYMBOL_NONE
+                        };
                         let handled_impl: bool = |implementations|::argument(source, tables, target, binder, handle, scope, resolved);
                         match handled_impl {
                             true -> {
@@ -3740,14 +3783,16 @@ machine enqueue_application(
                                 };
                             },
                             false -> {
-                                let work_kind: u8 = match binder > 0 && (binder as u64) <= resolved.value_parameter.length && resolved.value_parameter[(binder - 1) as u64] {
-                                    true -> WORK_CONST_ARG,
-                                    false -> WORK_TYPE
+                                let work_kind: u8 = match {
+                                    witness_slot(tables, formals, offset) -> WORK_WITNESS_SLOT,
+                                    binder > 0 && (binder as u64) <= resolved.value_parameter.length && resolved.value_parameter[(binder - 1) as u64] ->
+                                        WORK_CONST_ARG,
+                                    _ -> WORK_TYPE
                                 };
                                 push_work(stack, work_kind, handle, scope, resolved);
                             }
                         };
-                        push_arguments(source, tables, target, arguments, scope, stack, resolved, offset)
+                        push_arguments(source, tables, target, formals, arguments, scope, stack, resolved, offset)
                     }
                 }
             }
@@ -4622,19 +4667,8 @@ machine drain_worklist(
                             false -> {}
                         };
                         match {
-                            item.kind == WORK_TYPE || item.kind == WORK_SHARED_REFEREE || item.kind == WORK_CONST_ARG ->
-                                process_type_item(
-                                    source,
-                                    tables,
-                                    signatures,
-                                    parameters,
-                                    item.handle,
-                                    item.scope_symbol,
-                                    item.kind == WORK_SHARED_REFEREE,
-                                    item.kind == WORK_CONST_ARG,
-                                    stack,
-                                    resolved
-                                ),
+                            item.kind == WORK_TYPE || item.kind == WORK_SHARED_REFEREE || item.kind == WORK_CONST_ARG || item.kind == WORK_WITNESS_SLOT ->
+                                process_type_item(source, tables, signatures, parameters, item.handle, item.scope_symbol, item.kind, stack, resolved),
                             item.kind == WORK_STATIC_ARGUMENT -> resolve_static_argument(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_STATIC_TYPE -> {
                                 _ = resolve_static_type(source, tables, item.handle, item.scope_symbol, false, stack, resolved);
@@ -4683,11 +4717,11 @@ machine drain_worklist(
         parameters: @|machines|::ParameterPage,
         handle: |rel|::PageHandle,
         scope_symbol: u32,
-        shared_referee: bool,
-        allow_const_value: bool,
+        work_kind: u8,
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
+        let allow_const_value: bool = work_kind == WORK_CONST_ARG;
         transition handle.arena_index == 0u32 {
             true -> {},
             false -> {
@@ -4863,30 +4897,30 @@ machine drain_worklist(
                             |types|::TypeReferenceNode::Constrained { base_type, constraints } -> {
                                 let base_slot: u64 = base_type.arena_index as u64;
                                 let structural: bool = base_slot > 0 && base_slot <= tables.type_references.nodes.length && (tables.type_references.nodes[base_slot - 1] in |types|::TypeReferenceNode::FixedArray
-                                    || (shared_referee && tables.type_references.nodes[base_slot - 1] in |types|::TypeReferenceNode::Slice));
+                                    || (work_kind == WORK_SHARED_REFEREE && tables.type_references.nodes[base_slot - 1] in |types|::TypeReferenceNode::Slice));
                                 enqueue_domain_constraints(source, tables, base_type, structural, constraints, slot, scope_symbol, stack, resolved);
                                 push_work(stack, WORK_TYPE, base_type, scope_symbol, resolved);
                             },
                             |types|::TypeReferenceNode::SomeOpening { name } -> {
-                                let name_id: u32 = intern_type_binder(source, @tables.type_references.generated_names, name, resolved);
-                                match name_id != 0u32 && is_ok(resolved) {
+                                match work_kind == WORK_WITNESS_SLOT {
                                     true -> {
-                                        let found: u32 = lookup_lexical(resolved, scope_symbol, name_id, NS_TYPE);
-                                        match found == SYMBOL_NONE {
-                                            true ->
-                                                record_refusal(
-                                                    resolved,
-                                                    REFUSAL_UNDECLARED_TYPE,
-                                                    name.source_span.span.start,
-                                                    name.source_span.span.end,
-                                                    0u32,
-                                                    0u32
-                                                ),
-                                            false -> {}
-                                        };
-                                        resolved.type_syms[slot] = found;
+                                        resolved.type_syms[slot] = bind_opened_witness(
+                                            source,
+                                            @tables.type_references.generated_names,
+                                            name,
+                                            scope_symbol,
+                                            resolved
+                                        );
                                     },
-                                    false -> {}
+                                    false ->
+                                        record_refusal(
+                                            resolved,
+                                            |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION,
+                                            name.source_span.span.start,
+                                            name.source_span.span.end,
+                                            0,
+                                            0
+                                        )
                                 };
                             },
                             |types|::TypeReferenceNode::ConstExpression { expression } -> {
@@ -6616,9 +6650,8 @@ public machine resolve_body_after_header(
     }
 }
 
-// Wires `{stage02_declared_types}::validate_alias_application` (`#23958` `SomeOpening`
-// witness-slot alignment, package witness arity, telescope completeness, and cycle
-// guards) directly into the live Stage 02 resolver side-table.
+// Translate alias validation into a resolver refusal. Direct applications
+// select their witness slots in enqueue_application.
 public machine resolve_alias_package_opening_slots(
     declared_lifetimes: u64,
     supplied_lifetimes: u64,
@@ -6638,12 +6671,10 @@ public machine resolve_alias_package_opening_slots(
         declaration_id,
         active_declarations
     );
-    match outcome {
-        |decl_types|::AliasCheckOutcome::Valid -> {},
-        |decl_types|::AliasCheckOutcome::IncompleteTelescope -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span_start, span_end, 0u32, 0u32),
-        |decl_types|::AliasCheckOutcome::RecursiveCycle -> record_refusal(resolved, REFUSAL_DEPTH_LIMIT, span_start, span_end, 0u32, 0u32),
-        |decl_types|::AliasCheckOutcome::PackageArgCountMismatch -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span_start, span_end, 0u32, 0u32),
-        |decl_types|::AliasCheckOutcome::InvalidSomeOpeningSlot -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span_start, span_end, 0u32, 0u32)
+    match {
+        outcome in |decl_types|::AliasCheckOutcome::Valid -> {},
+        outcome in |decl_types|::AliasCheckOutcome::RecursiveCycle -> record_refusal(resolved, REFUSAL_DEPTH_LIMIT, span_start, span_end, 0, 0),
+        _ -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span_start, span_end, 0, 0)
     };
     outcome
 }

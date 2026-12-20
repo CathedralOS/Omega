@@ -57,6 +57,32 @@ machine entry() -> u64 {
 }
 
 #[test]
+fn named_package_openings_bind_a_local_type_only_at_a_witness_slot() {
+    let source = r#"
+data Reader<'source, some Storage> { state: @'source Storage; }
+machine inspect(reader: @Reader<some State>) {
+    let state: @State = reader.state;
+}
+"#;
+    assert_eq!(resolve_source(source), []);
+    let outside = format!("{source}\nmachine unrelated(value: @State) {{}}");
+    assert!(resolve_source(&outside).contains(&ResolveRefusalKind::UndeclaredType));
+    let partial = source.replace("some Storage", "some Storage, some Metadata");
+    assert_eq!(resolve_source(&partial), []);
+
+    let duplicate = source.replace(
+        "reader: @Reader<some State>",
+        "reader: @Reader<some State>, other: @Reader<some State>",
+    );
+    let builtin = source.replace("State", "u64");
+    for conflict in [duplicate, builtin] {
+        assert!(resolve_source(&conflict).contains(&ResolveRefusalKind::BindingNameConflict));
+    }
+    let ordinary = source.replace("some Storage", "Storage");
+    assert!(resolve_source(&ordinary).contains(&ResolveRefusalKind::InvalidConstructorApplication));
+}
+
+#[test]
 fn nested_qualified_type_alias_resolves_under_owner_and_refuses_unknown_member() {
     let positive = r#"
 data Flag { value: bool; }
