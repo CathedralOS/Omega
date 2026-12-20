@@ -2268,6 +2268,20 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
         _ -> false
     };
     require_ok(flag_ok && x_ok);
+    // Membership provides the interval without spelling either comparison.
+    require_ok(program.locals[1].minimum_op == |lpir|::OP_NONE && program.locals[1].maximum_op == |lpir|::OP_NONE);
+
+    // A prior 2 < value < 20 keeps only the lower comparison after membership.
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: 3, maximum: 19 };
+    program.locals[1].minimum_op = |lpir|::OP_GT;
+    program.locals[1].maximum_op = |lpir|::OP_LT;
+    let precondition: |pbounds|::Target = |pbounds|::Target::Machine { machine_index: 0, postcondition: false };
+    |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(1, 1), precondition, @mutable program);
+    match program.locals[1].entry_range {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> require_ok(minimum == 3 && maximum == 10),
+        _ -> require_ok(false)
+    };
+    require_ok(program.locals[1].minimum_op == |lpir|::OP_GT && program.locals[1].maximum_op == |lpir|::OP_NONE);
 
     // Incomplete domain must fail closed by marking residual_requires.
     |pbounds|::lower(
@@ -3067,6 +3081,8 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         _ -> false
     };
     require_ok(c_ok && b_ok && x_ok);
+    require_ok(program.locals[0].minimum_op == |lpir|::OP_EQ && program.locals[0].maximum_op == |lpir|::OP_EQ);
+    require_ok(program.locals[2].minimum_op == |lpir|::OP_NONE && program.locals[3].minimum_op == |lpir|::OP_NONE);
 
     // Positive ensures: result <= 10 on TY_KIND_POLICY_INTEGER(TYPE_U8)
     |pbounds|::lower(
@@ -3137,6 +3153,41 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         _ -> false
     };
     require_ok(!program.residual_requires[0] && x_kept && ne_guard_ok);
+
+    // A reversed comparison sets the upper endpoint. The weaker inclusive
+    // clause keeps the strict operator that actually excludes five.
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Greater,
+            left: make_handle(10),
+            right: make_handle(8),
+            ..
+        }
+    };
+    let precondition: |pbounds|::Target = |pbounds|::Target::Machine { machine_index: 0, postcondition: false };
+    |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(4, 1), precondition, @mutable program);
+    require_ok(program.locals[3].maximum_op == |lpir|::OP_LT);
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::LessOrEqual,
+            left: make_handle(8),
+            right: make_handle(10),
+            ..
+        }
+    };
+    |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(4, 1), precondition, @mutable program);
+    require_ok(program.locals[3].maximum_op == |lpir|::OP_LT && program.locals[3].minimum_op == |lpir|::OP_NONE);
+
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Greater,
+            left: make_handle(8),
+            right: make_handle(2),
+            ..
+        }
+    };
+    |pbounds|::lower(@tables, @resolved, @typed, @prepared, @clauses, make_span(2, 1), precondition, @mutable program);
+    require_ok(program.locals[3].minimum_op == |lpir|::OP_GT && program.locals[3].maximum_op == |lpir|::OP_LT);
 
     // Negative twin 3: requires $out == 0 on @write u64 must stay residual_requires = true!
     program.residual_requires[0] = false;
