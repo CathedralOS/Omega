@@ -175,17 +175,7 @@ pub(crate) fn replace(
     {
         return Err(invalid());
     }
-    let mut source_pointer = byte_views::backing_pointer(function, builder, row, *source)?;
-    if let Some(view) = builder.transport.view(*source).copied() {
-        let address = transport_register(builder, *source, 0)?;
-        builder.emit_byte_view_address(
-            source_pointer,
-            view.byte_offset,
-            address,
-            provenance(row),
-        )?;
-        source_pointer = address;
-    }
+    let source_pointer = byte_views::start_pointer(function, builder, row, *source)?;
     let root = if reference.is_some() {
         let home = crate::instruction_selection::selection::construction::scalar_graph::structural::place_pointer(
             builder,

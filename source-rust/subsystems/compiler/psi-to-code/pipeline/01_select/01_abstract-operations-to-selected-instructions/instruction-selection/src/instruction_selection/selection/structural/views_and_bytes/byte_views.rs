@@ -558,6 +558,27 @@ fn backing_pointer_without_active_view(
     )
 }
 
+/// Return the first byte of the view. Indexed accesses use the backing
+/// pointer separately because their physical index already includes the offset.
+pub(crate) fn start_pointer(
+    function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
+    builder: &mut Builder<'_>,
+    row: &LegalizedScalarInstruction,
+    source: PlaceId,
+) -> Result<VirtualRegisterId, SelectedInstructionError> {
+    let Some(view) = builder.transport.view(source).copied() else {
+        return backing_pointer_without_active_view(function, builder, row, source);
+    };
+    let address = transport_register(builder, source, 0)?;
+    builder.emit_byte_view_address(
+        view.backing_pointer,
+        view.byte_offset,
+        address,
+        provenance(row),
+    )?;
+    Ok(address)
+}
+
 pub(crate) fn backing_pointer(
     function: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     builder: &mut Builder<'_>,

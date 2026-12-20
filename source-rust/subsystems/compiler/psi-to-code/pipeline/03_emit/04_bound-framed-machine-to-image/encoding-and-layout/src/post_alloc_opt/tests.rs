@@ -1206,6 +1206,69 @@ fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
 }
 
 #[test]
+fn x86_peephole_folds_dead_reloads_into_immediate_comparisons() {
+    // Reload r9 from [rsp+24], then compare against a sign-extended -1.
+    let reload: &[u8] = &[0x4c, 0x8b, 0x4c, 0x24, 0x18];
+    let compare: &[u8] = &[0x49, 0x83, 0xf9, 0xff];
+    let overwrite: &[u8] = &[0x45, 0x31, 0xc9];
+    let mut fragment = make_x86_single_block_fragment(&[reload, compare, overwrite]);
+    let original = fragment.clone();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert_eq!(
+        fragment.bytes,
+        [0x48, 0x83, 0x7c, 0x24, 0x18, 0xff, 0x45, 0x31, 0xc9]
+    );
+    assert_eq!(
+        fragment.bytes,
+        replay_optimized_source(&original, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // A 32-bit load with an extended base and index needs REX.XB but no REX.W/R.
+    for (opcode, register_form, memory_form) in [(0x81, 0xf9, 0x7c), (0xf7, 0xc1, 0x44)] {
+        let mut fragment = make_x86_single_block_fragment(&[
+            &[0x47, 0x8b, 0x4c, 0x93, 0x20], // mov r9d, [r11+r10*4+32]
+            &[0x41, opcode, register_form, 1, 2, 3, 4],
+            overwrite,
+        ]);
+        optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None)
+            .unwrap();
+        assert_eq!(
+            fragment.bytes,
+            [
+                0x43,
+                opcode,
+                memory_form,
+                0x93,
+                0x20,
+                1,
+                2,
+                3,
+                4,
+                0x45,
+                0x31,
+                0xc9
+            ]
+        );
+    }
+
+    // A live destination, narrower comparison, or read-modify-write operation
+    // cannot be substituted with the same memory form.
+    for instructions in [
+        &[reload, compare][..],
+        &[reload, &[0x41, 0x83, 0xf9, 1], overwrite][..],
+        &[reload, &[0x49, 0x83, 0xc1, 1], overwrite][..],
+    ] {
+        let mut fragment = make_x86_single_block_fragment(instructions);
+        let original = fragment.bytes.clone();
+        optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None)
+            .unwrap();
+        assert_eq!(fragment.bytes, original);
+    }
+}
+
+#[test]
 fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
     // 1. `mov 0x18(%rsp), %rcx; cmp %rcx, %rax; xor %ecx, %ecx`
     //    (`0x39 c8` = `cmp rcx, rax` -> `rax - rcx`) -> `cmp 0x18(%rsp), %rax` (`0x3b 44 24 18`).

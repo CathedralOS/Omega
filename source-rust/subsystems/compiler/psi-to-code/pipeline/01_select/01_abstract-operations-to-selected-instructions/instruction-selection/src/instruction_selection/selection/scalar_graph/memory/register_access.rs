@@ -30,7 +30,7 @@ pub(crate) fn emit_prefetch(
             .prefetch_read
             .ok_or_else(|| SelectedInstructionError::unsupported_shape(function))?;
         let register =
-            super::super::structural::byte_views::backing_pointer(source, builder, row, place)?;
+            super::super::structural::byte_views::start_pointer(source, builder, row, place)?;
         builder.emit(
             SelectedInstructionKind::RegisterAccess { operation },
             key,
@@ -232,6 +232,83 @@ mod tests {
         ClosedIntegerType, ClosedScalarType, MachineId, OperationId, ServiceId, ValueId,
     };
     use target::NativeTarget;
+
+    #[test]
+    fn prefetch_uses_distinct_offsets_for_inline_byte_views() {
+        use super::super::super::structural::transport_register;
+        use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
+        use crate::instruction_selection::selection::byte_view_homes::ByteViewHomes;
+        use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
+        use legalized_operations::LegalizedScalarFunction;
+        use semantic_vocabulary::{BlockId, PlaceId};
+
+        for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+            let function = LegalizedScalarFunction {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: Default::default(),
+                call_plan: evaluate_call_plan(
+                    CallingPolicy::native_for_target(target),
+                    &CallSignature {
+                        parameters: vec![],
+                        result: None,
+                    },
+                )
+                .unwrap(),
+                parameters: vec![],
+                entry_block: BlockId::new(1).unwrap(),
+                structural: None,
+                blocks: vec![],
+            };
+            let geometry = NativeGeometry::new(&[], target).unwrap();
+            let source = NativeFunction::new(&function, &geometry);
+            with_builder(target, |builder, base_row| {
+                let root = PlaceId::new(1).unwrap();
+                let backing_pointer = transport_register(builder, root, 0).unwrap();
+                for (index, streaming) in (0..).zip([false, false, true]) {
+                    let place = PlaceId::new(index + 2).unwrap();
+                    let byte_offset = transport_register(builder, place, 0).unwrap();
+                    let byte_length = transport_register(builder, place, 8).unwrap();
+                    builder.transport.push_view(ByteViewHomes {
+                        place,
+                        source: root,
+                        root: Some(root),
+                        backing_pointer,
+                        byte_offset,
+                        byte_length,
+                        root_length: ValueId::new(1).unwrap(),
+                    });
+                    let mut row = base_row.clone();
+                    row.operation = OperationId::new(index + 1).unwrap();
+                    row.kind = LegalizedScalarInstructionKind::RegisterAccess {
+                        service: None,
+                        event: terminal_psi::RegisterAccessEvent::PrefetchRead {
+                            source: place,
+                            streaming,
+                        },
+                    };
+                    let start = builder.instructions.len();
+                    assert!(emit_prefetch(0, &source, &row, builder).unwrap());
+                    let [address, hint] = &builder.instructions[start..] else {
+                        panic!("expected a view address followed by a prefetch on {target:?}");
+                    };
+                    assert_eq!(address.kind, SelectedInstructionKind::ByteViewAddress);
+                    assert_eq!(address.operands[0].virtual_register, backing_pointer);
+                    assert_eq!(address.operands[1].virtual_register, byte_offset);
+                    assert_eq!(
+                        hint.kind,
+                        SelectedInstructionKind::RegisterAccess {
+                            operation: RegisterOperation::PrefetchRead { streaming },
+                        }
+                    );
+                    assert_eq!(
+                        hint.operands[0].virtual_register,
+                        address.operands[2].virtual_register
+                    );
+                }
+            });
+        }
+    }
 
     #[test]
     fn sealed_msr_entry_write_selects_native_code_layout_load_and_wrmsr_on_x86_64_and_rejects_arm64()
