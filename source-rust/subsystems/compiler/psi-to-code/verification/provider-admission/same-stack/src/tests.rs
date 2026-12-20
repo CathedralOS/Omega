@@ -110,13 +110,28 @@ fn hosted_foreign_frames_update_commitment_and_preserve_canonical_set() {
 
     let receipts_a = [[2u8; 32], [1u8; 32]];
     let receipts_b = [[3u8; 32]];
-    let updated = base
+    let single_batch = base
+        .clone()
+        .with_hosted_foreign_frames([[3u8; 32], [1u8; 32], [2u8; 32], [1u8; 32]]);
+    let incremental = base
         .clone()
         .with_hosted_foreign_frames(receipts_a)
         .with_hosted_foreign_frames(receipts_b);
-    assert_ne!(updated.commitment(), base.commitment());
+    let reversed = base
+        .clone()
+        .with_hosted_foreign_frames(receipts_b)
+        .with_hosted_foreign_frames(receipts_a);
+    let repeated = incremental
+        .clone()
+        .with_hosted_foreign_frames(receipts_a)
+        .with_hosted_foreign_frames(receipts_b);
+
+    assert_ne!(incremental.commitment(), base.commitment());
     assert_eq!(
-        updated.hosted_foreign_frames(),
+        incremental.hosted_foreign_frames(),
         &[[1u8; 32], [2u8; 32], [3u8; 32]][..]
     );
+    assert_eq!(incremental, single_batch);
+    assert_eq!(reversed, single_batch);
+    assert_eq!(repeated, single_batch);
 }

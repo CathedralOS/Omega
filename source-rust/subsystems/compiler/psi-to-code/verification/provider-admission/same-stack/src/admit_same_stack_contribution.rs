@@ -132,37 +132,46 @@ impl AdmittedSameStackContribution {
         mut self,
         receipts: impl IntoIterator<Item = [u8; 32]>,
     ) -> Self {
-        let mut receipts: Vec<[u8; 32]> = receipts.into_iter().collect();
-        if receipts.len() > 1 {
-            if !receipts.is_sorted() {
-                receipts.sort_unstable();
-            }
-            receipts.dedup();
-        }
-        if receipts.is_empty() {
+        let mut merged = self.hosted_foreign_frames;
+        let previous_len = merged.len();
+        merged.extend(receipts);
+        if merged.len() == previous_len {
+            self.hosted_foreign_frames = merged;
             return self;
         }
+        if merged.len() > 1 {
+            if !merged.is_sorted() {
+                merged.sort_unstable();
+            }
+            merged.dedup();
+        }
+        self.hosted_foreign_frames = merged;
+        if self.hosted_foreign_frames.len() == previous_len {
+            return self;
+        }
+        let base_commitment = self.base_commitment();
         let mut hash = wire::digest_encoder::DomainDigestEncoder::new(
             b"omega.task.same-stack-contribution.hosted.v1\0",
         );
-        hash.raw(&self.commitment.as_bytes());
-        hash.u64(receipts.len() as u64);
-        for receipt in &receipts {
+        hash.raw(&base_commitment.as_bytes());
+        hash.u64(self.hosted_foreign_frames.len() as u64);
+        for receipt in &self.hosted_foreign_frames {
             hash.raw(receipt);
         }
         self.commitment = SameStackContributionCommitment::from_digest(hash.finish());
-        if self.hosted_foreign_frames.is_empty() {
-            self.hosted_foreign_frames = receipts;
-        } else {
-            self.hosted_foreign_frames.extend(receipts);
-            if self.hosted_foreign_frames.len() > 1 {
-                if !self.hosted_foreign_frames.is_sorted() {
-                    self.hosted_foreign_frames.sort_unstable();
-                }
-                self.hosted_foreign_frames.dedup();
-            }
-        }
         self
+    }
+
+    #[inline]
+    fn base_commitment(&self) -> SameStackContributionCommitment {
+        admitted_contribution_commitment_fields(
+            self.provider_plan_report_identity,
+            self.provider_plan_commitment,
+            self.requirement_identity,
+            self.receipt,
+            self.bytes,
+            self.alignment,
+        )
     }
 
     /// Hosted native-binding receipts whose unbounded frames run above `bytes`.
@@ -284,14 +293,33 @@ fn admitted_contribution_report_fingerprint(
 fn admitted_contribution_commitment(
     candidate: &SameStackContributionAdmissionCandidate,
 ) -> SameStackContributionCommitment {
+    admitted_contribution_commitment_fields(
+        candidate.provider_plan_report_identity,
+        candidate.provider_plan_commitment,
+        candidate.requirement_identity,
+        candidate.receipt,
+        candidate.bytes,
+        candidate.alignment,
+    )
+}
+
+#[inline]
+fn admitted_contribution_commitment_fields(
+    provider_plan_report_identity: u64,
+    provider_plan_commitment: SameStackProviderPlanCommitment,
+    requirement_identity: terminal_psi::TerminalIdentityIndex,
+    receipt: SameStackContributionAdmissionReceiptId,
+    bytes: u64,
+    alignment: u64,
+) -> SameStackContributionCommitment {
     let mut hash =
         wire::digest_encoder::DomainDigestEncoder::new(b"omega.task.same-stack-contribution.v1\0");
-    hash.u64(candidate.provider_plan_report_identity);
-    hash.raw(&candidate.provider_plan_commitment.as_bytes());
-    hash.u32(candidate.requirement_identity.0);
-    hash.u64(candidate.receipt.normalized_identity());
-    hash.u64(candidate.bytes);
-    hash.u64(candidate.alignment);
+    hash.u64(provider_plan_report_identity);
+    hash.raw(&provider_plan_commitment.as_bytes());
+    hash.u32(requirement_identity.0);
+    hash.u64(receipt.normalized_identity());
+    hash.u64(bytes);
+    hash.u64(alignment);
     SameStackContributionCommitment::from_digest(hash.finish())
 }
 
