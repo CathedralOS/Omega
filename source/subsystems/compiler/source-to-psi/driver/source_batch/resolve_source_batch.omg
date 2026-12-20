@@ -5,7 +5,6 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 // Stage 02 root dispatch shared by a single parsed file and the independent
 // pages of one module. See resolve.rs index_declarations and finish_resolution.
 use {compiler_foundation}/language-core/build_ops.omg as ops;
-use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -22,6 +21,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/source_selection.omg as selected;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {symbol_table}/boundary_primitives.omg as primitives;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {syntax_trees_to_symbol_resolved_trees}/spelled_integers.omg;
 
@@ -848,26 +848,7 @@ machine index_vocabulary(
             let id: u64 = symbol as u64;
             match id > 0 && id <= resolved.core_vocabulary.length && name.source_span.source_id == source_id && start < end && end <= source.length {
                 true -> {
-                    let classified: |vocabulary|::CoreVocabularyResult = |vocabulary|::core_vocabulary_classify_bundled(file, @source[start..end]);
-                    resolved.core_vocabulary[id - 1] = classified;
-                    match classified.found && classified.vocab.tag == |vocabulary|::CV_PROCESS_EXIT_SERVICE {
-                        true -> {
-                            resolved.process_exit_service = symbol;
-                        },
-                        false -> {}
-                    };
-                    match file == |core_files|::BF_CORE_PROCESS_EXIT_NATIVE {
-                        true -> {
-                            let exit_intrinsic: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, @source[start..end]);
-                            match exit_intrinsic.found && exit_intrinsic.intrinsic.tag == |sealed|::SI_HOSTED_PRIMITIVE && exit_intrinsic.intrinsic.sub == |sealed|::HOSTED_OP_PROCESS_EXIT {
-                                true -> {
-                                    resolved.process_exit_primitive = symbol;
-                                },
-                                false -> {}
-                            };
-                        },
-                        false -> {}
-                    };
+                    resolved.core_vocabulary[id - 1] = |primitives|::index(@mutable resolved.primitives, file, @source[start..end], symbol);
                     match file == |core_files|::BF_CORE_LAYOUT && id <= resolved.is_layout_storage.length {
                         true -> {
                             let intrinsic: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(file, @source[start..end]);

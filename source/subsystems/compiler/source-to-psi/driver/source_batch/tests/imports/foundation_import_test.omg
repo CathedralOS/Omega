@@ -874,3 +874,75 @@ public machine test_only_the_installed_assembly_model_supplies_instruction_effec
     check(|side|::lookup_lexical(@symbols, owner, |side|::lookup_name_id(@symbols.names, "model_specific_written"), |side|::NS_MATHEMATICAL) != 0);
     check(|side|::lookup_lexical(@symbols, owner, |side|::lookup_name_id(@symbols.names, "atomic_release_written"), |side|::NS_MATHEMATICAL) != 0);
 }
+
+public machine test_installed_stream_declarations_keep_their_authority()
+    satisfies FoundationImportTests::run
+    crashes? Trap {
+    let entry: @[u8] = "use {omega}/language/core/alpha_primitives.omg as streams; machine main() {}";
+    mutable storage: [u8; 2048];
+    let alpha_path: u64 = |src|::append_bytes(@mutable storage[..], 0, entry);
+    let alpha: u64 = |src|::append_bytes(@mutable storage[..], alpha_path, "language/core/alpha_primitives.omg");
+    let process_path: u64 = |src|::append_bytes(@mutable storage[..], alpha, |bundled|::alpha_primitives_bytes());
+    let process: u64 = |src|::append_bytes(@mutable storage[..], process_path, "language/core/authority/process_authority.omg");
+    let end: u64 = |src|::append_bytes(@mutable storage[..], process, |bundled|::process_authority_bytes());
+    check(alpha_path == entry.length && alpha_path < alpha && alpha < process_path && process_path < process && process < end && end <= 2048);
+    let bytes: @[u8] = @storage[..end];
+    mutable files: [|custody|::SourceFile; 3] = [
+        file(0, 0, alpha_path),
+        file(1, alpha, process_path - alpha),
+        file(2, process, end - process)
+    ];
+    files[1].path = |custody|::TextSpan { start: alpha_path, len: alpha - alpha_path };
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[2].path = |custody|::TextSpan { start: process_path, len: process - process_path };
+    files[2].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    let imports: [|sources|::SourceImportBinding; 2] = [
+        |sources|::SourceImportBinding {
+            importer_source_id: 0,
+            import_ordinal: 0,
+            declaration_source_id: 1
+        },
+        |sources|::SourceImportBinding {
+            importer_source_id: 1,
+            import_ordinal: 0,
+            declaration_source_id: 2
+        }
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 3];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_side|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 3];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_imported_with_entry(
+        entry,
+        files[0],
+        @pages[0].parsed.roots,
+        bytes,
+        @pages[1..],
+        |sources|::SourceRoots { shared_count: 0, .. },
+        @imports[..],
+        @mutable first,
+        @mutable bindings[..],
+        @mutable symbols
+    ) in |resolve_batch|::ModuleResult::Complete);
+    let read: u64 = symbols.primitives.read_byte.primitive as u64;
+    let write: u64 = symbols.primitives.write_byte.primitive as u64;
+    check(read > 0 && write > 0 && read != write && read <= typed.boundary_owner.length && write <= typed.boundary_owner.length);
+    check(symbols.primitives.read_byte.service != 0 && symbols.primitives.write_byte.service != 0 && symbols.primitives.read_byte.service != symbols.primitives.write_byte.service);
+    check(|type_batch|::type_with_entry(
+        entry,
+        @pages[0].parsed.roots,
+        @first,
+        bytes,
+        @pages[1..],
+        @bindings[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    check(typed.boundary_owner[read - 1] == symbols.primitives.read_byte.service);
+    check(typed.boundary_owner[write - 1] == symbols.primitives.write_byte.service)
+}

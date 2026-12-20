@@ -187,7 +187,7 @@ machine owner_of(
     input: @|codec|::CanonicalPublishInput
 ) -> u32 {
     let id: u64 = row.symbol as u64;
-    let is_exit_primitive: bool = row.symbol != 0 && row.symbol == resolved.process_exit_primitive;
+    let is_exit_primitive: bool = row.symbol != 0 && row.symbol == resolved.primitives.process_exit.primitive;
     transition {
         id == 0 || id > resolved.symbol_kind.length || id > typed.boundary_owner.length || id >(resolved.symbol_count as u64) -> 0,
         row.receiver != 0 -> 0,
@@ -344,7 +344,7 @@ public machine is_process_exit_call(
                 true -> typed.boundary_owner[slot],
                 false -> 0
             };
-            (member != 0 && member == resolved.process_exit_primitive) || (owner != 0 && owner == resolved.process_exit_service)
+            (member != 0 && member == resolved.primitives.process_exit.primitive) || (owner != 0 && owner == resolved.primitives.process_exit.service)
         }
     }
 }
@@ -590,8 +590,8 @@ machine declare(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
     let member: u32 = row.symbol;
-    let is_exit_primitive: bool = member != 0 && member == resolved.process_exit_primitive;
-    let is_exit_requirement: bool = !is_exit_primitive && owner != 0 && owner == resolved.process_exit_service;
+    let is_exit_primitive: bool = member != 0 && member == resolved.primitives.process_exit.primitive;
+    let is_exit_requirement: bool = !is_exit_primitive && owner != 0 && owner == resolved.primitives.process_exit.service;
     let at: u64 = input.boundary_machine_count;
     let svc: u64 = service(resolved, owner, catalog, input);
     let first: u64 = input.boundary_service_id_count;

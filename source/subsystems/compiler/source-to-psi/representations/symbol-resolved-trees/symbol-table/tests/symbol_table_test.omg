@@ -1,6 +1,8 @@
 // Unit & parity tests for `owner_rows.omg` and `source_tables.omg`.
 
 use resolved_syntax_side_table.omg as side;
+use boundary_primitives.omg as primitives;
+use {compiler_foundation}/language-core/bundled_files.omg as files;
 use tables/owner_rows.omg as osr;
 use tables/source_tables.omg as st;
 use tables/indices.omg as idx;
@@ -884,4 +886,26 @@ public machine test_unbounded_symbol_rows_storage_slices(
     let zero_gen_meta: |stor|::SymRowsMeta = |stor|::SymRowsMeta { len: 0u64, page_count: 0u64, pending: 0u64, generation: 0u32 };
     require_true(!|ste|::symt_sym_rows_insert_slice(@mutable rows[..], zero_gen_meta, got).ok);
     require_true(!|ste|::symt_sym_rows_get_slice(@rows[..], res.meta.len, 2u32, last_h, @mutable got));
+}
+
+public machine test_bodyless_primitive_service_symbols(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap {
+    mutable bindings: |primitives|::Bindings;
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_ALPHA_PRIMITIVES, "AlphaConsoleReadBytePrimitive", 1);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_PROCESS_AUTHORITY, "StandardOutput", 2);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_PROCESS_AUTHORITY, "AlphaConsoleWriteBytePrimitive", 3);
+    require_true(|primitives|::owner(@bindings, 1) == 0);
+    require_true(|primitives|::owner(@bindings, 3) == 0);
+    require_true(|primitives|::owner(@bindings, 0) == 0);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_ALPHA_PRIMITIVES, "AlphaConsoleWriteBytePrimitive", 4);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_PROCESS_AUTHORITY, "StandardInput", 5);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_PROCESS_EXIT_NATIVE, "ProcessExitPrimitive", 6);
+    _ = |primitives|::index(@mutable bindings, |files|::BF_CORE_PROCESS_EXIT, "ProcessExit", 7);
+    require_true(|primitives|::owner(@bindings, 1) == 5);
+    require_true(|primitives|::owner(@bindings, 4) == 2);
+    require_true(|primitives|::owner(@bindings, 6) == 7);
+    require_true(|primitives|::owner(@bindings, 7) == 0)
 }
