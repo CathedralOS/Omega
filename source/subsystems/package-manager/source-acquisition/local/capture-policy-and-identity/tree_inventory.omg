@@ -133,11 +133,33 @@ machine extract(
     }
 }
 
+machine all_valid(
+    entries: @[Entry],
+    paths: @[u8],
+    index: u64
+) -> bool
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition index < entries.length {
+        false -> true,
+        true ->
+            match valid(entries[index], paths) {
+                false -> false,
+                true -> all_valid(entries, paths, index + 1u64)
+            }
+    }
+}
+
 public machine sort(
     entries: @mutable [Entry],
     paths: @[u8]
 ) -> bool {
-    let count: u64 = entries.length;
-    heapify(entries, paths, count / 2u64);
-    extract(entries, paths, count)
+    transition all_valid(entries, paths, 0u64) {
+        false -> false,
+        true -> {
+            let count: u64 = entries.length;
+            heapify(entries, paths, count / 2u64);
+            extract(entries, paths, count)
+        }
+    }
 }

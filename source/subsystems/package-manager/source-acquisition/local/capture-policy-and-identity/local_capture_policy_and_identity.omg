@@ -172,7 +172,8 @@ machine canonical_path_slice_loop(
     pos: u64,
     dst: @mutable [u8],
     out_pos: u64,
-    pending_sep: bool
+    pending_sep: bool,
+    write_output: bool
 ) -> CanonicalPathSliceResult
     requires pos <= src.length
     requires out_pos <= dst.length
@@ -184,7 +185,7 @@ machine canonical_path_slice_loop(
             // Normalize both '/' (47) and '\' (92), collapsing redundant and leading/trailing separators.
             let is_sep: bool = b == 47u8 || b == 92u8;
             transition (is_sep) {
-                true -> canonical_path_slice_loop(src, pos + 1u64, dst, out_pos, out_pos > 0u64),
+                true -> canonical_path_slice_loop(src, pos + 1u64, dst, out_pos, out_pos > 0u64, write_output),
                 false -> {
                     transition (pending_sep) {
                         true -> {
@@ -195,9 +196,14 @@ machine canonical_path_slice_loop(
                                     transition (next_out < dst.length) {
                                         false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
                                         true -> {
-                                            dst[out_pos] = 47u8;
-                                            dst[next_out] = b;
-                                            canonical_path_slice_loop(src, pos + 1u64, dst, next_out + 1u64, false)
+                                            match write_output {
+                                                true -> {
+                                                    dst[out_pos] = 47u8;
+                                                    dst[next_out] = b;
+                                                },
+                                                false -> {}
+                                            };
+                                            canonical_path_slice_loop(src, pos + 1u64, dst, next_out + 1u64, false, write_output)
                                         }
                                     }
                                 }
@@ -207,8 +213,13 @@ machine canonical_path_slice_loop(
                             transition (out_pos < dst.length) {
                                 false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
                                 true -> {
-                                    dst[out_pos] = b;
-                                    canonical_path_slice_loop(src, pos + 1u64, dst, out_pos + 1u64, false)
+                                    match write_output {
+                                        true -> {
+                                            dst[out_pos] = b;
+                                        },
+                                        false -> {}
+                                    };
+                                    canonical_path_slice_loop(src, pos + 1u64, dst, out_pos + 1u64, false, write_output)
                                 }
                             }
                         }
@@ -223,7 +234,11 @@ public machine canonical_relative_path_into(
     src: @[u8],
     dst: @mutable [u8]
 ) -> CanonicalPathSliceResult {
-    canonical_path_slice_loop(src, 0u64, dst, 0u64, false)
+    let check: CanonicalPathSliceResult = canonical_path_slice_loop(src, 0u64, dst, 0u64, false, false);
+    match check.ok {
+        false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
+        true -> canonical_path_slice_loop(src, 0u64, dst, 0u64, false, true)
+    }
 }
 
 public machine canonical_relative_path_bytes(
@@ -321,12 +336,12 @@ machine fold_frozen_entries_slice_loop(
                                 true ->
                                     FrozenPackageSummary {
                                         err: ID_TOO_MANY_BYTES,
-                                        file_count: file_count,
-                                        byte_count: byte_count,
+                                        file_count: 0u64,
+                                        byte_count: 0u64,
                                         was_already_sorted: already_sorted,
                                         skipped_symlink_pass: !has_symlink,
-                                        cached_selection_identity: true,
-                                        commitment: c1
+                                        cached_selection_identity: false,
+                                        commitment: 0u64
                                     },
                                 false -> {
                                     let exec_bit: u64 = transition_bool_u64(entry.executable);
@@ -400,7 +415,7 @@ public machine summarize_frozen_entries(
                 byte_count: 0u64,
                 was_already_sorted: false,
                 skipped_symlink_pass: true,
-                cached_selection_identity: true,
+                cached_selection_identity: false,
                 commitment: 0u64
             },
         false -> summarize_frozen_entries_slice(@entries[0u64..count], max_bytes)
