@@ -888,7 +888,9 @@ pub(super) fn walk(
             let destination = index(target.get())?;
             let merged = match &entering[destination] {
                 None => arrival.outgoing,
-                Some(earlier) => earlier.meet(&arrival.outgoing)?,
+                Some(earlier) => earlier
+                    .meet(&arrival.outgoing)
+                    .map_err(|error| error.at(Site::Edge(arrival.edge)))?,
             };
             if entering[destination].as_ref() != Some(&merged) {
                 entering[destination] = Some(merged);
