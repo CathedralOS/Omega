@@ -251,10 +251,60 @@ fn utf8_literals_escapes_and_crlf_vs_lf_execute_and_format_identically() {
 
 #[test]
 fn bom_invalid_utf8_and_rejected_unicode_escapes_fail_cleanly_without_panics() {
+    let scratch = TemporaryDirectory::create("axis21-invalid-utf8", false).unwrap();
+
+    // Per `00_source-files-to-tokens`, a single initial UTF-8 BOM is accepted trivia
+    // while double or non-initial BOMs are rejected outside the lexical profile.
+    let single_bom_dir = scratch.path().join("single_utf8_bom");
+    std::fs::create_dir_all(&single_bom_dir).unwrap();
+    std::fs::write(single_bom_dir.join("build.omg"), APP_BUILD).unwrap();
+    std::fs::write(
+        single_bom_dir.join("main.omg"),
+        [b"\xef\xbb\xbf".as_slice(), b"public machine main() {}\n"].concat(),
+    )
+    .unwrap();
+    for (cmd_label, args) in [
+        ("source parse", vec!["source", "parse", "main.omg"]),
+        ("run", vec!["run", "build.omg"]),
+        ("build", vec!["build", "--build-dir", "out", "build.omg"]),
+    ] {
+        let output = project::omega(&single_bom_dir, &args);
+        assert_no_panic(&output, &format!("single_utf8_bom / {cmd_label}"));
+        assert!(
+            output.status.success(),
+            "single_utf8_bom / {cmd_label} unexpectedly failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let fmt_check = project::omega(
+        &single_bom_dir,
+        &["source", "format", "--check", "main.omg"],
+    );
+    assert_no_panic(&fmt_check, "single_utf8_bom / source format --check");
+    assert_eq!(
+        fmt_check.status.code(),
+        Some(1),
+        "single_utf8_bom / source format --check should report formatting needed (BOM stripped):\n{}",
+        String::from_utf8_lossy(&fmt_check.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&fmt_check.stderr).contains("needs formatting:"),
+        "single_utf8_bom / source format --check reported unexpected error:\n{}",
+        String::from_utf8_lossy(&fmt_check.stderr)
+    );
+
     let invalid_cases: &[(&str, Vec<u8>)] = &[
         (
-            "utf8_bom",
-            [b"\xef\xbb\xbf".as_slice(), b"public machine main() {}\n"].concat(),
+            "double_utf8_bom",
+            [
+                b"\xef\xbb\xbf\xef\xbb\xbf".as_slice(),
+                b"public machine main() {}\n",
+            ]
+            .concat(),
+        ),
+        (
+            "non_initial_utf8_bom",
+            [b" \xef\xbb\xbf".as_slice(), b"public machine main() {}\n"].concat(),
         ),
         (
             "lone_continuation_byte",
@@ -294,7 +344,6 @@ fn bom_invalid_utf8_and_rejected_unicode_escapes_fail_cleanly_without_panics() {
         ),
     ];
 
-    let scratch = TemporaryDirectory::create("axis21-invalid-utf8", false).unwrap();
     for (name, bytes) in invalid_cases {
         let case_dir = scratch.path().join(name);
         std::fs::create_dir_all(&case_dir).unwrap();

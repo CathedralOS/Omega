@@ -653,13 +653,12 @@ impl ScalarFloatPlan {
             }
         }
 
-        // On System V x86-64, all XMM registers are caller-saved, so keeping
-        // cross-block floats in XMM across function calls would force stack
-        // spills around every call instead of keeping them in callee-saved GPRs.
+        // On x86-64, System V calls clobber every XMM register, so keeping
+        // cross-block floats in XMM across them would force stack spills or
+        // leave no candidate view instead of keeping them in callee-saved GPRs.
         let allow_float64_residency = reg_keys.copy_float64_key.is_some()
             && !(target.architecture == target::Architecture::X86_64
-                && target.object_format != target::ObjectFormat::Coff
-                && function_clobbers_all_xmm(source));
+                && function_clobbers_all_xmm(source, target));
 
         if candidates.is_empty() && entry_candidates.is_empty() {
             let float64_values = if allow_float64_residency {
@@ -983,7 +982,11 @@ impl ScalarFloatPlan {
     }
 }
 
-fn function_clobbers_all_xmm(source: &LegalizedScalarFunction) -> bool {
+fn function_clobbers_all_xmm(
+    source: &LegalizedScalarFunction,
+    target: target::NativeTarget,
+) -> bool {
+    let win64 = target.object_format == target::ObjectFormat::Coff;
     source.blocks.iter().any(|block| {
         block.terminator.cleanup_calls().next().is_some()
             || matches!(
@@ -993,10 +996,18 @@ fn function_clobbers_all_xmm(source: &LegalizedScalarFunction) -> bool {
             )
             || block.instructions.iter().any(|instruction| {
                 matches!(
+                    &instruction.kind,
+                    LegalizedScalarInstructionKind::Call(call)
+                        if !win64
+                            || call.call_plan.policy
+                                != calling_conventions::CallingPolicy::MicrosoftX64
+                ) || matches!(
                     instruction.kind,
-                    LegalizedScalarInstructionKind::Call(_)
-                        | LegalizedScalarInstructionKind::NormalizedForeignCall(_)
-                        | LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
+                    LegalizedScalarInstructionKind::NormalizedForeignCall(_)
+                        if !win64
+                ) || matches!(
+                    instruction.kind,
+                    LegalizedScalarInstructionKind::HostedWriteByteI32 { .. }
                         | LegalizedScalarInstructionKind::AlphaConsoleReadByte { .. }
                         | LegalizedScalarInstructionKind::AlphaConsoleWriteByte { .. }
                         | LegalizedScalarInstructionKind::InstallStaticInterrupt { .. }
@@ -2872,13 +2883,30 @@ mod tests {
         assert!(!x64_plan.is_float64(v_loop));
         assert!(!x64_plan.is_float64(v_called));
 
-        // Microsoft x64 preserves xmm6..xmm15 across calls, so cross-call
-        // loop-carried floats stay in XMM on Windows x86-64.
+        // Microsoft x64 preserves xmm6..xmm15 across MicrosoftX64 calls, so
+        // cross-call loop-carried floats stay in XMM on Windows x86-64 only
+        // when calls use MicrosoftX64; SystemVAMD64 calls still clobber all XMMs.
         let win_x64_target = NativeTarget::windows_x64();
         let win_x64_env =
             register_environment::baseline_target_register_environment(win_x64_target).unwrap();
+        let mut win_x64_func = func.clone();
+        let win_callee_plan = evaluate_call_plan(
+            CallingPolicy::MicrosoftX64,
+            &CallSignature {
+                parameters: vec![f64_shape],
+                result: Some(f64_shape),
+            },
+        )
+        .unwrap();
+        for block in &mut win_x64_func.blocks {
+            for instruction in &mut block.instructions {
+                if let LegalizedScalarInstructionKind::Call(call) = &mut instruction.kind {
+                    call.call_plan = win_callee_plan.clone();
+                }
+            }
+        }
         let win_x64_plan = ScalarFloatPlan::analyze(
-            &func,
+            &win_x64_func,
             win_x64_target,
             &win_x64_env.selected_keys(),
             win_x64_env.constraints(),
@@ -2889,6 +2917,35 @@ mod tests {
         assert!(win_x64_plan.is_float64(v_loop));
         assert!(win_x64_plan.is_float64(v_called));
         assert!(win_x64_plan.is_vec_only(v_sum));
+
+        let mut win_sysv_func = win_x64_func;
+        let sysv_callee_plan = evaluate_call_plan(
+            CallingPolicy::SystemVAMD64,
+            &CallSignature {
+                parameters: vec![f64_shape],
+                result: Some(f64_shape),
+            },
+        )
+        .unwrap();
+        for block in &mut win_sysv_func.blocks {
+            for instruction in &mut block.instructions {
+                if let LegalizedScalarInstructionKind::Call(call) = &mut instruction.kind {
+                    call.call_plan = sysv_callee_plan.clone();
+                }
+            }
+        }
+        let win_sysv_plan = ScalarFloatPlan::analyze(
+            &win_sysv_func,
+            win_x64_target,
+            &win_x64_env.selected_keys(),
+            win_x64_env.constraints(),
+            &required,
+            &[],
+            true,
+        );
+        assert!(!win_sysv_plan.is_float64(v_loop));
+        assert!(!win_sysv_plan.is_float64(v_called));
+        assert!(win_sysv_plan.is_vec_only(v_sum));
     }
 
     #[test]

@@ -153,57 +153,134 @@ public machine main() {
 #[test]
 fn synchronization_floor_passes_and_deadlocks_reject_under_default_and_floor_only() {
     let base = r#"
-data Lock { word: AtomicU32; }
-data Guard<'s> dropped by unlock { lock: @'s Lock; }
-data LockOp = machine(lock: @Lock) reaches none terminates?;
+use {omega}/language/core/concurrency/synchronization.omg;
+use {omega}/language/core/concurrency/wait_wake.omg;
 
-machine acquire(lock: @Lock) reaches none terminates? {
-    let previous: u32 = lock.word.swap(1, ReceivePublish);
-    transition previous == 1u32 {
-        true -> acquire(lock),
-        _ -> done()
+public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
+    machine wait(
+        word: @AtomicU64,
+        expected: u64
+    ) -> |wait_wake|::WaitOutcome
+        reaches |wait_wake|::WaitWake
+        blocks?
+        crashes? Trap
+        crashes? Abort {
+        crash Trap;
     }
-    machine done() reaches none {}
+
+    machine wake_one(
+        word: @AtomicU64
+    ) -> u64
+        reaches |wait_wake|::WaitWake
+        crashes? Trap
+        crashes? Abort {
+        0u64
+    }
 }
 
-machine release(lock: @Lock) reaches none {
-    lock.word.store(0, Publish);
+data LockOp = machine(lock: @|synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort;
+
+machine take_and_drop<'s>(
+    lock: @'s |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
+)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let guard: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
+        blocks? |synchronization|::acquire::<u64>(lock);
+    |synchronization|::release::<u64>(move guard);
 }
 
-machine unlock<'s>(guard: Guard<'s>) reaches none {
-    let { lock } = move guard;
-    lock.word.store(0, Publish);
+machine nested<'s>(
+    first: @'s |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>,
+    second: @'s |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
+)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let outer: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
+        blocks? |synchronization|::acquire::<u64>(first);
+    let inner: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
+        blocks? |synchronization|::acquire::<u64>(second);
+    |synchronization|::release::<u64>(move inner);
+    |synchronization|::release::<u64>(move outer);
 }
 
-machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none terminates? {
-    acquire(lock);
-    Guard { lock: lock }
+machine sequential<'s>(
+    lock: @'s |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
+)
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let g1: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
+        blocks? |synchronization|::acquire::<u64>(lock);
+    |synchronization|::release::<u64>(move g1);
+    let g2: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
+        blocks? |synchronization|::acquire::<u64>(lock);
+    |synchronization|::release::<u64>(move g2);
 }
 
-machine nested<'s>(first: @'s Lock, second: @'s Lock) reaches none terminates? {
-    let outer: Guard<'s> = lock_guard(first);
-    let inner: Guard<'s> = lock_guard(second);
-    let _keep: Guard<'s> = move outer;
-}
-
-machine sequential<'s>(lock: @'s Lock) reaches none terminates? {
-    let _g1: Guard<'s> = lock_guard(lock);
-    let _g2: Guard<'s> = lock_guard(lock);
-}
-
-public machine main() terminates? {
-    mutable a: Lock;
-    mutable b: Lock;
-    a.word.store(0, Publish);
-    b.word.store(0, Publish);
+public machine main()
+    reaches |wait_wake|::WaitWake
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let a: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> =
+        |synchronization|::new_lock::<u64>(0u64);
+    let b: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> =
+        |synchronization|::new_lock::<u64>(0u64);
     BODY
 }
 "#;
 
+    let write_sync = |test: &str, main_source: &str| {
+        let dir = write_project(test, main_source);
+        let build_source = "\
+use {omega}/language/core/concurrency/synchronization.omg;
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: \"floor_check\" };
+    Build::select_provider::<|synchronization|::AtomicParking, |app|::UncontendedWaitWake>(builder, linux_x86_64);
+    Build::select_provider::<|synchronization|::AtomicParking, |app|::UncontendedWaitWake>(builder, linux_arm64);
+    Build::select_provider::<|synchronization|::AtomicParking, |app|::UncontendedWaitWake>(builder, macos_arm64);
+    Build::select_provider::<|synchronization|::AtomicParking, |app|::UncontendedWaitWake>(builder, macos_x86_64);
+    Build::select_provider::<|synchronization|::AtomicParking, |app|::UncontendedWaitWake>(builder, windows_x86_64);
+    Build::select_provider::<|synchronization|::AtomicParking, |app|::UncontendedWaitWake>(builder, windows_arm64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+}
+";
+        std::fs::write(dir.join("build.omg"), build_source).unwrap();
+        dir
+    };
+
     // 1. Valid in-fragment synchronization (distinct nested guards + sequential guards)
     //    must pass under both default `--check` and `--check --floor-only`.
-    let valid = base.replace("BODY", "nested(@a, @b);\n    sequential(@a);");
-    let dir = write_project("sync-floor-pass", &valid);
+    let valid = base.replace(
+        "BODY",
+        "blocks? nested(@a, @b);\n    blocks? sequential(@a);",
+    );
+    let dir = write_sync("sync-floor-pass", &valid);
     let (default_out, default_console) = run_omega(&dir, &["--check", "main.omg"]);
     let (floor_out, floor_console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
     let _ = std::fs::remove_dir_all(&dir);
@@ -211,20 +288,20 @@ public machine main() terminates? {
     assert!(floor_out.status.success(), "{floor_console}");
 
     // 2. Aliased guard reentry (`nested(@a, @a)`) must reject under both modes.
-    let aliased = base.replace("BODY", "nested(@a, @a);");
-    let dir = write_project("sync-floor-alias", &aliased);
+    let aliased = base.replace("BODY", "blocks? nested(@a, @a);");
+    let dir = write_sync("sync-floor-alias", &aliased);
     let (default_out, default_console) = run_omega(&dir, &["--check", "main.omg"]);
     let (floor_out, floor_console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(default_out.status.code(), Some(1), "{default_console}");
     assert_eq!(floor_out.status.code(), Some(1), "{floor_console}");
 
-    // 3. Callback reentry (`acquire(@a); cb(@a); release(@a);`) must reject under both modes.
+    // 3. Callback reentry while holding a live guard must reject under both modes.
     let callback_reentry = base.replace(
         "BODY",
-        "let cb: LockOp = acquire;\n    acquire(@a);\n    cb(@a);\n    release(@a);",
+        "let cb: LockOp = take_and_drop;\n    let held: |synchronization|::Guard<'_, u64> in |synchronization|::Guard::Held<u64> = blocks? |synchronization|::acquire::<u64>(@a);\n    blocks? cb(@a);\n    |synchronization|::release::<u64>(move held);",
     );
-    let dir = write_project("sync-floor-callback", &callback_reentry);
+    let dir = write_sync("sync-floor-callback", &callback_reentry);
     let (default_out, default_console) = run_omega(&dir, &["--check", "main.omg"]);
     let (floor_out, floor_console) = run_omega(&dir, &["--check", "--floor-only", "main.omg"]);
     let _ = std::fs::remove_dir_all(&dir);
