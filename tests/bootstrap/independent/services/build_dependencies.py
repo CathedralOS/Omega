@@ -234,6 +234,32 @@ def deployments():
                                   build_entries=[(i, i) for i in range(len(PACKAGES))])
         return wire, ROOTS, rows
 
+    # The application runs before its suppliers. A later Build with no
+    # selections must preserve both earlier choices and the emitted target.
+    clock = (b'public boundary trait Clock {machine now()->u8 reaches none;} '
+             b'public LocalClock satisfies Clock {machine now()->u8 reaches none{42}} '
+             b'public Alternate satisfies Clock {machine now()->u8 reaches none{43}}')
+    use_clock = b'use {left}/clock.omg;'
+    select_clock = b'Build::select_provider::<|clock|::Clock,|clock|::LocalClock>(builder,alpha_bootstrap);'
+    alternate_clock = select_clock.replace(b'LocalClock', b'Alternate')
+    hosted_clock = alternate_clock.replace(b'alpha_bootstrap', b'linux_arm64')
+    for name, root_choice, child_choice, expected in [
+        ('root', select_clock, b'', 42),
+        ('supplier', b'', alternate_clock, 43),
+        ('distinct-targets', hosted_clock, select_clock, 42),
+        ('duplicate', select_clock, alternate_clock, None),
+    ]:
+        imports = use_clock if root_choice else b''
+        wire, roots, _ = with_extra(
+            [(1, clock)], ['clock.omg'],
+            left_source=b'use clock.omg;public machine one()->u8 reaches none{ |clock|::Clock::now() }',
+            build_uses=imports, registrations=left + right + root_choice,
+            left_build_uses=b'use clock.omg;' if child_choice else b'', left_build_body=child_choice)
+        if expected is None:
+            arena = wire[-int.from_bytes(wire[32:36], 'little'):]
+            expected = b'\0' + struct.pack('<II', 2, arena.index(imports + prelude))
+        yield 'deployment-provider-' + name, wire, roots, expected
+
     # A supplier may register a test from its own Product even if the
     # consumer never imports that file. Check the entire selected trait.
     for name, declaration, operation, failure in [
