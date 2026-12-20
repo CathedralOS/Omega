@@ -153,7 +153,7 @@ public machine slot_arena_alloc(
 public machine slot_arena_append(
     arena: @mutable SlotArena
 ) -> |h|::OptHandle {
-    match arena.len < ARENA_MAX_SLOTS {
+    match arena.fresh_generation > 0u32 && arena.len < ARENA_MAX_SLOTS {
         true -> {
             let slot_index: u64 = arena.len;
             arena.len = slot_index + 1u64;
@@ -184,38 +184,42 @@ public machine slot_arena_alloc_span(
     arena: @mutable SlotArena,
     count: u32
 ) -> |h|::OptHandleSpan {
-    match count == 0u32 {
-        true -> |h|::OptHandleSpan { some: true, span: |h|::span_empty() },
-        _ -> {
-            let span_count: u64 = count as u64;
-            let start_len: u64 = arena.len;
-            match start_len <= ARENA_MAX_SLOTS && span_count <= ARENA_MAX_SLOTS - start_len {
-                true -> {
-                    let start_index: u32 = (start_len + 1u64) as u32;
-                    let start_gen: u32 = arena.fresh_generation;
-                    let end_len: u64 = start_len + span_count;
-                    match !arena.implicit_slot_metadata {
-                        true -> fill_span_meta(arena, start_len, end_len, start_gen),
-                        _ -> {}
-                    };
-                    arena.len = end_len;
-                    match arena.active_count <= ARENA_MAX_SLOTS - span_count {
+    match arena.fresh_generation == 0u32 || arena.len > ARENA_MAX_SLOTS {
+        true -> |h|::OptHandleSpan { some: false, span: |h|::span_empty() },
+        _ ->
+            match count == 0u32 {
+                true -> |h|::OptHandleSpan { some: true, span: |h|::span_empty() },
+                _ -> {
+                    let span_count: u64 = count as u64;
+                    let start_len: u64 = arena.len;
+                    match start_len <= ARENA_MAX_SLOTS && span_count <= ARENA_MAX_SLOTS - start_len {
                         true -> {
-                            arena.active_count = arena.active_count + span_count;
+                            let start_index: u32 = (start_len + 1u64) as u32;
+                            let start_gen: u32 = arena.fresh_generation;
+                            let end_len: u64 = start_len + span_count;
+                            match !arena.implicit_slot_metadata {
+                                true -> fill_span_meta(arena, start_len, end_len, start_gen),
+                                _ -> {}
+                            };
+                            arena.len = end_len;
+                            match arena.active_count <= ARENA_MAX_SLOTS - span_count {
+                                true -> {
+                                    arena.active_count = arena.active_count + span_count;
+                                },
+                                _ -> {
+                                    arena.active_count = ARENA_MAX_SLOTS;
+                                }
+                            };
+                            bump_revision(arena);
+                            |h|::OptHandleSpan {
+                                some: true,
+                                span: |h|::span_from_parts(|h|::handle_from_parts(start_index, start_gen), count)
+                            }
                         },
-                        _ -> {
-                            arena.active_count = ARENA_MAX_SLOTS;
-                        }
-                    };
-                    bump_revision(arena);
-                    |h|::OptHandleSpan {
-                        some: true,
-                        span: |h|::span_from_parts(|h|::handle_from_parts(start_index, start_gen), count)
+                        _ -> |h|::OptHandleSpan { some: false, span: |h|::span_empty() }
                     }
-                },
-                _ -> |h|::OptHandleSpan { some: false, span: |h|::span_empty() }
+                }
             }
-        }
     }
 
     machine fill_span_meta(
@@ -248,7 +252,7 @@ public machine slot_arena_resolve(
                 true -> SlotResolveResult { valid: false, is_zero: false, storage_index: 0u64 },
                 _ -> {
                     let slot_index: u64 = (handle.arena_index - 1u32) as u64;
-                    match slot_index < arena.len && slot_index < ARENA_MAX_SLOTS {
+                    match arena.len <= ARENA_MAX_SLOTS && slot_index < arena.len && slot_index < ARENA_MAX_SLOTS {
                         true ->
                             match arena.implicit_slot_metadata {
                                 true ->
@@ -284,7 +288,7 @@ public machine slot_arena_span_valid(
     match |h|::span_is_empty(span) {
         true -> true,
         _ ->
-            match span.start.arena_index == 0u32 {
+            match span.start.arena_index == 0u32 || span.start.generation == 0u32 || arena.len > ARENA_MAX_SLOTS {
                 true -> false,
                 _ -> {
                     let start: u64 = (span.start.arena_index - 1u32) as u64;
@@ -914,6 +918,12 @@ public machine slot_arena_view_alloc(
                                         _ -> {}
                                     };
                                     slot_view_bump_revision(view);
+                                    match view.rewrite_revision < 18446744073709551615u64 {
+                                        true -> {
+                                            view.rewrite_revision = view.rewrite_revision + 1u64;
+                                        },
+                                        _ -> {}
+                                    };
                                     |h|::OptHandle {
                                         some: true,
                                         handle: |h|::handle_from_parts(arena_index, generations[slot_index])
@@ -926,7 +936,7 @@ public machine slot_arena_view_alloc(
                     }
                 },
                 _ -> {
-                    transition view.len < view.cap && view.len < 4294967295u64 {
+                    transition view.fresh_generation > 0u32 && view.len < view.cap && view.len < 4294967295u64 {
                         false -> |h|::OptHandle { some: false, handle: |h|::handle_invalid() },
                         true -> {
                             let slot_index: u64 = view.len;
@@ -971,7 +981,7 @@ public machine slot_arena_view_resolve(
                 true -> SlotResolveResult { valid: false, is_zero: false, storage_index: 0u64 },
                 _ -> {
                     let slot_index: u64 = (handle.arena_index - 1u32) as u64;
-                    transition slot_index < view.len && slot_index < view.cap {
+                    transition view.len <= view.cap && slot_index < view.len && slot_index < view.cap {
                         false -> SlotResolveResult { valid: false, is_zero: false, storage_index: 0u64 },
                         true ->
                             match view.implicit_slot_metadata {
@@ -1034,6 +1044,12 @@ public machine slot_arena_view_free(
                                 _ -> {}
                             };
                             slot_view_bump_revision(view);
+                            match view.rewrite_revision < 18446744073709551615u64 {
+                                true -> {
+                                    view.rewrite_revision = view.rewrite_revision + 1u64;
+                                },
+                                _ -> {}
+                            };
                             true
                         }
                     }
@@ -1061,8 +1077,8 @@ public machine slot_arena_view_grow(
         true -> cap_a,
         _ -> new_free_indices.length
     };
-    transition new_cap >= view.cap && view.len <= old_generations.length && view.len <= old_occupied.length && view.free_len <= old_free_indices.length
-            && view.len <= new_cap && view.free_len <= new_cap {
+    transition new_cap >= view.cap && view.len <= view.cap && view.free_len <= view.cap && view.len <= old_generations.length && view.len <= old_occupied.length
+            && view.free_len <= old_free_indices.length && view.len <= new_cap && view.free_len <= new_cap {
         false -> false,
         true -> {
             match !view.implicit_slot_metadata {

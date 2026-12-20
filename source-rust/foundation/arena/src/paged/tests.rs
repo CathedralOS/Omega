@@ -157,7 +157,16 @@ fn span_since_names_rows_appended_after_a_frontier_on_any_page() {
     let earlier_page = set.frontier();
     set.begin_page(2);
     set.append("later".to_owned());
-    assert_eq!(set.span_or_empty(set.span_since(earlier_page)), ["later"]);
+    let span_after_page_change = set.span_since(earlier_page);
+    assert_eq!(set.span_or_empty(span_after_page_change), ["later"]);
+    assert!(earlier_page.contains(span_after_page_change.start()));
+
+    // A frontier from a newer page must yield an empty span against an earlier
+    // current generation (for example after resetting back to the first page).
+    let newer_page_frontier = set.frontier();
+    set.reset_retain_capacity();
+    set.append("fresh".to_owned());
+    assert!(set.span_since(newer_page_frontier).is_empty());
 }
 
 #[test]

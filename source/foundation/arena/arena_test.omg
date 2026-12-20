@@ -2060,3 +2060,178 @@ public machine test_wired_arena_slice_and_into_entrypoints(
     require_true(|ae|::arena_norm_set_from_slice(@mutable bufs.nset_a, @unsorted_ids[0u64..0u64]));
     require_true(|ae|::arena_norm_set_len(@bufs.nset_a) == 0u64);
 }
+
+public machine test_paged_frontier_and_slot_arena_invariants(
+    bufs: @mutable ArenaTestBufs
+)
+    satisfies ArenaTests::run
+    crashes? Trap {
+    // 1. `span_since_frontier` must return an empty span when `frontier.generation > end.generation`
+    //    or either frontier is invalid (generation == 0 or next_arena_index == 0).
+    let f_gen5: |pg|::PagedArenaFrontier = |pg|::PagedArenaFrontier { generation: 5u32, next_arena_index: 3u32 };
+    let f_gen2: |pg|::PagedArenaFrontier = |pg|::PagedArenaFrontier { generation: 2u32, next_arena_index: 4u32 };
+    let reversed_span: |h|::HandleSpan = |pg|::span_since_frontier(f_gen5, f_gen2);
+    require_true(|h|::span_is_empty(reversed_span));
+    let invalid_gen0: |pg|::PagedArenaFrontier = |pg|::PagedArenaFrontier { generation: 0u32, next_arena_index: 2u32 };
+    let invalid_idx0: |pg|::PagedArenaFrontier = |pg|::PagedArenaFrontier { generation: 2u32, next_arena_index: 0u32 };
+    require_true(|h|::span_is_empty(|pg|::span_since_frontier(invalid_gen0, f_gen2)));
+    require_true(|h|::span_is_empty(|pg|::span_since_frontier(f_gen2, invalid_gen0)));
+    require_true(|h|::span_is_empty(|pg|::span_since_frontier(invalid_idx0, f_gen2)));
+    let valid_span: |h|::HandleSpan = |pg|::span_since_frontier(f_gen2, f_gen5);
+    require_true(!|h|::span_is_empty(valid_span) && valid_span.start.arena_index == 1u32 && valid_span.start.generation == 5u32 && valid_span.count == 2u32);
+
+    // 2. Paged directory operations reject corrupt `positions_len > page_positions.length`,
+    //    `first_generation == 0`, and stale `page_base` on append/split.
+    mutable pages: [|pg|::PageEntry; 4];
+    mutable page_count: u64 = 0u64;
+    mutable positions: [u32; 8];
+    mutable pos_len: u64 = 99u64;
+    mutable page_base: u32 = 2u32;
+    require_true(!|pg|::remember_page_position(@mutable positions[..], @mutable pos_len, 2u32, 2u32, 0u64));
+    require_true(pos_len == 99u64);
+    require_true(!|pg|::insert_page_sorted(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        |pg|::PageEntry { generation: 2u32, live_count: 1u64, storage_len: 1u64 }
+    ));
+    require_true(page_count == 0u64);
+
+    pos_len = 0u64;
+    page_base = 0u32;
+    require_true(!|pg|::insert_page_sorted(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        0u32,
+        |pg|::PageEntry { generation: 2u32, live_count: 1u64, storage_len: 1u64 }
+    ));
+    require_true(|pg|::insert_page_sorted(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        |pg|::PageEntry { generation: 4u32, live_count: 2u64, storage_len: 2u64 }
+    ));
+    // Stale `page_base` must reject fast append without mutating `page_count`.
+    page_base = 2u32;
+    require_true(!|pg|::insert_page_sorted(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        |pg|::PageEntry { generation: 6u32, live_count: 1u64, storage_len: 1u64 }
+    ));
+    require_true(page_count == 1u64);
+
+    // Restore `page_base`, append page 6, then verify `take_pages_from` rebuilds cleanly when
+    // `page_base` is stale instead of silently fast-truncating a mismatched directory.
+    page_base = 4u32;
+    require_true(|pg|::insert_page_sorted(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        |pg|::PageEntry { generation: 6u32, live_count: 3u64, storage_len: 3u64 }
+    ));
+    mutable taken_pages: [|pg|::PageEntry; 4];
+    mutable taken_pos: [u32; 8];
+    mutable taken_pos_len: u64 = 0u64;
+    mutable taken_base: u32 = 0u32;
+    let bad_split: |pg|::SplitPagesResult = |pg|::take_pages_from(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        0u32,
+        6u32,
+        @mutable taken_pages[..],
+        @mutable taken_pos[..],
+        @mutable taken_pos_len,
+        @mutable taken_base
+    );
+    require_true(!bad_split.ok && page_count == 2u64);
+
+    page_base = 2u32;
+    pos_len = 8u64;
+    let good_split: |pg|::SplitPagesResult = |pg|::take_pages_from(
+        @mutable pages[..],
+        @mutable page_count,
+        @mutable positions[..],
+        @mutable pos_len,
+        @mutable page_base,
+        1u32,
+        6u32,
+        @mutable taken_pages[..],
+        @mutable taken_pos[..],
+        @mutable taken_pos_len,
+        @mutable taken_base
+    );
+    require_true(good_split.ok && good_split.kept_count == 1u64 && good_split.taken_count == 1u64);
+    require_true(page_base == 4u32 && pos_len == 1u64 && |pg|::lookup_page_position(@positions[..], pos_len, page_base, 4u32) == 0u64);
+    require_true(taken_base == 6u32 && taken_pos_len == 1u64 && |pg|::lookup_page_position(@taken_pos[..], taken_pos_len, taken_base, 6u32) == 0u64);
+
+    // 3. `SlotArena` rejects zero `fresh_generation`, corrupt `len > ARENA_MAX_SLOTS`,
+    //    and generation-0 spans even when `fresh_generation == 0`.
+    |sa|::slot_arena_init(@mutable bufs.arena);
+    bufs.arena.fresh_generation = 0u32;
+    require_true(!|sa|::slot_arena_append(@mutable bufs.arena).some && bufs.arena.len == 0u64);
+    require_true(!|sa|::slot_arena_alloc_span(@mutable bufs.arena, 0u32).some);
+    require_true(!|sa|::slot_arena_alloc_span(@mutable bufs.arena, 2u32).some && bufs.arena.len == 0u64);
+
+    |sa|::slot_arena_init(@mutable bufs.arena);
+    let sp_valid: |h|::OptHandleSpan = |sa|::slot_arena_alloc_span(@mutable bufs.arena, 2u32);
+    require_true(sp_valid.some && |sa|::slot_arena_span_valid(@bufs.arena, sp_valid.span));
+    let zero_gen_span: |h|::HandleSpan = |h|::span_from_parts(|h|::handle_from_parts(1u32, 0u32), 1u32);
+    bufs.arena.fresh_generation = 0u32;
+    require_true(!|sa|::slot_arena_span_valid(@bufs.arena, zero_gen_span));
+    bufs.arena.fresh_generation = 1u32;
+    bufs.arena.len = |sa|::ARENA_MAX_SLOTS + 1u64;
+    require_true(!|sa|::slot_arena_is_valid(@bufs.arena, sp_valid.span.start));
+    require_true(!|sa|::slot_arena_span_valid(@bufs.arena, sp_valid.span));
+
+    // 4. `SlotArenaView` tracks `rewrite_revision` across free and free-list reuse,
+    //    and rejects zero `fresh_generation` / corrupt `len > cap`.
+    mutable v_gens: [u32; 8];
+    mutable v_occ: [bool; 8];
+    mutable v_free: [u32; 8];
+    mutable view: |sa|::SlotArenaView = |sa|::slot_arena_view_init(@mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
+    let vh1: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
+    let vh2: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
+    require_true(vh1.some && vh2.some && view.rewrite_revision == 0u64);
+    require_true(|sa|::slot_arena_view_free(@mutable view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..], vh1.handle));
+    require_true(view.rewrite_revision == 1u64);
+    let vh3: |h|::OptHandle = |sa|::slot_arena_view_alloc(@mutable view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]);
+    require_true(vh3.some && vh3.handle.arena_index == vh1.handle.arena_index && view.rewrite_revision == 2u64);
+
+    // Reject zero `fresh_generation` on append and corrupt `len > cap` on resolve/grow.
+    view.fresh_generation = 0u32;
+    require_true(!|sa|::slot_arena_view_alloc(@mutable view, @mutable v_gens[..], @mutable v_occ[..], @mutable v_free[..]).some);
+    view.fresh_generation = 1u32;
+    view.len = 9u64;
+    require_true(!|sa|::slot_arena_view_resolve(@view, @v_gens[..], @v_occ[..], vh2.handle).valid);
+    mutable v_gens_big: [u32; 16];
+    mutable v_occ_big: [bool; 16];
+    mutable v_free_big: [u32; 16];
+    require_true(!|sa|::slot_arena_view_grow(
+        @mutable view,
+        @v_gens[..],
+        @v_occ[..],
+        @v_free[..],
+        @mutable v_gens_big[..],
+        @mutable v_occ_big[..],
+        @mutable v_free_big[..]
+    ));
+}

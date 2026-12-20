@@ -702,6 +702,9 @@ impl<T: Default> PagedArenaSet<T> {
 
     pub fn span_since(&self, frontier: PagedArenaFrontier<T>) -> HandleSpan<T> {
         let end = self.frontier();
+        if frontier.generation > end.generation {
+            return HandleSpan::empty();
+        }
         let start = if frontier.generation == end.generation {
             frontier.next_arena_index
         } else {
