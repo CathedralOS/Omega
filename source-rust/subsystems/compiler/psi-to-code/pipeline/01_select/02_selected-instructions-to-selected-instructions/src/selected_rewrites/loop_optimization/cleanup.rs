@@ -51,24 +51,29 @@ pub(crate) fn emit_widened_contiguous32_loop(
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
 ) -> bool {
-    let Some(wide_step) = candidate.step.checked_mul(2) else {
-        return false;
-    };
-    let Some(preheader_index) = block_index(function, candidate.preheader_block) else {
-        return false;
-    };
-    let Some(header_index) = block_index(function, candidate.header_block) else {
-        return false;
-    };
-    let Some(body_index) = block_index(function, candidate.body_block) else {
-        return false;
-    };
+    emit_widened_loop_returning_guard(function, candidate, plan, environment, keys).is_some()
+}
+
+/// Emit the widened 256-bit steady-state loop and return the new `wide_guard`
+/// block ID so callers such as `SelectedLoopVersioning` can interpose a runtime
+/// feature probe ahead of it.
+pub(crate) fn emit_widened_loop_returning_guard(
+    function: &mut SelectedFunction,
+    candidate: &CountedVectorLoop,
+    plan: &WideningPlan,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+) -> Option<SelectedBlockId> {
+    let wide_step = candidate.step.checked_mul(2)?;
+    let preheader_index = block_index(function, candidate.preheader_block)?;
+    let header_index = block_index(function, candidate.header_block)?;
+    let body_index = block_index(function, candidate.body_block)?;
 
     let header_origin = function.blocks[header_index].origin;
     let body_origin = function.blocks[body_index].origin;
     let SelectedTerminator::Jump { successor, .. } = &function.blocks[preheader_index].terminator
     else {
-        return false;
+        return None;
     };
     let preheader_jump_successor = successor.clone();
 
@@ -100,18 +105,14 @@ pub(crate) fn emit_widened_contiguous32_loop(
 
     let strided_second_iv = if plan.independent16_loads > 0 || plan.independent16_stores > 0 {
         let Ok(step_offset) = i32::try_from(candidate.step) else {
-            return false;
+            return None;
         };
-        let Some(add_row) = environment.constraint(keys.add_i64_immediate) else {
-            return false;
-        };
-        let Some(iv_class) = add_row.operands.get(1).map(|operand| operand.class) else {
-            return false;
-        };
+        let add_row = environment.constraint(keys.add_i64_immediate)?;
+        let iv_class = add_row.operands.get(1).map(|operand| operand.class)?;
         let iv_next_inst_id = SelectedInstructionId(next_instruction_id);
         let iv_next_vreg =
             push_virtual_register(function, iv_class, u64_scalar_type(), iv_next_inst_id, 1);
-        let Some(iv_next_inst) = build_instruction(
+        let iv_next_inst = build_instruction(
             &mut next_instruction_id,
             SelectedInstructionKind::WrappingAddI64Immediate {
                 offset: step_offset,
@@ -120,9 +121,7 @@ pub(crate) fn emit_widened_contiguous32_loop(
             &[candidate.induction_variable, iv_next_vreg],
             environment,
             SelectedInstructionProvenance::default(),
-        ) else {
-            return false;
-        };
+        )?;
         wide_body_instructions.push(iv_next_inst);
         Some(iv_next_vreg)
     } else {
@@ -132,20 +131,12 @@ pub(crate) fn emit_widened_contiguous32_loop(
     for &(position, spec) in &plan.body_specs {
         let original = &original_body_instructions[position];
         if spec.role == WidenedOpRole::StridedLoad {
-            let Some(second_iv) = strided_second_iv else {
-                return false;
-            };
-            let Some(insert_key) = keys.packed_insert_high_128_of_256_reg else {
-                return false;
-            };
-            let Some(load_row) = environment.constraint(original.constraint) else {
-                return false;
-            };
-            let Some(insert_row) = environment.constraint(insert_key) else {
-                return false;
-            };
+            let second_iv = strided_second_iv?;
+            let insert_key = keys.packed_insert_high_128_of_256_reg?;
+            let load_row = environment.constraint(original.constraint)?;
+            let insert_row = environment.constraint(insert_key)?;
             let [base_op, _idx_op, dst_op] = original.operands.as_slice() else {
-                return false;
+                return None;
             };
             let row0_id = SelectedInstructionId(next_instruction_id);
             let row0_vreg = push_virtual_register(
@@ -155,7 +146,7 @@ pub(crate) fn emit_widened_contiguous32_loop(
                 row0_id,
                 2,
             );
-            let Some(load0) = build_instruction(
+            let load0 = build_instruction(
                 &mut next_instruction_id,
                 original.kind,
                 original.constraint,
@@ -166,9 +157,7 @@ pub(crate) fn emit_widened_contiguous32_loop(
                 ],
                 environment,
                 original.provenance.clone(),
-            ) else {
-                return false;
-            };
+            )?;
             let row1_id = SelectedInstructionId(next_instruction_id);
             let row1_vreg = push_virtual_register(
                 function,
@@ -177,16 +166,14 @@ pub(crate) fn emit_widened_contiguous32_loop(
                 row1_id,
                 2,
             );
-            let Some(load1) = build_instruction(
+            let load1 = build_instruction(
                 &mut next_instruction_id,
                 original.kind,
                 original.constraint,
                 &[base_op.virtual_register, second_iv, row1_vreg],
                 environment,
                 original.provenance.clone(),
-            ) else {
-                return false;
-            };
+            )?;
             let insert_id = SelectedInstructionId(next_instruction_id);
             let paired_vreg = push_virtual_register(
                 function,
@@ -195,16 +182,14 @@ pub(crate) fn emit_widened_contiguous32_loop(
                 insert_id,
                 2,
             );
-            let Some(insert_inst) = build_instruction(
+            let insert_inst = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::PackedInsertHigh128Of256Reg,
                 insert_key,
                 &[row0_vreg, row1_vreg, paired_vreg],
                 environment,
                 original.provenance.clone(),
-            ) else {
-                return false;
-            };
+            )?;
             if let Some(existing_access) = function
                 .memory_accesses
                 .iter()
@@ -227,21 +212,13 @@ pub(crate) fn emit_widened_contiguous32_loop(
             continue;
         }
         if spec.role == WidenedOpRole::StridedStore {
-            let Some(second_iv) = strided_second_iv else {
-                return false;
-            };
-            let Some(extract_key) = keys.packed_extract_128_of_256_reg else {
-                return false;
-            };
-            let Some(extract_row) = environment.constraint(extract_key) else {
-                return false;
-            };
+            let second_iv = strided_second_iv?;
+            let extract_key = keys.packed_extract_128_of_256_reg?;
+            let extract_row = environment.constraint(extract_key)?;
             let [base_op, _idx_op, val_op] = original.operands.as_slice() else {
-                return false;
+                return None;
             };
-            let Some(val_ymm) = lookup_mapped(&vreg_map, val_op.virtual_register) else {
-                return false;
-            };
+            let val_ymm = lookup_mapped(&vreg_map, val_op.virtual_register)?;
             let lo_id = SelectedInstructionId(next_instruction_id);
             let lo_vreg = push_virtual_register(
                 function,
@@ -250,16 +227,14 @@ pub(crate) fn emit_widened_contiguous32_loop(
                 lo_id,
                 1,
             );
-            let Some(extract_lo) = build_instruction(
+            let extract_lo = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::PackedExtractLow128Of256Reg,
                 extract_key,
                 &[val_ymm, lo_vreg],
                 environment,
                 original.provenance.clone(),
-            ) else {
-                return false;
-            };
+            )?;
             let hi_id = SelectedInstructionId(next_instruction_id);
             let hi_vreg = push_virtual_register(
                 function,
@@ -268,18 +243,16 @@ pub(crate) fn emit_widened_contiguous32_loop(
                 hi_id,
                 1,
             );
-            let Some(extract_hi) = build_instruction(
+            let extract_hi = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::PackedExtractHigh128Of256Reg,
                 extract_key,
                 &[val_ymm, hi_vreg],
                 environment,
                 original.provenance.clone(),
-            ) else {
-                return false;
-            };
+            )?;
             let store0_id = SelectedInstructionId(next_instruction_id);
-            let Some(store0) = build_instruction(
+            let store0 = build_instruction(
                 &mut next_instruction_id,
                 original.kind,
                 original.constraint,
@@ -290,20 +263,16 @@ pub(crate) fn emit_widened_contiguous32_loop(
                 ],
                 environment,
                 original.provenance.clone(),
-            ) else {
-                return false;
-            };
+            )?;
             let store1_id = SelectedInstructionId(next_instruction_id);
-            let Some(store1) = build_instruction(
+            let store1 = build_instruction(
                 &mut next_instruction_id,
                 original.kind,
                 original.constraint,
                 &[base_op.virtual_register, second_iv, hi_vreg],
                 environment,
                 original.provenance.clone(),
-            ) else {
-                return false;
-            };
+            )?;
             if let Some(existing_access) = function
                 .memory_accesses
                 .iter()
@@ -326,9 +295,7 @@ pub(crate) fn emit_widened_contiguous32_loop(
             continue;
         }
 
-        let Some(constraint_row) = environment.constraint(spec.constraint_key) else {
-            return false;
-        };
+        let constraint_row = environment.constraint(spec.constraint_key)?;
         let inst_id = SelectedInstructionId(next_instruction_id);
         next_instruction_id += 1;
 
@@ -401,10 +368,10 @@ pub(crate) fn emit_widened_contiguous32_loop(
 
     // Emit the widened induction-variable step (`iv = iv + 2 * step`).
     let Ok(wide_step_offset) = i32::try_from(wide_step) else {
-        return false;
+        return None;
     };
     let orig_step_inst = &original_body_instructions[candidate.step_instruction_index];
-    let Some(wide_step_inst) = build_instruction(
+    let wide_step_inst = build_instruction(
         &mut next_instruction_id,
         SelectedInstructionKind::WrappingAddI64Immediate {
             offset: wide_step_offset,
@@ -413,21 +380,17 @@ pub(crate) fn emit_widened_contiguous32_loop(
         &[candidate.induction_variable, candidate.induction_variable],
         environment,
         orig_step_inst.provenance.clone(),
-    ) else {
-        return false;
-    };
+    )?;
     wide_body_instructions.push(wide_step_inst);
 
-    let Some(wide_body_jump) = build_instruction(
+    let wide_body_jump = build_instruction(
         &mut next_instruction_id,
         SelectedInstructionKind::Jump,
         keys.jump,
         &[],
         environment,
         SelectedInstructionProvenance::default(),
-    ) else {
-        return false;
-    };
+    )?;
 
     let wide_body_block = SelectedBlock {
         id: wide_body_id,
@@ -443,15 +406,11 @@ pub(crate) fn emit_widened_contiguous32_loop(
     let mut new_blocks = Vec::with_capacity(3);
     match candidate.bound {
         LoopBound::Constant(limit) => {
-            let Some(max_start) = limit.checked_sub(wide_step) else {
-                return false;
-            };
+            let max_start = limit.checked_sub(wide_step)?;
             // Safe to run a 2-iteration wide body iff `index <= max_start`,
             // i.e. `index < max_start + 1` (or `!(index > max_start)`).
-            let Some(exclusive_cutoff) = max_start.checked_add(1) else {
-                return false;
-            };
-            let Some(compare_inst) = build_instruction(
+            let exclusive_cutoff = max_start.checked_add(1)?;
+            let compare_inst = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64Immediate {
                     immediate: IntegerValue::Unsigned(u128::from(exclusive_cutoff)),
@@ -460,19 +419,15 @@ pub(crate) fn emit_widened_contiguous32_loop(
                 &[candidate.induction_variable],
                 environment,
                 SelectedInstructionProvenance::default(),
-            ) else {
-                return false;
-            };
-            let Some(branch_inst) = build_instruction(
+            )?;
+            let branch_inst = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::ConditionalBranchU64LessThan,
                 keys.conditional_branch,
                 &[],
                 environment,
                 SelectedInstructionProvenance::default(),
-            ) else {
-                return false;
-            };
+            )?;
             new_blocks.push(SelectedBlock {
                 id: wide_guard_id,
                 origin: header_origin,
@@ -487,26 +442,22 @@ pub(crate) fn emit_widened_contiguous32_loop(
         LoopBound::Runtime(limit_reg) => {
             let rem_block_id = wide_rem_id.expect("runtime bound allocates remaining check block");
             // Step 1: check `index < limit_reg` so `limit_reg - index` cannot underflow.
-            let Some(cmp_bound) = build_instruction(
+            let cmp_bound = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64,
                 keys.compare_i64,
                 &[candidate.induction_variable, limit_reg],
                 environment,
                 SelectedInstructionProvenance::default(),
-            ) else {
-                return false;
-            };
-            let Some(branch_bound) = build_instruction(
+            )?;
+            let branch_bound = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::ConditionalBranchU64LessThan,
                 keys.conditional_branch,
                 &[],
                 environment,
                 SelectedInstructionProvenance::default(),
-            ) else {
-                return false;
-            };
+            )?;
             new_blocks.push(SelectedBlock {
                 id: wide_guard_id,
                 origin: header_origin,
@@ -519,26 +470,20 @@ pub(crate) fn emit_widened_contiguous32_loop(
             });
 
             // Step 2: compute `remaining = limit_reg - index` and test `remaining < wide_step`.
-            let Some(sub_row) = environment.constraint(keys.subtract_i64) else {
-                return false;
-            };
-            let Some(rem_class) = sub_row.operands.get(2).map(|operand| operand.class) else {
-                return false;
-            };
+            let sub_row = environment.constraint(keys.subtract_i64)?;
+            let rem_class = sub_row.operands.get(2).map(|operand| operand.class)?;
             let rem_inst_id = SelectedInstructionId(next_instruction_id);
             let remaining_reg =
                 push_virtual_register(function, rem_class, u64_scalar_type(), rem_inst_id, 2);
-            let Some(sub_inst) = build_instruction(
+            let sub_inst = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::WrappingSubtractI64,
                 keys.subtract_i64,
                 &[limit_reg, candidate.induction_variable, remaining_reg],
                 environment,
                 SelectedInstructionProvenance::default(),
-            ) else {
-                return false;
-            };
-            let Some(cmp_rem) = build_instruction(
+            )?;
+            let cmp_rem = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::CompareI64Immediate {
                     immediate: IntegerValue::Unsigned(u128::from(wide_step)),
@@ -547,19 +492,15 @@ pub(crate) fn emit_widened_contiguous32_loop(
                 &[remaining_reg],
                 environment,
                 SelectedInstructionProvenance::default(),
-            ) else {
-                return false;
-            };
-            let Some(branch_rem) = build_instruction(
+            )?;
+            let branch_rem = build_instruction(
                 &mut next_instruction_id,
                 SelectedInstructionKind::ConditionalBranchU64LessThan,
                 keys.conditional_branch,
                 &[],
                 environment,
                 SelectedInstructionProvenance::default(),
-            ) else {
-                return false;
-            };
+            )?;
             new_blocks.push(SelectedBlock {
                 id: rem_block_id,
                 origin: header_origin,
@@ -579,12 +520,12 @@ pub(crate) fn emit_widened_contiguous32_loop(
     let SelectedTerminator::Jump { successor, .. } =
         &mut function.blocks[preheader_index].terminator
     else {
-        return false;
+        return None;
     };
     successor.block = wide_guard_id;
     function.blocks.extend(new_blocks);
     function.memory_accesses.extend(wide_memory_accesses);
-    true
+    Some(wide_guard_id)
 }
 
 fn next_inst_id(function: &SelectedFunction) -> u32 {
