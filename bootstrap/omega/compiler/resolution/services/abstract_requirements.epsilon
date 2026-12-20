@@ -44,11 +44,11 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
             _ -> borrowed(index, row, self.required_signature_parameter(source, req.first_parameter + index, 0))
         }
     }
-    // A reference can borrow a record or scalar in either access mode.
+    // A parameter can borrow a record, scalar or scalar slice in either access mode.
     // Resolve the exact referent in this file and check its visibility.
     // This does not admit a borrowed result or a record by value.
     machine borrowed(index: i32, row: OmegaMachineParameterSyntax, carrier: i32) {
-        transition self.reference_target(carrier) > 0 {
+        transition (self.reference_target(carrier) > 0) || (omega_plain_zero_scalar(omega_slice_element(carrier)) == 1) {
             true -> visible(index, row)
             _ -> unsupported(row.name.start)
         }
@@ -126,7 +126,10 @@ machine OmegaScalarCompiler::check_abstract_requirement(@mutable self, source: @
         transition row.direction { OmegaPredicateDirection::Exit -> postcondition(index, row) _ -> unsupported(row.start) }
     }
     machine postcondition(index: i32, row: OmegaRequirementSyntax) {
-        transition (req.has_return_type == 1) && (self.abstract_result_test(source, self.signature_type(source, req.return_type), row.expression) == 1) {
+        transition (req.has_return_type == 1) &&
+            ((self.abstract_result_test(source, self.signature_type(source, req.return_type), row.expression) == 1) ||
+             (self.operation_length_bound(source, self.signature_type(source, req.return_type), row,
+                req.first_parameter, req.parameter_count) >= 0)) {
             true -> predicate(index + 1) _ -> unsupported(row.start)
         }
     }
@@ -147,6 +150,55 @@ machine OmegaScalarCompiler::abstract_service_type(@mutable self, source: @[u8],
     }
     machine public_type() {
         transition self.public_type(source, index) { OmegaTypeVisibility::Public -> 1 _ -> 0 }
+    }
+}
+
+// Resolve result <= parameter.length in the declaring file. An ordinal
+// survives a unit switch and a parameter rename. A syntax index does not.
+machine OmegaScalarCompiler::operation_length_bound(@mutable self, source: @[u8],
+    result: i32, predicate: OmegaRequirementSyntax, first: i32, count: i32) -> i32 {
+    transition predicate.direction {
+        OmegaPredicateDirection::Exit -> expression(self.parser.expressions[predicate.expression])
+        _ -> -1
+    }
+    machine expression(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> comparison(self.parser.binary_expressions[row.payload0])
+            _ -> -1
+        }
+    }
+    machine comparison(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::LessEqual -> left(row)
+            _ -> -1
+        }
+    }
+    machine left(row: OmegaBinaryExpressionSyntax) {
+        transition (result == 64) && (self.is_result_binding(source, row.left) == 1) {
+            true -> right(self.length_parameter_name(source, row.right))
+            _ -> -1
+        }
+    }
+    machine right(base: i32) {
+        transition base >= 0 {
+            true -> parameter(self.parser.members[base], 0)
+            _ -> -1
+        }
+    }
+    machine parameter(name: OmegaRelativeSpan, offset: i32) {
+        transition offset < count {
+            true -> compare(name, offset, self.parser.machine_parameters[first + offset])
+            _ -> -1
+        }
+    }
+    machine compare(name: OmegaRelativeSpan, offset: i32, row: OmegaMachineParameterSyntax) {
+        transition self.parser.sources.equal_name(source, name, row.name) {
+            1 -> slice(offset, self.required_signature_parameter(source, first + offset, 0))
+            _ -> parameter(name, offset + 1)
+        }
+    }
+    machine slice(offset: i32, carrier: i32) {
+        transition omega_plain_zero_scalar(omega_slice_element(carrier)) { 1 -> offset _ -> -1 }
     }
 }
 

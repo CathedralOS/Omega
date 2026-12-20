@@ -1021,6 +1021,36 @@ def ocreq_multifile_cases():
         }])
         yield label, payload, expected
 
+    # Check a buffer count against the same parameter ordinal even when
+    # the implementation renames its parameters.
+    rule = b' ensures result <= buffer.length'
+    args = b'(buffer:@mutable [u8],other:@[u8])->u64'
+    slot = b'public boundary trait Reader{machine read' + args + rule + b' reaches none;}'
+    body = (b'public Local satisfies Reader{machine read' + args + rule + b' reaches none{0}}').replace(
+        b'buffer', b'out_line')
+    selection = (config.replace(b'use env.omg;', b'use env.omg;use adapter.omg;')
+                 .replace(b'|env|::Local', b'|adapter|::Local'))
+    trivial = b'public machine start()->u8 reaches none{42}'
+    call = (b'use env.omg;public machine start()->u8 reaches none{'
+            b'let count:u64=|env|::Reader::read("abc","d");transition count==0u64{true -> 42,_ -> 1}}')
+    for label, interface, impl, run, expected in (
+        ("provider-length", slot, body, trivial, 42),
+        ("provider-length-indexed", slot, body + b" " * 32768, trivial, 42),
+        ("provider-length-shared", slot.replace(b'@mutable ', b'@'), body.replace(b'@mutable ', b'@'), call, 42),
+        ("refuse-provider-length-wrong-slot", slot, body.replace(b'out_line.length', b'other.length'), trivial, None),
+        ("refuse-provider-length-body", slot, body.replace(b'{0}', b'{1}'), trivial, None),
+        ("refuse-provider-length-absent", slot, body.replace(b' ensures result <= out_line.length', b''), trivial, None),
+        ("refuse-provider-length-entry", slot, body.replace(b' ensures', b' requires'), trivial, None),
+        ("refuse-provider-length-access", slot, body.replace(b'@mutable ', b'@'), trivial, None),
+    ):
+        adapter = b'use env.omg;' + impl.replace(b'satisfies Reader', b'satisfies |env|::Reader')
+        payload, _ = ocreq_multi_package_request([{
+            "name": b"app", "lineage_payload": ws_lineage(b"app"), "build": 1,
+            "snapshots": [(2, b"adapter.omg", (0, adapter)), (2, b"build.omg", (0, selection)),
+                          (2, b"env.omg", (0, interface)), (2, b"run.omg", (0, run))],
+        }])
+        yield label, payload, expected
+
     def prepare(path, extra=b""):
         return (b"machine build(builder:@mutable BuildPlan){" + extra
                 + b' builder.product=BuildProduct::InterpretedBuild{entry:"' + path + b'"};}')
