@@ -29,7 +29,6 @@ public const ALPHA_EXIT_REJECT: i32 = 1i32;
 public const ALPHA_EXIT_INCOMPLETE: i32 = 2i32;
 public const ALPHA_EXIT_INTERNAL_FAILURE: i32 = 3i32;
 
-const ALPHA_TARGET_NAME_LENGTH: u64 = 15u64;
 const CODE_COVERAGE_SOURCE_FORMS: u32 = 15u32;
 const CODE_COVERAGE_EMPTY_SUBJECT: u32 = 24u32;
 const CODE_COVERAGE_REQUEST_SEMANTICS: u32 = 25u32;
@@ -95,6 +94,7 @@ data SnapshotCollectResult [copy] {
     cursor: u64;
     file_count: u64;
     member_count: u64;
+    previous: |standalone|::SnapshotRow;
     entry: |member|::EntryPath;
     root_file_count: u64;
     first_root_file: u64;
@@ -115,61 +115,86 @@ data PreviousDependency [copy] {
     case After(edge: |standalone|::DependencyEdge);
 }
 
-machine is_alpha_bootstrap_target_name(
-    target_bytes: @[u8]
-) -> bool
+data ByteOrder [copy] {
+    case Earlier;
+    case Equal;
+    case Later;
+}
+
+// OCREQ compares raw bytes. A proper prefix precedes its extensions.
+machine byte_order(
+    left: @[u8],
+    right: @[u8]
+) -> ByteOrder
     reaches none {
-    transition target_bytes.length == ALPHA_TARGET_NAME_LENGTH {
-        false -> false,
-        true ->
-            target_bytes[0u64] == 97u8 && target_bytes[1u64] == 108u8 && target_bytes[2u64] == 112u8 && target_bytes[3u64] == 104u8 && target_bytes[4u64] == 97u8
-                && target_bytes[5u64] == 95u8 && target_bytes[6u64] == 98u8 && target_bytes[7u64] == 111u8 && target_bytes[8u64] == 111u8 && target_bytes[9u64] == 116u8
-                && target_bytes[10u64] == 115u8 && target_bytes[11u64] == 116u8 && target_bytes[12u64] == 114u8 && target_bytes[13u64] == 97u8
-                && target_bytes[14u64] == 112u8
+    compare(left, right, 0u64)
+
+    machine compare(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> ByteOrder
+        requires index <= left.length && index <= right.length
+        reaches none
+        terminates by left.length - index {
+        transition {
+            index == left.length && index == right.length -> ByteOrder::Equal,
+            index == left.length -> ByteOrder::Earlier,
+            index == right.length -> ByteOrder::Later,
+            left[index] < right[index] -> ByteOrder::Earlier,
+            left[index] > right[index] -> ByteOrder::Later,
+            _ -> compare(left, right, index + 1u64)
+        }
     }
 }
 
-machine is_main_omg_path(
-    path_bytes: @[u8]
+machine valid_snapshot_path(
+    bytes: @[u8],
+    previous: |standalone|::SnapshotRow,
+    kind: u32,
+    path: @[u8]
 ) -> bool
     reaches none {
-    transition path_bytes.length == 8u64 {
-        false -> false,
-        true ->
-            path_bytes[0u64] == 109u8 && path_bytes[1u64] == 97u8 && path_bytes[2u64] == 105u8 && path_bytes[3u64] == 110u8 && path_bytes[4u64] == 46u8
-                && path_bytes[5u64] == 111u8 && path_bytes[6u64] == 109u8 && path_bytes[7u64] == 103u8
+    transition {
+        path.length == 0u64 -> !previous.complete && kind == |standalone|::SNAPSHOT_DIRECTORY,
+        !relative(path, 0u64, 0u64) -> false,
+        !previous.complete -> true,
+        previous.path_start > previous.path_end || previous.path_end > bytes.length -> false,
+        _ -> byte_order(@bytes[previous.path_start..previous.path_end], path) in ByteOrder::Earlier
     }
-}
 
-machine is_build_manifest_path(
-    path_bytes: @[u8]
-) -> bool
-    reaches none {
-    let exact_build: bool = match path_bytes.length == 9u64 {
-        false -> false,
-        true ->
-            path_bytes[0u64] == 98u8 && path_bytes[1u64] == 117u8 && path_bytes[2u64] == 105u8 && path_bytes[3u64] == 108u8 && path_bytes[4u64] == 100u8
-                && path_bytes[5u64] == 46u8 && path_bytes[6u64] == 111u8 && path_bytes[7u64] == 109u8 && path_bytes[8u64] == 103u8
-    };
-    let rooted_build: bool = match path_bytes.length == 10u64 {
-        false -> false,
-        true ->
-            path_bytes[0u64] == 47u8 && path_bytes[1u64] == 98u8 && path_bytes[2u64] == 117u8 && path_bytes[3u64] == 105u8 && path_bytes[4u64] == 108u8
-                && path_bytes[5u64] == 100u8 && path_bytes[6u64] == 46u8 && path_bytes[7u64] == 111u8 && path_bytes[8u64] == 109u8 && path_bytes[9u64] == 103u8
-    };
-    exact_build || rooted_build
+    machine relative(
+        path: @[u8],
+        start: u64,
+        cursor: u64
+    ) -> bool
+        requires start <= cursor && cursor <= path.length
+        reaches none
+        terminates by path.length - cursor {
+        transition {
+            cursor == path.length -> component(@path[start..cursor]),
+            path[cursor] == 0u8 || path[cursor] == 92u8 -> false,
+            path[cursor] != 47u8 -> relative(path, start, cursor + 1u64),
+            !component(@path[start..cursor]) -> false,
+            _ -> relative(path, cursor + 1u64, cursor + 1u64)
+        }
+    }
+
+    machine component(
+        name: @[u8]
+    ) -> bool
+        reaches none {
+        name.length > 0u64 && !(byte_order(name, ".") in ByteOrder::Equal) && !(byte_order(name, "..") in ByteOrder::Equal)
+    }
 }
 
 machine is_omega_source_path(
-    path_bytes: @[u8]
+    path: @[u8]
 ) -> bool
     reaches none {
-    let length: u64 = path_bytes.length;
-    transition length >= 5u64 {
+    transition path.length > 4u64 {
         false -> false,
-        true -> {
-            path_bytes[length - 4u64] == 46u8 && path_bytes[length - 3u64] == 111u8 && path_bytes[length - 2u64] == 109u8 && path_bytes[length - 1u64] == 103u8
-        }
+        true -> byte_order(@path[path.length - 4u64..], ".omg") in ByteOrder::Equal
     }
 }
 
@@ -256,12 +281,12 @@ machine collect_snapshot(
     reaches none {
     let row: |standalone|::SnapshotRow = |standalone|::read_snapshot_row(bytes, current.cursor, limit);
     let path: @[u8] = @bytes[row.path_start..row.path_end];
-    let manifest: bool = is_build_manifest_path(path);
+    let manifest: bool = byte_order(path, "build.omg") in ByteOrder::Equal;
     let source: bool = row.kind == |standalone|::SNAPSHOT_REGULAR_FILE && is_omega_source_path(path);
     transition {
         !row.complete -> snapshot_failure(current, EXTRACT_MALFORMED, row.malformed_offset),
-        manifest && (path.length != 9u64 || (current.entry in |member|::EntryPath::Build) || !source) ->
-            snapshot_failure(current, EXTRACT_REJECT_SUBJECT, current.cursor),
+        !valid_snapshot_path(bytes, current.previous, row.kind, path) -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, row.path_start),
+        manifest && !source -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, current.cursor),
         source && row.executable != 0u32 -> snapshot_failure(current, EXTRACT_REJECT_SUBJECT, row.path_end),
         // The Build store accepts directories and regular files only.
         // Never follow a link or give its target text to the evaluator.
@@ -278,6 +303,7 @@ machine collect_snapshot(
             };
             mutable advanced: SnapshotCollectResult = current;
             advanced.cursor = row.next;
+            advanced.previous = row;
             advanced.member_count = match authored && current.member_count < members.length {
                 true -> {
                     members[current.member_count] = file;
@@ -308,7 +334,7 @@ machine collect_snapshot(
                         true -> current.file_count,
                         false -> current.first_root_file
                     };
-                    let is_main: bool = is_root_package && is_main_omg_path(path);
+                    let is_main: bool = is_root_package && (byte_order(path, "main.omg") in ByteOrder::Equal);
                     advanced.has_root_main = current.has_root_main || is_main;
                     advanced.root_main_file = match is_main {
                         true -> current.file_count,
@@ -357,6 +383,7 @@ machine collect_all_packages(
                 _ -> {
                     mutable initial: SnapshotCollectResult = current;
                     initial.cursor = header.snapshots_start;
+                    initial.previous = |standalone|::SnapshotRow { .. };
                     initial.entry = |member|::EntryPath::Missing;
                     let collected: SnapshotCollectResult = collect_package_snapshots(
                         bytes,
@@ -428,25 +455,13 @@ machine follows_dependency(
                 prior.requester != edge.requester -> prior.requester < edge.requester,
                 prior.alias_start > prior.alias_end || prior.alias_end > bytes.length || edge.alias_start > edge.alias_end || edge.alias_end > bytes.length ->
                     false,
-                _ -> alias_order(@bytes[prior.alias_start..prior.alias_end], @bytes[edge.alias_start..edge.alias_end], 0u64, prior.scope < edge.scope)
+                _ ->
+                    match byte_order(@bytes[prior.alias_start..prior.alias_end], @bytes[edge.alias_start..edge.alias_end]) {
+                        ByteOrder::Earlier -> true,
+                        ByteOrder::Equal -> prior.scope < edge.scope,
+                        ByteOrder::Later -> false
+                    }
             }
-        }
-    }
-
-    machine alias_order(
-        left: @[u8],
-        right: @[u8],
-        index: u64,
-        scope_ordered: bool
-    ) -> bool
-        requires index <= left.length && index <= right.length
-        reaches none
-        terminates by left.length - index {
-        transition {
-            index == left.length -> index < right.length || scope_ordered,
-            index == right.length -> false,
-            left[index] != right[index] -> left[index] < right[index],
-            _ -> alias_order(left, right, index + 1u64, scope_ordered)
         }
     }
 }
@@ -710,6 +725,7 @@ machine extract_ocreq_subject(
                             cursor: structure.packages_start,
                             file_count: 0u64,
                             member_count: 0u64,
+                            previous: |standalone|::SnapshotRow { .. },
                             entry: |member|::EntryPath::Missing,
                             root_file_count: 0u64,
                             first_root_file: 0u64,
@@ -968,8 +984,10 @@ public machine handle_standalone_request_with_workspace(
                             dispatch_result(encoded, ALPHA_EXIT_REJECT, response_output.length)
                         },
                         true -> {
-                            let supported_request: bool = structure.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && is_alpha_bootstrap_target_name(@request_bytes[target_start..target_end])
-                                && structure.root_role == |standalone|::ROLE_APPLICATION && structure.admission_count == 0u32;
+                            let supported_request: bool = structure.product == |standalone|::PRODUCT_ALPHA_BOOTSTRAP_TAPE && (byte_order(
+                                @request_bytes[target_start..target_end],
+                                "alpha_bootstrap"
+                            ) in ByteOrder::Equal) && structure.root_role == |standalone|::ROLE_APPLICATION && structure.admission_count == 0u32;
                             transition !supported_request {
                                 true -> {
                                     let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
