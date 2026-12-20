@@ -286,8 +286,9 @@ public machine test_record_operands_unbounded_slices()
     assert_true(bound_ids_13[0u64] == 100u64 && bound_ids_13[11u64] == 111u64 && bound_ids_13[12u64] == 999u64);
     assert_true(transported_12[11u64].consumed);
 
-    // Negative twin: undersized out_bound_ids slice fails closed.
+    // Negative twin: undersized out_bound_ids slice fails closed atomically without consuming transported claims or mutating out_bound_ids.
     populate_claims_12(@mutable bindings_13[..], @mutable transported_12[..], 0u64, 12u64);
+    mutable guard_ids_8: [u64; 8] = [777u64, 778u64, 779u64, 780u64, 781u64, 782u64, 783u64, 784u64];
     let short_bind: |cc|::BoundClaimSliceOutcome = |entry|::bind_constructor_claims_slices(
         |cc|::ORIGIN_CONSTRUCTION,
         true,
@@ -296,9 +297,80 @@ public machine test_record_operands_unbounded_slices()
         13u64,
         @mutable transported_12[..],
         12u64,
-        @mutable bound_ids_13[0u64..8u64]
+        @mutable guard_ids_8[..]
     );
-    assert_true(short_bind.status == |cc|::CLAIM_MISMATCH);
+    assert_true(short_bind.status == |cc|::CLAIM_MISMATCH && short_bind.bound_count == 0u64);
+    assert_true(!transported_12[0u64].consumed && !transported_12[11u64].consumed && guard_ids_8[0u64] == 777u64);
+
+    // Negative twin: unknown origin tag and duplicate unconsumed transported claim IDs fail closed atomically.
+    let bad_origin: |cc|::BoundClaimSliceOutcome = |entry|::bind_constructor_claims_slices(
+        99u64,
+        true,
+        999u64,
+        @bindings_13[..],
+        13u64,
+        @mutable transported_12[..],
+        12u64,
+        @mutable bound_ids_13[..]
+    );
+    assert_true(bad_origin.status == |cc|::CLAIM_MISMATCH && !transported_12[0u64].consumed);
+    mutable dup_trans: [|cc|::TransportedClaim; 2];
+    dup_trans[0u64] = |cc|::TransportedClaim { claim_id: 100u64, path_tag: 1000u64, consumed: false };
+    dup_trans[1u64] = |cc|::TransportedClaim { claim_id: 100u64, path_tag: 1000u64, consumed: false };
+    let dup_res: |cc|::BoundClaimSliceOutcome = |entry|::bind_constructor_claims_slices(
+        |cc|::ORIGIN_TRANSFER,
+        false,
+        0u64,
+        @bindings_13[0u64..1u64],
+        1u64,
+        @mutable dup_trans[..],
+        2u64,
+        @mutable bound_ids_13[..]
+    );
+    assert_true(dup_res.status == |cc|::CLAIM_MISMATCH && !dup_trans[0u64].consumed && !dup_trans[1u64].consumed);
+    let leg_z_b: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
+        claim_id: 100u64,
+        path_tag: 1000u64,
+        is_active: true,
+        already_live: false
+    };
+    let leg_t: |cc|::TransportedClaim = |cc|::TransportedClaim { claim_id: 100u64, path_tag: 1000u64, consumed: false };
+    assert_true(|cc|::bind_constructor_claims(
+        99u64,
+        true,
+        100u64,
+        [
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b
+        ],
+        1u64,
+        [leg_t, leg_t, leg_t, leg_t, leg_t, leg_t, leg_t, leg_t],
+        0u64
+    ).status == |cc|::CLAIM_MISMATCH);
+    assert_true(|cc|::bind_constructor_claims(
+        |cc|::ORIGIN_TRANSFER,
+        false,
+        0u64,
+        [
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b,
+            leg_z_b
+        ],
+        1u64,
+        [leg_t, leg_t, leg_t, leg_t, leg_t, leg_t, leg_t, leg_t],
+        2u64
+    ).status == |cc|::CLAIM_MISMATCH);
 
     // 2. Operand frontier over 16 sorted rows (> legacy MAX_OP_FRONTIER = 8):
     //    Place 45 sits at indices 14 & 15; binary search inspects exactly 2 rows.

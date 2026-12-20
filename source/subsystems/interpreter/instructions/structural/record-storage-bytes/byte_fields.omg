@@ -86,9 +86,9 @@ machine borrowed_length_ok(
 machine check_borrowed_view(
     input: ByteFieldCheckInput
 ) -> u64 {
-    let non_immutable: bool = input.binding_kind != BINDING_IMMUTABLE && input.binding_kind != BINDING_REPRESENTATION;
+    let mutable_binding: bool = input.binding_kind == BINDING_MUTABLE_VIEW;
     let length_ok: bool = borrowed_length_ok(input.carrier_kind, input.byte_length, input.carrier_capacity);
-    let ok: bool = input.descriptor_transfer_matches && non_immutable && !input.child_has_projected_quals && predicate_implies(
+    let ok: bool = input.descriptor_transfer_matches && mutable_binding && !input.child_has_projected_quals && predicate_implies(
         input.actual_predicates,
         input.field_predicates
     ) && input.mutable_referent_valid && length_ok && input.operand_staged_affine;

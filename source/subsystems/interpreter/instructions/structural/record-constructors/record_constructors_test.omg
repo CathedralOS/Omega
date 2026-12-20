@@ -84,6 +84,12 @@ public machine test_record_establishment()
     // Wrong count (providing 3 inits for 2 live fields) fails malformed.
     let bad_cnt: |rec|::RecordEstablishResult = |rec|::validate_record_establishment(false, decls, 3u64, inits, 3u64);
     assert_true(bad_cnt.status == |rec|::REC_MALFORMED);
+
+    // Unknown RecordInitField.kind fails closed instead of falling through to INIT_STRUCTURAL.
+    mutable bad_kind_inits: [|rec|::RecordInitField; 8] = inits;
+    bad_kind_inits[1u64].kind = 99u64;
+    assert_true(|rec|::validate_record_establishment(false, decls, 3u64, bad_kind_inits, 2u64).status == |rec|::REC_MALFORMED);
+    assert_true(|entry|::validate_record_establishment_slices(false, @decls[..], 3u64, @bad_kind_inits[..], 2u64).status == |rec|::REC_MALFORMED);
 }
 
 public machine test_structural_array_establishment()
