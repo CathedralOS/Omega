@@ -638,16 +638,16 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        let (_, lower_home, capacity, referent) =
+        let (lower_selected, lower_home, capacity, referent) =
             self.resolve_activation_owner(lower, "activation merge descriptor")?;
-        let (_, upper_home, _, _) =
+        let (upper_selected, upper_home, _, _) =
             self.resolve_activation_owner(upper, "activation merge descriptor")?;
-        let claim_type = self
-            .activation_storage
-            .grants
-            .get(&lower_home)
-            .map(|grant| grant.3)
-            .ok_or(malformed())?;
+        let frame = (self.call_stack.current(), self.current_machine);
+        let (grant_frame, _, _, claim_type) =
+            *self.activation_storage.grants.require(&lower_home)?;
+        if grant_frame != frame || !self.structural_byte_storage.contains_key(&lower_home) {
+            return Err(malformed());
+        }
         let publication = self.prepare_activation_division(
             operation,
             rejected_case,
@@ -656,10 +656,9 @@ impl TerminalExecution<'_> {
             &referent,
             claim_type,
         )?;
-        if lower_home != upper_home {
+        if lower_home != upper_home || lower_selected == upper_selected {
             return self.publish_activation_division(operation, rejected_case, publication);
         }
-        let frame = (self.call_stack.current(), self.current_machine);
         let merged = self
             .activation_storage
             .split_children

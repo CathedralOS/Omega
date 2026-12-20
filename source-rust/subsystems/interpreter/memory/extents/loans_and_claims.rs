@@ -4,9 +4,9 @@ pub(crate) mod activation_claims {
     #[cfg(test)]
     mod tests {
         use super::{
-            ActivationClaimBranch, ActivationClaimLedger, ActivationClaimProvenance,
-            ActivationClaimRequest, ActivationClaimSiteId, ClaimBoundRow, ClaimEstablishmentError,
-            compose_claim_bounds,
+            ActivationClaim, ActivationClaimBranch, ActivationClaimLedger,
+            ActivationClaimProvenance, ActivationClaimRequest, ActivationClaimSiteId,
+            ClaimBoundRow, ClaimEstablishmentError, compose_claim_bounds,
         };
 
         fn site(identity: u64) -> ActivationClaimSiteId {
@@ -128,6 +128,36 @@ pub(crate) mod activation_claims {
             let _ = ledger.split_claim(parent, 10, 0).unwrap_err();
             let _ = ledger.split_claim(parent, 10, 64).unwrap_err();
             assert_eq!(ledger.live_claims().count(), 1);
+        }
+
+        #[test]
+        fn split_requires_the_newest_live_claim_to_preserve_lifo_release_order() {
+            let mut ledger = ActivationClaimLedger::new();
+            let first = ledger
+                .establish(request(1, ActivationClaimBranch::trunk(), 64, 8, 40))
+                .unwrap();
+            let second = ledger
+                .establish(request(2, ActivationClaimBranch::trunk(), 32, 8, 20))
+                .unwrap();
+            let diagnostic = ledger.split_claim(first, 16, 24).unwrap_err();
+            assert!(
+                diagnostic
+                    .0
+                    .contains("cannot split while later-established claim")
+            );
+            assert_eq!(
+                ledger
+                    .live_claims()
+                    .map(ActivationClaim::id)
+                    .collect::<Vec<_>>(),
+                vec![first, second]
+            );
+            // Splitting the newest live claim remains allowed.
+            let (lower, upper) = ledger.split_claim(second, 8, 16).unwrap();
+            let merged = ledger.merge_claims(lower, upper).unwrap();
+            ledger.release(merged).unwrap();
+            ledger.release(first).unwrap();
+            ledger.drain().unwrap();
         }
 
         #[test]
@@ -401,6 +431,13 @@ pub(crate) mod activation_claims {
             bound_at: u64,
         ) -> Result<(ActivationClaimId, ActivationClaimId), ExtentDiagnostic> {
             let position = self.live_position(id)?;
+            if position + 1 != self.live.len() {
+                let newest = self.live.last().expect("newest claim is live");
+                return Err(ExtentDiagnostic(format!(
+                    "claim {} cannot split while later-established claim {} stays live",
+                    id.0, newest.id.0
+                )));
+            }
             let claim = &self.live[position];
             if committed_at == 0
                 || committed_at >= claim.committed
@@ -416,7 +453,7 @@ pub(crate) mod activation_claims {
                     "claim split children must each satisfy committed <= bound".into(),
                 ));
             }
-            let claim = self.live.remove(position);
+            let claim = self.live.pop().expect("newest claim is live");
             let (lower_lineage, upper_lineage) = claim.lineage.split_children();
             let lower_id = self.push_established(ActivationClaim {
                 bound: bound_at,
