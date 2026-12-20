@@ -497,8 +497,15 @@ pub(super) fn unary_reg_spec(
         Kind::PackedShiftRightBytesU8x16Reg { count } if count < 16 => {
             Family::PackedShiftRightBytesU8x16Reg
         }
-        Kind::PackedShiftLeftU32x4Reg { count } if count < 32 => Family::PackedShiftLeftU32x4Reg,
-        Kind::PackedShiftRightArithmeticI32x4Reg { count } if count < 32 => {
+        Kind::PackedVexShiftLeftU32x4Reg { count } | Kind::PackedShiftLeftU32x4Reg { count }
+            if count < 32 =>
+        {
+            Family::PackedShiftLeftU32x4Reg
+        }
+        Kind::PackedVexShiftRightArithmeticI32x4Reg { count }
+        | Kind::PackedShiftRightArithmeticI32x4Reg { count }
+            if count < 32 =>
+        {
             Family::PackedShiftRightArithmeticI32x4Reg
         }
         Kind::PackedShiftRightLogicalU32x4Reg { count } if count < 32 => {
@@ -513,7 +520,9 @@ pub(super) fn unary_reg_spec(
         | Kind::PackedShiftRightLogicalI16x8Reg { .. }
         | Kind::PackedShiftLeftBytesU8x16Reg { .. }
         | Kind::PackedShiftRightBytesU8x16Reg { .. }
+        | Kind::PackedVexShiftLeftU32x4Reg { .. }
         | Kind::PackedShiftLeftU32x4Reg { .. }
+        | Kind::PackedVexShiftRightArithmeticI32x4Reg { .. }
         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
         | Kind::PackedShiftRightLogicalU32x4Reg { .. }
         | Kind::PackedShiftLeftU64x2Reg { .. }
@@ -566,6 +575,16 @@ pub(super) fn unary_reg_spec(
             source_xmm: s,
         },
         Kind::PackedShiftRightArithmeticI16x8Reg { count } => Insn::VpsrawImm {
+            destination_xmm: d,
+            source_xmm: s,
+            count,
+        },
+        Kind::PackedVexShiftLeftU32x4Reg { count } => Insn::VpslldImm {
+            destination_xmm: d,
+            source_xmm: s,
+            count,
+        },
+        Kind::PackedVexShiftRightArithmeticI32x4Reg { count } => Insn::VpsradImm {
             destination_xmm: d,
             source_xmm: s,
             count,

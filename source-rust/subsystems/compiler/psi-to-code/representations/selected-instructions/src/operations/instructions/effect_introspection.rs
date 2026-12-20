@@ -377,6 +377,7 @@ impl SelectedInstructionKind {
             | Self::PackedBitOrU8x16Reg
             | Self::PackedMulI32x4Reg
             | Self::PackedShiftRightArithmeticI32x4Reg { .. }
+            | Self::PackedVexShiftRightArithmeticI32x4Reg { .. }
             | Self::PackedWidenI16x4ToI32x4Reg
             | Self::PackedNarrowI32x4ToI16x4SaturatingReg
             | Self::PackedNarrowI32x4ToI16x4WrappingReg
@@ -391,6 +392,7 @@ impl SelectedInstructionKind {
             | Self::PackedCmpGtI8x16Reg
             | Self::PackedBitAndU8x16Reg
             | Self::PackedShiftLeftU32x4Reg { .. }
+            | Self::PackedVexShiftLeftU32x4Reg { .. }
             | Self::PackedShiftRightLogicalU32x4Reg { .. }
             | Self::PackedShiftLeftI16x8Reg { .. }
             | Self::PackedShiftRightLogicalI16x8Reg { .. }
@@ -474,6 +476,9 @@ impl SelectedInstructionKind {
             | Self::PackedCopy128Reg
             | Self::PackedIntegerBinary512 { .. }
             | Self::PackedIntegerUnary512 { .. }
+            | Self::PackedInsertHigh256Of512Reg
+            | Self::PackedExtract256Of512Reg { .. }
+            | Self::PackedWidenU8x32ToI16x32Reg
             | Self::PackedBroadcastGpr512 { .. }
             | Self::PackedAddF32x16
             | Self::PackedMulF32x16
@@ -575,6 +580,7 @@ impl SelectedInstructionKind {
             | Self::PackedShiftLanesI16x8Reg
             | Self::PackedShiftLanesU16x8Reg
             | Self::PackedShiftLeftUniformI16x8Reg
+            | Self::PackedVexShiftLeftUniformI16x8Reg
             | Self::PackedSseBinary128Reg { .. }
             | Self::PackedSseUnary128Reg { .. }
             | Self::PackedSseMaterializeZero
@@ -1495,6 +1501,7 @@ impl SelectedInstructionKind {
             | Self::PackedBitOrU8x16Reg
             | Self::PackedMulI32x4Reg
             | Self::PackedShiftRightArithmeticI32x4Reg { .. }
+            | Self::PackedVexShiftRightArithmeticI32x4Reg { .. }
             | Self::PackedWidenI16x4ToI32x4Reg
             | Self::PackedNarrowI32x4ToI16x4SaturatingReg
             | Self::PackedNarrowI32x4ToI16x4WrappingReg
@@ -1509,6 +1516,7 @@ impl SelectedInstructionKind {
             | Self::PackedCmpGtI8x16Reg
             | Self::PackedBitAndU8x16Reg
             | Self::PackedShiftLeftU32x4Reg { .. }
+            | Self::PackedVexShiftLeftU32x4Reg { .. }
             | Self::PackedShiftRightLogicalU32x4Reg { .. }
             | Self::PackedShiftLeftI16x8Reg { .. }
             | Self::PackedShiftRightLogicalI16x8Reg { .. }
@@ -1593,6 +1601,9 @@ impl SelectedInstructionKind {
             | Self::VZeroUpper
             | Self::PackedIntegerBinary512 { .. }
             | Self::PackedIntegerUnary512 { .. }
+            | Self::PackedInsertHigh256Of512Reg
+            | Self::PackedExtract256Of512Reg { .. }
+            | Self::PackedWidenU8x32ToI16x32Reg
             | Self::PackedBroadcastGpr512 { .. }
             | Self::PackedAddF32x16
             | Self::PackedMulF32x16
@@ -1694,6 +1705,7 @@ impl SelectedInstructionKind {
             | Self::PackedShiftLanesI16x8Reg
             | Self::PackedShiftLanesU16x8Reg
             | Self::PackedShiftLeftUniformI16x8Reg
+            | Self::PackedVexShiftLeftUniformI16x8Reg
             | Self::PackedSseBinary128Reg { .. }
             | Self::PackedSseUnary128Reg { .. }
             | Self::PackedSseMaterializeZero

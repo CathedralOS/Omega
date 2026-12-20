@@ -76,11 +76,11 @@ pub(super) fn plan(
             keys.packed_binary_128_tied_left_reg?;
         }
     }
-    // Use only deployment guarantees. A VNNI or VL contract alone does
+    // Use guarantees at the loop header. A VNNI or VL contract alone does
     // not authorize byte and word operations. Keep reductions, mixed widths
     // and unsupported expressions on their existing paths.
     if features.contains(X86TargetFeature::Avx512f)
-        && features.contains(X86TargetFeature::Avx512bw)
+        && (candidate.domain.elem_size() == 4 || features.contains(X86TargetFeature::Avx512bw))
         && !has_reduce
         && !candidate.widening
         && candidate.narrow.is_none()

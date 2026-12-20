@@ -423,6 +423,9 @@ enum PackedRegShape {
     GprPairVecStore(RegisterClassId),
     LoadVector512,
     StoreVector512,
+    Vec256PairToVec512,
+    Vec512ToVec256,
+    Vec256ToVec512,
     CopyVector512,
     BinaryVector512,
     AccumulateVector512,
@@ -1081,6 +1084,21 @@ const PACKED_REG_SPECS: &[PackedRegSpec] = &[
         PackedRegShape::Vec128Binary,
         NONE,
     ),
+    reg(
+        crate::X86_64_PACKED_INSERT_HIGH_256_OF_512_REG,
+        PackedRegShape::Vec256PairToVec512,
+        NONE,
+    ),
+    reg(
+        crate::X86_64_PACKED_EXTRACT_256_OF_512_REG,
+        PackedRegShape::Vec512ToVec256,
+        NONE,
+    ),
+    reg(
+        crate::X86_64_PACKED_WIDEN_U8X32_TO_I16X32_REG,
+        PackedRegShape::Vec256ToVec512,
+        NONE,
+    ),
     reg(X86_64_PACKED_LOAD_512, PackedRegShape::LoadVector512, NONE),
     reg(
         X86_64_PACKED_STORE_512,
@@ -1386,6 +1404,19 @@ fn shape_operands(shape: PackedRegShape) -> Vec<RegisterOperandConstraint> {
         PackedRegShape::StoreVector512 => vec![
             allocatable(0, Access::Use, GPR64),
             allocatable(1, Access::Use, VECTOR512),
+        ],
+        PackedRegShape::Vec256PairToVec512 => vec![
+            allocatable(0, Access::Use, VECTOR256),
+            allocatable(1, Access::Use, VECTOR256),
+            allocatable(2, Access::Def, VECTOR512),
+        ],
+        PackedRegShape::Vec512ToVec256 => vec![
+            allocatable(0, Access::Use, VECTOR512),
+            allocatable(1, Access::Def, VECTOR256),
+        ],
+        PackedRegShape::Vec256ToVec512 => vec![
+            allocatable(0, Access::Use, VECTOR256),
+            allocatable(1, Access::Def, VECTOR512),
         ],
         PackedRegShape::CopyVector512 => vec![
             allocatable(0, Access::Use, VECTOR512),

@@ -1867,7 +1867,9 @@ pub(super) fn spec(
         | Kind::PackedConvertF16x4ToF32x4Reg
         | Kind::PackedConvertF32x4ToF16x4Reg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
+        | Kind::PackedVexShiftLeftU32x4Reg { .. }
         | Kind::PackedShiftLeftU32x4Reg { .. }
+        | Kind::PackedVexShiftRightArithmeticI32x4Reg { .. }
         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
         | Kind::PackedShiftRightLogicalU32x4Reg { .. }
         | Kind::PackedShiftLeftI16x8Reg { .. }
@@ -2226,6 +2228,25 @@ pub(super) fn spec(
                 vec![sse_unary(operation, destination_xmm, source_xmm)],
                 operands,
                 1,
+            ))
+        }
+        Kind::PackedVexShiftLeftUniformI16x8Reg => {
+            check_alt(
+                physical,
+                alternative,
+                Family::PackedVexShiftLeftUniformI16x8Reg,
+            )?;
+            let &[source, count, destination] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            Ok(pure_spec(
+                vec![Insn::VpsllwUniform {
+                    destination_xmm: resolve_xmm(physical, destination)?,
+                    source_xmm: resolve_xmm(physical, source)?,
+                    count_xmm: resolve_xmm(physical, count)?,
+                }],
+                operands,
+                2,
             ))
         }
         Kind::PackedSseBinary128Reg { .. } | Kind::PackedShiftLeftUniformI16x8Reg => {

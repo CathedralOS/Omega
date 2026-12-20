@@ -247,6 +247,11 @@ pub(crate) fn promote_and_simplify_with_contracts(
     } else {
         functions.iter_mut().try_for_each(run)?;
     }
+    if let Some(contracts) = contracts
+        && environment.target().architecture == target::Architecture::X86_64
+    {
+        zmm::promote(functions, contracts, environment, &keys)?;
+    }
     promote_avx_byte_loops(functions, contracts, environment, &keys);
     promote_bmi2_shifts(functions, contracts, environment, &keys);
     insert_module_late_vzeroupper(functions, contracts, environment, &keys);
@@ -3987,17 +3992,39 @@ fn build_vec256_vreg_table(
     table
 }
 
+// ZMM16..31 occupy a separate register bank. They do not alias YMM0..15,
+// but wide code must still participate in the same boundary analysis.
+fn wide_vector_operation(kind: SelectedInstructionKind) -> bool {
+    use SelectedInstructionKind as Kind;
+    matches!(
+        kind,
+        Kind::VectorZeroBytes
+            | Kind::VectorCopyBytes
+            | Kind::StreamingCopy
+            | Kind::PackedLoad512 { .. }
+            | Kind::PackedStore512 { .. }
+            | Kind::PackedLoadInteger512 { .. }
+            | Kind::PackedStoreInteger512 { .. }
+            | Kind::PackedCopy512Reg
+            | Kind::PackedIntegerBinary512 { .. }
+            | Kind::PackedIntegerUnary512 { .. }
+            | Kind::PackedBroadcastGpr512 { .. }
+            | Kind::PackedInsertHigh256Of512Reg
+            | Kind::PackedExtract256Of512Reg { .. }
+            | Kind::PackedWidenU8x32ToI16x32Reg
+            | Kind::PackedAddF32x16
+            | Kind::PackedMulF32x16
+            | Kind::PackedFmaF32x16
+            | Kind::PackedUsdotAddU8I8x64ToI32x16
+    )
+}
+
 fn instruction_dirties_upper_ymm(
     inst: &SelectedInstruction,
     vec256_vregs: &[bool],
     direct_callee_dirty: &dyn Fn(semantic_vocabulary::MachineId) -> bool,
 ) -> bool {
-    if matches!(
-        inst.kind,
-        SelectedInstructionKind::VectorZeroBytes
-            | SelectedInstructionKind::VectorCopyBytes
-            | SelectedInstructionKind::StreamingCopy
-    ) {
+    if wide_vector_operation(inst.kind) {
         return true;
     }
     if inst.operands.iter().any(|operand| {
@@ -4258,14 +4285,9 @@ fn insert_module_late_vzeroupper(
             .virtual_registers
             .iter()
             .any(|vr| vr.class == vec256_class)
-            || func.instructions().any(|inst| {
-                matches!(
-                    inst.kind,
-                    SelectedInstructionKind::VectorZeroBytes
-                        | SelectedInstructionKind::VectorCopyBytes
-                        | SelectedInstructionKind::StreamingCopy
-                )
-            });
+            || func
+                .instructions()
+                .any(|inst| wide_vector_operation(inst.kind));
         if dirty {
             may_dirty_ymm[i] = true;
             any_dirty_ymm = true;
@@ -5238,6 +5260,8 @@ mod slot_analysis;
 mod strength_reduce;
 #[path = "vectors/vec256_promotion.rs"]
 mod vec256_promotion;
+#[path = "vectors/zmm.rs"]
+mod zmm;
 
 use block_promotion::is_call_like_inst;
 use block_state::{
@@ -5771,6 +5795,21 @@ mod cfg_analysis_tests {
             ]
             .into(),
         };
+        // A ZMM-only path has no YMM virtual register to trigger cleanup.
+        let mut zmm_merge = shared_merge.clone();
+        zmm_merge.blocks[1].instructions[0] = make_inst(
+            2,
+            SelectedInstructionKind::PackedLoadInteger512 { lane_bytes: 1 },
+            keys.packed_load_512.unwrap(),
+        );
+        insert_module_late_vzeroupper(std::slice::from_mut(&mut zmm_merge), None, &env, &keys);
+        assert_eq!(
+            zmm_merge.blocks[1].instructions.last().unwrap().kind,
+            SelectedInstructionKind::VZeroUpper
+        );
+        assert!(zmm_merge.blocks[2].instructions.is_empty());
+        assert!(zmm_merge.blocks[3].instructions.is_empty());
+
         assert!(insert_late_vzeroupper(
             &mut shared_merge,
             UpperYmmState::Clean,

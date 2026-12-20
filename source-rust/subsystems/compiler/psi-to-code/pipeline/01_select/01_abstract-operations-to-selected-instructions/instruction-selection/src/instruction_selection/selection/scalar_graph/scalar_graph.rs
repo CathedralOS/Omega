@@ -1399,29 +1399,7 @@ pub(crate) fn select_function(
         )?;
     }
     if input.allow_auto_vectorize && input.allow_opportunistic_vector_registers {
-        use selected_instruction_analyses::auto_vectorize::{
-            LoopPass, VectorizationError, vectorize_scalar_loops,
-        };
-        vectorize_scalar_loops(
-            &mut selected,
-            source.structural.as_ref(),
-            LoopPass::Selection {
-                allow_vector128_copy: input.allow_vector128_copy,
-                isa: selected_instruction_analyses::auto_vectorize::LoopIsa::for_target(
-                    input.plan().profile,
-                    input.x86_deployment_features,
-                ),
-            },
-            environment.target(),
-            constraints,
-            catalog,
-        )
-        .map_err(|error| match error {
-            VectorizationError::MissingConstraint(key) => {
-                SelectedInstructionError::MissingConstraint(key)
-            }
-            VectorizationError::MalformedLoop => SelectedInstructionError::custody(),
-        })?;
+        vectorize_selected_loops(&mut selected, input, constraints, environment)?;
     }
     if !selected.ids_are_positions() {
         return Err(SelectedInstructionError::custody_because(
@@ -1448,6 +1426,38 @@ pub(crate) fn select_function(
     Ok(fact_transport::SelectedFunctionBundle {
         function: selected,
         transport,
+    })
+}
+
+pub(crate) fn vectorize_selected_loops(
+    selected: &mut SelectedFunction,
+    input: &crate::input::BoundExecutionPlan<'_>,
+    constraints: &SelectedSelectionConstraints,
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+) -> Result<(), SelectedInstructionError> {
+    let structural = selected.structural.clone();
+    use selected_instruction_analyses::auto_vectorize::{
+        LoopPass, VectorizationError, vectorize_scalar_loops,
+    };
+    vectorize_scalar_loops(
+        selected,
+        structural.as_ref(),
+        LoopPass::Selection {
+            allow_vector128_copy: input.allow_vector128_copy,
+            isa: selected_instruction_analyses::auto_vectorize::LoopIsa::for_target(
+                input.plan().profile,
+                input.x86_deployment_features,
+            ),
+        },
+        environment.target(),
+        constraints,
+        environment.constraints(),
+    )
+    .map_err(|error| match error {
+        VectorizationError::MissingConstraint(key) => {
+            SelectedInstructionError::MissingConstraint(key)
+        }
+        VectorizationError::MalformedLoop => SelectedInstructionError::custody(),
     })
 }
 

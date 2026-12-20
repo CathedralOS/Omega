@@ -298,6 +298,9 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedAddF32x4
             | SelectedInstructionKind::PackedIntegerBinary512 { .. }
             | SelectedInstructionKind::PackedIntegerUnary512 { .. }
+            | SelectedInstructionKind::PackedInsertHigh256Of512Reg
+            | SelectedInstructionKind::PackedExtract256Of512Reg { .. }
+            | SelectedInstructionKind::PackedWidenU8x32ToI16x32Reg
             | SelectedInstructionKind::PackedBroadcastGpr512 { .. }
             | SelectedInstructionKind::PackedAddF32x16
             | SelectedInstructionKind::PackedSubF32x4
@@ -428,7 +431,9 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedCmpGtI8x16Reg
             | SelectedInstructionKind::PackedBitAndU8x16Reg
             | SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. }
+            | SelectedInstructionKind::PackedVexShiftLeftU32x4Reg { .. }
             | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
+            | SelectedInstructionKind::PackedVexShiftRightArithmeticI32x4Reg { .. }
             | SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. }
             | SelectedInstructionKind::PackedShiftLeftI16x8Reg { .. }
             | SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { .. }
@@ -570,6 +575,7 @@ const fn is_packed_simd(kind: SelectedInstructionKind) -> bool {
             | SelectedInstructionKind::PackedSubHalvingU16x8Reg
             | SelectedInstructionKind::PackedShiftLanesI16x8Reg
             | SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg
+            | SelectedInstructionKind::PackedVexShiftLeftUniformI16x8Reg
             | SelectedInstructionKind::PackedSseBinary128Reg { .. }
             | SelectedInstructionKind::PackedSseUnary128Reg { .. }
             | SelectedInstructionKind::PackedSseMaterializeZero

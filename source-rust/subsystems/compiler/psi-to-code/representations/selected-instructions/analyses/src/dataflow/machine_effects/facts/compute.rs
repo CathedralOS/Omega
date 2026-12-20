@@ -858,6 +858,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedAddF32x4 => MachineSemanticKind::PackedAddF32x4,
         SelectedInstructionKind::PackedIntegerBinary512 { .. } => MachineSemanticKind::PackedIntegerBinary512,
         SelectedInstructionKind::PackedIntegerUnary512 { .. } => MachineSemanticKind::PackedIntegerUnary512,
+        SelectedInstructionKind::PackedInsertHigh256Of512Reg => MachineSemanticKind::PackedInsertHigh256Of512Reg,
+        SelectedInstructionKind::PackedExtract256Of512Reg { .. } => MachineSemanticKind::PackedExtract256Of512Reg,
+        SelectedInstructionKind::PackedWidenU8x32ToI16x32Reg => MachineSemanticKind::PackedWidenU8x32ToI16x32Reg,
         SelectedInstructionKind::PackedBroadcastGpr512 { .. } => MachineSemanticKind::PackedBroadcastGpr512,
         SelectedInstructionKind::PackedAddF32x16 => MachineSemanticKind::PackedAddF32x16,
         SelectedInstructionKind::PackedSubF32x4 => MachineSemanticKind::PackedSubF32x4,
@@ -1203,7 +1206,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedCmpEqU8x16Reg => MachineSemanticKind::PackedCmpEqU8x16Reg,
         SelectedInstructionKind::PackedCmpGtI8x16Reg => MachineSemanticKind::PackedCmpGtI8x16Reg,
         SelectedInstructionKind::PackedBitAndU8x16Reg => MachineSemanticKind::PackedBitAndU8x16Reg,
-        SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. } => {
+        SelectedInstructionKind::PackedVexShiftLeftU32x4Reg { .. } | SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. } => {
             MachineSemanticKind::PackedShiftLeftU32x4Reg
         }
         SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. } => {
@@ -1310,7 +1313,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedCmpEqU64x2Reg => MachineSemanticKind::PackedCmpEqU64x2Reg,
         SelectedInstructionKind::PackedCmpGtI64x2Reg => MachineSemanticKind::PackedCmpGtI64x2Reg,
         SelectedInstructionKind::PackedMulI32x4Reg => MachineSemanticKind::PackedMulI32x4Reg,
-        SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. } => {
+        SelectedInstructionKind::PackedVexShiftRightArithmeticI32x4Reg { .. } | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. } => {
             MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg
         }
         SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg => {
@@ -1612,6 +1615,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedShiftLanesU16x8Reg => {
             MachineSemanticKind::PackedShiftLanesU16x8Reg
         }
+        SelectedInstructionKind::PackedVexShiftLeftUniformI16x8Reg => MachineSemanticKind::PackedVexShiftLeftUniformI16x8Reg,
         SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg => {
             MachineSemanticKind::PackedShiftLeftUniformI16x8Reg
         }

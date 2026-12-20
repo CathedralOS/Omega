@@ -558,10 +558,20 @@ public machine eq_mask(
 public machine wrapping_abs(
     input: @|simd|::Lanes<i16, 32>
 ) -> |simd|::Lanes<i16, 32>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let zero: |simd|::Lanes<i16, 32> = splat(0i16);
-    let negated: |simd|::Lanes<i16, 32> = wrapping_sub(@zero, input);
-    max(input, @negated)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && (!|x86|::cpu_supports(|x86|::Feature::Avx2) || !|x86|::cpu_supports(|x86|::Feature::Ssse3)) {
+    let lower: |simd|::Lanes<i16, 16> = low(input);
+    let upper: |simd|::Lanes<i16, 16> = high(input);
+    let first: |simd|::Lanes<i16, 8> = |i16x16|::low(@lower);
+    let second: |simd|::Lanes<i16, 8> = |i16x16|::high(@lower);
+    let third: |simd|::Lanes<i16, 8> = |i16x16|::low(@upper);
+    let fourth: |simd|::Lanes<i16, 8> = |i16x16|::high(@upper);
+    let first_result: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_abs(@first);
+    let second_result: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_abs(@second);
+    let third_result: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_abs(@third);
+    let fourth_result: |simd|::Lanes<i16, 8> = |i16x8|::wrapping_abs(@fourth);
+    let low_result: |simd|::Lanes<i16, 16> = |i16x16|::from_halves(@first_result, @second_result);
+    let high_result: |simd|::Lanes<i16, 16> = |i16x16|::from_halves(@third_result, @fourth_result);
+    from_halves(@low_result, @high_result)
 }
 
 public machine shift_right_logical<const Count: u64>(
@@ -571,21 +581,17 @@ public machine shift_right_logical<const Count: u64>(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
     let lower: |simd|::Lanes<i16, 16> = low(input);
     let upper: |simd|::Lanes<i16, 16> = high(input);
-    let low_result: |simd|::Lanes<i16, 16> = logical_half::<Count>(@lower);
-    let high_result: |simd|::Lanes<i16, 16> = logical_half::<Count>(@upper);
+    let first: |simd|::Lanes<i16, 8> = |i16x16|::low(@lower);
+    let second: |simd|::Lanes<i16, 8> = |i16x16|::high(@lower);
+    let third: |simd|::Lanes<i16, 8> = |i16x16|::low(@upper);
+    let fourth: |simd|::Lanes<i16, 8> = |i16x16|::high(@upper);
+    let first_result: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_logical::<Count>(@first);
+    let second_result: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_logical::<Count>(@second);
+    let third_result: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_logical::<Count>(@third);
+    let fourth_result: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_logical::<Count>(@fourth);
+    let low_result: |simd|::Lanes<i16, 16> = |i16x16|::from_halves(@first_result, @second_result);
+    let high_result: |simd|::Lanes<i16, 16> = |i16x16|::from_halves(@third_result, @fourth_result);
     from_halves(@low_result, @high_result)
-}
-
-machine logical_half<const Count: u64>(
-    input: @|simd|::Lanes<i16, 16>
-) -> |simd|::Lanes<i16, 16>
-    requires Count < 16u64
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let lower: |simd|::Lanes<i16, 8> = |i16x16|::low(input);
-    let upper: |simd|::Lanes<i16, 8> = |i16x16|::high(input);
-    let low_result: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_logical::<Count>(@lower);
-    let high_result: |simd|::Lanes<i16, 8> = |i16x8|::shift_right_logical::<Count>(@upper);
-    |i16x16|::from_halves(@low_result, @high_result)
 }
 
 public machine widen_u8x32(

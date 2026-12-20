@@ -247,6 +247,11 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xf9, destination_xmm, left_xmm, right_xmm),
+            Self::VpsllwUniform {
+                destination_xmm,
+                source_xmm,
+                count_xmm,
+            } => reg_bin(1, 0xf1, destination_xmm, source_xmm, count_xmm),
             Self::Vpmullw {
                 destination_xmm,
                 left_xmm,

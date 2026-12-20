@@ -83,6 +83,9 @@ impl Expected {
                 | Kind::PackedAddF32x4
                 | Kind::PackedIntegerBinary512 { .. }
                 | Kind::PackedIntegerUnary512 { .. }
+                | Kind::PackedInsertHigh256Of512Reg
+                | Kind::PackedExtract256Of512Reg { .. }
+                | Kind::PackedWidenU8x32ToI16x32Reg
                 | Kind::PackedBroadcastGpr512 { .. }
                 | Kind::PackedAddF32x16
                 | Kind::PackedSubF32x4
@@ -261,6 +264,7 @@ impl Expected {
                 | Kind::PackedBitOrU8x16Reg
                 | Kind::PackedMulI32x4Reg
                 | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+                | Kind::PackedVexShiftRightArithmeticI32x4Reg { .. }
                 | Kind::PackedWidenI16x4ToI32x4Reg
                 | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
                 | Kind::PackedNarrowI32x4ToI16x4WrappingReg
@@ -275,6 +279,7 @@ impl Expected {
                 | Kind::PackedCmpGtI8x16Reg
                 | Kind::PackedBitAndU8x16Reg
                 | Kind::PackedShiftLeftU32x4Reg { .. }
+                | Kind::PackedVexShiftLeftU32x4Reg { .. }
                 | Kind::PackedShiftRightLogicalU32x4Reg { .. }
                 | Kind::PackedShiftLeftI16x8Reg { .. }
                 | Kind::PackedShiftRightLogicalI16x8Reg { .. }
@@ -466,6 +471,7 @@ impl Expected {
                 | Kind::PackedShiftLanesI16x8Reg
                 | Kind::PackedShiftLanesU16x8Reg
                 | Kind::PackedShiftLeftUniformI16x8Reg
+                | Kind::PackedVexShiftLeftUniformI16x8Reg
                 | Kind::PackedSseBinary128Reg { .. }
                 | Kind::PackedSseUnary128Reg { .. }
                 | Kind::PackedSseMaterializeZero
@@ -846,6 +852,9 @@ impl Expected {
                 | Kind::PackedAddF32x4
                 | Kind::PackedIntegerBinary512 { .. }
                 | Kind::PackedIntegerUnary512 { .. }
+                | Kind::PackedInsertHigh256Of512Reg
+                | Kind::PackedExtract256Of512Reg { .. }
+                | Kind::PackedWidenU8x32ToI16x32Reg
                 | Kind::PackedBroadcastGpr512 { .. }
                 | Kind::PackedAddF32x16
                 | Kind::PackedSubF32x4
@@ -1024,6 +1033,7 @@ impl Expected {
                 | Kind::PackedBitOrU8x16Reg
                 | Kind::PackedMulI32x4Reg
                 | Kind::PackedShiftRightArithmeticI32x4Reg { .. }
+                | Kind::PackedVexShiftRightArithmeticI32x4Reg { .. }
                 | Kind::PackedWidenI16x4ToI32x4Reg
                 | Kind::PackedNarrowI32x4ToI16x4SaturatingReg
                 | Kind::PackedNarrowI32x4ToI16x4WrappingReg
@@ -1038,6 +1048,7 @@ impl Expected {
                 | Kind::PackedCmpGtI8x16Reg
                 | Kind::PackedBitAndU8x16Reg
                 | Kind::PackedShiftLeftU32x4Reg { .. }
+                | Kind::PackedVexShiftLeftU32x4Reg { .. }
                 | Kind::PackedShiftRightLogicalU32x4Reg { .. }
                 | Kind::PackedShiftLeftI16x8Reg { .. }
                 | Kind::PackedShiftRightLogicalI16x8Reg { .. }
@@ -1229,6 +1240,7 @@ impl Expected {
                 | Kind::PackedShiftLanesI16x8Reg
                 | Kind::PackedShiftLanesU16x8Reg
                 | Kind::PackedShiftLeftUniformI16x8Reg
+                | Kind::PackedVexShiftLeftUniformI16x8Reg
                 | Kind::PackedSseBinary128Reg { .. }
                 | Kind::PackedSseUnary128Reg { .. }
                 | Kind::PackedSseMaterializeZero

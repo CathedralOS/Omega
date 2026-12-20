@@ -577,6 +577,9 @@ pub enum SelectedInstructionKind {
     PackedAddF32x4,
     PackedIntegerBinary512 { operation: IntegerBinary512 },
     PackedIntegerUnary512 { operation: IntegerUnary512 },
+    PackedInsertHigh256Of512Reg,
+    PackedExtract256Of512Reg { high: bool, linear_pack: bool },
+    PackedWidenU8x32ToI16x32Reg,
     PackedBroadcastGpr512 { lane_bytes: u8 },
     PackedAddF32x16,
     PackedSubF32x4,
@@ -844,6 +847,8 @@ pub enum SelectedInstructionKind {
     PackedCmpEqU8x16Reg,
     PackedCmpGtI8x16Reg,
     PackedBitAndU8x16Reg,
+    PackedVexShiftLeftU32x4Reg { count: u8 },
+    PackedVexShiftRightArithmeticI32x4Reg { count: u8 },
     PackedShiftLeftU32x4Reg {
         count: u8,
     },
@@ -1093,6 +1098,7 @@ pub enum SelectedInstructionKind {
     /// Shift each halfword left by the unsigned low 64 bits of the count vector.
     /// Counts of 16 or more zero every lane.
     PackedShiftLeftUniformI16x8Reg,
+    PackedVexShiftLeftUniformI16x8Reg,
     PackedSseBinary128Reg {
         operation: SseIntegerOp,
     },
@@ -1664,6 +1670,9 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedAddF32x4
             | $crate::SelectedInstructionKind::PackedIntegerBinary512 { .. }
             | $crate::SelectedInstructionKind::PackedIntegerUnary512 { .. }
+            | $crate::SelectedInstructionKind::PackedInsertHigh256Of512Reg
+            | $crate::SelectedInstructionKind::PackedExtract256Of512Reg { .. }
+            | $crate::SelectedInstructionKind::PackedWidenU8x32ToI16x32Reg
             | $crate::SelectedInstructionKind::PackedBroadcastGpr512 { .. }
             | $crate::SelectedInstructionKind::PackedAddF32x16
             | $crate::SelectedInstructionKind::PackedSubF32x4
@@ -1848,6 +1857,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedCmpGtI8x16Reg
             | $crate::SelectedInstructionKind::PackedBitAndU8x16Reg
             | $crate::SelectedInstructionKind::PackedShiftLeftU32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedVexShiftLeftU32x4Reg { .. }
             | $crate::SelectedInstructionKind::PackedShiftRightLogicalU32x4Reg { .. }
             | $crate::SelectedInstructionKind::PackedShiftLeftI16x8Reg { .. }
             | $crate::SelectedInstructionKind::PackedShiftRightLogicalI16x8Reg { .. }
@@ -1915,6 +1925,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedCmpGtI64x2Reg
             | $crate::SelectedInstructionKind::PackedMulI32x4Reg
             | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedVexShiftRightArithmeticI32x4Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
             | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4WrappingReg
@@ -2058,6 +2069,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedShiftLanesI16x8Reg
             | $crate::SelectedInstructionKind::PackedShiftLanesU16x8Reg
             | $crate::SelectedInstructionKind::PackedShiftLeftUniformI16x8Reg
+            | $crate::SelectedInstructionKind::PackedVexShiftLeftUniformI16x8Reg
             | $crate::SelectedInstructionKind::PackedSseBinary128Reg { .. }
             | $crate::SelectedInstructionKind::PackedSseUnary128Reg { .. }
             | $crate::SelectedInstructionKind::PackedSseMaterializeZero

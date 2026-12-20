@@ -62,6 +62,35 @@ pub(crate) fn build_plan(
     .with_auto_vectorization(legalized.allow_auto_vectorize)
     .with_proved_value_ranges(target.proved_value_ranges.clone())
     .with_entry_exclusions(external_entries, legalized.callable_invocations());
+    // In a dispatching module the caller may be the only place where the
+    // feature is tested. Wait for the selected call graph before committing
+    // those loops to a narrower ISA.
+    let dispatch = legalized.allow_auto_vectorize
+        && legalized.allow_opportunistic_vector_registers
+        && target.target.architecture == target::Architecture::X86_64
+        && !legalized
+            .x86_deployment_features
+            .contains(target::X86TargetFeature::Avx512bw)
+        && target.scalar_functions.iter().any(|function| {
+            function.blocks.iter().any(|block| {
+                block.instructions.iter().any(|row| {
+                    let legalized_operations::LegalizedScalarInstructionKind::RegisterAccess {
+                        event, ..
+                    } = row.kind else {
+                        return false;
+                    };
+                    matches!(
+                        event.operation(),
+                        terminal_psi::RegisterOperation::CpuFeatureProbe(target::CpuFeature::X86_64(feature))
+                            if target::X86FeatureSet::from_feature(feature)
+                                .with_implied()
+                                .contains(target::X86TargetFeature::Avx512f)
+                    )
+                })
+            })
+        });
+    let mut selection = *legalized;
+    selection.allow_auto_vectorize &= !dispatch;
     let mut bundles = if worker_budget::current_workers() > 1 && target.scalar_functions.len() >= 2
     {
         use worker_budget::prelude::*;
@@ -98,7 +127,7 @@ pub(crate) fn build_plan(
                         constraints,
                         environment,
                         &backings,
-                        legalized,
+                        &selection,
                         normalize_entry_integers,
                     )
                 },
@@ -126,7 +155,7 @@ pub(crate) fn build_plan(
                     constraints,
                     environment,
                     &backings,
-                    legalized,
+                    &selection,
                     normalize_entry_integers,
                 )
             })
@@ -141,6 +170,29 @@ pub(crate) fn build_plan(
             selected_value_ranges.push((bundle.function.machine, ranges));
         }
         functions.push(bundle.function);
+    }
+    if dispatch {
+        use selected_instruction_analyses::feature_availability::compute_x86_entry_feature;
+        use target::X86TargetFeature::{Avx512bw, Avx512f};
+        let foundation = compute_x86_entry_feature(&functions, &base_contracts, Avx512f);
+        let byte_word = compute_x86_entry_feature(&functions, &base_contracts, Avx512bw);
+        let mut changed = Vec::new();
+        for ((function, foundation), byte_word) in
+            functions.iter_mut().zip(foundation).zip(byte_word)
+        {
+            let mut input = *legalized;
+            if foundation {
+                let feature = if byte_word { Avx512bw } else { Avx512f };
+                input.x86_deployment_features = input.x86_deployment_features.with(feature);
+            }
+            let original_blocks = function.blocks.len();
+            scalar_graph::vectorize_selected_loops(function, &input, constraints, environment)?;
+            // A vector loop adds blocks and invalidates the old scalar range projection.
+            if function.blocks.len() != original_blocks {
+                changed.push(function.machine);
+            }
+        }
+        selected_value_ranges.retain(|(machine, _)| changed.binary_search(machine).is_err());
     }
     let contracts =
         std::sync::Arc::new(base_contracts.with_selected_value_ranges(selected_value_ranges));
