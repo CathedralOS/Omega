@@ -1,6 +1,7 @@
 // Computes structural storage-extent scalar application demands for in-scope machines and boundaries.
 
 use super::ScalarDemand;
+use calling_conventions::terminal_layout::TerminalLayoutError;
 use semantic_vocabulary::ScalarApplicationId;
 use terminal_psi::{StructuralAccess, StructuralTypeShape, TerminalModule};
 use terminal_semantics::descriptor_results::FlatIdMap;
@@ -208,8 +209,32 @@ impl ScalarDemand<'_> {
         .map_err(|error| format!("native storage declarations: {error:?}"))?
         .required_scalar_extents(roots)
         .map(|applications| applications.into_iter().collect())
-        .map_err(|error| format!("native storage extent demand: {error:?}"))
+        .map_err(|error| {
+            storage_extent_error(error, &module.identities, &module.types.structural_types)
+        })
     }
+}
+
+// Type IDs are local to a publication. Recover the name from that same
+// module only on failure, including when an inner field overflowed.
+fn storage_extent_error(
+    error: TerminalLayoutError,
+    identities: &terminal_psi::TerminalIdentityTable,
+    types: &[terminal_psi::StructuralTypeDeclaration],
+) -> String {
+    let message = format!("native storage extent demand: {error:?}");
+    let TerminalLayoutError::StructuralTypeTooLarge(id) = error else {
+        return message;
+    };
+    let Some(row) = types.iter().find(|row| row.id == id) else {
+        return message;
+    };
+    for index in [row.declaration_identity, row.identity] {
+        if let Some(name) = identities.text(index).filter(|name| !name.is_empty()) {
+            return format!("{message} for {name:?}");
+        }
+    }
+    message
 }
 
 #[cfg(test)]
