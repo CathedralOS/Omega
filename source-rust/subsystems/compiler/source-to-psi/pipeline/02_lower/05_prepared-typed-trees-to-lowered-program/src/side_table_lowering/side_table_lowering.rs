@@ -5004,7 +5004,8 @@ fn lower_from_side_tables_internal(
                         scalar_type: u64_scalar,
                     }
                 }
-                context::ScalarAppEntry::Evaluate(machine_id) => {
+                context::ScalarAppEntry::Evaluate(machine_id)
+                | context::ScalarAppEntry::UnboundExtent(machine_id) => {
                     terminal_psi::ScalarApplication::Evaluate {
                         entry: terminal_psi::TargetMachineCallable::Machine(machine_id),
                         scalar_type: u64_scalar,

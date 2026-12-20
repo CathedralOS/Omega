@@ -1272,12 +1272,91 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    // Only by-value fields contribute their backing storage to a layout.
+    // Keep unobserved declarations available for later target selection.
+    fn check_extent_providers(
+        &self,
+        machine_id: MachineId,
+        subject: StructuralTypeId,
+    ) -> Checked<()> {
+        if self.explicit_entry_spec.is_none() || self.prepared.unbound_extent_slots.is_empty() {
+            return Ok(());
+        }
+        let mut pending = vec![subject];
+        let mut visited = Vec::new();
+        while let Some(current) = pending.pop() {
+            if visited.contains(&current) {
+                continue;
+            }
+            visited.push(current);
+            let record = self.records.get(current).ok_or_else(|| {
+                refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Type("missing layout subject"),
+                )
+            })?;
+            let mut add_field = |value: ValueType| {
+                if let ValueType::Record(nested, ..) = value {
+                    pending.push(nested);
+                }
+            };
+            match &record.shape {
+                StorageShape::Record(fields) => {
+                    for field in fields {
+                        add_field(field.value_type);
+                    }
+                }
+                StorageShape::Sum(cases) => {
+                    for case in cases {
+                        for field in &case.fields {
+                            add_field(field.value_type);
+                        }
+                    }
+                }
+                StorageShape::FixedArray {
+                    element, length, ..
+                } => {
+                    if let terminal_psi::ArrayExtent::Application(application) = length {
+                        let index = usize::try_from(application.get() - 1).ok();
+                        match index.and_then(|slot| self.layout_observations.get(slot)) {
+                            Some(ScalarAppEntry::UnboundExtent(_)) | None => {
+                                return Err(refuse(
+                                    machine_id,
+                                    Construct::Machine,
+                                    Unserved::Type(
+                                        "array extent requires a unique checked provider",
+                                    ),
+                                ));
+                            }
+                            Some(ScalarAppEntry::LayoutObservation(nested, _)) => {
+                                pending.push(*nested)
+                            }
+                            Some(ScalarAppEntry::Evaluate(_)) => {}
+                        }
+                    }
+                    pending.push(*element);
+                }
+                StorageShape::Opaque
+                | StorageShape::BorrowingOpaque { .. }
+                | StorageShape::TypeParameter(_)
+                | StorageShape::ByteSequence(_)
+                | StorageShape::Reference { .. }
+                | StorageShape::ElementView { .. }
+                | StorageShape::AtomicCell(..)
+                | StorageShape::PrimitiveScalar { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
     pub(in super::super) fn intern_layout_observation(
         &mut self,
         machine_id: MachineId,
         subject: StructuralTypeId,
         measurement: terminal_psi::LayoutMeasurement,
     ) -> Checked<semantic_vocabulary::ScalarApplicationId> {
+        self.check_extent_providers(machine_id, subject)?;
         let target = ScalarAppEntry::LayoutObservation(subject, measurement);
         if let Some(existing_index) = self.layout_observations.iter().position(|&e| e == target) {
             return u64::try_from(existing_index + 1)
@@ -1343,12 +1422,11 @@ impl<'a> SideTableContext<'a> {
             })
     }
 
-    pub(crate) fn intern_evaluate_scalar_application(
+    pub(super) fn intern_extent_application(
         &mut self,
         machine_id: MachineId,
-        callee: MachineId,
+        target: ScalarAppEntry,
     ) -> Checked<semantic_vocabulary::ScalarApplicationId> {
-        let target = ScalarAppEntry::Evaluate(callee);
         if let Some(existing_index) = self.layout_observations.iter().position(|&e| e == target) {
             return u64::try_from(existing_index + 1)
                 .ok()

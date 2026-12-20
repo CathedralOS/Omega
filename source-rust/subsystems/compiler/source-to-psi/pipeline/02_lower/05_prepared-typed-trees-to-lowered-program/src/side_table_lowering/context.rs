@@ -218,6 +218,7 @@ pub(super) struct SelectedProviderMethod {
 pub(super) enum ScalarAppEntry {
     LayoutObservation(StructuralTypeId, terminal_psi::LayoutMeasurement),
     Evaluate(MachineId),
+    UnboundExtent(MachineId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
