@@ -1048,10 +1048,27 @@ pub(crate) fn side_table_request_from_stage_source(
     entry_machine_name: Option<&str>,
     timings: &mut CompileTimings,
 ) -> Result<SideTablePipelineRequest, Vec<Diagnostic>> {
-    let mut syntax_copy = parsed.syntax.clone();
-    let mut source_items = syntax_copy.take_selected_items(&parsed.files)?;
-    syntax_copy.materialize_deferred(&parsed.files, &mut source_items, timings)?;
-    let syntax = Arc::unwrap_or_clone(syntax_copy.trees);
+    use artifacts::compile_timings::{BoundaryCounts, StageMeta};
+    let mut syntax_copy = timings.record_scope(
+        StageMeta::new("Product/share syntax", "ParsedStageSources", "ParsedFiles"),
+        |_| parsed.syntax.clone(),
+    );
+    let mut source_items = timings.record_result_counted(
+        StageMeta::new("Product/select files", "ParsedFiles", "SourceItems"),
+        || syntax_copy.take_selected_items(&parsed.files),
+        |result| match result {
+            Ok(items) => BoundaryCounts::output(items.len() as u64, "files"),
+            Err(_) => BoundaryCounts::none(),
+        },
+    )?;
+    timings.record_scope(
+        StageMeta::new("Product/materialize", "SourceItems", "SyntaxTrees"),
+        |timings| syntax_copy.materialize_deferred(&parsed.files, &mut source_items, timings),
+    )?;
+    let syntax = timings.record_scope(
+        StageMeta::new("Product/own syntax", "SharedSyntaxTrees", "SyntaxTrees"),
+        |_| Arc::unwrap_or_clone(syntax_copy.trees),
+    );
     if let Some(name) = entry_machine_name {
         let mut matches = syntax.root_item_handles().iter().filter(|&&handle| {
             let Some(machine) = syntax.root_item(handle).as_machine() else {
@@ -1077,7 +1094,10 @@ pub(crate) fn side_table_request_from_stage_source(
             ))]);
         }
     }
-    let top_level_bindings = parsed.imports.clone();
+    let top_level_bindings = timings.record_scope(
+        StageMeta::new("Product/imports", "ParsedStageSources", "TopLevelBindings"),
+        |_| parsed.imports.clone(),
+    );
     let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
     request.resolution.sources = Some(Arc::clone(&parsed.files));
     request.resolution.top_level_bindings = top_level_bindings;

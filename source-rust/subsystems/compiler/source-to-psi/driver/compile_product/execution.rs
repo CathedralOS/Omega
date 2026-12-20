@@ -30,14 +30,24 @@ pub(super) fn compile_product_for_extent_target(
     extent_target_override: Option<&str>,
     imported_interfaces: &[symbol_resolved_trees::side_table::ImportedInterfaceSummary],
 ) -> Result<SideTableCompiledProduct, Vec<Diagnostic>> {
+    use artifacts::compile_timings::{BoundaryCounts, StageMeta};
     use std::time::Instant;
 
     let started = Instant::now();
-    let request = crate::driver::side_table_pipeline::side_table_request_from_stage_source(
-        &source.parsed,
-        &source.product,
-        explicit_entry_machine,
-        timings,
+    let request = timings.record_scope(
+        StageMeta::new(
+            "Product/assemble",
+            "ParsedStageSources",
+            "ResolutionRequest",
+        ),
+        |timings| {
+            crate::driver::side_table_pipeline::side_table_request_from_stage_source(
+                &source.parsed,
+                &source.product,
+                explicit_entry_machine,
+                timings,
+            )
+        },
     )?;
     let optimization = request.optimization.clone();
     let proof_policy = request.proof_policy;
@@ -81,32 +91,59 @@ pub(super) fn compile_product_for_extent_target(
     );
     stats.record_typed_side_table(&typed.typed);
     if !typed.is_ok() {
-        let mut diagnostics = typed.typing_diagnostics_with_source_names(|source_id| {
-            source
-                .parsed
-                .files
-                .get(source_id)
-                .and_then(|file| file.path.file_stem())
-                .and_then(|stem| stem.to_str())
-        });
-        if review_declarations.is_some() {
-            for (diagnostic, refusal) in diagnostics.iter_mut().zip(typed.refusals()) {
-                if refusal.kind == typed_trees::side_table::TypeRefusalKind::TypeMismatch
-                    && in_contract(&typed.ast, refusal.span)
-                {
-                    *diagnostic = Diagnostic::error("clause operand types differ")
-                        .with_source_span(refusal.span);
+        let diagnostics = timings.record_scope_counted(
+            StageMeta::new("Product/type diagnostics", "TypeRefusals", "Diagnostics"),
+            |_| {
+                let mut diagnostics = typed.typing_diagnostics_with_source_names(|source_id| {
+                    source
+                        .parsed
+                        .files
+                        .get(source_id)
+                        .and_then(|file| file.path.file_stem())
+                        .and_then(|stem| stem.to_str())
+                });
+                if review_declarations.is_some() {
+                    for (diagnostic, refusal) in diagnostics.iter_mut().zip(typed.refusals()) {
+                        if refusal.kind == typed_trees::side_table::TypeRefusalKind::TypeMismatch
+                            && in_contract(&typed.ast, refusal.span)
+                        {
+                            *diagnostic = Diagnostic::error("clause operand types differ")
+                                .with_source_span(refusal.span);
+                        }
+                    }
                 }
-            }
-        }
+                diagnostics
+            },
+            |rows| {
+                BoundaryCounts::new(
+                    typed.refusals().len() as u64,
+                    "refusals",
+                    rows.len() as u64,
+                    "diagnostics",
+                )
+            },
+        );
+        timings.record_scope(
+            StageMeta::new(
+                "Product/release rejected syntax",
+                "TypedSyntax",
+                "Diagnostics",
+            ),
+            |_| drop((typed, prepared_product)),
+        );
         return Err(diagnostics);
     }
 
-    validate_side_table_typed_member_scope(
-        &typed,
-        &source.parsed.files,
-        source.product.declaration_scope.as_deref(),
-        source.product.policy.activation_scope,
+    timings.record_result(
+        StageMeta::new("Product/member scope", "TypedSyntax", "VisibleMembers"),
+        || {
+            validate_side_table_typed_member_scope(
+                &typed,
+                &source.parsed.files,
+                source.product.declaration_scope.as_deref(),
+                source.product.policy.activation_scope,
+            )
+        },
     )?;
 
     // Stage 04 can close a provider-dependent constant only if every

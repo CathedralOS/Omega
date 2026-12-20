@@ -805,7 +805,11 @@ fn compile_subject(
                 observer,
                 declaration_usage,
             )
-            .map_err(|error| attribute_error(planned, error))?;
+            .map_err(|error| {
+                observer.record_timeline("attribute_product_errors", || {
+                    attribute_error(planned, error)
+                })
+            })?;
             if let Some(candidate) = compiled.portable.take() {
                 portable.push(candidate);
             }
@@ -896,11 +900,14 @@ fn compile_target(
         tests,
     } = target;
     let configuration = &planned.evaluated().configuration;
-    let mut completed = configuration
-        .observation_summary
-        .as_ref()
-        .map(RetainedBuildOutputs::from_observation)
-        .transpose()
+    let mut completed = observer
+        .record_timeline("retain_build_outputs", || {
+            configuration
+                .observation_summary
+                .as_ref()
+                .map(RetainedBuildOutputs::from_observation)
+                .transpose()
+        })
         .map_err(output_error)?
         .flatten();
 
