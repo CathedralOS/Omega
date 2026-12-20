@@ -5980,3 +5980,184 @@ public machine test_generic_field_write_substitutes_rhs_type()
         }
     }
 }
+
+public trait ResultLowerBoundLowerTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_result_lower_bound_lowering_twins()
+    satisfies ResultLowerBoundLowerTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable clauses: |machines|::ClausePage;
+
+    let fn_sym: u32 = 1u32;
+    let p_sym: u32 = 2u32;
+    let res_sym: u32 = 3u32;
+    resolved.symbol_count = 3u32;
+    resolved.scalar_guarantee_owner[0] = fn_sym;
+
+    // 0 = result, 1 = 0u64, 2 = (result == 0), 3 = result, 4 = n, 5 = (result >= n), 6 = (expr2 || expr5)
+    // 7 = result, 8 = 4096u64, 9 = (result >= 4096), 10 = (expr2 || expr9)
+    // 11 = 1u64, 12 = (result == 1), 13 = (expr12 || expr5)
+    tables.expressions.count = 14u64;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(0),
+            right: make_handle(1),
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::GreaterOrEqual,
+            left: make_handle(3),
+            right: make_handle(4),
+            ..
+        }
+    };
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Or,
+            left: make_handle(2),
+            right: make_handle(5),
+            ..
+        }
+    };
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Integer { .. };
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::GreaterOrEqual,
+            left: make_handle(7),
+            right: make_handle(8),
+            ..
+        }
+    };
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Or,
+            left: make_handle(2),
+            right: make_handle(9),
+            ..
+        }
+    };
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Integer { .. };
+    tables.expressions.nodes[12] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(0),
+            right: make_handle(11),
+            ..
+        }
+    };
+    tables.expressions.nodes[13] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Or,
+            left: make_handle(12),
+            right: make_handle(5),
+            ..
+        }
+    };
+
+    typed.expr_types[0] = |tside|::TYPE_U64;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    typed.expr_types[3] = |tside|::TYPE_U64;
+    typed.expr_types[4] = |tside|::TYPE_U64;
+    typed.expr_types[5] = |tside|::TYPE_BOOL;
+    typed.expr_types[6] = |tside|::TYPE_BOOL;
+    typed.expr_types[7] = |tside|::TYPE_U64;
+    typed.expr_types[8] = |tside|::TYPE_U64;
+    typed.expr_types[9] = |tside|::TYPE_BOOL;
+    typed.expr_types[10] = |tside|::TYPE_BOOL;
+    typed.expr_types[11] = |tside|::TYPE_U64;
+    typed.expr_types[12] = |tside|::TYPE_BOOL;
+    typed.expr_types[13] = |tside|::TYPE_BOOL;
+    resolved.result_owner[0] = fn_sym;
+    resolved.result_owner[3] = fn_sym;
+    resolved.result_owner[7] = fn_sym;
+    resolved.expr_syms[0] = res_sym;
+    resolved.expr_syms[3] = res_sym;
+    resolved.expr_syms[4] = p_sym;
+    resolved.expr_syms[7] = res_sym;
+    prepared.expr_const[1] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 0u64, .. };
+    prepared.expr_const[8] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 4096u64, .. };
+    prepared.expr_const[11] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 1u64, .. };
+
+    clauses.fact_count = 3u32;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(6) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(10) };
+    clauses.facts[2] = |machines|::ProofFact::Expression { value: make_handle(13) };
+    typed.fact_values[0] = make_handle(6);
+    typed.fact_values[1] = make_handle(10);
+    typed.fact_values[2] = make_handle(13);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let pn: u32 = |lpir|::append_local(@mutable program, p_sym, |tside|::TYPE_U64, true, false);
+    require_ok(pn == 1u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: fn_sym,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Positive twin: `ensures result == 0 || result >= n, result == 0 || result >= 4096`.
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(0, 2),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(!program.residual_ensures[0] && program.result_lower_bound_count == 1u64);
+    require_ok(program.result_lower_bounds[0].param_local == pn && program.result_lower_bounds[0].allow_zero_param && program.result_lower_bounds[0].has_zero_or_const
+        && program.result_lower_bounds[0].zero_or_const_min == 4096u64);
+
+    // Negative twin: `ensures result == 1 || result >= n` stays residual_ensures = true.
+    |lpir|::init_lowered_program(@mutable program);
+    let pn2: u32 = |lpir|::append_local(@mutable program, p_sym, |tside|::TYPE_U64, true, false);
+    require_ok(pn2 == 1u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: fn_sym,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        ..
+    };
+    program.machine_count = 1u32;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(2, 1),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(program.residual_ensures[0] && program.result_lower_bound_count == 0u64);
+}

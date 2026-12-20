@@ -283,9 +283,183 @@ machine call_result_upper_param_range(
     }
 }
 
+machine find_result_lower_bound(
+    program: @|lpir|::LoweredProgram,
+    owner: u64,
+    offset: u64,
+    limit: u64
+) -> u64
+    requires offset <= limit && limit <= |lpir|::MAX_RESULT_LOWER_BOUNDS && limit <= program.result_lower_bounds.length
+    terminates by limit - offset {
+    transition offset == limit {
+        true -> limit,
+        false ->
+            match program.result_lower_bounds[offset].owner == owner {
+                true -> offset,
+                false -> find_result_lower_bound(program, owner, offset + 1u64, limit)
+            }
+    }
+}
+
+machine call_result_lower_param_range(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    callee_slot: u64,
+    inst: |lpir|::LoweredInst,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> |cverdict|::Interval {
+    let limit: u64 = match program.result_lower_bound_count <= |lpir|::MAX_RESULT_LOWER_BOUNDS {
+        true -> program.result_lower_bound_count,
+        false -> |lpir|::MAX_RESULT_LOWER_BOUNDS
+    };
+    let found: u64 = find_result_lower_bound(program, callee_slot, 0u64, limit);
+    transition found >= limit || found >= program.result_lower_bounds.length {
+        true -> |cverdict|::Interval { .. },
+        false -> {
+            let bound: |lpir|::ResultLowerBound = program.result_lower_bounds[found];
+            let param_local: u32 = bound.param_local;
+            let param_start: u32 = callee.param_start;
+            transition param_local == 0u32 || bound.allow_zero_param || param_local <= param_start || (param_local - param_start - 1u32) >= callee.param_count {
+                true -> |cverdict|::Interval { .. },
+                false -> {
+                    let arg_pos: u64 = (inst.arg_b as u64) + ((param_local - param_start - 1u32) as u64);
+                    transition arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+                        true -> |cverdict|::Interval { .. },
+                        false -> {
+                            let arg_val: u64 = program.args[arg_pos] as u64;
+                            let arg_slot: u64 = arg_val -| 1u64;
+                            transition arg_val == 0u64 || arg_slot >= verdict.ranges.length {
+                                true -> |cverdict|::Interval { .. },
+                                false -> {
+                                    let iv: |cverdict|::Interval = verdict.ranges[arg_slot];
+                                    match iv.known && iv.minimum >= 0i128 {
+                                        true -> |cverdict|::Interval {
+                                                known: true,
+                                                minimum: iv.minimum,
+                                                maximum: 18446744073709551615i128
+                                            },
+                                        false -> |cverdict|::Interval { .. }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine stable_or_param_local(
+    program: @|lpir|::LoweredProgram,
+    id: u32
+) -> u32 {
+    let slot: u64 = (id as u64) -| 1u64;
+    transition id > 0u32 && slot < (program.inst_count as u64) && slot < program.insts.length && program.insts[slot].op == |lpir|::OP_PARAM {
+        true -> {
+            let local: u32 = program.insts[slot].arg_a;
+            let lslot: u64 = (local as u64) -| 1u64;
+            match local > 0u32 && lslot < (program.local_count as u64) && lslot < program.locals.length && !program.locals[lslot].is_mutable && program.locals[lslot].type_id == program.insts[slot].type_id {
+                true -> local,
+                false -> 0u32
+            }
+        },
+        false -> |branch_bounds|::stable_local(program, id)
+    }
+}
+
+machine proves_result_lower_bound(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    states: @|check_workspace|::LocalStateTable,
+    owner_slot: u64,
+    value_id: u32,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let limit: u64 = match program.result_lower_bound_count <= |lpir|::MAX_RESULT_LOWER_BOUNDS {
+        true -> program.result_lower_bound_count,
+        false -> |lpir|::MAX_RESULT_LOWER_BOUNDS
+    };
+    let found: u64 = find_result_lower_bound(program, owner_slot, 0u64, limit);
+    transition found >= limit || found >= program.result_lower_bounds.length {
+        true -> true,
+        false -> {
+            let bound: |lpir|::ResultLowerBound = program.result_lower_bounds[found];
+            let value: u64 = value_id as u64;
+            transition value == 0u64 || value >(program.inst_count as u64) || value > program.insts.length || value > verdict.ranges.length {
+                true -> false,
+                false -> {
+                    let val_iv: |cverdict|::Interval = verdict.ranges[value - 1u64];
+                    let is_zero: bool = val_iv.known && val_iv.minimum == 0i128 && val_iv.maximum == 0i128;
+                    let param_ok: bool = match bound.param_local == 0u32 {
+                        true -> true,
+                        false -> {
+                            let param_local: u32 = bound.param_local;
+                            let param_slot: u64 = (param_local as u64) -| 1u64;
+                            let val_local: u32 = stable_or_param_local(program, value_id);
+                            let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+                            let range_ok: bool = param_slot < states.ranges.length && val_iv.known && states.ranges[param_slot].known && val_iv.minimum >= states.ranges[param_slot].maximum;
+                            let add_ok: bool = match unwrapped > 0u32 && (unwrapped as u64) <= program.insts.length {
+                                false -> false,
+                                true -> {
+                                    let row: |lpir|::LoweredInst = program.insts[(unwrapped - 1u32) as u64];
+                                    let unsigned_ty: bool = |tside|::type_kind(@typed.pool, row.type_id) == |tside|::TY_KIND_INT && |tside|::type_data_a(
+                                        @typed.pool,
+                                        row.type_id
+                                    ) == 0u32;
+                                    row.op == |lpir|::OP_ADD && unsigned_ty && (stable_or_param_local(program, row.arg_a) == param_local || stable_or_param_local(
+                                        program,
+                                        row.arg_b
+                                    ) == param_local)
+                                }
+                            };
+                            let call_ok: bool = match unwrapped > 0u32 && (unwrapped as u64) <= program.insts.length {
+                                false -> false,
+                                true -> {
+                                    let row: |lpir|::LoweredInst = program.insts[(unwrapped - 1u32) as u64];
+                                    match row.op == |lpir|::OP_CALL && row.arg_a > 0u32 && (row.arg_a as u64) <= program.machines.length {
+                                        false -> false,
+                                        true -> {
+                                            let callee_slot: u64 = (row.arg_a as u64) - 1u64;
+                                            let callee_idx: u64 = find_result_lower_bound(program, callee_slot, 0u64, limit);
+                                            match callee_idx < limit && callee_idx < program.result_lower_bounds.length {
+                                                false -> false,
+                                                true -> {
+                                                    let cbound: |lpir|::ResultLowerBound = program.result_lower_bounds[callee_idx];
+                                                    let callee: |lpir|::LoweredMachine = program.machines[callee_slot];
+                                                    let cparam: u32 = cbound.param_local;
+                                                    match cparam != 0u32 && (!cbound.allow_zero_param || bound.allow_zero_param) && cparam > callee.param_start
+                                                            && (cparam - callee.param_start - 1u32) < callee.param_count {
+                                                        false -> false,
+                                                        true -> {
+                                                            let arg_pos: u64 = (row.arg_b as u64) + ((cparam - callee.param_start - 1u32) as u64);
+                                                            match arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+                                                                true -> stable_or_param_local(program, program.args[arg_pos]) == param_local,
+                                                                false -> false
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            };
+                            (is_zero && bound.allow_zero_param) || val_local == param_local || range_ok || add_ok || call_ok
+                        }
+                    };
+                    let const_ok: bool = !bound.has_zero_or_const || is_zero || (val_iv.known && val_iv.minimum >= (bound.zero_or_const_min as i128));
+                    param_ok && const_ok
+                }
+            }
+        }
+    }
+}
+
 machine proves_result(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
+    states: @|check_workspace|::LocalStateTable,
     machine_id: u32,
     value_id: u32,
     verdict: @|cverdict|::CheckedProgramVerdict
@@ -325,7 +499,7 @@ machine proves_result(
                         false -> {
                             let val_iv: |cverdict|::Interval = verdict.ranges[value - 1u64];
                             let is_zero: bool = val_iv.known && val_iv.minimum == 0i128 && val_iv.maximum == 0i128;
-                            let val_local: u32 = |branch_bounds|::stable_local(program, value_id);
+                            let val_local: u32 = stable_or_param_local(program, value_id);
                             let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
                             let is_sub_of_param: bool = match unwrapped > 0u32 && (unwrapped as u64) <= program.insts.length {
                                 false -> false,
@@ -339,7 +513,7 @@ machine proves_result(
                     }
                 }
             };
-            range_ok && upper_param_ok
+            range_ok && upper_param_ok && proves_result_lower_bound(program, typed, states, owner - 1u64, value_id, verdict)
         }
     }
 }

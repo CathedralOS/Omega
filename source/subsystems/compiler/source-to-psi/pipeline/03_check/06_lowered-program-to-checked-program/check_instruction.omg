@@ -1896,17 +1896,30 @@ machine check_instruction(
                                                 inst,
                                                 verdict
                                             );
+                                            let range_from_lower_param: |cverdict|::Interval = |result_checks|::call_result_lower_param_range(
+                                                program,
+                                                callee,
+                                                callee_slot,
+                                                inst,
+                                                verdict
+                                            );
                                             let combined_a: |cverdict|::Interval = match {
                                                 range_from_contract.known && range_from_embed.known ->
                                                     |scalar_facts|::intersect_intervals(range_from_contract, range_from_embed),
                                                 range_from_embed.known -> range_from_embed,
                                                 _ -> range_from_contract
                                             };
-                                            let combined: |cverdict|::Interval = match {
+                                            let combined_b: |cverdict|::Interval = match {
                                                 combined_a.known && range_from_upper_param.known ->
                                                     |scalar_facts|::intersect_intervals(combined_a, range_from_upper_param),
                                                 range_from_upper_param.known -> range_from_upper_param,
                                                 _ -> combined_a
+                                            };
+                                            let combined: |cverdict|::Interval = match {
+                                                combined_b.known && range_from_lower_param.known ->
+                                                    |scalar_facts|::intersect_intervals(combined_b, range_from_lower_param),
+                                                range_from_lower_param.known -> range_from_lower_param,
+                                                _ -> combined_b
                                             };
                                             match combined.known {
                                                 true -> |cverdict|::set_value_range(verdict, inst_id, combined),
