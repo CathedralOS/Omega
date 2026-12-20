@@ -1,0 +1,31 @@
+// Pure unit tests for `epsilon_deployment_compiler` (`omega run --tests`).
+
+use deployment_compiler.omg as dep_mod;
+
+public trait DeploymentCompilerUnitTests {
+    machine run()
+        terminates?
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_input_limit_constants()
+    satisfies DeploymentCompilerUnitTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    require_true(|dep_mod|::APPLICATION_INPUT_LIMIT == 134217728u64);
+    require_true(|dep_mod|::DEPLOYMENT_INPUT_LIMIT == 201326592u64);
+}

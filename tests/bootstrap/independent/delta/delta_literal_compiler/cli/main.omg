@@ -1,0 +1,308 @@
+// CLI entry for `delta_literal_compiler` (`tests/bootstrap/independent/delta/delta_literal_compiler.py`).
+
+use {delta_literal_compiler_pkg}/delta_literal_compiler.omg as compiler_mod;
+use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match |bytes_mod|::arg_list_collect() {
+        |bytes_mod|::ArgListOutcome::Failed -> {
+            _ = blocks? |bytes_mod|::write_stderr_line("delta_literal_compiler: failed to read arguments");
+            |proc_exit|::ProcessExit::exit_process(1i32);
+        },
+        |bytes_mod|::ArgListOutcome::Ok { list as args } -> {
+            mutable stages_index: u64 = 0u64;
+            mutable output_index: u64 = 0u64;
+            mutable positional_count: u64 = 0u64;
+            mutable request_index: u64 = 0u64;
+            mutable has_request: bool = false;
+            mutable full_deployment: bool = false;
+            mutable run_controls: bool = false;
+            mutable compact_ropes: bool = false;
+            let parse_ok: bool = parse_cli_args(
+                @args,
+                0u64,
+                @mutable stages_index,
+                @mutable output_index,
+                @mutable positional_count,
+                @mutable request_index,
+                @mutable has_request,
+                @mutable full_deployment,
+                @mutable run_controls,
+                @mutable compact_ropes
+            );
+            transition parse_ok && positional_count == 2u64 {
+                false -> {
+                    |bytes_mod|::arg_list_close(move args);
+                    _ = blocks? |bytes_mod|::write_stderr_line("usage: delta_literal_compiler <stages> <output> [--request <path>] [--full-deployment] [--controls] [--compact-ropes]");
+                    |proc_exit|::ProcessExit::exit_process(2i32);
+                },
+                true -> {
+                    let ok: bool = blocks? dispatch_from_args(
+                        @args,
+                        stages_index,
+                        output_index,
+                        request_index,
+                        has_request,
+                        full_deployment,
+                        run_controls,
+                        compact_ropes
+                    );
+                    |bytes_mod|::arg_list_close(move args);
+                    match ok {
+                        false -> |proc_exit|::ProcessExit::exit_process(1i32),
+                        true -> |proc_exit|::ProcessExit::exit_process(0i32)
+                    }
+                }
+            }
+        }
+    }
+
+    machine dispatch_from_args(
+        args: @|bytes_mod|::ArgList,
+        stages_index: u64,
+        output_index: u64,
+        request_index: u64,
+        has_request: bool,
+        full_deployment: bool,
+        run_controls: bool,
+        compact_ropes: bool
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let s_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(args, stages_index);
+        let o_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(args, output_index);
+        let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@args.arena.run);
+        transition s_span.valid && s_span.start <= arena_raw.length && s_span.length <= arena_raw.length - s_span.start && o_span.valid && o_span.start <= arena_raw.length
+                && o_span.length <= arena_raw.length - o_span.start {
+            false -> false,
+            true -> {
+                let stages_slice: @[u8] = @arena_raw[s_span.start..s_span.start + s_span.length];
+                let out_slice: @[u8] = @arena_raw[o_span.start..o_span.start + o_span.length];
+                transition has_request {
+                    false -> blocks? launch_with_root(stages_slice, out_slice, "", false, full_deployment, run_controls, compact_ropes),
+                    true -> {
+                        let r_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(args, request_index);
+                        transition r_span.valid && r_span.start <= arena_raw.length && r_span.length <= arena_raw.length - r_span.start {
+                            false -> false,
+                            true ->
+                                blocks? launch_with_root(
+                                    stages_slice,
+                                    out_slice,
+                                    @arena_raw[r_span.start..r_span.start + r_span.length],
+                                    true,
+                                    full_deployment,
+                                    run_controls,
+                                    compact_ropes
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine launch_with_root(
+        stages_dir: @[u8],
+        output_dir: @[u8],
+        request_path: @[u8],
+        has_request: bool,
+        full_deployment: bool,
+        run_controls: bool,
+        compact_ropes: bool
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |bytes_mod|::buffer_open(4096u64) {
+            |bytes_mod|::BufferOpenOutcome::Failed -> false,
+            |bytes_mod|::BufferOpenOutcome::Ok { buffer as root_init } ->
+                match blocks? |bytes_mod|::find_repo_root(move root_init) {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |bytes_mod|::buffer_close(move kept);
+                        false
+                    },
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
+                        let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_buf.run);
+                        let r_length: u64 = |bytes_mod|::min_u64(root_buf.length, r_raw.length);
+                        let ok: bool = blocks? |compiler_mod|::run_delta_literal_compiler(
+                            @r_raw[0..r_length],
+                            stages_dir,
+                            output_dir,
+                            request_path,
+                            has_request,
+                            full_deployment,
+                            run_controls,
+                            compact_ropes
+                        );
+                        |bytes_mod|::buffer_close(move root_buf);
+                        ok
+                    }
+                }
+        }
+    }
+
+    machine parse_cli_args(
+        args: @|bytes_mod|::ArgList,
+        arg_index: u64,
+        stages_index: @mutable u64,
+        output_index: @mutable u64,
+        positional_count: @mutable u64,
+        request_index: @mutable u64,
+        has_request: @mutable bool,
+        full_deployment: @mutable bool,
+        run_controls: @mutable bool,
+        compact_ropes: @mutable bool
+    ) -> bool
+        terminates?
+        reaches none {
+        transition arg_index >= args.count {
+            true -> true,
+            false -> {
+                let span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(args, arg_index);
+                let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@args.arena.run);
+                match span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start {
+                    false -> false,
+                    true -> {
+                        let slice: @[u8] = @arena_raw[span.start..span.start + span.length];
+                        match |bytes_mod|::bytes_equal(slice, "--request") {
+                            true ->
+                                match arg_index + 1u64 < args.count {
+                                    false -> false,
+                                    true -> {
+                                        $has_request = true;
+                                        $request_index = arg_index + 1u64;
+                                        parse_cli_args(
+                                            args,
+                                            arg_index + 2u64,
+                                            stages_index,
+                                            output_index,
+                                            positional_count,
+                                            request_index,
+                                            has_request,
+                                            full_deployment,
+                                            run_controls,
+                                            compact_ropes
+                                        )
+                                    }
+                                },
+                            false ->
+                                match |bytes_mod|::bytes_equal(slice, "--full-deployment") {
+                                    true -> {
+                                        $full_deployment = true;
+                                        parse_cli_args(
+                                            args,
+                                            arg_index + 1u64,
+                                            stages_index,
+                                            output_index,
+                                            positional_count,
+                                            request_index,
+                                            has_request,
+                                            full_deployment,
+                                            run_controls,
+                                            compact_ropes
+                                        )
+                                    },
+                                    false ->
+                                        match |bytes_mod|::bytes_equal(slice, "--controls") {
+                                            true -> {
+                                                $run_controls = true;
+                                                parse_cli_args(
+                                                    args,
+                                                    arg_index + 1u64,
+                                                    stages_index,
+                                                    output_index,
+                                                    positional_count,
+                                                    request_index,
+                                                    has_request,
+                                                    full_deployment,
+                                                    run_controls,
+                                                    compact_ropes
+                                                )
+                                            },
+                                            false ->
+                                                match |bytes_mod|::bytes_equal(slice, "--compact-ropes") {
+                                                    true -> {
+                                                        $compact_ropes = true;
+                                                        parse_cli_args(
+                                                            args,
+                                                            arg_index + 1u64,
+                                                            stages_index,
+                                                            output_index,
+                                                            positional_count,
+                                                            request_index,
+                                                            has_request,
+                                                            full_deployment,
+                                                            run_controls,
+                                                            compact_ropes
+                                                        )
+                                                    },
+                                                    false ->
+                                                        match |bytes_mod|::is_option_arg(slice) {
+                                                            true -> false,
+                                                            false ->
+                                                                match $positional_count == 0u64 {
+                                                                    true -> {
+                                                                        $stages_index = arg_index;
+                                                                        $positional_count = 1u64;
+                                                                        parse_cli_args(
+                                                                            args,
+                                                                            arg_index + 1u64,
+                                                                            stages_index,
+                                                                            output_index,
+                                                                            positional_count,
+                                                                            request_index,
+                                                                            has_request,
+                                                                            full_deployment,
+                                                                            run_controls,
+                                                                            compact_ropes
+                                                                        )
+                                                                    },
+                                                                    false ->
+                                                                        match $positional_count == 1u64 {
+                                                                            true -> {
+                                                                                $output_index = arg_index;
+                                                                                $positional_count = 2u64;
+                                                                                parse_cli_args(
+                                                                                    args,
+                                                                                    arg_index + 1u64,
+                                                                                    stages_index,
+                                                                                    output_index,
+                                                                                    positional_count,
+                                                                                    request_index,
+                                                                                    has_request,
+                                                                                    full_deployment,
+                                                                                    run_controls,
+                                                                                    compact_ropes
+                                                                                )
+                                                                            },
+                                                                            false -> false
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,41 @@
+// Pure unit tests for `epsilon_wide_output` (`omega run --tests`).
+
+use wide_output.omg as wide_mod;
+use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+
+public trait WideOutputTests {
+    machine run()
+        terminates?
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wide_output_constants_and_frames()
+    satisfies WideOutputTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    require_true(|wide_mod|::MIB == 1048576u64);
+    require_true(|wide_mod|::STOCK == 4194304u64);
+    require_true(|wide_mod|::WIDE_OUTPUT == 134217728u64);
+    require_true(|wide_mod|::WIDE_SOURCE == 67108864u64);
+
+    let req_header: [u8; 16] = |wide_mod|::encode_profile1_header(1234u32);
+    require_true(req_header[0] == 68u8 && req_header[4] == 81u8 && req_header[8] == 1u8);
+    require_true(|bytes_mod|::read_u32_le(@req_header[..], 12u64) == 1234u32);
+
+    let ref_frame: [u8; 40] = |wide_mod|::encode_dcout_frame(2u8, 4u8, 1u32, 12u64, 4194304u64, 67108865u64);
+    require_true(ref_frame[0] == 255u8 && ref_frame[1] == 68u8 && ref_frame[8] == 2u8 && ref_frame[9] == 4u8);
+}

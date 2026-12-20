@@ -1,0 +1,105 @@
+// CLI entry for `enum_test` (`tests/bootstrap/independent/epsilon/enum_test.py`).
+
+use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
+use {epsilon_enum_test}/enum_test.omg as enum_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::arg_list_collect() {
+        |byte_buffer|::ArgListOutcome::Failed -> {
+            _ = blocks? |byte_buffer|::write_stderr_line("enum_test: failed to read arguments");
+            |proc_exit|::ProcessExit::exit_process(1i32);
+        },
+        |byte_buffer|::ArgListOutcome::Ok { list as args } -> {
+            transition args.count == 4u64 {
+                false -> {
+                    |byte_buffer|::arg_list_close(move args);
+                    _ = blocks? |byte_buffer|::write_stderr_line("usage: enum_test <work_dir> <epsilon_compiler> <delta_compiler> <gamma_compiler>");
+                    |proc_exit|::ProcessExit::exit_process(2i32);
+                },
+                true -> {
+                    let span_work: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
+                    let span_compiler: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 1u64);
+                    let span_delta: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 2u64);
+                    let span_gamma: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 3u64);
+                    let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@args.arena.run);
+                    let valid: bool = span_work.valid && span_work.start <= arena_raw.length && span_work.length <= arena_raw.length - span_work.start
+                        && span_compiler.valid && span_compiler.start <= arena_raw.length && span_compiler.length <= arena_raw.length - span_compiler.start
+                        && span_delta.valid && span_delta.start <= arena_raw.length && span_delta.length <= arena_raw.length - span_delta.start
+                        && span_gamma.valid && span_gamma.start <= arena_raw.length && span_gamma.length <= arena_raw.length - span_gamma.start;
+                    match valid {
+                        false -> {
+                            |byte_buffer|::arg_list_close(move args);
+                            _ = blocks? |byte_buffer|::write_stderr_line("usage: enum_test <work_dir> <epsilon_compiler> <delta_compiler> <gamma_compiler>");
+                            |proc_exit|::ProcessExit::exit_process(2i32);
+                        },
+                        true -> {
+                            let work_dir: @[u8] = @arena_raw[span_work.start..span_work.start + span_work.length];
+                            let compiler_exe: @[u8] = @arena_raw[span_compiler.start..span_compiler.start + span_compiler.length];
+                            let delta_exe: @[u8] = @arena_raw[span_delta.start..span_delta.start + span_delta.length];
+                            let gamma_exe: @[u8] = @arena_raw[span_gamma.start..span_gamma.start + span_gamma.length];
+                            let has_unknown_option: bool = |byte_buffer|::is_option_arg(work_dir) || |byte_buffer|::is_option_arg(compiler_exe)
+                                || |byte_buffer|::is_option_arg(delta_exe) || |byte_buffer|::is_option_arg(gamma_exe);
+                            transition has_unknown_option {
+                                true -> {
+                                    |byte_buffer|::arg_list_close(move args);
+                                    _ = blocks? |byte_buffer|::write_stderr_line("usage: enum_test <work_dir> <epsilon_compiler> <delta_compiler> <gamma_compiler>");
+                                    |proc_exit|::ProcessExit::exit_process(2i32);
+                                },
+                                false -> {
+                                    let ok: bool = blocks? launch_with_args(work_dir, compiler_exe, delta_exe, gamma_exe);
+                                    |byte_buffer|::arg_list_close(move args);
+                                    match ok {
+                                        false -> |proc_exit|::ProcessExit::exit_process(1i32),
+                                        true -> |proc_exit|::ProcessExit::exit_process(0i32)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine launch_with_args(
+        work_dir: @[u8],
+        compiler_exe: @[u8],
+        delta_exe: @[u8],
+        gamma_exe: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as root_init } ->
+                match blocks? |byte_buffer|::find_repo_root(move root_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
+                        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buf.run);
+                        let root_length: u64 = |byte_buffer|::min_u64(root_buf.length, root_raw.length);
+                        let ok: bool = blocks? |enum_mod|::run_enum_suite(@root_raw[0..root_length], work_dir, compiler_exe, delta_exe, gamma_exe);
+                        |byte_buffer|::buffer_close(move root_buf);
+                        ok
+                    }
+                }
+        }
+    }
+}

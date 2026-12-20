@@ -1,0 +1,697 @@
+// Pure-Omega BLAKE3-256 implementation (`reaches none`) for OCREQ V1 commitments
+// and package-key identities matching `tests/bootstrap/conformance/vectors.py`.
+
+use {omega}/language/core/numeric/numeric_policy.omg as num_policy;
+
+machine blake3_iv(
+    word_index: u64
+) -> u32
+    reaches none {
+    transition word_index {
+        0u64 -> 1779033703u32,
+        1u64 -> 3144134277u32,
+        2u64 -> 1013904242u32,
+        3u64 -> 2773480762u32,
+        4u64 -> 1359893119u32,
+        5u64 -> 2600822924u32,
+        6u64 -> 528734635u32,
+        7u64 -> 1541459225u32,
+        _ -> 0u32
+    }
+}
+
+machine blake3_perm(
+    word_index: u64
+) -> u64
+    reaches none {
+    transition word_index {
+        0u64 -> 2u64,
+        1u64 -> 6u64,
+        2u64 -> 3u64,
+        3u64 -> 10u64,
+        4u64 -> 7u64,
+        5u64 -> 0u64,
+        6u64 -> 4u64,
+        7u64 -> 13u64,
+        8u64 -> 1u64,
+        9u64 -> 11u64,
+        10u64 -> 12u64,
+        11u64 -> 5u64,
+        12u64 -> 9u64,
+        13u64 -> 14u64,
+        14u64 -> 15u64,
+        15u64 -> 8u64,
+        _ -> 0u64
+    }
+}
+
+public machine rotr32(
+    word: u32,
+    rotation: u32
+) -> u32
+    requires rotation == 16u32 || rotation == 12u32 || rotation == 8u32 || rotation == 7u32
+    reaches none {
+    transition rotation {
+        16u32 -> (word >> 16u32) | ((word & 65535u32) << 16u32),
+        12u32 -> (word >> 12u32) | ((word & 4095u32) << 20u32),
+        8u32 -> (word >> 8u32) | ((word & 255u32) << 24u32),
+        _ -> (word >> 7u32) | ((word & 127u32) << 25u32)
+    }
+}
+
+machine wrap_add32(
+    left: u32,
+    right: u32
+) -> u32
+    reaches none {
+    let wrapped_left: u32 in |num_policy|::Wrapping = left as + |num_policy|::Wrapping;
+    let wrapped_right: u32 in |num_policy|::Wrapping = right as + |num_policy|::Wrapping;
+    let wrapped_sum: u32 in |num_policy|::Wrapping = wrapped_left + wrapped_right;
+    wrapped_sum as - |num_policy|::Wrapping
+}
+
+machine g_quarter_round(
+    hash_state: @mutable [u32; 16],
+    slot_a: u64,
+    slot_b: u64,
+    slot_c: u64,
+    slot_d: u64,
+    message_x: u32,
+    message_y: u32
+)
+    requires slot_a < 16u64
+    requires slot_b < 16u64
+    requires slot_c < 16u64
+    requires slot_d < 16u64
+    reaches none {
+    hash_state[slot_a] = wrap_add32(wrap_add32(hash_state[slot_a], hash_state[slot_b]), message_x);
+    hash_state[slot_d] = rotr32(hash_state[slot_d] ^ hash_state[slot_a], 16u32);
+    hash_state[slot_c] = wrap_add32(hash_state[slot_c], hash_state[slot_d]);
+    hash_state[slot_b] = rotr32(hash_state[slot_b] ^ hash_state[slot_c], 12u32);
+    hash_state[slot_a] = wrap_add32(wrap_add32(hash_state[slot_a], hash_state[slot_b]), message_y);
+    hash_state[slot_d] = rotr32(hash_state[slot_d] ^ hash_state[slot_a], 8u32);
+    hash_state[slot_c] = wrap_add32(hash_state[slot_c], hash_state[slot_d]);
+    hash_state[slot_b] = rotr32(hash_state[slot_b] ^ hash_state[slot_c], 7u32);
+}
+
+machine blake3_compress(
+    chaining: @[u32; 8],
+    block_words: @[u32; 16],
+    chunk_counter: u64,
+    block_bytes: u32,
+    flags: u32,
+    words_out: @mutable [u32; 8]
+)
+    reaches none {
+    mutable hash_state: [u32; 16];
+    init_chaining(@mutable hash_state, chaining, 0u64);
+    hash_state[8] = blake3_iv(0u64);
+    hash_state[9] = blake3_iv(1u64);
+    hash_state[10] = blake3_iv(2u64);
+    hash_state[11] = blake3_iv(3u64);
+    hash_state[12] = (chunk_counter & 4294967295u64) as u32;
+    hash_state[13] = ((chunk_counter >> 32u64) & 4294967295u64) as u32;
+    hash_state[14] = block_bytes;
+    hash_state[15] = flags;
+
+    mutable message: [u32; 16];
+    copy_block_words(@mutable message, block_words, 0u64);
+    run_rounds(@mutable hash_state, @mutable message, 0u64);
+    finalize_words(@hash_state, words_out, 0u64);
+
+    machine init_chaining(
+        hash_state: @mutable [u32; 16],
+        chaining: @[u32; 8],
+        word_index: u64
+    )
+        requires word_index <= 8u64
+        terminates by 8u64 - word_index
+        reaches none {
+        transition word_index < 8u64 {
+            true -> {
+                hash_state[word_index] = chaining[word_index];
+                init_chaining(hash_state, chaining, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_block_words(
+        destination: @mutable [u32; 16],
+        source: @[u32; 16],
+        word_index: u64
+    )
+        requires word_index <= 16u64
+        terminates by 16u64 - word_index
+        reaches none {
+        transition word_index < 16u64 {
+            true -> {
+                destination[word_index] = source[word_index];
+                copy_block_words(destination, source, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine permute_message(
+        message: @mutable [u32; 16]
+    )
+        reaches none {
+        mutable scratch: [u32; 16];
+        apply_perm(@mutable scratch, @($message), 0u64);
+        copy_block_words(message, @scratch, 0u64);
+
+        machine apply_perm(
+            scratch: @mutable [u32; 16],
+            current_message: @[u32; 16],
+            word_index: u64
+        )
+            requires word_index <= 16u64
+            terminates by 16u64 - word_index
+            reaches none {
+            transition word_index < 16u64 {
+                true -> {
+                    let mapped_index: u64 = blake3_perm(word_index);
+                    transition mapped_index < 16u64 {
+                        true -> {
+                            scratch[word_index] = current_message[mapped_index];
+                            apply_perm(scratch, current_message, word_index + 1u64)
+                        },
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine run_rounds(
+        hash_state: @mutable [u32; 16],
+        message: @mutable [u32; 16],
+        round_index: u64
+    )
+        requires round_index <= 7u64
+        terminates by 7u64 - round_index
+        reaches none {
+        transition round_index < 7u64 {
+            false -> {},
+            true -> {
+                g_quarter_round(hash_state, 0u64, 4u64, 8u64, 12u64, message[0], message[1]);
+                g_quarter_round(hash_state, 1u64, 5u64, 9u64, 13u64, message[2], message[3]);
+                g_quarter_round(hash_state, 2u64, 6u64, 10u64, 14u64, message[4], message[5]);
+                g_quarter_round(hash_state, 3u64, 7u64, 11u64, 15u64, message[6], message[7]);
+                g_quarter_round(hash_state, 0u64, 5u64, 10u64, 15u64, message[8], message[9]);
+                g_quarter_round(hash_state, 1u64, 6u64, 11u64, 12u64, message[10], message[11]);
+                g_quarter_round(hash_state, 2u64, 7u64, 8u64, 13u64, message[12], message[13]);
+                g_quarter_round(hash_state, 3u64, 4u64, 9u64, 14u64, message[14], message[15]);
+                transition round_index < 6u64 {
+                    true -> {
+                        permute_message(message);
+                        run_rounds(hash_state, message, round_index + 1u64)
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine finalize_words(
+        hash_state: @[u32; 16],
+        words_out: @mutable [u32; 8],
+        word_index: u64
+    )
+        requires word_index <= 8u64
+        terminates by 8u64 - word_index
+        reaches none {
+        transition word_index < 8u64 {
+            true -> {
+                words_out[word_index] = hash_state[word_index] ^ hash_state[word_index + 8u64];
+                finalize_words(hash_state, words_out, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine compress_parent(
+    left_cv: @[u32; 8],
+    right_cv: @[u32; 8],
+    flags: u32,
+    words_out: @mutable [u32; 8]
+)
+    reaches none {
+    mutable block_words: [u32; 16];
+    mutable iv_words: [u32; 8];
+    load_pair(@mutable block_words, @mutable iv_words, left_cv, right_cv, 0u64);
+    blake3_compress(@iv_words, @block_words, 0u64, 64u32, flags, words_out);
+
+    machine load_pair(
+        block_words: @mutable [u32; 16],
+        iv_words: @mutable [u32; 8],
+        left_cv: @[u32; 8],
+        right_cv: @[u32; 8],
+        word_index: u64
+    )
+        requires word_index <= 8u64
+        terminates by 8u64 - word_index
+        reaches none {
+        transition word_index < 8u64 {
+            true -> {
+                block_words[word_index] = left_cv[word_index];
+                block_words[word_index + 8u64] = right_cv[word_index];
+                iv_words[word_index] = blake3_iv(word_index);
+                load_pair(block_words, iv_words, left_cv, right_cv, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine load_padded_block_words(
+    input: @[u8],
+    block_start: u64,
+    block_bytes: u64,
+    words_out: @mutable [u32; 16]
+)
+    requires block_bytes <= 64u64
+    requires block_start <= input.length
+    requires block_bytes <= input.length - block_start
+    reaches none {
+    mutable padded: [u8; 64];
+    zero_bytes(@mutable padded, 0u64);
+    copy_bytes(@mutable padded, input, block_start, block_bytes, 0u64);
+    unpack_words(@padded, words_out, 0u64);
+
+    machine zero_bytes(
+        destination: @mutable [u8; 64],
+        byte_index: u64
+    )
+        requires byte_index <= 64u64
+        terminates by 64u64 - byte_index
+        reaches none {
+        transition byte_index < 64u64 {
+            true -> {
+                destination[byte_index] = 0u8;
+                zero_bytes(destination, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine copy_bytes(
+        destination: @mutable [u8; 64],
+        source: @[u8],
+        start_offset: u64,
+        count: u64,
+        byte_index: u64
+    )
+        requires count <= 64u64
+        requires start_offset <= source.length
+        requires count <= source.length - start_offset
+        requires byte_index <= count
+        terminates by count - byte_index
+        reaches none {
+        transition byte_index < count {
+            true -> {
+                destination[byte_index] = source[start_offset + byte_index];
+                copy_bytes(destination, source, start_offset, count, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine unpack_words(
+        padded: @[u8; 64],
+        words_out: @mutable [u32; 16],
+        word_index: u64
+    )
+        requires word_index <= 16u64
+        terminates by 16u64 - word_index
+        reaches none {
+        transition word_index < 16u64 {
+            true -> {
+                let base_byte: u64 = word_index * 4u64;
+                let byte_0: u32 = padded[base_byte] as u32;
+                let byte_1: u32 = (padded[base_byte + 1u64] as u32) << 8u32;
+                let byte_2: u32 = (padded[base_byte + 2u64] as u32) << 16u32;
+                let byte_3: u32 = (padded[base_byte + 3u64] as u32) << 24u32;
+                words_out[word_index] = byte_0 | byte_1 | byte_2 | byte_3;
+                unpack_words(padded, words_out, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine pack_root_digest(
+    words: @[u32; 8],
+    digest_out: @mutable [u8; 32]
+)
+    reaches none {
+    step(words, digest_out, 0u64)
+
+    machine step(
+        words: @[u32; 8],
+        digest_out: @mutable [u8; 32],
+        word_index: u64
+    )
+        requires word_index <= 8u64
+        terminates by 8u64 - word_index
+        reaches none {
+        transition word_index < 8u64 {
+            true -> {
+                let word_value: u32 = words[word_index];
+                let base_byte: u64 = word_index * 4u64;
+                digest_out[base_byte] = (word_value & 255u32) as u8;
+                digest_out[base_byte + 1u64] = ((word_value >> 8u32) & 255u32) as u8;
+                digest_out[base_byte + 2u64] = ((word_value >> 16u32) & 255u32) as u8;
+                digest_out[base_byte + 3u64] = ((word_value >> 24u32) & 255u32) as u8;
+                step(words, digest_out, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine init_iv_array(
+    chaining: @mutable [u32; 8]
+)
+    reaches none {
+    chaining[0] = blake3_iv(0u64);
+    chaining[1] = blake3_iv(1u64);
+    chaining[2] = blake3_iv(2u64);
+    chaining[3] = blake3_iv(3u64);
+    chaining[4] = blake3_iv(4u64);
+    chaining[5] = blake3_iv(5u64);
+    chaining[6] = blake3_iv(6u64);
+    chaining[7] = blake3_iv(7u64);
+}
+
+machine copy_cv_row(
+    destination: @mutable [u32; 8],
+    source: @[u32; 8]
+)
+    reaches none {
+    step(destination, source, 0u64)
+
+    machine step(
+        destination: @mutable [u32; 8],
+        source: @[u32; 8],
+        word_index: u64
+    )
+        requires word_index <= 8u64
+        terminates by 8u64 - word_index
+        reaches none {
+        transition word_index < 8u64 {
+            true -> {
+                destination[word_index] = source[word_index];
+                step(destination, source, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine copy_cv_from_stack(
+    destination: @mutable [u32; 8],
+    stack: @[[u32; 8]; 64],
+    slot_index: u64
+)
+    requires slot_index < 64u64
+    reaches none {
+    step(destination, stack, slot_index, 0u64)
+
+    machine step(
+        destination: @mutable [u32; 8],
+        stack: @[[u32; 8]; 64],
+        slot_index: u64,
+        word_index: u64
+    )
+        requires slot_index < 64u64
+        requires word_index <= 8u64
+        terminates by 8u64 - word_index
+        reaches none {
+        transition word_index < 8u64 {
+            true -> {
+                destination[word_index] = stack[slot_index][word_index];
+                step(destination, stack, slot_index, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine store_cv_in_stack(
+    stack: @mutable [[u32; 8]; 64],
+    slot_index: u64,
+    source: @[u32; 8]
+)
+    requires slot_index < 64u64
+    reaches none {
+    step(stack, slot_index, source, 0u64)
+
+    machine step(
+        stack: @mutable [[u32; 8]; 64],
+        slot_index: u64,
+        source: @[u32; 8],
+        word_index: u64
+    )
+        requires slot_index < 64u64
+        requires word_index <= 8u64
+        terminates by 8u64 - word_index
+        reaches none {
+        transition word_index < 8u64 {
+            true -> {
+                stack[slot_index][word_index] = source[word_index];
+                step(stack, slot_index, source, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine compute_blake3_256(
+    input: @[u8],
+    digest_out: @mutable [u8; 32]
+)
+    terminates?
+    reaches none {
+    mutable merkle_stack: [[u32; 8]; 64];
+    mutable stack_depth: u64 = 0u64;
+    mutable chunk_counter: u64 = 0u64;
+    mutable cursor: u64 = 0u64;
+    let total_bytes: u64 = input.length;
+
+    transition total_bytes == 0u64 {
+        true -> {
+            mutable chaining: [u32; 8];
+            init_iv_array(@mutable chaining);
+            mutable zero_words: [u32; 16];
+            zero_word_array(@mutable zero_words, 0u64);
+            mutable root_words: [u32; 8];
+            blake3_compress(@chaining, @zero_words, 0u64, 0u32, 11u32, @mutable root_words);
+            pack_root_digest(@root_words, digest_out);
+        },
+        false -> chunk_loop(input, total_bytes, @mutable merkle_stack, @mutable stack_depth, @mutable chunk_counter, cursor, digest_out)
+    }
+
+    machine zero_word_array(
+        words_out: @mutable [u32; 16],
+        word_index: u64
+    )
+        requires word_index <= 16u64
+        terminates by 16u64 - word_index
+        reaches none {
+        transition word_index < 16u64 {
+            true -> {
+                words_out[word_index] = 0u32;
+                zero_word_array(words_out, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine chunk_loop(
+        input: @[u8],
+        total_bytes: u64,
+        merkle_stack: @mutable [[u32; 8]; 64],
+        stack_depth: @mutable u64,
+        chunk_counter: @mutable u64,
+        cursor: u64,
+        digest_out: @mutable [u8; 32]
+    )
+        requires total_bytes == input.length
+        requires cursor < total_bytes
+        terminates?
+        reaches none {
+        let remaining: u64 = total_bytes - cursor;
+        let chunk_length: u64 = match remaining <= 1024u64 {
+            true -> remaining,
+            false -> 1024u64
+        };
+        let chunk_end: u64 = cursor + chunk_length;
+        let is_last: bool = chunk_end == total_bytes;
+        mutable chaining: [u32; 8];
+        init_iv_array(@mutable chaining);
+        let root_direct: bool = is_last && $stack_depth == 0u64;
+        compress_chunk_blocks(input, cursor, chunk_end, @mutable chaining, $chunk_counter, root_direct);
+        transition is_last {
+            true -> {
+                transition root_direct {
+                    true -> {
+                        pack_root_digest(@chaining, digest_out);
+                    },
+                    false -> {
+                        finish_parent_chain(merkle_stack, stack_depth, @mutable chaining, digest_out);
+                    }
+                }
+            },
+            false -> {
+                $chunk_counter = $chunk_counter +| 1u64;
+                merge_trailing_zeros(merkle_stack, stack_depth, @mutable chaining, $chunk_counter);
+                let current_depth: u64 = $stack_depth;
+                transition current_depth < 64u64 && chunk_end < total_bytes {
+                    true -> {
+                        store_cv_in_stack(merkle_stack, current_depth, @chaining);
+                        $stack_depth = current_depth + 1u64;
+                        chunk_loop(input, total_bytes, merkle_stack, stack_depth, chunk_counter, chunk_end, digest_out)
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine compress_chunk_blocks(
+        input: @[u8],
+        block_start: u64,
+        chunk_end: u64,
+        chaining: @mutable [u32; 8],
+        chunk_counter: u64,
+        root_direct: bool
+    )
+        requires block_start < chunk_end
+        requires chunk_end <= input.length
+        reaches none {
+        step(input, block_start, block_start, chunk_end, chaining, chunk_counter, root_direct)
+
+        machine step(
+            input: @[u8],
+            chunk_origin: u64,
+            block_cursor: u64,
+            chunk_end: u64,
+            chaining: @mutable [u32; 8],
+            chunk_counter: u64,
+            root_direct: bool
+        )
+            requires block_cursor < chunk_end
+            requires chunk_end <= input.length
+            terminates by chunk_end - block_cursor
+            reaches none {
+            let remaining: u64 = chunk_end - block_cursor;
+            let block_bytes: u64 = match remaining <= 64u64 {
+                true -> remaining,
+                false -> 64u64
+            };
+            let next_cursor: u64 = block_cursor + block_bytes;
+            let is_first_block: bool = block_cursor == chunk_origin;
+            let is_last_block: bool = next_cursor == chunk_end;
+            let flag_start: u32 = match is_first_block {
+                true -> 1u32,
+                false -> 0u32
+            };
+            let flag_end: u32 = match is_last_block {
+                true -> 2u32,
+                false -> 0u32
+            };
+            let flag_root: u32 = match is_last_block && root_direct {
+                true -> 8u32,
+                false -> 0u32
+            };
+            let block_flags: u32 = flag_start | flag_end | flag_root;
+            mutable block_words: [u32; 16];
+            transition block_bytes <= 64u64 && block_bytes <= input.length - block_cursor {
+                true -> {
+                    load_padded_block_words(input, block_cursor, block_bytes, @mutable block_words);
+                    mutable next_chaining: [u32; 8];
+                    blake3_compress(@($chaining), @block_words, chunk_counter, block_bytes as u32, block_flags, @mutable next_chaining);
+                    copy_cv_row(chaining, @next_chaining);
+                    transition next_cursor < chunk_end {
+                        true -> step(input, chunk_origin, next_cursor, chunk_end, chaining, chunk_counter, root_direct),
+                        false -> {}
+                    }
+                },
+                false -> {}
+            }
+        }
+    }
+
+    machine merge_trailing_zeros(
+        merkle_stack: @mutable [[u32; 8]; 64],
+        stack_depth: @mutable u64,
+        right_cv: @mutable [u32; 8],
+        counter_value: u64
+    )
+        terminates?
+        reaches none {
+        transition (counter_value & 1u64) == 0u64 && $stack_depth > 0u64 {
+            false -> {},
+            true -> {
+                let top_index: u64 = $stack_depth - 1u64;
+                $stack_depth = top_index;
+                transition top_index < 64u64 {
+                    true -> {
+                        mutable left_cv: [u32; 8];
+                        copy_cv_from_stack(@mutable left_cv, @($merkle_stack), top_index);
+                        mutable parent_cv: [u32; 8];
+                        compress_parent(@left_cv, @($right_cv), 4u32, @mutable parent_cv);
+                        copy_cv_row(right_cv, @parent_cv);
+                        merge_trailing_zeros(merkle_stack, stack_depth, right_cv, counter_value >> 1u64)
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+
+    machine finish_parent_chain(
+        merkle_stack: @[[u32; 8]; 64],
+        stack_depth: @mutable u64,
+        right_cv: @mutable [u32; 8],
+        digest_out: @mutable [u8; 32]
+    )
+        terminates?
+        reaches none {
+        let current_depth: u64 = $stack_depth;
+        transition current_depth == 0u64 {
+            true -> {
+                pack_root_digest(@($right_cv), digest_out);
+            },
+            false -> {
+                let top_index: u64 = current_depth - 1u64;
+                $stack_depth = top_index;
+                transition top_index < 64u64 {
+                    true -> {
+                        mutable left_cv: [u32; 8];
+                        copy_cv_from_stack(@mutable left_cv, merkle_stack, top_index);
+                        let is_root_merge: bool = top_index == 0u64;
+                        let merge_flags: u32 = match is_root_merge {
+                            true -> 12u32,
+                            false -> 4u32
+                        };
+                        mutable parent_cv: [u32; 8];
+                        compress_parent(@left_cv, @($right_cv), merge_flags, @mutable parent_cv);
+                        copy_cv_row(right_cv, @parent_cv);
+                        transition is_root_merge {
+                            true -> {
+                                pack_root_digest(@($right_cv), digest_out);
+                            },
+                            false -> finish_parent_chain(merkle_stack, stack_depth, right_cv, digest_out)
+                        }
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+}

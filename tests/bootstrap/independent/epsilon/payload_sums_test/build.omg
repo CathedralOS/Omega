@@ -1,0 +1,8 @@
+use tests.omg as unit_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "payload_sums_test_pkg" };
+    _ = builder.tests.group::<|unit_tests|::PayloadSumsUnitTests::run>();
+}

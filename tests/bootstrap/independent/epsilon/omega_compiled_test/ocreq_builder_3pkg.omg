@@ -1,0 +1,1013 @@
+// Three-package OCREQ V1 subject builders for `epsilon_omega_compiled_test`.
+//
+// Supports `local-build-scope-split`/`swapped`, `_ocreq_service_cases`, and
+// `build-demand-indirect` cases from `tests/bootstrap/conformance/vectors.py`.
+
+use control_runner.omg as runner_mod;
+use ocreq_builder.omg as builder_mod;
+use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+use {epsilon_bootstrap_common}/ocreq.omg as ocreq_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine sort_three_slots(
+    key0: @[u8; 32],
+    key1: @[u8; 32],
+    key2: @[u8; 32],
+    sorted_orig_out: @mutable [u32; 3],
+    orig_to_sorted_out: @mutable [u32; 3]
+)
+    reaches none {
+    let k0_le_k1: bool = |ocreq_mod|::compare_digest_32(@key0[..], @key1[..]) <= 0i32;
+    let k0_le_k2: bool = |ocreq_mod|::compare_digest_32(@key0[..], @key2[..]) <= 0i32;
+    let k1_le_k2: bool = |ocreq_mod|::compare_digest_32(@key1[..], @key2[..]) <= 0i32;
+    match k0_le_k1 {
+        true ->
+            match k1_le_k2 {
+                true -> set_order(sorted_orig_out, orig_to_sorted_out, 0u32, 1u32, 2u32),
+                false ->
+                    match k0_le_k2 {
+                        true -> set_order(sorted_orig_out, orig_to_sorted_out, 0u32, 2u32, 1u32),
+                        false -> set_order(sorted_orig_out, orig_to_sorted_out, 2u32, 0u32, 1u32)
+                    }
+            },
+        false ->
+            match k0_le_k2 {
+                true -> set_order(sorted_orig_out, orig_to_sorted_out, 1u32, 0u32, 2u32),
+                false ->
+                    match k1_le_k2 {
+                        true -> set_order(sorted_orig_out, orig_to_sorted_out, 1u32, 2u32, 0u32),
+                        false -> set_order(sorted_orig_out, orig_to_sorted_out, 2u32, 1u32, 0u32)
+                    }
+            }
+    }
+
+    machine set_order(
+        sorted_orig: @mutable [u32; 3],
+        orig_to_sorted: @mutable [u32; 3],
+        first_orig: u32,
+        second_orig: u32,
+        third_orig: u32
+    )
+        requires first_orig < 3u32
+        requires second_orig < 3u32
+        requires third_orig < 3u32
+        reaches none {
+        sorted_orig[0] = first_orig;
+        sorted_orig[1] = second_orig;
+        sorted_orig[2] = third_orig;
+        orig_to_sorted[first_orig as u64] = 0u32;
+        orig_to_sorted[second_orig as u64] = 1u32;
+        orig_to_sorted[third_orig as u64] = 2u32;
+    }
+}
+
+public machine eval_three_named_sorted(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    label: @[u8],
+    workspace: @[u8; 32],
+    name0: @[u8],
+    member0: @[u8],
+    role0: u32,
+    snap_count0: u32,
+    snaps0: @[u8],
+    name1: @[u8],
+    member1: @[u8],
+    role1: u32,
+    snap_count1: u32,
+    snaps1: @[u8],
+    name2: @[u8],
+    member2: @[u8],
+    role2: u32,
+    snap_count2: u32,
+    snaps2: @[u8],
+    edge_count: u32,
+    e0_req: u32,
+    e0_scope: u32,
+    e0_alias: @[u8],
+    e0_tgt: u32,
+    e1_req: u32,
+    e1_scope: u32,
+    e1_alias: @[u8],
+    e1_tgt: u32,
+    e2_req: u32,
+    e2_scope: u32,
+    e2_alias: @[u8],
+    e2_tgt: u32,
+    sort_edges_flag: bool,
+    has_expected_exit: bool,
+    expected_guest_exit: u32,
+    host_kind: u8,
+    reports_json: |bytes_mod|::ByteBuffer,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    requires e0_req < 3u32 && e0_tgt < 3u32
+    requires e1_req < 3u32 && e1_tgt < 3u32
+    requires e2_req < 3u32 && e2_tgt < 3u32
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match |bytes_mod|::buffer_open(128u64) {
+        |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+        |bytes_mod|::BufferOpenOutcome::Ok { buffer as l0_init } ->
+            match |builder_mod|::build_ws_lineage(workspace, member0, move l0_init) {
+                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |bytes_mod|::buffer_close(move kept);
+                    |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                },
+                |bytes_mod|::BufferGrowOutcome::Ok { buffer as lin0 } ->
+                    match |bytes_mod|::buffer_open(128u64) {
+                        |bytes_mod|::BufferOpenOutcome::Failed -> {
+                            |bytes_mod|::buffer_close(move lin0);
+                            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                        },
+                        |bytes_mod|::BufferOpenOutcome::Ok { buffer as l1_init } ->
+                            match |builder_mod|::build_ws_lineage(workspace, member1, move l1_init) {
+                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |bytes_mod|::buffer_close(move kept);
+                                    |bytes_mod|::buffer_close(move lin0);
+                                    |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                },
+                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as lin1 } ->
+                                    match |bytes_mod|::buffer_open(128u64) {
+                                        |bytes_mod|::BufferOpenOutcome::Failed -> {
+                                            |bytes_mod|::buffer_close(move lin1);
+                                            |bytes_mod|::buffer_close(move lin0);
+                                            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                        },
+                                        |bytes_mod|::BufferOpenOutcome::Ok { buffer as l2_init } ->
+                                            match |builder_mod|::build_ws_lineage(workspace, member2, move l2_init) {
+                                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                    |bytes_mod|::buffer_close(move kept);
+                                                    |bytes_mod|::buffer_close(move lin1);
+                                                    |bytes_mod|::buffer_close(move lin0);
+                                                    |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                                },
+                                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as lin2 } -> {
+                                                    let outcome: |runner_mod|::ControlEvalOutcome = blocks? sort_and_eval_three(
+                                                        repo_root,
+                                                        work_dir,
+                                                        omega_exe,
+                                                        label,
+                                                        name0,
+                                                        member0,
+                                                        role0,
+                                                        snap_count0,
+                                                        snaps0,
+                                                        name1,
+                                                        member1,
+                                                        role1,
+                                                        snap_count1,
+                                                        snaps1,
+                                                        name2,
+                                                        member2,
+                                                        role2,
+                                                        snap_count2,
+                                                        snaps2,
+                                                        @lin0,
+                                                        @lin1,
+                                                        @lin2,
+                                                        edge_count,
+                                                        e0_req,
+                                                        e0_scope,
+                                                        e0_alias,
+                                                        e0_tgt,
+                                                        e1_req,
+                                                        e1_scope,
+                                                        e1_alias,
+                                                        e1_tgt,
+                                                        e2_req,
+                                                        e2_scope,
+                                                        e2_alias,
+                                                        e2_tgt,
+                                                        sort_edges_flag,
+                                                        has_expected_exit,
+                                                        expected_guest_exit,
+                                                        host_kind,
+                                                        move reports_json,
+                                                        case_counter
+                                                    );
+                                                    |bytes_mod|::buffer_close(move lin2);
+                                                    |bytes_mod|::buffer_close(move lin1);
+                                                    |bytes_mod|::buffer_close(move lin0);
+                                                    outcome
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine sort_and_eval_three(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        omega_exe: @[u8],
+        label: @[u8],
+        name0: @[u8],
+        member0: @[u8],
+        role0: u32,
+        snap_count0: u32,
+        snaps0: @[u8],
+        name1: @[u8],
+        member1: @[u8],
+        role1: u32,
+        snap_count1: u32,
+        snaps1: @[u8],
+        name2: @[u8],
+        member2: @[u8],
+        role2: u32,
+        snap_count2: u32,
+        snaps2: @[u8],
+        lin0_buf: @|bytes_mod|::ByteBuffer,
+        lin1_buf: @|bytes_mod|::ByteBuffer,
+        lin2_buf: @|bytes_mod|::ByteBuffer,
+        edge_count: u32,
+        e0_req: u32,
+        e0_scope: u32,
+        e0_alias: @[u8],
+        e0_tgt: u32,
+        e1_req: u32,
+        e1_scope: u32,
+        e1_alias: @[u8],
+        e1_tgt: u32,
+        e2_req: u32,
+        e2_scope: u32,
+        e2_alias: @[u8],
+        e2_tgt: u32,
+        sort_edges_flag: bool,
+        has_expected_exit: bool,
+        expected_guest_exit: u32,
+        host_kind: u8,
+        reports_json: |bytes_mod|::ByteBuffer,
+        case_counter: @mutable u64
+    ) -> |runner_mod|::ControlEvalOutcome
+        requires e0_req < 3u32 && e0_tgt < 3u32
+        requires e1_req < 3u32 && e1_tgt < 3u32
+        requires e2_req < 3u32 && e2_tgt < 3u32
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let r0: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@lin0_buf.run);
+        let r1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@lin1_buf.run);
+        let r2: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@lin2_buf.run);
+        let lin0: @[u8] = @r0[0..|bytes_mod|::min_u64(lin0_buf.length, r0.length)];
+        let lin1: @[u8] = @r1[0..|bytes_mod|::min_u64(lin1_buf.length, r1.length)];
+        let lin2: @[u8] = @r2[0..|bytes_mod|::min_u64(lin2_buf.length, r2.length)];
+        mutable key0: [u8; 32];
+        mutable key1: [u8; 32];
+        mutable key2: [u8; 32];
+        transition |ocreq_mod|::blake3_package_key(name0, lin0, @mutable key0) {
+            false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+            true ->
+                match |ocreq_mod|::blake3_package_key(name1, lin1, @mutable key1) {
+                    false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+                    true ->
+                        match |ocreq_mod|::blake3_package_key(name2, lin2, @mutable key2) {
+                            false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+                            true -> {
+                                mutable sorted_orig: [u32; 3] = [0u32, 1u32, 2u32];
+                                mutable orig_to_sorted: [u32; 3] = [0u32, 1u32, 2u32];
+                                sort_three_slots(@key0, @key1, @key2, @mutable sorted_orig, @mutable orig_to_sorted);
+                                match |bytes_mod|::buffer_open(snaps0.length +| snaps1.length +| snaps2.length +| 1024u64) {
+                                    |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+                                    |bytes_mod|::BufferOpenOutcome::Ok { buffer as sub_init } ->
+                                        match build_three_subject(
+                                                @sorted_orig,
+                                                @orig_to_sorted,
+                                                name0,
+                                                lin0,
+                                                member0,
+                                                role0,
+                                                snap_count0,
+                                                snaps0,
+                                                name1,
+                                                lin1,
+                                                member1,
+                                                role1,
+                                                snap_count1,
+                                                snaps1,
+                                                name2,
+                                                lin2,
+                                                member2,
+                                                role2,
+                                                snap_count2,
+                                                snaps2,
+                                                edge_count,
+                                                e0_req,
+                                                e0_scope,
+                                                e0_alias,
+                                                e0_tgt,
+                                                e1_req,
+                                                e1_scope,
+                                                e1_alias,
+                                                e1_tgt,
+                                                e2_req,
+                                                e2_scope,
+                                                e2_alias,
+                                                e2_tgt,
+                                                sort_edges_flag,
+                                                move sub_init
+                                            ) {
+                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                |bytes_mod|::buffer_close(move kept);
+                                                |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                            },
+                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
+                                                let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sub_buf.run);
+                                                let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::build_subject_and_eval(
+                                                    repo_root,
+                                                    work_dir,
+                                                    omega_exe,
+                                                    label,
+                                                    @s_raw[0..|bytes_mod|::min_u64(sub_buf.length, s_raw.length)],
+                                                    has_expected_exit,
+                                                    expected_guest_exit,
+                                                    host_kind,
+                                                    move reports_json,
+                                                    case_counter
+                                                );
+                                                |bytes_mod|::buffer_close(move sub_buf);
+                                                outcome
+                                            }
+                                        }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine push_slot_row(
+        buffer: |bytes_mod|::ByteBuffer,
+        slot: u32,
+        name0: @[u8],
+        lin0: @[u8],
+        member0: @[u8],
+        role0: u32,
+        sc0: u32,
+        snaps0: @[u8],
+        name1: @[u8],
+        lin1: @[u8],
+        member1: @[u8],
+        role1: u32,
+        sc1: u32,
+        snaps1: @[u8],
+        name2: @[u8],
+        lin2: @[u8],
+        member2: @[u8],
+        role2: u32,
+        sc2: u32,
+        snaps2: @[u8]
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition slot {
+            0u32 -> |builder_mod|::append_named_pkg_row(move buffer, 1u32, name0, lin0, member0, role0, sc0, snaps0),
+            1u32 -> |builder_mod|::append_named_pkg_row(move buffer, 1u32, name1, lin1, member1, role1, sc1, snaps1),
+            _ -> |builder_mod|::append_named_pkg_row(move buffer, 1u32, name2, lin2, member2, role2, sc2, snaps2)
+        }
+    }
+
+    machine edge_before(
+        req_a: u32,
+        scope_a: u32,
+        alias_a: @[u8],
+        tgt_a: u32,
+        req_b: u32,
+        scope_b: u32,
+        alias_b: @[u8],
+        tgt_b: u32
+    ) -> bool
+        reaches none {
+        transition req_a != req_b {
+            true -> req_a < req_b,
+            false ->
+                match scope_a != scope_b {
+                    true -> scope_a < scope_b,
+                    false -> {
+                        let cmp: i32 = compare_bytes(alias_a, alias_b, 0u64);
+                        match cmp != 0i32 {
+                            true -> cmp < 0i32,
+                            false -> tgt_a < tgt_b
+                        }
+                    }
+                }
+        }
+
+        machine compare_bytes(
+            left: @[u8],
+            right: @[u8],
+            index: u64
+        ) -> i32
+            requires index <= left.length && index <= right.length
+            terminates by left.length - index
+            reaches none {
+            transition index >= left.length || index >= right.length {
+                true ->
+                    match left.length == right.length {
+                        true -> 0i32,
+                        false ->
+                            match left.length < right.length {
+                                true -> -1i32,
+                                false -> 1i32
+                            }
+                    },
+                false ->
+                    match left[index] == right[index] {
+                        true -> compare_bytes(left, right, index + 1u64),
+                        false ->
+                            match left[index] < right[index] {
+                                true -> -1i32,
+                                false -> 1i32
+                            }
+                    }
+            }
+        }
+    }
+
+    machine build_three_subject(
+        sorted_orig: @[u32; 3],
+        orig_to_sorted: @[u32; 3],
+        name0: @[u8],
+        lin0: @[u8],
+        member0: @[u8],
+        role0: u32,
+        sc0: u32,
+        snaps0: @[u8],
+        name1: @[u8],
+        lin1: @[u8],
+        member1: @[u8],
+        role1: u32,
+        sc1: u32,
+        snaps1: @[u8],
+        name2: @[u8],
+        lin2: @[u8],
+        member2: @[u8],
+        role2: u32,
+        sc2: u32,
+        snaps2: @[u8],
+        edge_count: u32,
+        e0_req: u32,
+        e0_scope: u32,
+        e0_alias: @[u8],
+        e0_tgt: u32,
+        e1_req: u32,
+        e1_scope: u32,
+        e1_alias: @[u8],
+        e1_tgt: u32,
+        e2_req: u32,
+        e2_scope: u32,
+        e2_alias: @[u8],
+        e2_tgt: u32,
+        sort_edges_flag: bool,
+        sub_init: |bytes_mod|::ByteBuffer
+    ) -> |bytes_mod|::BufferGrowOutcome
+        requires e0_req < 3u32 && e0_tgt < 3u32
+        requires e1_req < 3u32 && e1_tgt < 3u32
+        requires e2_req < 3u32 && e2_tgt < 3u32
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |bytes_mod|::buffer_push_u32_le(move sub_init, 3u32) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as p0 } ->
+                match push_slot_row(
+                        move p0,
+                        sorted_orig[0],
+                        name0,
+                        lin0,
+                        member0,
+                        role0,
+                        sc0,
+                        snaps0,
+                        name1,
+                        lin1,
+                        member1,
+                        role1,
+                        sc1,
+                        snaps1,
+                        name2,
+                        lin2,
+                        member2,
+                        role2,
+                        sc2,
+                        snaps2
+                    ) {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as p1 } ->
+                        match push_slot_row(
+                                move p1,
+                                sorted_orig[1],
+                                name0,
+                                lin0,
+                                member0,
+                                role0,
+                                sc0,
+                                snaps0,
+                                name1,
+                                lin1,
+                                member1,
+                                role1,
+                                sc1,
+                                snaps1,
+                                name2,
+                                lin2,
+                                member2,
+                                role2,
+                                sc2,
+                                snaps2
+                            ) {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as p2 } ->
+                                match push_slot_row(
+                                        move p2,
+                                        sorted_orig[2],
+                                        name0,
+                                        lin0,
+                                        member0,
+                                        role0,
+                                        sc0,
+                                        snaps0,
+                                        name1,
+                                        lin1,
+                                        member1,
+                                        role1,
+                                        sc1,
+                                        snaps1,
+                                        name2,
+                                        lin2,
+                                        member2,
+                                        role2,
+                                        sc2,
+                                        snaps2
+                                    ) {
+                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as p3 } -> {
+                                        let m0r: u32 = orig_to_sorted[e0_req as u64];
+                                        let m0t: u32 = orig_to_sorted[e0_tgt as u64];
+                                        let m1r: u32 = orig_to_sorted[e1_req as u64];
+                                        let m1t: u32 = orig_to_sorted[e1_tgt as u64];
+                                        let m2r: u32 = orig_to_sorted[e2_req as u64];
+                                        let m2t: u32 = orig_to_sorted[e2_tgt as u64];
+                                        push_three_edges_and_root(
+                                            move p3,
+                                            orig_to_sorted[0],
+                                            edge_count,
+                                            m0r,
+                                            e0_scope,
+                                            e0_alias,
+                                            m0t,
+                                            m1r,
+                                            e1_scope,
+                                            e1_alias,
+                                            m1t,
+                                            m2r,
+                                            e2_scope,
+                                            e2_alias,
+                                            m2t,
+                                            sort_edges_flag
+                                        )
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine push_three_edges_and_root(
+        buffer: |bytes_mod|::ByteBuffer,
+        root_sorted: u32,
+        edge_count: u32,
+        m0r: u32,
+        e0_scope: u32,
+        e0_alias: @[u8],
+        m0t: u32,
+        m1r: u32,
+        e1_scope: u32,
+        e1_alias: @[u8],
+        m1t: u32,
+        m2r: u32,
+        e2_scope: u32,
+        e2_alias: @[u8],
+        m2t: u32,
+        sort_edges_flag: bool
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |bytes_mod|::buffer_push_u32_le(move buffer, edge_count) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as e_hdr } ->
+                match edge_count {
+                    2u32 -> {
+                        let first_is_zero: bool = !sort_edges_flag || edge_before(m0r, e0_scope, e0_alias, m0t, m1r, e1_scope, e1_alias, m1t);
+                        match first_is_zero {
+                            true -> push_two_edges_then_root(move e_hdr, root_sorted, m0r, e0_scope, e0_alias, m0t, m1r, e1_scope, e1_alias, m1t),
+                            false -> push_two_edges_then_root(move e_hdr, root_sorted, m1r, e1_scope, e1_alias, m1t, m0r, e0_scope, e0_alias, m0t)
+                        }
+                    },
+                    _ -> push_sorted_3_edges(move e_hdr, root_sorted, m0r, e0_scope, e0_alias, m0t, m1r, e1_scope, e1_alias, m1t, m2r, e2_scope, e2_alias, m2t)
+                }
+        }
+    }
+
+    machine push_two_edges_then_root(
+        buffer: |bytes_mod|::ByteBuffer,
+        root_sorted: u32,
+        ar: u32,
+        as_scope: u32,
+        aa: @[u8],
+        at: u32,
+        br: u32,
+        bs_scope: u32,
+        ba: @[u8],
+        bt: u32
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |builder_mod|::append_edge_record(move buffer, ar, as_scope, aa, at) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } ->
+                match |builder_mod|::append_edge_record(move s0, br, bs_scope, ba, bt) {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } -> push_root_role_2(move s1, root_sorted)
+                }
+        }
+    }
+
+    machine push_sorted_3_edges(
+        buffer: |bytes_mod|::ByteBuffer,
+        root_sorted: u32,
+        r0: u32,
+        s0: u32,
+        a0: @[u8],
+        t0: u32,
+        r1: u32,
+        s1: u32,
+        a1: @[u8],
+        t1: u32,
+        r2: u32,
+        s2: u32,
+        a2: @[u8],
+        t2: u32
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let e0_lt_e1: bool = edge_before(r0, s0, a0, t0, r1, s1, a1, t1);
+        let e0_lt_e2: bool = edge_before(r0, s0, a0, t0, r2, s2, a2, t2);
+        let e1_lt_e2: bool = edge_before(r1, s1, a1, t1, r2, s2, a2, t2);
+        match e0_lt_e1 {
+            true ->
+                match e1_lt_e2 {
+                    true -> push_ordered_3(move buffer, root_sorted, r0, s0, a0, t0, r1, s1, a1, t1, r2, s2, a2, t2),
+                    false ->
+                        match e0_lt_e2 {
+                            true -> push_ordered_3(move buffer, root_sorted, r0, s0, a0, t0, r2, s2, a2, t2, r1, s1, a1, t1),
+                            false -> push_ordered_3(move buffer, root_sorted, r2, s2, a2, t2, r0, s0, a0, t0, r1, s1, a1, t1)
+                        }
+                },
+            false ->
+                match e0_lt_e2 {
+                    true -> push_ordered_3(move buffer, root_sorted, r1, s1, a1, t1, r0, s0, a0, t0, r2, s2, a2, t2),
+                    false ->
+                        match e1_lt_e2 {
+                            true -> push_ordered_3(move buffer, root_sorted, r1, s1, a1, t1, r2, s2, a2, t2, r0, s0, a0, t0),
+                            false -> push_ordered_3(move buffer, root_sorted, r2, s2, a2, t2, r1, s1, a1, t1, r0, s0, a0, t0)
+                        }
+                }
+        }
+    }
+
+    machine push_ordered_3(
+        buffer: |bytes_mod|::ByteBuffer,
+        root_sorted: u32,
+        r0: u32,
+        s0: u32,
+        a0: @[u8],
+        t0: u32,
+        r1: u32,
+        s1: u32,
+        a1: @[u8],
+        t1: u32,
+        r2: u32,
+        s2: u32,
+        a2: @[u8],
+        t2: u32
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |builder_mod|::append_edge_record(move buffer, r0, s0, a0, t0) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as b0 } ->
+                match |builder_mod|::append_edge_record(move b0, r1, s1, a1, t1) {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                        match |builder_mod|::append_edge_record(move b1, r2, s2, a2, t2) {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as b2 } -> push_root_role_2(move b2, root_sorted)
+                        }
+                }
+        }
+    }
+
+    machine push_root_role_2(
+        buffer: |bytes_mod|::ByteBuffer,
+        root_sorted: u32
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |bytes_mod|::buffer_push_u32_le(move buffer, root_sorted) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as b0 } -> |bytes_mod|::buffer_push_u32_le(move b0, 2u32)
+        }
+    }
+}
+
+public machine eval_two_named_plus_anon(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    omega_exe: @[u8],
+    label: @[u8],
+    workspace: @[u8; 32],
+    io_snaps: @[u8],
+    pkg_snaps: @[u8],
+    main_source: @[u8],
+    include_main_io_edge: bool,
+    has_expected_exit: bool,
+    expected_guest_exit: u32,
+    host_kind: u8,
+    reports_json: |bytes_mod|::ByteBuffer,
+    case_counter: @mutable u64
+) -> |runner_mod|::ControlEvalOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match |bytes_mod|::buffer_open(128u64) {
+        |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+        |bytes_mod|::BufferOpenOutcome::Ok { buffer as io_init } ->
+            match |builder_mod|::build_ws_lineage(workspace, "src/io", move io_init) {
+                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |bytes_mod|::buffer_close(move kept);
+                    |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                },
+                |bytes_mod|::BufferGrowOutcome::Ok { buffer as io_lin } ->
+                    match |bytes_mod|::buffer_open(128u64) {
+                        |bytes_mod|::BufferOpenOutcome::Failed -> {
+                            |bytes_mod|::buffer_close(move io_lin);
+                            |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                        },
+                        |bytes_mod|::BufferOpenOutcome::Ok { buffer as pkg_init } ->
+                            match |builder_mod|::build_ws_lineage(workspace, "src/pkg", move pkg_init) {
+                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |bytes_mod|::buffer_close(move kept);
+                                    |bytes_mod|::buffer_close(move io_lin);
+                                    |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                },
+                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as pkg_lin } -> {
+                                    let outcome: |runner_mod|::ControlEvalOutcome = blocks? assemble_and_eval_indirect(
+                                        repo_root,
+                                        work_dir,
+                                        omega_exe,
+                                        label,
+                                        io_snaps,
+                                        pkg_snaps,
+                                        main_source,
+                                        include_main_io_edge,
+                                        @io_lin,
+                                        @pkg_lin,
+                                        has_expected_exit,
+                                        expected_guest_exit,
+                                        host_kind,
+                                        move reports_json,
+                                        case_counter
+                                    );
+                                    |bytes_mod|::buffer_close(move pkg_lin);
+                                    |bytes_mod|::buffer_close(move io_lin);
+                                    outcome
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine assemble_and_eval_indirect(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        omega_exe: @[u8],
+        label: @[u8],
+        io_snaps: @[u8],
+        pkg_snaps: @[u8],
+        main_source: @[u8],
+        include_main_io_edge: bool,
+        io_lin_buf: @|bytes_mod|::ByteBuffer,
+        pkg_lin_buf: @|bytes_mod|::ByteBuffer,
+        has_expected_exit: bool,
+        expected_guest_exit: u32,
+        host_kind: u8,
+        reports_json: |bytes_mod|::ByteBuffer,
+        case_counter: @mutable u64
+    ) -> |runner_mod|::ControlEvalOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let ir: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@io_lin_buf.run);
+        let pr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@pkg_lin_buf.run);
+        let ilin: @[u8] = @ir[0..|bytes_mod|::min_u64(io_lin_buf.length, ir.length)];
+        let plin: @[u8] = @pr[0..|bytes_mod|::min_u64(pkg_lin_buf.length, pr.length)];
+        mutable io_key: [u8; 32];
+        mutable pkg_key: [u8; 32];
+        transition |ocreq_mod|::blake3_package_key("io", ilin, @mutable io_key) {
+            false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+            true ->
+                match |ocreq_mod|::blake3_package_key("pkg", plin, @mutable pkg_key) {
+                    false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+                    true -> {
+                        let io_first: bool = |ocreq_mod|::compare_digest_32(@io_key[..], @pkg_key[..]) <= 0i32;
+                        let io_slot: u32 = match io_first {
+                            true -> 0u32,
+                            false -> 1u32
+                        };
+                        let pkg_slot: u32 = match io_first {
+                            true -> 1u32,
+                            false -> 0u32
+                        };
+                        match |bytes_mod|::buffer_open(io_snaps.length +| pkg_snaps.length +| main_source.length +| 1024u64) {
+                            |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
+                            |bytes_mod|::BufferOpenOutcome::Ok { buffer as main_s_init } ->
+                                match |builder_mod|::append_snap_file(move main_s_init, "main.omg", 0u32, main_source) {
+                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |bytes_mod|::buffer_close(move kept);
+                                        |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                    },
+                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as main_snaps_buf } -> {
+                                        let ms_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@main_snaps_buf.run);
+                                        let ms_slice: @[u8] = @ms_raw[0..|bytes_mod|::min_u64(main_snaps_buf.length, ms_raw.length)];
+                                        match |bytes_mod|::buffer_open(io_snaps.length +| pkg_snaps.length +| ms_slice.length +| 1024u64) {
+                                            |bytes_mod|::BufferOpenOutcome::Failed -> {
+                                                |bytes_mod|::buffer_close(move main_snaps_buf);
+                                                |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                            },
+                                            |bytes_mod|::BufferOpenOutcome::Ok { buffer as sub_init } -> {
+                                                let built: |bytes_mod|::BufferGrowOutcome = build_indirect_subject(
+                                                    io_first,
+                                                    io_slot,
+                                                    pkg_slot,
+                                                    ilin,
+                                                    io_snaps,
+                                                    plin,
+                                                    pkg_snaps,
+                                                    ms_slice,
+                                                    include_main_io_edge,
+                                                    move sub_init
+                                                );
+                                                |bytes_mod|::buffer_close(move main_snaps_buf);
+                                                match built {
+                                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                        |bytes_mod|::buffer_close(move kept);
+                                                        |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json }
+                                                    },
+                                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
+                                                        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@sub_buf.run);
+                                                        let outcome: |runner_mod|::ControlEvalOutcome = blocks? |builder_mod|::build_subject_and_eval(
+                                                            repo_root,
+                                                            work_dir,
+                                                            omega_exe,
+                                                            label,
+                                                            @s_raw[0..|bytes_mod|::min_u64(sub_buf.length, s_raw.length)],
+                                                            has_expected_exit,
+                                                            expected_guest_exit,
+                                                            host_kind,
+                                                            move reports_json,
+                                                            case_counter
+                                                        );
+                                                        |bytes_mod|::buffer_close(move sub_buf);
+                                                        outcome
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine build_indirect_subject(
+        io_first: bool,
+        io_slot: u32,
+        pkg_slot: u32,
+        ilin: @[u8],
+        io_snaps: @[u8],
+        plin: @[u8],
+        pkg_snaps: @[u8],
+        main_snaps: @[u8],
+        include_main_io_edge: bool,
+        sub_init: |bytes_mod|::ByteBuffer
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |bytes_mod|::buffer_push_u32_le(move sub_init, 3u32) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } ->
+                match io_first {
+                    true ->
+                        match |builder_mod|::append_named_pkg_row(move s0, 2u32, "io", ilin, "src/io", 1u32, 2u32, io_snaps) {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } ->
+                                match |builder_mod|::append_named_pkg_row(move s1, 1u32, "pkg", plin, "src/pkg", 1u32, 2u32, pkg_snaps) {
+                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as s2 } ->
+                                        append_indirect_tail(move s2, io_slot, pkg_slot, main_snaps, include_main_io_edge)
+                                }
+                        },
+                    false ->
+                        match |builder_mod|::append_named_pkg_row(move s0, 1u32, "pkg", plin, "src/pkg", 1u32, 2u32, pkg_snaps) {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } ->
+                                match |builder_mod|::append_named_pkg_row(move s1, 2u32, "io", ilin, "src/io", 1u32, 2u32, io_snaps) {
+                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as s2 } ->
+                                        append_indirect_tail(move s2, io_slot, pkg_slot, main_snaps, include_main_io_edge)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_indirect_tail(
+        buffer: |bytes_mod|::ByteBuffer,
+        io_slot: u32,
+        pkg_slot: u32,
+        main_snaps: @[u8],
+        include_main_io_edge: bool
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |builder_mod|::append_anon_pkg_row(move buffer, 2u32, 2u32, 2u32, 1u32, main_snaps) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } -> {
+                let e_count: u32 = match include_main_io_edge {
+                    true -> 3u32,
+                    false -> 2u32
+                };
+                match |bytes_mod|::buffer_push_u32_le(move s0, e_count) {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } ->
+                        match |builder_mod|::append_edge_record(move s1, pkg_slot, 1u32, "io", io_slot) {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as s2 } ->
+                                match include_main_io_edge {
+                                    true ->
+                                        match |builder_mod|::append_edge_record(move s2, 2u32, 1u32, "io", io_slot) {
+                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as s3 } -> finish_ind_root(move s3, pkg_slot)
+                                        },
+                                    false -> finish_ind_root(move s2, pkg_slot)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine finish_ind_root(
+        buffer: |bytes_mod|::ByteBuffer,
+        pkg_slot: u32
+    ) -> |bytes_mod|::BufferGrowOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |builder_mod|::append_edge_record(move buffer, 2u32, 1u32, "pkg", pkg_slot) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } ->
+                match |bytes_mod|::buffer_push_u32_le(move s0, 2u32) {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } -> |bytes_mod|::buffer_push_u32_le(move s1, 2u32)
+                }
+        }
+    }
+}

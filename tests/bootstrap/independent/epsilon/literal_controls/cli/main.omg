@@ -1,0 +1,124 @@
+// CLI entry for `literal_controls` (`tests/bootstrap/independent/epsilon/literal_controls.py`).
+
+use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
+use {epsilon_literal_controls}/literal_controls.omg as literals_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg as proc_exit;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::arg_list_collect() {
+        |byte_buffer|::ArgListOutcome::Failed -> {
+            _ = blocks? |byte_buffer|::write_stderr_line("literal_controls: failed to read arguments");
+            |proc_exit|::ProcessExit::exit_process(1i32);
+        },
+        |byte_buffer|::ArgListOutcome::Ok { list as args } -> {
+            transition args.count == 2u64 {
+                false -> {
+                    |byte_buffer|::arg_list_close(move args);
+                    _ = blocks? |byte_buffer|::write_stderr_line("usage: literal_controls <work_dir> <gamma_compiler>");
+                    |proc_exit|::ProcessExit::exit_process(2i32);
+                },
+                true -> {
+                    let span_work: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
+                    let span_gamma: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 1u64);
+                    let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@args.arena.run);
+                    let valid: bool = span_work.valid && span_work.start <= arena_raw.length && span_work.length <= arena_raw.length - span_work.start
+                        && span_gamma.valid && span_gamma.start <= arena_raw.length && span_gamma.length <= arena_raw.length - span_gamma.start;
+                    match valid {
+                        false -> {
+                            |byte_buffer|::arg_list_close(move args);
+                            _ = blocks? |byte_buffer|::write_stderr_line("usage: literal_controls <work_dir> <gamma_compiler>");
+                            |proc_exit|::ProcessExit::exit_process(2i32);
+                        },
+                        true -> {
+                            let work_dir: @[u8] = @arena_raw[span_work.start..span_work.start + span_work.length];
+                            let gamma_exe: @[u8] = @arena_raw[span_gamma.start..span_gamma.start + span_gamma.length];
+                            match |byte_buffer|::is_option_arg(work_dir) || |byte_buffer|::is_option_arg(gamma_exe) {
+                                true -> {
+                                    |byte_buffer|::arg_list_close(move args);
+                                    _ = blocks? |byte_buffer|::write_stderr_line("usage: literal_controls <work_dir> <gamma_compiler>");
+                                    |proc_exit|::ProcessExit::exit_process(2i32);
+                                },
+                                false -> {
+                                    let ok: bool = blocks? launch_with_work(work_dir, gamma_exe);
+                                    |byte_buffer|::arg_list_close(move args);
+                                    match ok {
+                                        false -> |proc_exit|::ProcessExit::exit_process(1i32),
+                                        true -> |proc_exit|::ProcessExit::exit_process(0i32)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine launch_with_work(
+        work_dir: @[u8],
+        gamma_exe: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as root_init } ->
+                match blocks? |byte_buffer|::find_repo_root(move root_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
+                        let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buf.run);
+                        let root_length: u64 = |byte_buffer|::min_u64(root_buf.length, root_raw.length);
+                        let ok: bool = blocks? launch_with_delta(@root_raw[0..root_length], work_dir, gamma_exe);
+                        |byte_buffer|::buffer_close(move root_buf);
+                        ok
+                    }
+                }
+        }
+    }
+
+    machine launch_with_delta(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        gamma_exe: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as delta_init } ->
+                match |byte_buffer|::join_path(work_dir, "delta", move delta_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as delta_buf } -> {
+                        let delta_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@delta_buf.run);
+                        let delta_length: u64 = |byte_buffer|::min_u64(delta_buf.length, delta_raw.length);
+                        let ok: bool = blocks? |literals_mod|::run_literal_controls(repo_root, work_dir, @delta_raw[0..delta_length], gamma_exe, 0u64);
+                        |byte_buffer|::buffer_close(move delta_buf);
+                        ok
+                    }
+                }
+        }
+    }
+}

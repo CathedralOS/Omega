@@ -56,7 +56,7 @@ The direct publisher’s generated compiler is 984,196 bytes of Gamma, SHA-256 9
 
 ## Reproduce
 
-Use Python 3.11 or newer on Linux x86-64. Keep the benchmark checkout, compiler checkout and frozen Omega sources separate. The selected source snapshots contain the seed, compiler members and test routes.
+Use the Omega package/CLI in `tests/bootstrap/independent/epsilon/wide_output/` (or Python 3.11 or newer with `wide_output.py` while remaining Python suites reference it) on Linux x86-64. Keep the benchmark checkout, compiler checkout and frozen Omega sources separate. The selected source snapshots contain the seed, compiler members and test routes.
 
 ```sh
 bench=$PWD/tests/bootstrap/independent/epsilon/wide_output.py

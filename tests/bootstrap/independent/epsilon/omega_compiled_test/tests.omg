@@ -1,0 +1,85 @@
+// Pure unit tests for `epsilon_omega_compiled_test` (`omega run --tests`).
+
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use omega_compiled_test.omg as compiled_mod;
+
+public trait OmegaCompiledUnitTests {
+    machine run()
+        terminates?
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_zeros(
+    target: @mutable [u8],
+    byte_index: u64
+)
+    terminates?
+    reaches none {
+    transition byte_index >= target.length {
+        true -> {},
+        false -> {
+            target [byte_index] = 0u8;
+            fill_zeros(target, byte_index + 1u64)
+        }
+    }
+}
+
+public machine test_check_refusal_frames()
+    satisfies OmegaCompiledUnitTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    let empty_diag: [u8; 5] = [0u8, 1u8, 0u8, 0u8, 0u8];
+    require_true(|compiled_mod|::check_refusal_bytes(@empty_diag[..], false));
+    require_true(!|compiled_mod|::check_refusal_bytes(@empty_diag[..], true));
+
+    mutable frame40: [u8; 45];
+    fill_zeros(@mutable frame40[..], 0u64);
+    frame40[1] = 2u8;
+    frame40[5] = 255u8;
+    frame40[6] = 79u8;
+    frame40[7] = 67u8;
+    frame40[8] = 79u8;
+    frame40[9] = 85u8;
+    frame40[10] = 84u8;
+    frame40[11] = 1u8;
+    frame40[12] = 0u8;
+    frame40[13] = 2u8;
+    frame40[14] = 1u8;
+    require_true(|compiled_mod|::check_refusal_bytes(@frame40[..], true));
+
+    frame40[13] = 1u8;
+    require_true(!|compiled_mod|::check_refusal_bytes(@frame40[..], true));
+
+    mutable frame48: [u8; 53];
+    fill_zeros(@mutable frame48[..], 0u64);
+    frame48[1] = 1u8;
+    frame48[5] = 255u8;
+    frame48[6] = 79u8;
+    frame48[7] = 67u8;
+    frame48[8] = 79u8;
+    frame48[9] = 85u8;
+    frame48[10] = 84u8;
+    frame48[11] = 1u8;
+    frame48[12] = 0u8;
+    frame48[13] = 1u8;
+    frame48[14] = 4u8;
+    require_true(|compiled_mod|::check_refusal_bytes(@frame48[..], true));
+
+    let bad_hdr: [u8; 5] = [0u8, 3u8, 0u8, 0u8, 0u8];
+    require_true(!|compiled_mod|::check_refusal_bytes(@bad_hdr[..], false));
+    let _: bool = |byte_obs|::no_nul("omega");
+}

@@ -1,0 +1,22 @@
+// Pure expected packet & refusal helpers for `payload_sums_test`.
+
+public machine expected_positive_all(
+) -> [u8; 6]
+    reaches none {
+    [0u8, 42u8, 0u8, 0u8, 0u8, 79u8]
+}
+
+public machine encode_eval_refusal(
+    code: u8,
+    offset: u32
+) -> [u8; 6]
+    reaches none {
+    [
+        2u8,
+        code,
+        (offset & 255u32) as u8,
+        ((offset >> 8u32) & 255u32) as u8,
+        ((offset >> 16u32) & 255u32) as u8,
+        ((offset >> 24u32) & 255u32) as u8
+    ]
+}

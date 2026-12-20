@@ -1,0 +1,44 @@
+// Pure unit tests for `epsilon_deployment_evaluator` (`omega run --tests`).
+
+use deployment_evaluator.omg as dep_eval;
+use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+
+public trait DeploymentEvaluatorTests {
+    machine run()
+        terminates?
+        reaches none
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_parse_deployment_input_limit()
+    satisfies DeploymentEvaluatorTests::run
+    terminates?
+    reaches none
+    crashes? Trap {
+    let sample_gamma: @[u8] = "; profile config\n(def di_input_limit () Int 167772160)\n(def other () Int 0)\n";
+    let parsed: |bytes_mod|::ParseU64Outcome = |dep_eval|::parse_deployment_input_limit_from_bytes(sample_gamma);
+    let ok_value: bool = match parsed {
+        |bytes_mod|::ParseU64Outcome::Ok { value } -> value == 167772160u64,
+        |bytes_mod|::ParseU64Outcome::Invalid -> false
+    };
+    require_true(ok_value);
+
+    let duplicate_gamma: @[u8] = "(def di_input_limit () Int 1)\n(def di_input_limit () Int 2)\n";
+    let dup_rejected: bool = match |dep_eval|::parse_deployment_input_limit_from_bytes(duplicate_gamma) {
+        |bytes_mod|::ParseU64Outcome::Ok { .. } -> false,
+        |bytes_mod|::ParseU64Outcome::Invalid -> true
+    };
+    require_true(dup_rejected);
+}

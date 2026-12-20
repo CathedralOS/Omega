@@ -1,0 +1,8 @@
+use tests.omg as unit_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "delta_profiles_pkg" };
+    _ = builder.tests.group::<|unit_tests|::DeltaProfilesTests::run>();
+}

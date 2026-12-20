@@ -61,7 +61,8 @@ historical stress runs pin their own closure digests.
 ## Compact construction ropes
 
 For a packed construction build, pass `--compact-ropes` to
-[`delta_literal_compiler.py`](../../../tests/bootstrap/independent/delta/delta_literal_compiler.py).
+`tests/bootstrap/independent/delta/delta_literal_compiler/cli/build.omg`
+([`delta_literal_compiler.py`](../../../tests/bootstrap/independent/delta/delta_literal_compiler.py)).
 This variant puts the [rope operations](literal-words/rope.gamma) in the bound
 fourth member with the literal decoder and the construction adapter. Profile 2
 skips the ordinary rope members in both sizing and emission. Profile 1 still
@@ -78,7 +79,7 @@ Longer values keep two nonempty children. Joining with an empty operand
 returns the other operand unchanged. Only the input adapter can give a
 longer node an empty left child, which marks a read from sealed input.
 
-The [Epsilon deployment compiler](../../../tests/bootstrap/independent/epsilon/deployment_compiler.py)
+The [Epsilon deployment compiler](../../../tests/bootstrap/independent/epsilon/deployment_compiler/) ([Python](../../../tests/bootstrap/independent/epsilon/deployment_compiler.py))
 can use the same representation while compiling a large embedded deployment.
 It first reproduces the supplied Delta executable from the checked source.
 It then uses the packed compiler and matching support for both the Epsilon
@@ -102,7 +103,8 @@ output limits; pass `--full-output` to verify the full 128 MiB profile-2 output)
 ```sh
 work=$(mktemp -d)
 tests/bootstrap/linux_x86_64/bootstrap --delta . "$work/host"
-python3 tests/bootstrap/independent/delta/delta_profiles.py "$work/host/program" "$work/host/gamma-compiler"
+omega build --build-dir "$work/profiles-cli" tests/bootstrap/independent/delta/delta_profiles/cli/build.omg
+"$work/profiles-cli/omega-program" "$work/host/program" "$work/host/gamma-compiler"
 ```
 
 ## Source organization

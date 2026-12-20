@@ -1,0 +1,1291 @@
+// Request/UTF-8, OCREQ V1 lineage/provenance/collision/phase3, header
+// mutation, envelope refusal, and Outcome V1 verification for `epsilon_compile_test`.
+
+use compile_helpers.omg as helpers;
+use vectors_ocreq.omg as vectors_mod;
+use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
+use {epsilon_bootstrap_common}/ocreq.omg as ocreq_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine read_i32_le(
+    bytes: @[u8],
+    offset: u64
+) -> i32
+    requires bytes.length >= 4u64
+    requires offset <= bytes.length - 4u64
+    reaches none {
+    let raw_u32: u32 = |byte_buffer|::read_u32_le(bytes, offset);
+    |convert|::narrow_u32_to_i32_wrapping(raw_u32)
+}
+
+machine check_exit_42_prefix(
+    reply: @[u8]
+) -> bool
+    reaches none {
+    let expected: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
+    reply.length >= 5u64 && |byte_buffer|::bytes_starts_with(reply, @expected[..])
+}
+
+machine push_request_base(
+    repo_root: @[u8],
+    console_boundary: @[u8],
+    include_lineage: bool,
+    tail_subpath: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match blocks? |helpers|::read_omega_compiler_file(repo_root, "representations.epsilon", move output) {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_reps } ->
+            match blocks? |helpers|::read_omega_compiler_file(repo_root, "request/request_and_utf8.epsilon", move after_reps) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_req } ->
+                    match include_lineage {
+                        false -> blocks? push_boundary_and_tail(repo_root, console_boundary, tail_subpath, move after_req),
+                        true ->
+                            match blocks? |helpers|::read_omega_compiler_file(repo_root, "packages/lineage.epsilon", move after_req) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_lin } ->
+                                    blocks? push_boundary_and_tail(repo_root, console_boundary, tail_subpath, move after_lin)
+                            }
+                    }
+            }
+    }
+
+    machine push_boundary_and_tail(
+        repo_root: @[u8],
+        console_boundary: @[u8],
+        tail_subpath: @[u8],
+        buffer_in: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_push_slice(move buffer_in, console_boundary) {
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_boundary } ->
+                blocks? |helpers|::read_epsilon_fixture(repo_root, tail_subpath, move after_boundary)
+        }
+    }
+}
+
+machine verify_six_request_cases(
+    work_dir: @[u8],
+    request_exe: @[u8],
+    evaluator_exe: @[u8],
+    closure: @[u8],
+    request_source: @[u8],
+    valid_ocreq: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let unicode_payload: [u8; 4] = [240u8, 144u8, 128u8, 128u8];
+    let surrogate_payload: [u8; 3] = [237u8, 160u8, 128u8];
+    let ok0: bool = blocks? check_one(work_dir, request_exe, evaluator_exe, closure, request_source, 0u64, valid_ocreq, "request-reference-ocreq");
+    let ok1: bool = match ok0 {
+        false -> false,
+        true ->
+            match valid_ocreq.length >= 1u64 {
+                false -> false,
+                true ->
+                    blocks? check_one(
+                        work_dir,
+                        request_exe,
+                        evaluator_exe,
+                        closure,
+                        request_source,
+                        1u64,
+                        @valid_ocreq[0..valid_ocreq.length - 1u64],
+                        "request-reference-truncated"
+                    )
+            }
+    };
+    let ok2: bool = match ok1 {
+        false -> false,
+        true -> blocks? check_one(work_dir, request_exe, evaluator_exe, closure, request_source, 2u64, "", "request-reference-empty")
+    };
+    let ok3: bool = match ok2 {
+        false -> false,
+        true -> blocks? check_mutated_identity(work_dir, request_exe, evaluator_exe, closure, request_source, valid_ocreq)
+    };
+    let ok4: bool = match ok3 {
+        false -> false,
+        true -> blocks? check_one(work_dir, request_exe, evaluator_exe, closure, request_source, 4u64, @unicode_payload[..], "request-reference-unicode")
+    };
+    transition ok4 {
+        false -> false,
+        true -> blocks? check_one(work_dir, request_exe, evaluator_exe, closure, request_source, 5u64, @surrogate_payload[..], "request-reference-surrogate")
+    }
+
+    machine check_mutated_identity(
+        work_dir: @[u8],
+        request_exe: @[u8],
+        evaluator_exe: @[u8],
+        closure: @[u8],
+        request_source: @[u8],
+        valid_ocreq: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition valid_ocreq.length >= 1u64 {
+            false -> false,
+            true ->
+                match |byte_buffer|::buffer_open(valid_ocreq.length +| 1u64) {
+                    |byte_buffer|::BufferOpenOutcome::Failed -> false,
+                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
+                        match |byte_buffer|::buffer_push_byte(move pay_init, 88u8) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |byte_buffer|::buffer_close(move kept);
+                                false
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_head } ->
+                                match |byte_buffer|::buffer_push_slice(move pay_head, @valid_ocreq[1..valid_ocreq.length]) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |byte_buffer|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
+                                        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pay_buf.run);
+                                        let p_limit: u64 = |byte_buffer|::min_u64(pay_buf.length, p_raw.length);
+                                        let ok: bool = blocks? check_one(
+                                            work_dir,
+                                            request_exe,
+                                            evaluator_exe,
+                                            closure,
+                                            request_source,
+                                            3u64,
+                                            @p_raw[0..p_limit],
+                                            "request-reference-identity"
+                                        );
+                                        |byte_buffer|::buffer_close(move pay_buf);
+                                        ok
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine check_one(
+        work_dir: @[u8],
+        request_exe: @[u8],
+        evaluator_exe: @[u8],
+        closure: @[u8],
+        request_source: @[u8],
+        case_index: u64,
+        payload: @[u8],
+        reference_name: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_buffer|::buffer_open(256u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as act_init } ->
+                match blocks? |helpers|::observe_executable(request_exe, payload, move act_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as actual_buf } -> {
+                        let verified: bool = blocks? compare_with_reference_and_fields(
+                            work_dir,
+                            evaluator_exe,
+                            closure,
+                            request_source,
+                            case_index,
+                            payload,
+                            reference_name,
+                            @actual_buf
+                        );
+                        |byte_buffer|::buffer_close(move actual_buf);
+                        verified
+                    }
+                }
+        }
+    }
+
+    machine compare_with_reference_and_fields(
+        work_dir: @[u8],
+        evaluator_exe: @[u8],
+        closure: @[u8],
+        request_source: @[u8],
+        case_index: u64,
+        payload: @[u8],
+        reference_name: @[u8],
+        actual_buf: @|byte_buffer|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let act_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@actual_buf.run);
+        let act_limit: u64 = |byte_buffer|::min_u64(actual_buf.length, act_raw.length);
+        let actual: @[u8] = @act_raw[0..act_limit];
+        transition actual.length == 61u64 && check_exit_42_prefix(actual) {
+            false -> false,
+            true -> {
+                let ref_ok: bool = blocks? |helpers|::check_reference_equal(work_dir, evaluator_exe, closure, request_source, payload, reference_name, actual);
+                transition ref_ok {
+                    false -> false,
+                    true ->
+                        match case_index {
+                            0u64 -> read_i32_le(actual, 5u64) == 1i32 && read_i32_le(actual, 29u64) == 1i32,
+                            1u64 -> true,
+                            2u64 -> true,
+                            3u64 -> true,
+                            4u64 -> read_i32_le(actual, 53u64) == 1i32,
+                            5u64 -> read_i32_le(actual, 53u64) == 0i32 && read_i32_le(actual, 57u64) == 0i32,
+                            _ -> false
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine verify_utf8_prefix_matrix(
+    request_exe: @[u8],
+    prefix_length: u64
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition prefix_length >= 16u64 {
+        true -> true,
+        false ->
+            match blocks? check_prefix(request_exe, prefix_length) {
+                false -> false,
+                true -> blocks? verify_utf8_prefix_matrix(request_exe, prefix_length + 1u64)
+            }
+    }
+
+    machine check_prefix(
+        request_exe: @[u8],
+        prefix_length: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let valid_scalar: [u8; 4] = [240u8, 144u8, 128u8, 128u8];
+        let surrogate_bytes: [u8; 3] = [237u8, 160u8, 128u8];
+        let truncated_utf8: [u8; 3] = [240u8, 144u8, 128u8];
+        let bad_ok: bool = blocks? run_bad_lead(request_exe, prefix_length);
+        transition bad_ok {
+            false -> false,
+            true -> blocks? build_mixed_and_test(request_exe, prefix_length, @valid_scalar[..], @surrogate_bytes[..], @truncated_utf8[..])
+        }
+    }
+
+    machine run_bad_lead(
+        request_exe: @[u8],
+        prefix_length: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(64u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
+                match |byte_buffer|::buffer_push_repeat(move pay_init, 120u8, prefix_length) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as p1 } ->
+                        match |byte_buffer|::buffer_push_byte(move p1, 255u8) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |byte_buffer|::buffer_close(move kept);
+                                false
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as p2 } ->
+                                match |byte_buffer|::buffer_push_repeat(move p2, 120u8, 8u64) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |byte_buffer|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
+                                        let ok: bool = match prefix_length <= 2147483647u64 {
+                                            false -> false,
+                                            true -> blocks? check_utf8_pair_result(request_exe, @pay_buf, 0i32, prefix_length as i32)
+                                        };
+                                        |byte_buffer|::buffer_close(move pay_buf);
+                                        ok
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine build_mixed_and_test(
+        request_exe: @[u8],
+        prefix_length: u64,
+        valid_scalar: @[u8],
+        surrogate_bytes: @[u8],
+        truncated_utf8: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(64u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as mix_init } ->
+                match |byte_buffer|::buffer_push_repeat(move mix_init, 120u8, prefix_length) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as m1 } ->
+                        match |byte_buffer|::buffer_push_slice(move m1, valid_scalar) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |byte_buffer|::buffer_close(move kept);
+                                false
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as m2 } ->
+                                match |byte_buffer|::buffer_push_repeat(move m2, 121u8, 9u64) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |byte_buffer|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as mixed_buf } -> {
+                                        let mixed_length: u64 = mixed_buf.length;
+                                        let ok_mixed: bool = blocks? check_utf8_pair_result(request_exe, @mixed_buf, 1i32, 0i32);
+                                        transition ok_mixed {
+                                            false -> {
+                                                |byte_buffer|::buffer_close(move mixed_buf);
+                                                false
+                                            },
+                                            true -> {
+                                                let ok_all: bool = match mixed_length <= 2147483647u64 {
+                                                    false -> false,
+                                                    true ->
+                                                        blocks? check_mixed_suffixes(
+                                                            request_exe,
+                                                            @mixed_buf,
+                                                            mixed_length as i32,
+                                                            surrogate_bytes,
+                                                            truncated_utf8
+                                                        )
+                                                };
+                                                |byte_buffer|::buffer_close(move mixed_buf);
+                                                ok_all
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine check_mixed_suffixes(
+        request_exe: @[u8],
+        mixed_buf: @|byte_buffer|::ByteBuffer,
+        mixed_length_i32: i32,
+        surrogate_bytes: @[u8],
+        truncated_utf8: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let m_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@mixed_buf.run);
+        let m_limit: u64 = |byte_buffer|::min_u64(mixed_buf.length, m_raw.length);
+        let mixed_slice: @[u8] = @m_raw[0..m_limit];
+        let ok_sur: bool = blocks? check_suffixed_case(request_exe, mixed_slice, surrogate_bytes, mixed_length_i32);
+        transition ok_sur {
+            false -> false,
+            true -> blocks? check_suffixed_case(request_exe, mixed_slice, truncated_utf8, mixed_length_i32)
+        }
+    }
+
+    machine check_suffixed_case(
+        request_exe: @[u8],
+        prefix_slice: @[u8],
+        suffix_slice: @[u8],
+        expected_offset_i32: i32
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(64u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
+                match |byte_buffer|::buffer_push_slice(move pay_init, prefix_slice) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as p1 } ->
+                        match |byte_buffer|::buffer_push_slice(move p1, suffix_slice) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |byte_buffer|::buffer_close(move kept);
+                                false
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
+                                let ok: bool = blocks? check_utf8_pair_result(request_exe, @pay_buf, 0i32, expected_offset_i32);
+                                |byte_buffer|::buffer_close(move pay_buf);
+                                ok
+                            }
+                        }
+                }
+        }
+    }
+
+    machine check_utf8_pair_result(
+        request_exe: @[u8],
+        payload_buf: @|byte_buffer|::ByteBuffer,
+        expected_valid: i32,
+        expected_offset: i32
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let pay_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@payload_buf.run);
+        let pay_limit: u64 = |byte_buffer|::min_u64(payload_buf.length, pay_raw.length);
+        match |byte_buffer|::buffer_open(128u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } ->
+                match blocks? |helpers|::observe_executable(request_exe, @pay_raw[0..pay_limit], move out_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as out_buf } -> {
+                        let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_buf.run);
+                        let o_limit: u64 = |byte_buffer|::min_u64(out_buf.length, o_raw.length);
+                        let reply: @[u8] = @o_raw[0..o_limit];
+                        let matched: bool = reply.length == 61u64 && check_exit_42_prefix(reply) && read_i32_le(reply, 53u64) == expected_valid
+                            && read_i32_le(reply, 57u64) == expected_offset;
+                        |byte_buffer|::buffer_close(move out_buf);
+                        matched
+                    }
+                }
+        }
+    }
+}
+
+machine verify_header_mutations_and_refusals(
+    request_exe: @[u8],
+    valid_ocreq: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let mut_ok: bool = blocks? check_header_byte_mutations(request_exe, valid_ocreq, 0u64);
+    transition mut_ok {
+        false -> false,
+        true -> blocks? check_envelope_refusals(request_exe, valid_ocreq)
+    }
+
+    machine check_header_byte_mutations(
+        request_exe: @[u8],
+        valid_ocreq: @[u8],
+        byte_index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition byte_index >= 8u64 {
+            true -> true,
+            false ->
+                match blocks? check_one_header_mutation(request_exe, valid_ocreq, byte_index) {
+                    false -> false,
+                    true -> blocks? check_header_byte_mutations(request_exe, valid_ocreq, byte_index + 1u64)
+                }
+        }
+    }
+
+    machine check_one_header_mutation(
+        request_exe: @[u8],
+        valid_ocreq: @[u8],
+        byte_index: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition byte_index < valid_ocreq.length {
+            false -> false,
+            true ->
+                match |byte_buffer|::buffer_open(valid_ocreq.length +| 1u64) {
+                    |byte_buffer|::BufferOpenOutcome::Failed -> false,
+                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as mut_init } ->
+                        match |byte_buffer|::buffer_push_slice(move mut_init, valid_ocreq) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |byte_buffer|::buffer_close(move kept);
+                                false
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as mut_buf } -> {
+                                mutable active_buf: |byte_buffer|::ByteBuffer = move mut_buf;
+                                let patched: bool = xor_byte_at(@mutable active_buf, byte_index);
+                                transition patched {
+                                    false -> {
+                                        |byte_buffer|::buffer_close(move active_buf);
+                                        false
+                                    },
+                                    true -> {
+                                        let checked: bool = match byte_index < 8u64 {
+                                            false -> false,
+                                            true -> blocks? verify_mutation_reply(request_exe, @active_buf, byte_index as i32)
+                                        };
+                                        |byte_buffer|::buffer_close(move active_buf);
+                                        checked
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine xor_byte_at(
+        target_buf: @mutable |byte_buffer|::ByteBuffer,
+        byte_index: u64
+    ) -> bool
+        reaches none {
+        let mut_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable target_buf.run);
+        match byte_index < mut_slice.length {
+            false -> false,
+            true -> {
+                mut_slice[byte_index] = mut_slice[byte_index] ^ 128u8;
+                true
+            }
+        }
+    }
+
+    machine verify_mutation_reply(
+        request_exe: @[u8],
+        payload_buf: @|byte_buffer|::ByteBuffer,
+        expected_offset: i32
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let pay_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@payload_buf.run);
+        let pay_limit: u64 = |byte_buffer|::min_u64(payload_buf.length, pay_raw.length);
+        match |byte_buffer|::buffer_open(128u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } ->
+                match blocks? |helpers|::observe_executable(request_exe, @pay_raw[0..pay_limit], move out_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as out_buf } -> {
+                        let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_buf.run);
+                        let o_limit: u64 = |byte_buffer|::min_u64(out_buf.length, o_raw.length);
+                        let reply: @[u8] = @o_raw[0..o_limit];
+                        let matched: bool = reply.length == 61u64 && check_exit_42_prefix(reply) && read_i32_le(reply, 5u64) == 0i32 && read_i32_le(reply, 9u64) == expected_offset
+                            && read_i32_le(reply, 13u64) == 0i32 && read_i32_le(reply, 17u64) == 0i32 && read_i32_le(reply, 21u64) == 0i32 && read_i32_le(
+                            reply,
+                            25u64
+                        ) == 0i32 && read_i32_le(reply, 29u64) == 0i32 && read_i32_le(reply, 33u64) == expected_offset;
+                        |byte_buffer|::buffer_close(move out_buf);
+                        matched
+                    }
+                }
+        }
+    }
+
+    machine check_envelope_refusals(
+        request_exe: @[u8],
+        valid_ocreq: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let ok0: bool = blocks? check_envelope_case(request_exe, "OCRE", 4i32);
+        let ok1: bool = match ok0 {
+            false -> false,
+            true -> blocks? check_envelope_case(request_exe, "OCRX", 3i32)
+        };
+        let ok2: bool = match ok1 {
+            false -> false,
+            true -> blocks? check_envelope_case(request_exe, "X", 0i32)
+        };
+        let ok3: bool = match ok2 {
+            false -> false,
+            true -> blocks? check_trailing_zero_refusal(request_exe, valid_ocreq)
+        };
+        let ok4: bool = match ok3 {
+            false -> false,
+            true -> blocks? check_byte_override_refusal(request_exe, valid_ocreq, 11u64, 128u8, 8i32)
+        };
+        let ok5: bool = match ok4 {
+            false -> false,
+            true -> blocks? check_byte_override_refusal(request_exe, valid_ocreq, 15u64, 128u8, 12i32)
+        };
+        transition ok5 {
+            false -> false,
+            true -> blocks? check_bad_product_refusal(request_exe, valid_ocreq)
+        }
+    }
+
+    machine check_trailing_zero_refusal(
+        request_exe: @[u8],
+        valid_ocreq: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(valid_ocreq.length +| 2u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
+                match |byte_buffer|::buffer_push_slice(move pay_init, valid_ocreq) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as p1 } ->
+                        match |byte_buffer|::buffer_push_byte(move p1, 0u8) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |byte_buffer|::buffer_close(move kept);
+                                false
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
+                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pay_buf.run);
+                                let limit: u64 = |byte_buffer|::min_u64(pay_buf.length, raw.length);
+                                let ok: bool = match valid_ocreq.length <= 2147483647u64 {
+                                    false -> false,
+                                    true -> blocks? check_envelope_case(request_exe, @raw[0..limit], valid_ocreq.length as i32)
+                                };
+                                |byte_buffer|::buffer_close(move pay_buf);
+                                ok
+                            }
+                        }
+                }
+        }
+    }
+
+    machine check_byte_override_refusal(
+        request_exe: @[u8],
+        valid_ocreq: @[u8],
+        patch_offset: u64,
+        patch_value: u8,
+        expected_offset: i32
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition patch_offset < valid_ocreq.length {
+            false -> false,
+            true ->
+                match |byte_buffer|::buffer_open(valid_ocreq.length +| 1u64) {
+                    |byte_buffer|::BufferOpenOutcome::Failed -> false,
+                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
+                        match |byte_buffer|::buffer_push_slice(move pay_init, valid_ocreq) {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |byte_buffer|::buffer_close(move kept);
+                                false
+                            },
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
+                                mutable active_buf: |byte_buffer|::ByteBuffer = move pay_buf;
+                                let patched: bool = set_byte_at(@mutable active_buf, patch_offset, patch_value);
+                                transition patched {
+                                    false -> {
+                                        |byte_buffer|::buffer_close(move active_buf);
+                                        false
+                                    },
+                                    true -> {
+                                        let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@active_buf.run);
+                                        let limit: u64 = |byte_buffer|::min_u64(active_buf.length, raw.length);
+                                        let ok: bool = blocks? check_envelope_case(request_exe, @raw[0..limit], expected_offset);
+                                        |byte_buffer|::buffer_close(move active_buf);
+                                        ok
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine set_byte_at(
+        target_buf: @mutable |byte_buffer|::ByteBuffer,
+        patch_offset: u64,
+        patch_value: u8
+    ) -> bool
+        reaches none {
+        let mut_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable target_buf.run);
+        match patch_offset < mut_slice.length {
+            false -> false,
+            true -> {
+                mut_slice[patch_offset] = patch_value;
+                true
+            }
+        }
+    }
+
+    machine check_bad_product_refusal(
+        request_exe: @[u8],
+        valid_ocreq: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition valid_ocreq.length >= 16u64 {
+            false -> false,
+            true -> {
+                let subject_length: u64 = |byte_buffer|::read_u32_le(valid_ocreq, 8u64) as u64;
+                let product_offset: u64 = 16u64 +| subject_length;
+                transition product_offset +| 4u64 <= valid_ocreq.length {
+                    false -> false,
+                    true ->
+                        match |byte_buffer|::buffer_open(valid_ocreq.length +| 1u64) {
+                            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+                            |byte_buffer|::BufferOpenOutcome::Ok { buffer as pay_init } ->
+                                match |byte_buffer|::buffer_push_slice(move pay_init, valid_ocreq) {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |byte_buffer|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
+                                        mutable active_buf: |byte_buffer|::ByteBuffer = move pay_buf;
+                                        let patched: bool = write_u32_5_at(@mutable active_buf, product_offset);
+                                        transition patched {
+                                            false -> {
+                                                |byte_buffer|::buffer_close(move active_buf);
+                                                false
+                                            },
+                                            true -> {
+                                                let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@active_buf.run);
+                                                let limit: u64 = |byte_buffer|::min_u64(active_buf.length, raw.length);
+                                                let ok: bool = match product_offset <= 2147483647u64 {
+                                                    false -> false,
+                                                    true -> blocks? check_envelope_case(request_exe, @raw[0..limit], product_offset as i32)
+                                                };
+                                                |byte_buffer|::buffer_close(move active_buf);
+                                                ok
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine write_u32_5_at(
+        target_buf: @mutable |byte_buffer|::ByteBuffer,
+        product_offset: u64
+    ) -> bool
+        reaches none {
+        let mut_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable target_buf.run);
+        match mut_slice.length >= 4u64 && product_offset <= mut_slice.length - 4u64 {
+            false -> false,
+            true -> {
+                mut_slice[product_offset] = 5u8;
+                mut_slice[product_offset + 1u64] = 0u8;
+                mut_slice[product_offset + 2u64] = 0u8;
+                mut_slice[product_offset + 3u64] = 0u8;
+                true
+            }
+        }
+    }
+
+    machine check_envelope_case(
+        request_exe: @[u8],
+        payload: @[u8],
+        expected_offset: i32
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(128u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } ->
+                match blocks? |helpers|::observe_executable(request_exe, payload, move out_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as out_buf } -> {
+                        let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_buf.run);
+                        let o_limit: u64 = |byte_buffer|::min_u64(out_buf.length, o_raw.length);
+                        let reply: @[u8] = @o_raw[0..o_limit];
+                        let matched: bool = reply.length == 61u64 && check_exit_42_prefix(reply) && read_i32_le(reply, 29u64) == 0i32 && read_i32_le(
+                            reply,
+                            33u64
+                        ) == expected_offset && read_i32_le(reply, 37u64) == 1i32 && read_i32_le(reply, 41u64) == 1i32 && read_i32_le(reply, 45u64) == 1i32
+                            && read_i32_le(reply, 49u64) == expected_offset;
+                        |byte_buffer|::buffer_close(move out_buf);
+                        matched
+                    }
+                }
+        }
+    }
+}
+
+machine verify_outcome_target(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    delta_exe: @[u8],
+    gamma_exe: @[u8],
+    support: @[u8],
+    compiler_exe: @[u8],
+    host_kind: u8,
+    console_boundary: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let outcome_main: @[u8] = "\ndata Main {\n    console: Console;\n    frame: OmegaOutcomeFrame;\n}\nmachine Main::main(@mutable self) {\n    assert omega_compiler_resource_space(0) == -1;\n    assert omega_compiler_resource_space(1) == 1;\n    assert omega_compiler_resource_limit(1) == 201326592;\n    assert omega_compiler_resource_space(2) == 1;\n    assert omega_compiler_resource_limit(2) == 1048576;\n    assert omega_compiler_resource_space(26) == 1;\n    assert omega_compiler_resource_limit(26) == 202375184;\n    assert omega_compiler_resource_space(27) == 3;\n    assert omega_compiler_resource_limit(27) == 128;\n    assert omega_compiler_resource_space(36) == 3;\n    assert omega_compiler_resource_limit(36) == 0;\n    assert omega_compiler_resource_space(37) == 3;\n    assert omega_compiler_resource_limit(37) == 100000;\n    assert omega_compiler_resource_space(38) == 3;\n    assert omega_compiler_resource_limit(38) == 64;\n    assert omega_compiler_resource_space(39) == -1;\n    assert omega_compiler_resource_limit(39) == 0;\n    assert omega_reject_code_space(0) == -1;\n    assert omega_reject_code_space(1) == 1;\n    assert omega_reject_code_space(11) == 0;\n    assert omega_reject_code_space(97) == 4;\n    assert omega_reject_code_space(98) == -1;\n    assert omega_internal_code_space(1) == 3;\n    assert omega_internal_code_space(2) == -1;\n    assert omega_saturating_i32_sum(3, 4) == 7;\n    assert omega_saturating_i32_sum(2147483640, 8) == 2147483647;\n    assert omega_saturating_i32_sum(-1, 5) == -1;\n    assert self.frame.encode(0, 0, 0, 0, 0, 0, 0, 0) == 0;\n    assert self.frame.encode(1, 1, 1, 37, 0, 0, 0, 0) == 1;\n    assert self.frame.length == 40;\n    assert self.frame.encode(2, 4, 3, 1234, 5, 7, 4096, 4097) == 1;\n    assert self.frame.length == 48;\n    assert self.frame.encode(2, 3, 37, 9, 0, 0, 100000, 100001) == 1;\n    assert self.frame.encode(2, 3, 37, 9, 0, 0, 8192, 8193) == 1;\n    assert self.frame.encode(2, 3, 37, 9, 0, 0, 8193, 8194) == 0;\n    assert self.frame.encode(2, 3, 38, 11, 0, 0, 64, 65) == 1;\n    assert self.frame.encode(2, 3, 38, 11, 0, 0, 1, 2) == 1;\n    assert self.frame.encode(2, 3, 38, 11, 0, 0, 2147483646, 2147483647) == 1;\n    assert self.frame.encode(2, 3, 38, 11, 0, 0, 0, 1) == 0;\n    assert self.frame.encode(2, 3, 38, 11, 0, 0, 2147483647, 2147483647) == 0;\n    self.console.exit_process(42);\n}\n";
+    match |byte_buffer|::buffer_open(65536u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> false,
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as src_init } ->
+            match blocks? |helpers|::read_omega_compiler_file(repo_root, "representations.epsilon", move src_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    false
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
+                    match blocks? |helpers|::read_omega_compiler_file(repo_root, "request/request_and_utf8.epsilon", move s1) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            false
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as s2 } ->
+                            match blocks? |helpers|::read_omega_compiler_file(repo_root, "request/outcome.epsilon", move s2) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    false
+                                },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as s3 } ->
+                                    match |byte_buffer|::buffer_push_slice(move s3, console_boundary) {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            |byte_buffer|::buffer_close(move kept);
+                                            false
+                                        },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as s4 } ->
+                                            match |byte_buffer|::buffer_push_slice(move s4, outcome_main) {
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                    |byte_buffer|::buffer_close(move kept);
+                                                    false
+                                                },
+                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as out_source_buf } -> {
+                                                    let compiled_ok: bool = blocks? run_compiled_outcome(
+                                                        repo_root,
+                                                        work_dir,
+                                                        delta_exe,
+                                                        gamma_exe,
+                                                        support,
+                                                        compiler_exe,
+                                                        host_kind,
+                                                        @out_source_buf
+                                                    );
+                                                    |byte_buffer|::buffer_close(move out_source_buf);
+                                                    compiled_ok
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+
+    machine run_compiled_outcome(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        delta_exe: @[u8],
+        gamma_exe: @[u8],
+        support: @[u8],
+        compiler_exe: @[u8],
+        host_kind: u8,
+        out_source_buf: @|byte_buffer|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_source_buf.run);
+        let src_limit: u64 = |byte_buffer|::min_u64(out_source_buf.length, src_raw.length);
+        match |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } ->
+                match blocks? |helpers|::compile_storage_program(
+                        repo_root,
+                        work_dir,
+                        delta_exe,
+                        gamma_exe,
+                        support,
+                        compiler_exe,
+                        host_kind,
+                        @src_raw[0..src_limit],
+                        "outcome-target",
+                        false,
+                        "",
+                        1u32,
+                        move exe_init
+                    ) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path_buf } -> {
+                        let expected_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
+                        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path_buf.run);
+                        let p_limit: u64 = |byte_buffer|::min_u64(exe_path_buf.length, p_raw.length);
+                        let ok: bool = blocks? |helpers|::observe_and_check_equal(@p_raw[0..p_limit], "", @expected_42[..]);
+                        |byte_buffer|::buffer_close(move exe_path_buf);
+                        ok
+                    }
+                }
+        }
+    }
+}
+
+public machine verify_request_and_outcome(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    delta_exe: @[u8],
+    gamma_exe: @[u8],
+    evaluator_exe: @[u8],
+    closure: @[u8],
+    support: @[u8],
+    compiler_exe: @[u8],
+    host_kind: u8,
+    console_boundary: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_open(65536u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> false,
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_src_init } ->
+            match blocks? push_request_base(repo_root, console_boundary, false, "programs/request_main.epsilon", move req_src_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    false
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_source_buf } -> {
+                    let req_ok: bool = blocks? run_request_checks_with_source(
+                        repo_root,
+                        work_dir,
+                        delta_exe,
+                        gamma_exe,
+                        evaluator_exe,
+                        closure,
+                        support,
+                        compiler_exe,
+                        host_kind,
+                        console_boundary,
+                        @req_source_buf
+                    );
+                    |byte_buffer|::buffer_close(move req_source_buf);
+                    transition req_ok {
+                        false -> false,
+                        true -> blocks? verify_outcome_target(repo_root, work_dir, delta_exe, gamma_exe, support, compiler_exe, host_kind, console_boundary)
+                    }
+                }
+            }
+    }
+
+    machine run_request_checks_with_source(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        delta_exe: @[u8],
+        gamma_exe: @[u8],
+        evaluator_exe: @[u8],
+        closure: @[u8],
+        support: @[u8],
+        compiler_exe: @[u8],
+        host_kind: u8,
+        console_boundary: @[u8],
+        req_source_buf: @|byte_buffer|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let req_src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_source_buf.run);
+        let req_src_limit: u64 = |byte_buffer|::min_u64(req_source_buf.length, req_src_raw.length);
+        let req_source: @[u8] = @req_src_raw[0..req_src_limit];
+        match |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_exe_init } ->
+                match blocks? |helpers|::compile_storage_program(
+                        repo_root,
+                        work_dir,
+                        delta_exe,
+                        gamma_exe,
+                        support,
+                        compiler_exe,
+                        host_kind,
+                        req_source,
+                        "request-target",
+                        false,
+                        "",
+                        1u32,
+                        move req_exe_init
+                    ) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_exe_buf } -> {
+                        let ok: bool = blocks? build_lineage_and_verify(
+                            repo_root,
+                            work_dir,
+                            delta_exe,
+                            gamma_exe,
+                            evaluator_exe,
+                            closure,
+                            support,
+                            compiler_exe,
+                            host_kind,
+                            console_boundary,
+                            req_source,
+                            @req_exe_buf
+                        );
+                        |byte_buffer|::buffer_close(move req_exe_buf);
+                        ok
+                    }
+                }
+        }
+    }
+
+    machine build_lineage_and_verify(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        delta_exe: @[u8],
+        gamma_exe: @[u8],
+        evaluator_exe: @[u8],
+        closure: @[u8],
+        support: @[u8],
+        compiler_exe: @[u8],
+        host_kind: u8,
+        console_boundary: @[u8],
+        req_source: @[u8],
+        req_exe_buf: @|byte_buffer|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let rex_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_exe_buf.run);
+        let rex_limit: u64 = |byte_buffer|::min_u64(req_exe_buf.length, rex_raw.length);
+        let request_exe: @[u8] = @rex_raw[0..rex_limit];
+        match |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as valid_init } ->
+                match |ocreq_mod|::build_single_file_ocreq("machine main() -> u8 { 42 }", "program.omg", false, "", move valid_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as valid_buf } -> {
+                        let ok: bool = blocks? verify_requests_then_lineage(
+                            repo_root,
+                            work_dir,
+                            delta_exe,
+                            gamma_exe,
+                            evaluator_exe,
+                            closure,
+                            support,
+                            compiler_exe,
+                            host_kind,
+                            console_boundary,
+                            req_source,
+                            request_exe,
+                            @valid_buf
+                        );
+                        |byte_buffer|::buffer_close(move valid_buf);
+                        ok
+                    }
+                }
+        }
+    }
+
+    machine verify_requests_then_lineage(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        delta_exe: @[u8],
+        gamma_exe: @[u8],
+        evaluator_exe: @[u8],
+        closure: @[u8],
+        support: @[u8],
+        compiler_exe: @[u8],
+        host_kind: u8,
+        console_boundary: @[u8],
+        req_source: @[u8],
+        request_exe: @[u8],
+        valid_buf: @|byte_buffer|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let v_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@valid_buf.run);
+        let v_limit: u64 = |byte_buffer|::min_u64(valid_buf.length, v_raw.length);
+        let valid_ocreq: @[u8] = @v_raw[0..v_limit];
+        let ok_six: bool = blocks? verify_six_request_cases(work_dir, request_exe, evaluator_exe, closure, req_source, valid_ocreq);
+        let ok_utf8: bool = match ok_six {
+            false -> false,
+            true -> blocks? verify_utf8_prefix_matrix(request_exe, 8u64)
+        };
+        let ok_mut: bool = match ok_utf8 {
+            false -> false,
+            true -> blocks? verify_header_mutations_and_refusals(request_exe, valid_ocreq)
+        };
+        transition ok_mut {
+            false -> false,
+            true ->
+                blocks? compile_and_verify_lineage(repo_root, work_dir, delta_exe, gamma_exe, support, compiler_exe, host_kind, console_boundary, request_exe)
+        }
+    }
+
+    machine compile_and_verify_lineage(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        delta_exe: @[u8],
+        gamma_exe: @[u8],
+        support: @[u8],
+        compiler_exe: @[u8],
+        host_kind: u8,
+        console_boundary: @[u8],
+        request_exe: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(65536u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as lin_src_init } ->
+                match blocks? push_request_base(repo_root, console_boundary, true, "programs/lineage_phase3_main.epsilon", move lin_src_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_source_buf } -> {
+                        let ok: bool = blocks? compile_lineage_exe(
+                            repo_root,
+                            work_dir,
+                            delta_exe,
+                            gamma_exe,
+                            support,
+                            compiler_exe,
+                            host_kind,
+                            request_exe,
+                            @lin_source_buf
+                        );
+                        |byte_buffer|::buffer_close(move lin_source_buf);
+                        ok
+                    }
+                }
+        }
+    }
+
+    machine compile_lineage_exe(
+        repo_root: @[u8],
+        work_dir: @[u8],
+        delta_exe: @[u8],
+        gamma_exe: @[u8],
+        support: @[u8],
+        compiler_exe: @[u8],
+        host_kind: u8,
+        request_exe: @[u8],
+        lin_source_buf: @|byte_buffer|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let l_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lin_source_buf.run);
+        let l_limit: u64 = |byte_buffer|::min_u64(lin_source_buf.length, l_raw.length);
+        match |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> false,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as lin_exe_init } ->
+                match blocks? |helpers|::compile_storage_program(
+                        repo_root,
+                        work_dir,
+                        delta_exe,
+                        gamma_exe,
+                        support,
+                        compiler_exe,
+                        host_kind,
+                        @l_raw[0..l_limit],
+                        "lineage-phase3-target",
+                        false,
+                        "",
+                        1u32,
+                        move lin_exe_init
+                    ) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_exe_buf } -> {
+                        let le_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lin_exe_buf.run);
+                        let le_limit: u64 = |byte_buffer|::min_u64(lin_exe_buf.length, le_raw.length);
+                        let verified: bool = blocks? |vectors_mod|::verify_ocreq_request_and_phase3(request_exe, @le_raw[0..le_limit]);
+                        |byte_buffer|::buffer_close(move lin_exe_buf);
+                        verified
+                    }
+                }
+        }
+    }
+}

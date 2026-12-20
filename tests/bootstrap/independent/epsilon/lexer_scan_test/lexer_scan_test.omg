@@ -1,0 +1,810 @@
+// Omega translation of `tests/bootstrap/independent/epsilon/lexer_scan_test.py`.
+//
+// Constructs the exact lexical, string, and punctuation observation batches,
+// assembles Epsilon scanner programs, and executes compiled native stages.
+
+use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public data BatchOutcome {
+    case Failed;
+    case Ok(request: |bytes_mod|::ByteBuffer, expected: |bytes_mod|::ByteBuffer);
+}
+
+public machine complete_frame(
+    cursor: u8
+) -> [u8; 10]
+    reaches none {
+    [1u8, 0u8, 0u8, cursor, cursor, cursor, 0u8, 0u8, 0u8, 0u8]
+}
+
+public machine token_frame(
+    token_tag: u8,
+    start_offset: u8,
+    end_offset: u8,
+    cursor_offset: u8,
+    decoded_count: u8
+) -> [u8; 10]
+    reaches none {
+    [
+        1u8,
+        1u8,
+        0u8,
+        start_offset,
+        end_offset,
+        cursor_offset,
+        decoded_count,
+        0u8,
+        0u8,
+        token_tag
+    ]
+}
+
+public machine rejection_frame(
+    reason_tag: u8,
+    start_offset: u8,
+    low_offset: u8,
+    high_offset: u8,
+    decoded_count: u8
+) -> [u8; 10]
+    reaches none {
+    [
+        0u8,
+        0u8,
+        0u8,
+        start_offset,
+        start_offset,
+        start_offset,
+        decoded_count,
+        low_offset,
+        high_offset,
+        reason_tag
+    ]
+}
+
+machine append_case(
+    request: |bytes_mod|::ByteBuffer,
+    expected: |bytes_mod|::ByteBuffer,
+    source: @[u8],
+    cursor: u8,
+    selected: [u8; 10],
+    whole: [u8; 10],
+    include_whole: bool
+) -> BatchOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition source.length <= 255u64 {
+        false -> {
+            |bytes_mod|::buffer_close(move request);
+            |bytes_mod|::buffer_close(move expected);
+            BatchOutcome::Failed
+        },
+        true ->
+            match |bytes_mod|::buffer_push_byte(move request, source.length as u8) {
+                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |bytes_mod|::buffer_close(move kept);
+                    |bytes_mod|::buffer_close(move expected);
+                    BatchOutcome::Failed
+                },
+                |bytes_mod|::BufferGrowOutcome::Ok { buffer as req1 } ->
+                    match |bytes_mod|::buffer_push_byte(move req1, cursor) {
+                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |bytes_mod|::buffer_close(move kept);
+                            |bytes_mod|::buffer_close(move expected);
+                            BatchOutcome::Failed
+                        },
+                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as req2 } ->
+                            match |bytes_mod|::buffer_push_slice(move req2, source) {
+                                |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |bytes_mod|::buffer_close(move kept);
+                                    |bytes_mod|::buffer_close(move expected);
+                                    BatchOutcome::Failed
+                                },
+                                |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_req } ->
+                                    match |bytes_mod|::buffer_push_slice(move expected, @selected[..]) {
+                                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            |bytes_mod|::buffer_close(move next_req);
+                                            |bytes_mod|::buffer_close(move kept);
+                                            BatchOutcome::Failed
+                                        },
+                                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as exp1 } ->
+                                            match include_whole {
+                                                false -> BatchOutcome::Ok { request: move next_req, expected: move exp1 },
+                                                true ->
+                                                    match |bytes_mod|::buffer_push_slice(move exp1, @whole[..]) {
+                                                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                            |bytes_mod|::buffer_close(move next_req);
+                                                            |bytes_mod|::buffer_close(move kept);
+                                                            BatchOutcome::Failed
+                                                        },
+                                                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_exp } ->
+                                                            BatchOutcome::Ok { request: move next_req, expected: move next_exp }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine open_batch_buffers(
+    initial_request_capacity: u64,
+    initial_expected_capacity: u64
+) -> BatchOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |bytes_mod|::buffer_open(initial_request_capacity) {
+        |bytes_mod|::BufferOpenOutcome::Failed -> BatchOutcome::Failed,
+        |bytes_mod|::BufferOpenOutcome::Ok { buffer as req_buf } ->
+            match |bytes_mod|::buffer_open(initial_expected_capacity) {
+                |bytes_mod|::BufferOpenOutcome::Failed -> {
+                    |bytes_mod|::buffer_close(move req_buf);
+                    BatchOutcome::Failed
+                },
+                |bytes_mod|::BufferOpenOutcome::Ok { buffer as exp_init } -> {
+                    let header: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
+                    match |bytes_mod|::buffer_push_slice(move exp_init, @header[..]) {
+                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |bytes_mod|::buffer_close(move req_buf);
+                            |bytes_mod|::buffer_close(move kept);
+                            BatchOutcome::Failed
+                        },
+                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as exp_buf } -> BatchOutcome::Ok { request: move req_buf, expected: move exp_buf }
+                    }
+                }
+            }
+    }
+}
+
+machine push_accepted_lexical(
+    state: BatchOutcome,
+    source: @[u8],
+    cursor: u8,
+    selected: [u8; 10]
+) -> BatchOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        BatchOutcome::Failed -> BatchOutcome::Failed,
+        BatchOutcome::Ok { request, expected } ->
+            match source.length <= 255u64 {
+                false -> {
+                    |bytes_mod|::buffer_close(move request);
+                    |bytes_mod|::buffer_close(move expected);
+                    BatchOutcome::Failed
+                },
+                true -> append_case(move request, move expected, source, cursor, selected, complete_frame(source.length as u8), true)
+            }
+    }
+}
+
+machine push_refused_lexical(
+    state: BatchOutcome,
+    source: @[u8],
+    cursor: u8,
+    selected: [u8; 10],
+    whole: [u8; 10]
+) -> BatchOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        BatchOutcome::Failed -> BatchOutcome::Failed,
+        BatchOutcome::Ok { request, expected } -> append_case(move request, move expected, source, cursor, selected, whole, true)
+    }
+}
+
+machine push_string_case(
+    state: BatchOutcome,
+    source: @[u8],
+    cursor: u8,
+    selected: [u8; 10]
+) -> BatchOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition state {
+        BatchOutcome::Failed -> BatchOutcome::Failed,
+        BatchOutcome::Ok { request, expected } -> append_case(move request, move expected, source, cursor, selected, complete_frame(0u8), false)
+    }
+}
+
+machine keyword_word_at(
+    keyword_index: u64
+) -> @[u8]
+    reaches none {
+    transition keyword_index {
+        0u64 -> "as",
+        1u64 -> "if",
+        2u64 -> "let",
+        3u64 -> "use",
+        4u64 -> "Self",
+        5u64 -> "case",
+        6u64 -> "data",
+        7u64 -> "else",
+        8u64 -> "enum",
+        9u64 -> "host",
+        10u64 -> "loop",
+        11u64 -> "owns",
+        12u64 -> "self",
+        13u64 -> "true",
+        14u64 -> "when",
+        15u64 -> "false",
+        16u64 -> "match",
+        17u64 -> "while",
+        18u64 -> "public",
+        19u64 -> "return",
+        20u64 -> "struct",
+        21u64 -> "target",
+        22u64 -> "foreign",
+        23u64 -> "library",
+        24u64 -> "machine",
+        25u64 -> "contains",
+        26u64 -> "platform",
+        27u64 -> "capability",
+        28u64 -> "transition",
+        _ -> "calling_convention"
+    }
+}
+
+machine append_keyword_pairs(
+    state: BatchOutcome,
+    keyword_index: u64
+) -> BatchOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition keyword_index >= 30u64 {
+        true -> state,
+        false -> {
+            let word: @[u8] = keyword_word_at(keyword_index);
+            transition word.length <= 255u64 && word.length >= 1u64 {
+                false -> {
+                    match state {
+                        BatchOutcome::Failed -> {},
+                        BatchOutcome::Ok { request, expected } -> {
+                            |bytes_mod|::buffer_close(move request);
+                            |bytes_mod|::buffer_close(move expected);
+                        }
+                    };
+                    BatchOutcome::Failed
+                },
+                true -> append_keyword_pairs(append_one_keyword_and_near(move state, word), keyword_index + 1u64)
+            }
+        }
+    }
+
+    machine append_one_keyword_and_near(
+        state: BatchOutcome,
+        word: @[u8]
+    ) -> BatchOutcome
+        requires word.length >= 1u64 && word.length <= 255u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let word_len_u8: u8 = word.length as u8;
+        let s1: BatchOutcome = push_accepted_lexical(move state, word, 0u8, token_frame(5u8, 0u8, word_len_u8, word_len_u8, 0u8));
+        match s1 {
+            BatchOutcome::Failed -> BatchOutcome::Failed,
+            BatchOutcome::Ok { request, expected } ->
+                match |bytes_mod|::buffer_open(64u64) {
+                    |bytes_mod|::BufferOpenOutcome::Failed -> {
+                        |bytes_mod|::buffer_close(move request);
+                        |bytes_mod|::buffer_close(move expected);
+                        BatchOutcome::Failed
+                    },
+                    |bytes_mod|::BufferOpenOutcome::Ok { buffer as near_init } ->
+                        match |bytes_mod|::buffer_push_slice(move near_init, @word[0..word.length - 1u64]) {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |bytes_mod|::buffer_close(move kept);
+                                |bytes_mod|::buffer_close(move request);
+                                |bytes_mod|::buffer_close(move expected);
+                                BatchOutcome::Failed
+                            },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as n1 } ->
+                                match |bytes_mod|::buffer_push_byte(move n1, 120u8) {
+                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |bytes_mod|::buffer_close(move kept);
+                                        |bytes_mod|::buffer_close(move request);
+                                        |bytes_mod|::buffer_close(move expected);
+                                        BatchOutcome::Failed
+                                    },
+                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as near_buf } -> {
+                                        let n_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@near_buf.run);
+                                        let n_length: u64 = |bytes_mod|::min_u64(near_buf.length, n_raw.length);
+                                        let res: BatchOutcome = append_case(
+                                            move request,
+                                            move expected,
+                                            @n_raw[0..n_length],
+                                            0u8,
+                                            token_frame(1u8, 0u8, word_len_u8, word_len_u8, 0u8),
+                                            complete_frame(word_len_u8),
+                                            true
+                                        );
+                                        |bytes_mod|::buffer_close(move near_buf);
+                                        res
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+machine append_separator_pairs(
+    state: BatchOutcome,
+    sep_index: u64
+) -> BatchOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let separators: [u8; 9] = [44u8, 40u8, 41u8, 59u8, 123u8, 125u8, 91u8, 93u8, 64u8];
+    transition sep_index >= 9u64 {
+        true -> state,
+        false -> {
+            let sep_byte: u8 = separators[sep_index];
+            let one_byte: [u8; 1] = [sep_byte];
+            let with_comment: [u8; 3] = [sep_byte, 47u8, 42u8];
+            let s1: BatchOutcome = push_accepted_lexical(move state, @one_byte[..], 0u8, token_frame(6u8, 0u8, 1u8, 1u8, 0u8));
+            let s2: BatchOutcome = push_refused_lexical(
+                move s1,
+                @with_comment[..],
+                0u8,
+                token_frame(6u8, 0u8, 1u8, 1u8, 0u8),
+                rejection_frame(3u8, 1u8, 1u8, 3u8, 0u8)
+            );
+            append_separator_pairs(move s2, sep_index + 1u64)
+        }
+    }
+}
+
+public machine build_lexical_batch(
+) -> BatchOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let start: BatchOutcome = open_batch_buffers(2048u64, 4096u64);
+    let s1: BatchOutcome = push_accepted_lexical(move start, "", 0u8, complete_frame(0u8));
+    let s2: BatchOutcome = push_accepted_lexical(move s1, "if", 2u8, complete_frame(2u8));
+    let s3: BatchOutcome = push_accepted_lexical(move s2, "ifx;", 0u8, token_frame(1u8, 0u8, 3u8, 3u8, 0u8));
+    let s4: BatchOutcome = push_accepted_lexical(move s3, "if x", 0u8, token_frame(5u8, 0u8, 2u8, 2u8, 0u8));
+    let s5: BatchOutcome = append_keyword_pairs(move s4, 0u64);
+    let s6: BatchOutcome = push_accepted_lexical(move s5, "copy", 0u8, token_frame(1u8, 0u8, 4u8, 4u8, 0u8));
+    let s7: BatchOutcome = push_accepted_lexical(move s6, "0xFe", 0u8, token_frame(2u8, 0u8, 4u8, 4u8, 0u8));
+    let s8: BatchOutcome = push_accepted_lexical(move s7, "1e+9", 0u8, token_frame(3u8, 0u8, 4u8, 4u8, 0u8));
+    let s9: BatchOutcome = push_accepted_lexical(move s8, "if -> x", 3u8, token_frame(6u8, 3u8, 5u8, 5u8, 0u8));
+    let s10: BatchOutcome = append_separator_pairs(move s9, 0u64);
+    let s11: BatchOutcome = push_accepted_lexical(move s10, "(@x,.5);{[y::z]/*}*/}", 4u8, token_frame(3u8, 4u8, 6u8, 6u8, 0u8));
+    let sep_invalid: @[u8] = "(@x,/*\xff";
+    let s12: BatchOutcome = push_refused_lexical(move s11, sep_invalid, 0u8, rejection_frame(1u8, 0u8, 6u8, 7u8, 0u8), rejection_frame(1u8, 0u8, 6u8, 7u8, 0u8));
+    let s13: BatchOutcome = push_accepted_lexical(move s12, " \t\r\nq", 0u8, token_frame(7u8, 0u8, 4u8, 4u8, 0u8));
+    let s14: BatchOutcome = push_accepted_lexical(move s13, "//x\nz", 0u8, token_frame(8u8, 0u8, 3u8, 4u8, 0u8));
+    let s15: BatchOutcome = push_accepted_lexical(move s14, "/*a/*b*/c*/", 0u8, token_frame(9u8, 0u8, 11u8, 11u8, 0u8));
+    let s16: BatchOutcome = push_accepted_lexical(move s15, "\"A\\x46\\n\"", 0u8, token_frame(4u8, 0u8, 9u8, 9u8, 3u8));
+    let s17: BatchOutcome = push_accepted_lexical(move s16, "\"\xc3\xa9\"", 0u8, token_frame(4u8, 0u8, 4u8, 4u8, 2u8));
+    let s18: BatchOutcome = push_accepted_lexical(move s17, "\"\\x01\\0\\0\\0\\x01\"", 0u8, token_frame(4u8, 0u8, 16u8, 16u8, 5u8));
+    let s19: BatchOutcome = push_accepted_lexical(move s18, "blocks? dispatch", 6u8, token_frame(6u8, 6u8, 7u8, 7u8, 0u8));
+    let s20: BatchOutcome = push_accepted_lexical(move s19, "0..=3", 1u8, token_frame(6u8, 1u8, 4u8, 4u8, 0u8));
+    // "/*λ/*π*/🙂*/x" -> UTF-8 bytes of /*\u03bb/*\u03c0*/\U0001f642*/x (17 bytes, closing comment at offset 16)
+    let nested_utf8: [u8; 17] = [
+        47u8,
+        42u8,
+        206u8,
+        187u8,
+        47u8,
+        42u8,
+        207u8,
+        128u8,
+        42u8,
+        47u8,
+        240u8,
+        159u8,
+        153u8,
+        130u8,
+        42u8,
+        47u8,
+        120u8
+    ];
+    let s21: BatchOutcome = push_accepted_lexical(move s20, @nested_utf8[..], 0u8, token_frame(9u8, 0u8, 16u8, 16u8, 0u8));
+    // "//λ\r\nx" -> 8 bytes
+    let line_utf8: [u8; 7] = [47u8, 47u8, 206u8, 187u8, 13u8, 10u8, 120u8];
+    let s22: BatchOutcome = push_accepted_lexical(move s21, @line_utf8[..], 0u8, token_frame(8u8, 0u8, 5u8, 6u8, 0u8));
+    let trunc_utf8: [u8; 4] = [47u8, 47u8, 240u8, 159u8];
+    let s23: BatchOutcome = push_refused_lexical(
+        move s22,
+        @trunc_utf8[..],
+        0u8,
+        rejection_frame(1u8, 0u8, 2u8, 3u8, 0u8),
+        rejection_frame(1u8, 0u8, 2u8, 3u8, 0u8)
+    );
+    let s24: BatchOutcome = push_refused_lexical(move s23, "if x\xff", 0u8, rejection_frame(1u8, 0u8, 4u8, 5u8, 0u8), rejection_frame(1u8, 0u8, 4u8, 5u8, 0u8));
+    let s25: BatchOutcome = push_refused_lexical(move s24, "\xc3\xa9", 0u8, rejection_frame(2u8, 0u8, 0u8, 2u8, 0u8), rejection_frame(2u8, 0u8, 0u8, 2u8, 0u8));
+    let s26: BatchOutcome = push_refused_lexical(move s25, "/*/*/", 0u8, rejection_frame(3u8, 0u8, 0u8, 5u8, 0u8), rejection_frame(3u8, 0u8, 0u8, 5u8, 0u8));
+    let s27: BatchOutcome = push_refused_lexical(move s26, "\"a", 0u8, rejection_frame(4u8, 0u8, 0u8, 2u8, 1u8), rejection_frame(4u8, 0u8, 0u8, 2u8, 1u8));
+    let s28: BatchOutcome = push_refused_lexical(move s27, "\"\\", 0u8, rejection_frame(5u8, 0u8, 0u8, 2u8, 0u8), rejection_frame(5u8, 0u8, 0u8, 2u8, 0u8));
+    let s29: BatchOutcome = push_refused_lexical(move s28, "\"\\q\"", 0u8, rejection_frame(6u8, 0u8, 1u8, 3u8, 0u8), rejection_frame(6u8, 0u8, 1u8, 3u8, 0u8));
+    let s30: BatchOutcome = push_refused_lexical(move s29, "\"\\x", 0u8, rejection_frame(7u8, 0u8, 1u8, 3u8, 0u8), rejection_frame(7u8, 0u8, 1u8, 3u8, 0u8));
+    let s31: BatchOutcome = push_refused_lexical(move s30, "\"\\xg0\"", 0u8, rejection_frame(8u8, 0u8, 3u8, 4u8, 0u8), rejection_frame(8u8, 0u8, 3u8, 4u8, 0u8));
+    let s32: BatchOutcome = push_refused_lexical(move s31, "\"\\x0g\"", 0u8, rejection_frame(8u8, 0u8, 4u8, 5u8, 0u8), rejection_frame(8u8, 0u8, 4u8, 5u8, 0u8));
+    let s33: BatchOutcome = push_refused_lexical(move s32, "if \"\\q\"", 0u8, token_frame(5u8, 0u8, 2u8, 2u8, 0u8), rejection_frame(6u8, 3u8, 4u8, 6u8, 0u8));
+    let s34: BatchOutcome = push_refused_lexical(move s33, "//x\n/*", 0u8, token_frame(8u8, 0u8, 3u8, 4u8, 0u8), rejection_frame(3u8, 4u8, 4u8, 6u8, 0u8));
+    let s35: BatchOutcome = push_refused_lexical(
+        move s34,
+        "42 \"x\\q\"",
+        3u8,
+        rejection_frame(6u8, 3u8, 5u8, 7u8, 1u8),
+        rejection_frame(6u8, 3u8, 5u8, 7u8, 1u8)
+    );
+    let s36: BatchOutcome = push_accepted_lexical(move s35, "1e2 //x\n", 8u8, complete_frame(8u8));
+    let cursor_outside: [u8; 10] = [0u8, 0u8, 1u8, 2u8, 2u8, 2u8, 0u8, 0u8, 0u8, 0u8];
+    push_accepted_lexical(move s36, "x", 2u8, cursor_outside)
+}
+
+public machine build_string_batch(
+) -> BatchOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let start: BatchOutcome = open_batch_buffers(1024u64, 1024u64);
+    let s1: BatchOutcome = push_string_case(move start, "\"\"", 0u8, token_frame(4u8, 0u8, 2u8, 2u8, 0u8));
+    let s2: BatchOutcome = push_string_case(move s1, "\"a\"z", 0u8, token_frame(4u8, 0u8, 3u8, 3u8, 1u8));
+    let s3: BatchOutcome = push_string_case(move s2, "x\"b\"", 1u8, token_frame(4u8, 1u8, 4u8, 4u8, 1u8));
+    let s4: BatchOutcome = push_string_case(move s3, "\"\\n\\r\\t\\0\\\\\\\"\"", 0u8, token_frame(4u8, 0u8, 14u8, 14u8, 6u8));
+    let s5: BatchOutcome = push_string_case(move s4, "\"\\x00\\xFf\"", 0u8, token_frame(4u8, 0u8, 10u8, 10u8, 2u8));
+    let s6: BatchOutcome = push_string_case(move s5, "\"\xc3\xa9\"", 0u8, token_frame(4u8, 0u8, 4u8, 4u8, 2u8));
+    let s7: BatchOutcome = push_string_case(move s6, "\"a", 0u8, rejection_frame(4u8, 0u8, 0u8, 2u8, 1u8));
+    let s8: BatchOutcome = push_string_case(move s7, "\"a\\", 0u8, rejection_frame(5u8, 0u8, 0u8, 3u8, 1u8));
+    let s9: BatchOutcome = push_string_case(move s8, "\"\\q\"", 0u8, rejection_frame(6u8, 0u8, 1u8, 3u8, 0u8));
+    let s10: BatchOutcome = push_string_case(move s9, "\"\\x0", 0u8, rejection_frame(7u8, 0u8, 1u8, 4u8, 0u8));
+    let s11: BatchOutcome = push_string_case(move s10, "\"\\xg0\"", 0u8, rejection_frame(8u8, 0u8, 3u8, 4u8, 0u8));
+    let s12: BatchOutcome = push_string_case(move s11, "\"\\x0g\"", 0u8, rejection_frame(8u8, 0u8, 4u8, 5u8, 0u8));
+    let s13: BatchOutcome = push_string_case(move s12, "\"\\u{41}\"", 0u8, rejection_frame(2u8, 0u8, 1u8, 3u8, 0u8));
+    let s14: BatchOutcome = push_string_case(move s13, "\"a\nb\"", 0u8, rejection_frame(2u8, 0u8, 2u8, 3u8, 1u8));
+    let s15: BatchOutcome = push_string_case(move s14, "\"\r\"", 0u8, rejection_frame(2u8, 0u8, 1u8, 2u8, 0u8));
+    let wrong_opener: [u8; 10] = [0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let s16: BatchOutcome = push_string_case(move s15, "x", 0u8, wrong_opener);
+    let at_eof: [u8; 10] = [0u8, 0u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8];
+    push_string_case(move s16, "x", 1u8, at_eof)
+}
+
+machine punctuation_spelling_at(
+    spelling_index: u64
+) -> @[u8]
+    reaches none {
+    transition spelling_index {
+        0u64 -> "&",
+        1u64 -> "&&",
+        2u64 -> "'",
+        3u64 -> "->",
+        4u64 -> "*",
+        5u64 -> "^",
+        6u64 -> ":",
+        7u64 -> "::",
+        8u64 -> ",",
+        9u64 -> ".",
+        10u64 -> "..",
+        11u64 -> "..=",
+        12u64 -> "=",
+        13u64 -> "==",
+        14u64 -> "!",
+        15u64 -> "!=",
+        16u64 -> ">",
+        17u64 -> ">=",
+        18u64 -> ">>",
+        19u64 -> "#",
+        20u64 -> "{",
+        21u64 -> "[",
+        22u64 -> "(",
+        23u64 -> "<",
+        24u64 -> "<=",
+        25u64 -> "<<",
+        26u64 -> "-",
+        27u64 -> "%",
+        28u64 -> "|",
+        29u64 -> "||",
+        30u64 -> "+",
+        31u64 -> "+=",
+        32u64 -> "-=",
+        33u64 -> "*=",
+        34u64 -> "/=",
+        35u64 -> "%=",
+        36u64 -> "}",
+        37u64 -> "]",
+        38u64 -> ")",
+        39u64 -> ";",
+        40u64 -> "/",
+        41u64 -> "?",
+        42u64 -> "~",
+        43u64 -> "@",
+        44u64 -> "\\",
+        _ -> "$"
+    }
+}
+
+public machine build_punctuation_batch(
+) -> BatchOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let start: BatchOutcome = open_batch_buffers(2048u64, 2048u64);
+    append_punctuation(move start, 0u64)
+
+    machine append_punctuation(
+        state: BatchOutcome,
+        spelling_index: u64
+    ) -> BatchOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total: u64 = 46u64;
+        transition spelling_index >= total {
+            true -> state,
+            false -> {
+                let spelling: @[u8] = punctuation_spelling_at(spelling_index);
+                let next_state: BatchOutcome = append_punc_pair(move state, spelling);
+                append_punctuation(move next_state, spelling_index + 1u64)
+            }
+        }
+    }
+
+    machine append_punc_pair(
+        state: BatchOutcome,
+        spelling: @[u8]
+    ) -> BatchOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition state {
+            BatchOutcome::Failed -> BatchOutcome::Failed,
+            BatchOutcome::Ok { request, expected } ->
+                match spelling.length <= 250u64 {
+                    false -> {
+                        |bytes_mod|::buffer_close(move request);
+                        |bytes_mod|::buffer_close(move expected);
+                        BatchOutcome::Failed
+                    },
+                    true -> append_both_probes(move request, move expected, spelling)
+                }
+        }
+    }
+
+    machine append_both_probes(
+        request: |bytes_mod|::ByteBuffer,
+        expected: |bytes_mod|::ByteBuffer,
+        spelling: @[u8]
+    ) -> BatchOutcome
+        requires spelling.length <= 250u64
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let sp_len: u8 = spelling.length as u8;
+        let wrap_len: u8 = (spelling.length + 2u64) as u8;
+        match |bytes_mod|::buffer_push_byte(move request, sp_len) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |bytes_mod|::buffer_close(move kept);
+                |bytes_mod|::buffer_close(move expected);
+                BatchOutcome::Failed
+            },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as r1 } ->
+                match |bytes_mod|::buffer_push_byte(move r1, 0u8) {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |bytes_mod|::buffer_close(move kept);
+                        |bytes_mod|::buffer_close(move expected);
+                        BatchOutcome::Failed
+                    },
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as r2 } ->
+                        match |bytes_mod|::buffer_push_slice(move r2, spelling) {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |bytes_mod|::buffer_close(move kept);
+                                |bytes_mod|::buffer_close(move expected);
+                                BatchOutcome::Failed
+                            },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as r3 } ->
+                                match |bytes_mod|::buffer_push_byte(move r3, wrap_len) {
+                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |bytes_mod|::buffer_close(move kept);
+                                        |bytes_mod|::buffer_close(move expected);
+                                        BatchOutcome::Failed
+                                    },
+                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as r4 } ->
+                                        match |bytes_mod|::buffer_push_byte(move r4, 1u8) {
+                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                |bytes_mod|::buffer_close(move kept);
+                                                |bytes_mod|::buffer_close(move expected);
+                                                BatchOutcome::Failed
+                                            },
+                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as r5 } ->
+                                                match |bytes_mod|::buffer_push_byte(move r5, 120u8) {
+                                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                        |bytes_mod|::buffer_close(move kept);
+                                                        |bytes_mod|::buffer_close(move expected);
+                                                        BatchOutcome::Failed
+                                                    },
+                                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as r6 } ->
+                                                        match |bytes_mod|::buffer_push_slice(move r6, spelling) {
+                                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                                |bytes_mod|::buffer_close(move kept);
+                                                                |bytes_mod|::buffer_close(move expected);
+                                                                BatchOutcome::Failed
+                                                            },
+                                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as r7 } ->
+                                                                match |bytes_mod|::buffer_push_byte(move r7, 113u8) {
+                                                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                                        |bytes_mod|::buffer_close(move kept);
+                                                                        |bytes_mod|::buffer_close(move expected);
+                                                                        BatchOutcome::Failed
+                                                                    },
+                                                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_req } ->
+                                                                        append_expected_twice(move next_req, move expected, spelling, sp_len)
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_expected_twice(
+        next_req: |bytes_mod|::ByteBuffer,
+        expected: |bytes_mod|::ByteBuffer,
+        spelling: @[u8],
+        sp_len: u8
+    ) -> BatchOutcome
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |bytes_mod|::buffer_push_byte(move expected, sp_len) {
+            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |bytes_mod|::buffer_close(move next_req);
+                |bytes_mod|::buffer_close(move kept);
+                BatchOutcome::Failed
+            },
+            |bytes_mod|::BufferGrowOutcome::Ok { buffer as e1 } ->
+                match |bytes_mod|::buffer_push_slice(move e1, spelling) {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |bytes_mod|::buffer_close(move next_req);
+                        |bytes_mod|::buffer_close(move kept);
+                        BatchOutcome::Failed
+                    },
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as e2 } ->
+                        match |bytes_mod|::buffer_push_byte(move e2, 10u8) {
+                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |bytes_mod|::buffer_close(move next_req);
+                                |bytes_mod|::buffer_close(move kept);
+                                BatchOutcome::Failed
+                            },
+                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as e3 } ->
+                                match |bytes_mod|::buffer_push_byte(move e3, sp_len) {
+                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |bytes_mod|::buffer_close(move next_req);
+                                        |bytes_mod|::buffer_close(move kept);
+                                        BatchOutcome::Failed
+                                    },
+                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as e4 } ->
+                                        match |bytes_mod|::buffer_push_slice(move e4, spelling) {
+                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                |bytes_mod|::buffer_close(move next_req);
+                                                |bytes_mod|::buffer_close(move kept);
+                                                BatchOutcome::Failed
+                                            },
+                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as e5 } ->
+                                                match |bytes_mod|::buffer_push_byte(move e5, 10u8) {
+                                                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                        |bytes_mod|::buffer_close(move next_req);
+                                                        |bytes_mod|::buffer_close(move kept);
+                                                        BatchOutcome::Failed
+                                                    },
+                                                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as next_exp } ->
+                                                        BatchOutcome::Ok { request: move next_req, expected: move next_exp }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+public machine dump_batches(
+    output_dir: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let lex: BatchOutcome = build_lexical_batch();
+    transition blocks? write_batch_pair(output_dir, "lexical.input", "lexical.expected", move lex) {
+        false -> false,
+        true ->
+            match blocks? write_batch_pair(output_dir, "string.input", "string.expected", build_string_batch()) {
+                false -> false,
+                true -> blocks? write_batch_pair(output_dir, "punctuation.input", "punctuation.expected", build_punctuation_batch())
+            }
+    }
+
+    machine write_batch_pair(
+        output_dir: @[u8],
+        req_name: @[u8],
+        exp_name: @[u8],
+        outcome: BatchOutcome
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition outcome {
+            BatchOutcome::Failed -> false,
+            BatchOutcome::Ok { request, expected } -> {
+                let e_ok: bool = blocks? write_both_buffers(output_dir, req_name, exp_name, @request, @expected);
+                |bytes_mod|::buffer_close(move request);
+                |bytes_mod|::buffer_close(move expected);
+                e_ok
+            }
+        }
+    }
+
+    machine write_both_buffers(
+        output_dir: @[u8],
+        req_name: @[u8],
+        exp_name: @[u8],
+        request: @|bytes_mod|::ByteBuffer,
+        expected: @|bytes_mod|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? write_buffer_file(output_dir, req_name, request) {
+            false -> false,
+            true -> blocks? write_buffer_file(output_dir, exp_name, expected)
+        }
+    }
+
+    machine write_buffer_file(
+        dir: @[u8],
+        name: @[u8],
+        source_buf: @|bytes_mod|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@source_buf.run);
+        let s_length: u64 = |bytes_mod|::min_u64(source_buf.length, s_raw.length);
+        transition |bytes_mod|::buffer_open(4096u64) {
+            |bytes_mod|::BufferOpenOutcome::Failed -> false,
+            |bytes_mod|::BufferOpenOutcome::Ok { buffer as p_init } ->
+                match |bytes_mod|::join_path(dir, name, move p_init) {
+                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |bytes_mod|::buffer_close(move kept);
+                        false
+                    },
+                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
+                        let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready_path.run);
+                        let p_length: u64 = |bytes_mod|::min_u64(ready_path.length, p_raw.length);
+                        let wrote: bool = blocks? |bytes_mod|::write_file_exact(@p_raw[0..p_length], @s_raw[0..s_length]);
+                        |bytes_mod|::buffer_close(move ready_path);
+                        wrote
+                    }
+                }
+        }
+    }
+}

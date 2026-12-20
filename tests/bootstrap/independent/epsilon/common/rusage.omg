@@ -1,0 +1,201 @@
+// Child-process resource usage (`getrusage(RUSAGE_CHILDREN)`) bindings.
+// Linux targets query `__NR_getrusage` (`98` on `linux_x86_64`, `165` on
+// `linux_arm64`); macOS targets bind `libSystem.B.dylib::_getrusage`; Windows
+// selects a clean unsupported stub matching Python's absent `resource` module.
+
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {system}/calling/calling.omg as abi;
+use {system}/calling/platforms/posix/byte_view_calling.omg as byte_views;
+
+public const RUSAGE_CHILDREN: i32 = -1i32;
+
+public data PosixRusage {
+    ru_utime_sec: i64;
+    ru_utime_usec: i64;
+    ru_stime_sec: i64;
+    ru_stime_usec: i64;
+    ru_maxrss: i64;
+    ru_ixrss: i64;
+    ru_idrss: i64;
+    ru_isrss: i64;
+    ru_minflt: i64;
+    ru_majflt: i64;
+    ru_nswap: i64;
+    ru_inblock: i64;
+    ru_oublock: i64;
+    ru_msgsnd: i64;
+    ru_msgrcv: i64;
+    ru_nsignals: i64;
+    ru_nvcsw: i64;
+    ru_nivcsw: i64;
+}
+
+public data ChildRusage [copy] {
+    supported: bool;
+    user_microseconds: u64;
+    system_microseconds: u64;
+    max_rss_kib: u64;
+}
+
+public boundary trait ChildResourceUsage {
+    machine sample_children(
+    ) -> ChildRusage
+        reaches ChildResourceUsage;
+}
+
+public boundary trait LinuxX64RusageSyscall: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
+    machine getrusage(
+        who: i32,
+        usage: @mutable PosixRusage
+    ) -> i32
+        reaches ChildResourceUsage;
+}
+
+public boundary trait LinuxArm64RusageSyscall: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
+    machine getrusage(
+        who: i32,
+        usage: @mutable PosixRusage
+    ) -> i32
+        reaches ChildResourceUsage;
+}
+
+public boundary trait DarwinRusageLibc {
+    machine getrusage(
+        who: i32,
+        usage: @mutable PosixRusage
+    ) -> i32
+        reaches ChildResourceUsage;
+}
+
+machine empty_posix_rusage(
+) -> PosixRusage
+    reaches none {
+    PosixRusage {
+        ru_utime_sec: 0i64,
+        ru_utime_usec: 0i64,
+        ru_stime_sec: 0i64,
+        ru_stime_usec: 0i64,
+        ru_maxrss: 0i64,
+        ru_ixrss: 0i64,
+        ru_idrss: 0i64,
+        ru_isrss: 0i64,
+        ru_minflt: 0i64,
+        ru_majflt: 0i64,
+        ru_nswap: 0i64,
+        ru_inblock: 0i64,
+        ru_oublock: 0i64,
+        ru_msgsnd: 0i64,
+        ru_msgrcv: 0i64,
+        ru_nsignals: 0i64,
+        ru_nvcsw: 0i64,
+        ru_nivcsw: 0i64
+    }
+}
+
+machine non_negative_i64(
+    value: i64
+) -> u64
+    reaches none {
+    transition value <= 0i64 {
+        true -> 0u64,
+        false -> value as u64
+    }
+}
+
+machine assemble_linux_rusage(
+    status: i32,
+    usage: PosixRusage
+) -> ChildRusage
+    reaches none {
+    transition status != 0i32 {
+        true -> ChildRusage {
+                supported: false,
+                user_microseconds: 0u64,
+                system_microseconds: 0u64,
+                max_rss_kib: 0u64
+            },
+        false -> {
+            let user_us: u64 = (non_negative_i64(usage.ru_utime_sec) *| 1000000u64) +| non_negative_i64(usage.ru_utime_usec);
+            let sys_us: u64 = (non_negative_i64(usage.ru_stime_sec) *| 1000000u64) +| non_negative_i64(usage.ru_stime_usec);
+            ChildRusage {
+                supported: true,
+                user_microseconds: user_us,
+                system_microseconds: sys_us,
+                max_rss_kib: non_negative_i64(usage.ru_maxrss)
+            }
+        }
+    }
+}
+
+machine assemble_darwin_rusage(
+    status: i32,
+    usage: PosixRusage
+) -> ChildRusage
+    reaches none {
+    transition status != 0i32 {
+        true -> ChildRusage {
+                supported: false,
+                user_microseconds: 0u64,
+                system_microseconds: 0u64,
+                max_rss_kib: 0u64
+            },
+        false -> {
+            // Darwin `struct timeval` stores 32-bit `tv_usec` in the low word.
+            let user_usec_low: u64 = |convert|::narrow_i64_to_u64_wrapping(usage.ru_utime_usec) & 4294967295u64;
+            let sys_usec_low: u64 = |convert|::narrow_i64_to_u64_wrapping(usage.ru_stime_usec) & 4294967295u64;
+            let user_us: u64 = (non_negative_i64(usage.ru_utime_sec) *| 1000000u64) +| user_usec_low;
+            let sys_us: u64 = (non_negative_i64(usage.ru_stime_sec) *| 1000000u64) +| sys_usec_low;
+            // Darwin `ru_maxrss` reports bytes rather than KiB.
+            let max_rss_bytes: u64 = non_negative_i64(usage.ru_maxrss);
+            ChildRusage {
+                supported: true,
+                user_microseconds: user_us,
+                system_microseconds: sys_us,
+                max_rss_kib: max_rss_bytes / 1024u64
+            }
+        }
+    }
+}
+
+public LinuxX64ChildResourceUsage satisfies ChildResourceUsage {
+    machine sample_children(
+    ) -> ChildRusage
+        reaches ChildResourceUsage {
+        mutable raw: PosixRusage = empty_posix_rusage();
+        let status: i32 = LinuxX64RusageSyscall::getrusage(RUSAGE_CHILDREN, @mutable raw);
+        assemble_linux_rusage(status, raw)
+    }
+}
+
+public LinuxArm64ChildResourceUsage satisfies ChildResourceUsage {
+    machine sample_children(
+    ) -> ChildRusage
+        reaches ChildResourceUsage {
+        mutable raw: PosixRusage = empty_posix_rusage();
+        let status: i32 = LinuxArm64RusageSyscall::getrusage(RUSAGE_CHILDREN, @mutable raw);
+        assemble_linux_rusage(status, raw)
+    }
+}
+
+public DarwinChildResourceUsage satisfies ChildResourceUsage {
+    machine sample_children(
+    ) -> ChildRusage
+        reaches ChildResourceUsage {
+        mutable raw: PosixRusage = empty_posix_rusage();
+        let status: i32 = DarwinRusageLibc::getrusage(RUSAGE_CHILDREN, @mutable raw);
+        assemble_darwin_rusage(status, raw)
+    }
+}
+
+public StubChildResourceUsage satisfies ChildResourceUsage {
+    machine sample_children(
+    ) -> ChildRusage
+        reaches ChildResourceUsage {
+        ChildRusage {
+            supported: false,
+            user_microseconds: 0u64,
+            system_microseconds: 0u64,
+            max_rss_kib: 0u64
+        }
+    }
+}

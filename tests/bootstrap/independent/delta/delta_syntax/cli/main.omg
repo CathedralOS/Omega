@@ -1,0 +1,356 @@
+// Exercise the actual Delta parser at both DCREQ profiles' syntax limits.
+// Matches `tests/bootstrap/independent/delta/delta_syntax.py`.
+
+use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
+use {epsilon_bootstrap_common}/process.omg as proc;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine build_dcout_frame(
+    tag: u8,
+    code: u32,
+    position: u64,
+    limit: u64,
+    requested: u64,
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable active: |byte_buffer|::ByteBuffer = move output;
+    |byte_buffer|::buffer_clear(@mutable active);
+    let magic: [u8; 8] = [255u8, 68u8, 67u8, 79u8, 85u8, 84u8, 1u8, 0u8];
+    transition |byte_buffer|::buffer_push_slice(move active, @magic[..]) {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as b1 } ->
+            match |byte_buffer|::buffer_push_byte(move b1, tag) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                    match |byte_buffer|::buffer_push_byte(move b2, 1u8) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as b3 } ->
+                            match |byte_buffer|::buffer_push_u16_le(move b3, 0u16) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as b4 } ->
+                                    match |byte_buffer|::buffer_push_u32_le(move b4, code) {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as b5 } ->
+                                            match |byte_buffer|::buffer_push_u64_le(move b5, position) {
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as b6 } ->
+                                                    match |byte_buffer|::buffer_push_u64_le(move b6, limit) {
+                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as b7 } ->
+                                                            |byte_buffer|::buffer_push_u64_le(move b7, requested)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine check_syntax_case(
+    compiler_path: @[u8],
+    support: @[u8],
+    profile: u32,
+    paren_count: u64,
+    expected_status: u32,
+    expected_tag: u8,
+    expected_code: u32,
+    expected_pos: u64,
+    expected_limit: u64,
+    expected_requested: u64
+) -> bool
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let total_req: u64 = 16u64 +| paren_count +| support.length;
+    transition paren_count <= 4294967295u64 {
+        false -> false,
+        true ->
+            match |byte_buffer|::buffer_open(total_req) {
+                |byte_buffer|::BufferOpenOutcome::Failed -> false,
+                |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_buf } -> {
+                    let magic: [u8; 8] = [68u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8];
+                    match |byte_buffer|::buffer_push_slice(move req_buf, @magic[..]) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            false
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                            match |byte_buffer|::buffer_push_u32_le(move b1, profile) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    false
+                                },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                                    match |byte_buffer|::buffer_push_u32_le(move b2, paren_count as u32) {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            |byte_buffer|::buffer_close(move kept);
+                                            false
+                                        },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as b3 } ->
+                                            match |byte_buffer|::buffer_push_repeat(move b3, 40u8, paren_count) {
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                    |byte_buffer|::buffer_close(move kept);
+                                                    false
+                                                },
+                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as b4 } ->
+                                                    match |byte_buffer|::buffer_push_slice(move b4, support) {
+                                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                            |byte_buffer|::buffer_close(move kept);
+                                                            false
+                                                        },
+                                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_req } ->
+                                                            blocks? run_and_verify(
+                                                                compiler_path,
+                                                                move ready_req,
+                                                                expected_status,
+                                                                expected_tag,
+                                                                expected_code,
+                                                                expected_pos,
+                                                                expected_limit,
+                                                                expected_requested
+                                                            )
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine run_and_verify(
+        compiler_path: @[u8],
+        ready_req: |byte_buffer|::ByteBuffer,
+        expected_status: u32,
+        expected_tag: u8,
+        expected_code: u32,
+        expected_pos: u64,
+        expected_limit: u64,
+        expected_requested: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_req.run);
+        let req_len: u64 = |byte_buffer|::min_u64(ready_req.length, req_raw.length);
+        let no_args: [@[u8]; 0] = [];
+        let res: |proc|::ProcessResult = blocks? |proc|::execute_process(compiler_path, @no_args[..], @req_raw[0..req_len], 0u64);
+        |byte_buffer|::buffer_close(move ready_req);
+        transition |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> {
+                |proc|::release_process_result(move res);
+                false
+            },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as exp_init } ->
+                match build_dcout_frame(expected_tag, expected_code, expected_pos, expected_limit, expected_requested, move exp_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        |proc|::release_process_result(move res);
+                        false
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as exp_buf } -> {
+                        let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@res.stdout.run);
+                        let out_len: u64 = |byte_buffer|::min_u64(res.stdout.length, out_raw.length);
+                        let exp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exp_buf.run);
+                        let exp_len: u64 = |byte_buffer|::min_u64(exp_buf.length, exp_raw.length);
+                        let matched: bool = res.ok && !res.timed_out && res.exit_code == expected_status && res.stderr.length == 0u64 && |byte_buffer|::bytes_equal(
+                            @out_raw[0..out_len],
+                            @exp_raw[0..exp_len]
+                        );
+                        |byte_buffer|::buffer_close(move exp_buf);
+                        |proc|::release_process_result(move res);
+                        matched
+                    }
+                }
+        }
+    }
+}
+
+machine print_profile_line(
+    profile: u32,
+    frames: u64
+) -> bool
+    terminates?
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> false,
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as line_buf } ->
+            match |byte_buffer|::buffer_push_slice(move line_buf, "Profile ") {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |byte_buffer|::buffer_close(move kept);
+                    false
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as b1 } ->
+                    match |byte_buffer|::buffer_push_u64_decimal(move b1, profile as u64) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            false
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as b2 } ->
+                            match |byte_buffer|::buffer_push_slice(move b2, " admitted ") {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |byte_buffer|::buffer_close(move kept);
+                                    false
+                                },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as b3 } ->
+                                    match |byte_buffer|::buffer_push_u64_commas(move b3, frames) {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            |byte_buffer|::buffer_close(move kept);
+                                            false
+                                        },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as b4 } ->
+                                            match |byte_buffer|::buffer_push_slice(move b4, " frames and refused the next.\n") {
+                                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                    |byte_buffer|::buffer_close(move kept);
+                                                    false
+                                                },
+                                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
+                                                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
+                                                    let byte_length: u64 = |byte_buffer|::min_u64(ready.length, raw.length);
+                                                    let wrote: bool = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
+                                                    |byte_buffer|::buffer_close(move ready);
+                                                    wrote
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine main()
+    blocks?
+    terminates?
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::arg_list_collect() {
+        |byte_buffer|::ArgListOutcome::Failed -> {
+            |byte_buffer|::write_stderr_line("delta_syntax: failed to read arguments");
+            |process_exit|::ProcessExit::exit_process(1i32);
+        },
+        |byte_buffer|::ArgListOutcome::Ok { list as args } -> {
+            let exit_code: i32 = match args.count != 2u64 {
+                true -> {
+                    |byte_buffer|::write_stderr_line("usage: delta_syntax <compiler> <support>");
+                    2i32
+                },
+                false -> {
+                    let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@args.arena.run);
+                    let span_0: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
+                    let span_1: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 1u64);
+                    match span_0.valid && span_1.valid && span_0.start <= arena_raw.length && span_0.length <= arena_raw.length - span_0.start
+                            && span_1.start <= arena_raw.length && span_1.length <= arena_raw.length - span_1.start {
+                        false -> 2i32,
+                        true -> {
+                            let compiler_path: @[u8] = @arena_raw[span_0.start..span_0.start + span_0.length];
+                            let support_path: @[u8] = @arena_raw[span_1.start..span_1.start + span_1.length];
+                            match |byte_buffer|::is_option_arg(compiler_path) || |byte_buffer|::is_option_arg(support_path) {
+                                true -> {
+                                    |byte_buffer|::write_stderr_line("delta_syntax: unknown option");
+                                    2i32
+                                },
+                                false -> blocks? run_checks(compiler_path, support_path)
+                            }
+                        }
+                    }
+                }
+            };
+            |byte_buffer|::arg_list_close(move args);
+            |process_exit|::ProcessExit::exit_process(exit_code);
+        }
+    }
+
+    machine run_checks(
+        compiler_path: @[u8],
+        support_path: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match |byte_buffer|::buffer_open(4096u64) {
+            |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as sup_init } ->
+                match blocks? |byte_buffer|::read_file_exact(support_path, move sup_init) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |byte_buffer|::buffer_close(move kept);
+                        |byte_buffer|::write_stderr_line("delta_syntax: failed to read support file");
+                        1i32
+                    },
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_buf } -> {
+                        let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_buf.run);
+                        let s_len: u64 = |byte_buffer|::min_u64(sup_buf.length, s_raw.length);
+                        let support: @[u8] = @s_raw[0..s_len];
+                        let ok1: bool = blocks? check_profile(compiler_path, support, 1u32, 114294752u64);
+                        let ok2: bool = match ok1 {
+                            true -> blocks? check_profile(compiler_path, support, 2u32, 2147483648u64),
+                            false -> false
+                        };
+                        |byte_buffer|::buffer_close(move sup_buf);
+                        match ok2 {
+                            true -> 0i32,
+                            false -> 1i32
+                        }
+                    }
+                }
+        }
+    }
+
+    machine check_profile(
+        compiler_path: @[u8],
+        support: @[u8],
+        profile: u32,
+        limit: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let frames: u64 = limit / 120u64;
+        let ok_admit: bool = blocks? check_syntax_case(compiler_path, support, profile, frames, 1u32, 1u8, 4u32, frames, 0u64, 0u64);
+        transition ok_admit && frames < 153722867280912930u64 {
+            false -> false,
+            true -> {
+                let ok_refuse: bool = blocks? check_syntax_case(
+                    compiler_path,
+                    support,
+                    profile,
+                    frames + 1u64,
+                    2u32,
+                    2u8,
+                    7u32,
+                    frames,
+                    limit,
+                    (frames + 1u64) * 120u64
+                );
+                match ok_refuse {
+                    false -> false,
+                    true -> print_profile_line(profile, frames)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,937 @@
+// Signature dependency closure extractor for `epsilon_compile_test`.
+//
+// Mirrors `signature_source(library)` from `compile_test.py`:
+// keeps all `data` declarations from `omega_compiler.epsilon`, traverses calls
+// starting from `Main` in `values/signature_main.epsilon`, strips comments and
+// literals before matching calls, and appends the fixture.
+
+use {epsilon_bootstrap_common}/bytes.omg as byte_buffer;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/memory/run.omg as run_mod;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+const RECORD_BYTES: u64 = 40u64;
+const KIND_DATA: u8 = 0u8;
+const KIND_MACHINE: u8 = 1u8;
+
+machine is_ident_start_byte(
+    value: u8
+) -> bool
+    reaches none {
+    (value >= 65u8 && value <= 90u8) || (value >= 97u8 && value <= 122u8) || value == 95u8
+}
+
+machine is_word_byte(
+    value: u8
+) -> bool
+    reaches none {
+    (value >= 65u8 && value <= 90u8) || (value >= 97u8 && value <= 122u8) || (value >= 48u8 && value <= 57u8) || value == 95u8
+}
+
+machine is_space_byte(
+    value: u8
+) -> bool
+    reaches none {
+    value == 32u8 || value == 9u8 || value == 13u8 || value == 10u8
+}
+
+machine scan_word_end(
+    bytes: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= bytes.length
+    ensures result >= cursor && result <= bytes.length
+    terminates by bytes.length - cursor
+    reaches none {
+    transition cursor >= bytes.length {
+        true -> cursor,
+        false ->
+            match is_word_byte(bytes[cursor]) {
+                false -> cursor,
+                true -> scan_word_end(bytes, cursor + 1u64)
+            }
+    }
+}
+
+machine skip_spaces_backward(
+    bytes: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= bytes.length
+    ensures result <= cursor
+    terminates by cursor
+    reaches none {
+    transition cursor == 0u64 {
+        true -> 0u64,
+        false ->
+            match is_space_byte(bytes[cursor - 1u64]) {
+                false -> cursor,
+                true -> skip_spaces_backward(bytes, cursor - 1u64)
+            }
+    }
+}
+
+machine scan_word_start_backward(
+    bytes: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= bytes.length
+    ensures result <= cursor
+    terminates by cursor
+    reaches none {
+    transition cursor == 0u64 {
+        true -> 0u64,
+        false ->
+            match is_word_byte(bytes[cursor - 1u64]) {
+                false -> cursor,
+                true -> scan_word_start_backward(bytes, cursor - 1u64)
+            }
+    }
+}
+
+machine write_u32_le_slice(
+    target: @mutable [u8],
+    offset: u64,
+    value: u32
+)
+    requires target.length >= 4u64
+    requires offset <= target.length - 4u64
+    reaches none {
+    target [offset] = (value & 255u32) as u8;
+    target [offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
+    target [offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
+    target [offset + 3u64] = ((value >> 24u32) & 255u32) as u8;
+}
+
+machine append_decl_record(
+    decl_records: |byte_buffer|::ByteBuffer,
+    kind: u8,
+    selected: u8,
+    has_method: u8,
+    name_start: u32,
+    name_end: u32,
+    owner_start: u32,
+    owner_end: u32,
+    method_start: u32,
+    method_end: u32,
+    body_start: u32,
+    body_end: u32
+) -> |byte_buffer|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable header_bytes: [u8; 40] = [
+        kind,
+        selected,
+        0u8,
+        has_method,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    write_u32_le_slice(@mutable header_bytes[..], 4u64, name_start);
+    write_u32_le_slice(@mutable header_bytes[..], 8u64, name_end);
+    write_u32_le_slice(@mutable header_bytes[..], 12u64, owner_start);
+    write_u32_le_slice(@mutable header_bytes[..], 16u64, owner_end);
+    write_u32_le_slice(@mutable header_bytes[..], 20u64, method_start);
+    write_u32_le_slice(@mutable header_bytes[..], 24u64, method_end);
+    write_u32_le_slice(@mutable header_bytes[..], 28u64, body_start);
+    write_u32_le_slice(@mutable header_bytes[..], 32u64, body_end);
+    |byte_buffer|::buffer_push_slice(move decl_records, @header_bytes[..])
+}
+
+machine has_duplicate_decl_name(
+    library: @[u8],
+    decl_bytes: @[u8],
+    record_offset: u64,
+    candidate_name: @[u8]
+) -> bool
+    requires record_offset <= decl_bytes.length
+    terminates by decl_bytes.length - record_offset
+    reaches none {
+    transition decl_bytes.length < RECORD_BYTES || record_offset > decl_bytes.length - RECORD_BYTES {
+        true -> false,
+        false -> {
+            let name_start: u64 = |byte_buffer|::read_u32_le(decl_bytes, record_offset + 4u64) as u64;
+            let name_end: u64 = |byte_buffer|::read_u32_le(decl_bytes, record_offset + 8u64) as u64;
+            let matched: bool = match name_start <= name_end && name_end <= library.length {
+                false -> false,
+                true -> |byte_buffer|::bytes_equal(@library [name_start..name_end], candidate_name)
+            };
+            transition matched {
+                true -> true,
+                false -> has_duplicate_decl_name(library, decl_bytes, record_offset + RECORD_BYTES, candidate_name)
+            }
+        }
+    }
+}
+
+machine check_duplicate_and_append(
+    library: @[u8],
+    decl_records: |byte_buffer|::ByteBuffer,
+    kind: u8,
+    selected: u8,
+    has_method: u8,
+    name_start: u64,
+    name_end: u64,
+    owner_start: u64,
+    owner_end: u64,
+    method_start: u64,
+    method_end: u64,
+    line_start: u64
+) -> |byte_buffer|::BufferGrowOutcome
+    requires name_start <= name_end && name_end <= library.length
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let candidate_name: @[u8] = @library [name_start..name_end];
+    mutable updated_decls: |byte_buffer|::ByteBuffer = move decl_records;
+    let decl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@updated_decls.run);
+    let decl_length: u64 = |byte_buffer|::min_u64(updated_decls.length, decl_raw.length);
+    let duplicate: bool = has_duplicate_decl_name(library, @decl_raw[0..decl_length], 0u64, candidate_name);
+    transition duplicate || owner_start > 4294967295u64 || owner_end > 4294967295u64 || method_start > 4294967295u64 || method_end > 4294967295u64
+            || line_start > 4294967295u64 || library.length > 4294967295u64 {
+        true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move updated_decls },
+        false -> {
+            let patch_ok: bool = patch_previous_body_end(@mutable updated_decls, line_start);
+            transition patch_ok {
+                false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move updated_decls },
+                true ->
+                    append_decl_record(
+                        move updated_decls,
+                        kind,
+                        selected,
+                        has_method,
+                        name_start as u32,
+                        name_end as u32,
+                        owner_start as u32,
+                        owner_end as u32,
+                        method_start as u32,
+                        method_end as u32,
+                        line_start as u32,
+                        library.length as u32
+                    )
+            }
+        }
+    }
+
+    machine patch_previous_body_end(
+        decl_mut: @mutable |byte_buffer|::ByteBuffer,
+        body_end_value: u64
+    ) -> bool
+        requires body_end_value <= 4294967295u64
+        reaches none {
+        transition decl_mut.length < RECORD_BYTES {
+            true -> true,
+            false -> {
+                let target_offset: u64 = decl_mut.length - RECORD_BYTES + 32u64;
+                let decl_mut_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable decl_mut.run);
+                transition decl_mut_slice.length >= 4u64 && target_offset <= decl_mut_slice.length - 4u64 {
+                    false -> false,
+                    true -> {
+                        write_u32_le_slice(decl_mut_slice, target_offset, body_end_value as u32);
+                        true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_decl_line_at(
+    library: @[u8],
+    line_start: u64,
+    decl_records: |byte_buffer|::ByteBuffer,
+    next_cursor: @mutable u64
+) -> |byte_buffer|::BufferGrowOutcome
+    requires line_start <= library.length
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let at_line_start: bool = match line_start == 0u64 {
+        true -> true,
+        false -> library [line_start - 1u64] == 10u8
+    };
+    $next_cursor = line_start +| 1u64;
+    transition at_line_start {
+        false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
+        true -> {
+            let tail: @[u8] = @library [line_start..library.length];
+            let is_data: bool = |byte_buffer|::bytes_starts_with(tail, "data ");
+            let is_machine: bool = |byte_buffer|::bytes_starts_with(tail, "machine ");
+            transition is_data || is_machine {
+                false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
+                true -> {
+                    let prefix_length: u64 = match is_data {
+                        true -> 5u64,
+                        false -> 8u64
+                    };
+                    let kind: u8 = match is_data {
+                        true -> KIND_DATA,
+                        false -> KIND_MACHINE
+                    };
+                    let selected: u8 = match is_data {
+                        true -> 1u8,
+                        false -> 0u8
+                    };
+                    let name_start: u64 = line_start +| prefix_length;
+                    match name_start < library.length {
+                        false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
+                        true ->
+                            match is_ident_start_byte(library [name_start]) {
+                                false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
+                                true -> {
+                                    let owner_end: u64 = scan_word_end(library, name_start);
+                                    let has_colons: bool = library.length >= 3u64 && owner_end <= library.length - 3u64 && library [owner_end] == 58u8
+                                        && library [owner_end + 1u64] == 58u8 && is_word_byte(library [owner_end + 2u64]);
+                                    transition has_colons {
+                                        true -> {
+                                            let method_start: u64 = owner_end + 2u64;
+                                            let method_end: u64 = scan_word_end(library, method_start);
+                                            $next_cursor = method_end;
+                                            check_duplicate_and_append(
+                                                library,
+                                                move decl_records,
+                                                kind,
+                                                selected,
+                                                1u8,
+                                                name_start,
+                                                method_end,
+                                                name_start,
+                                                owner_end,
+                                                method_start,
+                                                method_end,
+                                                line_start
+                                            )
+                                        },
+                                        false -> {
+                                            $next_cursor = owner_end;
+                                            check_duplicate_and_append(
+                                                library,
+                                                move decl_records,
+                                                kind,
+                                                selected,
+                                                0u8,
+                                                name_start,
+                                                owner_end,
+                                                name_start,
+                                                owner_end,
+                                                0u64,
+                                                0u64,
+                                                line_start
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_all_declarations(
+    library: @[u8],
+    cursor: u64,
+    decl_records: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    requires cursor <= library.length
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition cursor >= library.length {
+        true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
+        false -> {
+            mutable next_pos: u64 = cursor + 1u64;
+            match parse_decl_line_at(library, cursor, move decl_records, @mutable next_pos) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as updated_decls } -> {
+                    let advance_from: u64 = match next_pos > cursor && next_pos <= library.length {
+                        true -> next_pos,
+                        false -> cursor + 1u64
+                    };
+                    transition |byte_buffer|::bytes_find_from(library, "\n", advance_from) {
+                        |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move updated_decls },
+                        |byte_buffer|::FindOutcome::Found { offset as nl_offset } ->
+                            match nl_offset >= cursor && nl_offset < library.length {
+                                false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move updated_decls },
+                                true -> parse_all_declarations(library, nl_offset + 1u64, move updated_decls)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_line_comment_end(
+    body: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= body.length
+    terminates by body.length - cursor
+    reaches none {
+    transition cursor >= body.length {
+        true -> cursor,
+        false ->
+            match body[cursor] == 13u8 || body[cursor] == 10u8 {
+                true -> cursor,
+                false -> scan_line_comment_end(body, cursor + 1u64)
+            }
+    }
+}
+
+machine scan_quoted_literal_end(
+    body: @[u8],
+    quote_byte: u8,
+    cursor: u64
+) -> u64
+    requires cursor <= body.length
+    terminates by body.length - cursor
+    reaches none {
+    transition cursor >= body.length {
+        true -> 0u64,
+        false -> {
+            let current_byte: u8 = body[cursor];
+            transition current_byte == quote_byte {
+                true -> cursor + 1u64,
+                false ->
+                    match current_byte == 92u8 {
+                        true ->
+                            match body.length >= 2u64 && cursor <= body.length - 2u64 && body[cursor + 1u64] != 10u8 {
+                                true -> scan_quoted_literal_end(body, quote_byte, cursor + 2u64),
+                                false -> 0u64
+                            },
+                        false -> scan_quoted_literal_end(body, quote_byte, cursor + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_next_strip_start(
+    body: @[u8],
+    cursor: u64
+) -> u64
+    requires cursor <= body.length
+    ensures result >= cursor && result <= body.length
+    terminates by body.length - cursor
+    reaches none {
+    transition cursor >= body.length {
+        true -> body.length,
+        false -> {
+            let byte_value: u8 = body[cursor];
+            let is_comment: bool = byte_value == 47u8 && cursor + 1u64 < body.length && body[cursor + 1u64] == 47u8;
+            let is_quote: bool = byte_value == 34u8 || byte_value == 39u8;
+            transition is_comment || is_quote {
+                true -> cursor,
+                false -> find_next_strip_start(body, cursor + 1u64)
+            }
+        }
+    }
+}
+
+machine strip_comments_and_literals(
+    body: @[u8],
+    cursor: u64,
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    requires cursor <= body.length
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition cursor >= body.length {
+        true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
+        false -> {
+            let special_start: u64 = find_next_strip_start(body, cursor);
+            match |byte_buffer|::buffer_push_slice(move output, @body[cursor..special_start]) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_plain } ->
+                    match special_start >= body.length {
+                        true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move after_plain },
+                        false -> {
+                            let marker: u8 = body[special_start];
+                            let after_special: u64 = match marker == 47u8 {
+                                true ->
+                                    match body.length >= 2u64 && special_start <= body.length - 2u64 {
+                                        true -> scan_line_comment_end(body, special_start + 2u64),
+                                        false -> body.length
+                                    },
+                                false -> scan_quoted_literal_end(body, marker, special_start + 1u64)
+                            };
+                            transition after_special > special_start && after_special <= body.length {
+                                true ->
+                                    match |byte_buffer|::buffer_push_byte(move after_plain, 32u8) {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_space } ->
+                                            strip_comments_and_literals(body, after_special, move after_space)
+                                    },
+                                false ->
+                                    match |byte_buffer|::buffer_push_byte(move after_plain, marker) {
+                                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_byte } ->
+                                            strip_comments_and_literals(body, special_start + 1u64, move after_byte)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine queue_matching_decl(
+    library: @[u8],
+    decl_records: @mutable |byte_buffer|::ByteBuffer,
+    record_offset: u64,
+    target_mode: u8,
+    owner_name: @[u8],
+    callee_name: @[u8],
+    pending_queue: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let total_bytes: u64 = decl_records.length;
+    transition record_offset +| RECORD_BYTES > total_bytes {
+        true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move pending_queue },
+        false -> {
+            let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decl_records.run);
+            let limit: u64 = |byte_buffer|::min_u64(decl_records.length, raw.length);
+            let decl_slice: @[u8] = @raw[0..limit];
+            transition decl_slice.length < RECORD_BYTES || record_offset > decl_slice.length - RECORD_BYTES {
+                true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move pending_queue },
+                false -> {
+                    let selected: u8 = decl_slice[record_offset + 1u64];
+                    let has_method: u8 = decl_slice[record_offset + 3u64];
+                    let name_start: u64 = |byte_buffer|::read_u32_le(decl_slice, record_offset + 4u64) as u64;
+                    let name_end: u64 = |byte_buffer|::read_u32_le(decl_slice, record_offset + 8u64) as u64;
+                    let rec_owner_start: u64 = |byte_buffer|::read_u32_le(decl_slice, record_offset + 12u64) as u64;
+                    let rec_owner_end: u64 = |byte_buffer|::read_u32_le(decl_slice, record_offset + 16u64) as u64;
+                    let method_start: u64 = |byte_buffer|::read_u32_le(decl_slice, record_offset + 20u64) as u64;
+                    let method_end: u64 = |byte_buffer|::read_u32_le(decl_slice, record_offset + 24u64) as u64;
+                    let matches: bool = match target_mode {
+                        0u8 -> name_start <= name_end && name_end <= library.length && |byte_buffer|::bytes_equal(@library [name_start..name_end], callee_name),
+                        1u8 ->
+                            has_method == 1u8 && rec_owner_start <= rec_owner_end && rec_owner_end <= library.length && method_start <= method_end
+                                && method_end <= library.length && |byte_buffer|::bytes_equal(@library [rec_owner_start..rec_owner_end], owner_name)
+                                && |byte_buffer|::bytes_equal(@library [method_start..method_end], callee_name),
+                        _ ->
+                            has_method == 1u8 && method_start <= method_end && method_end <= library.length && |byte_buffer|::bytes_equal(
+                                @library [method_start..method_end],
+                                callee_name
+                            )
+                    };
+                    let decl_index_u64: u64 = record_offset / RECORD_BYTES;
+                    transition matches && selected == 0u8 && decl_index_u64 <= 4294967295u64 {
+                        false ->
+                            queue_matching_decl(library, decl_records, record_offset + RECORD_BYTES, target_mode, owner_name, callee_name, move pending_queue),
+                        true -> {
+                            mark_selected_byte(decl_records, record_offset);
+                            let decl_index: u32 = decl_index_u64 as u32;
+                            mutable item_bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+                            write_u32_le_slice(@mutable item_bytes[..], 0u64, decl_index);
+                            match |byte_buffer|::buffer_push_slice(move pending_queue, @item_bytes[..]) {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_queue } ->
+                                    queue_matching_decl(
+                                        library,
+                                        decl_records,
+                                        record_offset + RECORD_BYTES,
+                                        target_mode,
+                                        owner_name,
+                                        callee_name,
+                                        move next_queue
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine mark_selected_byte(
+        decl_mut: @mutable |byte_buffer|::ByteBuffer,
+        record_offset: u64
+    )
+        reaches none {
+        let mut_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable decl_mut.run);
+        transition mut_slice.length >= 2u64 && record_offset <= mut_slice.length - 2u64 {
+            false -> {},
+            true -> {
+                mut_slice[record_offset + 1u64] = 1u8;
+            }
+        }
+    }
+}
+
+machine scan_calls_in_stripped_body(
+    library: @[u8],
+    owner_name: @[u8],
+    stripped_slice: @[u8],
+    scan_cursor: u64,
+    decl_records: @mutable |byte_buffer|::ByteBuffer,
+    pending_queue: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    requires scan_cursor <= stripped_slice.length
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_buffer|::bytes_find_from(stripped_slice, "(", scan_cursor) {
+        |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move pending_queue },
+        |byte_buffer|::FindOutcome::Found { offset as paren_offset } ->
+            match paren_offset < stripped_slice.length {
+                false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move pending_queue },
+                true -> {
+                    let next_queue_outcome: |byte_buffer|::BufferGrowOutcome = process_paren_site(
+                        library,
+                        owner_name,
+                        stripped_slice,
+                        paren_offset,
+                        decl_records,
+                        move pending_queue
+                    );
+                    match next_queue_outcome {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as updated_queue } ->
+                            match paren_offset >= scan_cursor && paren_offset < stripped_slice.length {
+                                false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move updated_queue },
+                                true -> scan_calls_in_stripped_body(library, owner_name, stripped_slice, paren_offset + 1u64, decl_records, move updated_queue)
+                            }
+                    }
+                }
+            }
+    }
+
+    machine process_paren_site(
+        library: @[u8],
+        owner_name: @[u8],
+        stripped_slice: @[u8],
+        paren_offset: u64,
+        decl_records: @mutable |byte_buffer|::ByteBuffer,
+        pending_queue: |byte_buffer|::ByteBuffer
+    ) -> |byte_buffer|::BufferGrowOutcome
+        requires paren_offset <= stripped_slice.length
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let callee_end: u64 = skip_spaces_backward(stripped_slice, paren_offset);
+        let callee_start: u64 = scan_word_start_backward(stripped_slice, callee_end);
+        let valid_callee: bool = callee_start < callee_end && callee_end <= stripped_slice.length && is_ident_start_byte(stripped_slice[callee_start]);
+        transition valid_callee {
+            false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move pending_queue },
+            true -> {
+                let callee_name: @[u8] = @stripped_slice[callee_start..callee_end];
+                let before_callee: u64 = skip_spaces_backward(stripped_slice, callee_start);
+                let has_dot: bool = before_callee > 0u64 && stripped_slice[before_callee - 1u64] == 46u8;
+                transition has_dot {
+                    false -> queue_matching_decl(library, decl_records, 0u64, 0u8, owner_name, callee_name, move pending_queue),
+                    true -> {
+                        let recv_end: u64 = skip_spaces_backward(stripped_slice, before_callee - 1u64);
+                        let recv_start: u64 = scan_word_start_backward(stripped_slice, recv_end);
+                        let is_self_recv: bool = recv_start < recv_end && recv_end <= stripped_slice.length && is_ident_start_byte(stripped_slice[recv_start])
+                            && |byte_buffer|::bytes_equal(@stripped_slice[recv_start..recv_end], "self");
+                        let mode: u8 = match is_self_recv {
+                            true -> 1u8,
+                            false -> 2u8
+                        };
+                        queue_matching_decl(library, decl_records, 0u64, mode, owner_name, callee_name, move pending_queue)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine expand_body_calls(
+    library: @[u8],
+    owner_name: @[u8],
+    body: @[u8],
+    decl_records: @mutable |byte_buffer|::ByteBuffer,
+    pending_queue: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_open(body.length +| 16u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move pending_queue },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as strip_init } ->
+            match strip_comments_and_literals(body, 0u64, move strip_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_strip } -> {
+                    |byte_buffer|::buffer_close(move kept_strip);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move pending_queue }
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as stripped } -> {
+                    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stripped.run);
+                    let limit: u64 = |byte_buffer|::min_u64(stripped.length, raw.length);
+                    let next_outcome: |byte_buffer|::BufferGrowOutcome = scan_calls_in_stripped_body(
+                        library,
+                        owner_name,
+                        @raw[0..limit],
+                        0u64,
+                        decl_records,
+                        move pending_queue
+                    );
+                    |byte_buffer|::buffer_close(move stripped);
+                    next_outcome
+                }
+            }
+    }
+}
+
+machine run_signature_bfs(
+    library: @[u8],
+    decl_records: @mutable |byte_buffer|::ByteBuffer,
+    queue_cursor: u64,
+    pending_queue: |byte_buffer|::ByteBuffer
+) -> bool
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let queue_byte_count: u64 = pending_queue.length;
+    transition queue_byte_count < 4u64 || queue_cursor > queue_byte_count - 4u64 {
+        true -> {
+            |byte_buffer|::buffer_close(move pending_queue);
+            true
+        },
+        false -> {
+            let q_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pending_queue.run);
+            let q_limit: u64 = |byte_buffer|::min_u64(pending_queue.length, q_raw.length);
+            let decl_index: u64 = match q_limit >= 4u64 && queue_cursor <= q_limit - 4u64 {
+                false -> 0u64,
+                true -> |byte_buffer|::read_u32_le(@q_raw[0..q_limit], queue_cursor) as u64
+            };
+            let record_offset: u64 = decl_index *| RECORD_BYTES;
+            let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decl_records.run);
+            let d_limit: u64 = |byte_buffer|::min_u64(decl_records.length, d_raw.length);
+            let bounds: [u64; 4] = match d_limit >= RECORD_BYTES && record_offset <= d_limit - RECORD_BYTES {
+                false -> [0u64, 0u64, 0u64, 0u64],
+                true ->
+                    [
+                        |byte_buffer|::read_u32_le(@d_raw[0..d_limit], record_offset + 12u64) as u64,
+                        |byte_buffer|::read_u32_le(@d_raw[0..d_limit], record_offset + 16u64) as u64,
+                        |byte_buffer|::read_u32_le(@d_raw[0..d_limit], record_offset + 28u64) as u64,
+                        |byte_buffer|::read_u32_le(@d_raw[0..d_limit], record_offset + 32u64) as u64
+                    ]
+            };
+            let valid_bounds: bool = bounds[0] <= bounds[1] && bounds[1] <= library.length && bounds[2] <= bounds[3] && bounds[3] <= library.length;
+            transition valid_bounds {
+                false -> {
+                    |byte_buffer|::buffer_close(move pending_queue);
+                    false
+                },
+                true ->
+                    match expand_body_calls(library, @library [bounds[0]..bounds[1]], @library [bounds[2]..bounds[3]], decl_records, move pending_queue) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |byte_buffer|::buffer_close(move kept);
+                            false
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_queue } ->
+                            run_signature_bfs(library, decl_records, queue_cursor + 4u64, move next_queue)
+                    }
+            }
+        }
+    }
+}
+
+machine emit_selected_declarations(
+    library: @[u8],
+    decl_bytes: @[u8],
+    record_offset: u64,
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    requires record_offset <= decl_bytes.length
+    terminates by decl_bytes.length - record_offset
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition decl_bytes.length < RECORD_BYTES || record_offset > decl_bytes.length - RECORD_BYTES {
+        true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
+        false -> {
+            let selected: u8 = decl_bytes[record_offset + 1u64];
+            let body_start: u64 = |byte_buffer|::read_u32_le(decl_bytes, record_offset + 28u64) as u64;
+            let body_end: u64 = |byte_buffer|::read_u32_le(decl_bytes, record_offset + 32u64) as u64;
+            transition selected == 1u8 && body_start <= body_end && body_end <= library.length {
+                false -> emit_selected_declarations(library, decl_bytes, record_offset + RECORD_BYTES, move output),
+                true ->
+                    match |byte_buffer|::buffer_push_slice(move output, @library [body_start..body_end]) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } ->
+                            emit_selected_declarations(library, decl_bytes, record_offset + RECORD_BYTES, move pushed)
+                    }
+            }
+        }
+    }
+}
+
+public machine build_signature_source_from_fixture(
+    library: @[u8],
+    fixture: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable active_output: |byte_buffer|::ByteBuffer = move output;
+    |byte_buffer|::buffer_clear(@mutable active_output);
+    transition library.length > 4294967295u64 {
+        true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output },
+        false ->
+            match |byte_buffer|::buffer_open(4096u64) {
+                |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output },
+                |byte_buffer|::BufferOpenOutcome::Ok { buffer as decl_init } ->
+                    match parse_all_declarations(library, 0u64, move decl_init) {
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_decls } -> {
+                            |byte_buffer|::buffer_close(move kept_decls);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output }
+                        },
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer as decl_records } ->
+                            finish_signature_with_bfs(library, fixture, move decl_records, move active_output)
+                    }
+            }
+    }
+}
+
+machine finish_signature_with_bfs(
+    library: @[u8],
+    fixture: @[u8],
+    decl_records: |byte_buffer|::ByteBuffer,
+    active_output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable decls_mut: |byte_buffer|::ByteBuffer = move decl_records;
+    match |byte_buffer|::buffer_open(1024u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> {
+            |byte_buffer|::buffer_close(move decls_mut);
+            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output }
+        },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as queue_init } ->
+            match expand_body_calls(library, "Main", fixture, @mutable decls_mut, move queue_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_q } -> {
+                    |byte_buffer|::buffer_close(move kept_q);
+                    |byte_buffer|::buffer_close(move decls_mut);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output }
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as initial_q } ->
+                    match run_signature_bfs(library, @mutable decls_mut, 0u64, move initial_q) {
+                        false -> {
+                            |byte_buffer|::buffer_close(move decls_mut);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output }
+                        },
+                        true -> {
+                            let decl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decls_mut.run);
+                            let decl_limit: u64 = |byte_buffer|::min_u64(decls_mut.length, decl_raw.length);
+                            let emitted: |byte_buffer|::BufferGrowOutcome = emit_selected_declarations(
+                                library,
+                                @decl_raw[0..decl_limit],
+                                0u64,
+                                move active_output
+                            );
+                            |byte_buffer|::buffer_close(move decls_mut);
+                            match emitted {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_out } ->
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_out },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as body_out } -> |byte_buffer|::buffer_push_slice(move body_out, fixture)
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine build_signature_source(
+    repo_root: @[u8],
+    library: @[u8],
+    output: |byte_buffer|::ByteBuffer
+) -> |byte_buffer|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    match |byte_buffer|::buffer_open(4096u64) {
+        |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
+        |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
+            match |byte_buffer|::join_path(repo_root, "tests/bootstrap/independent/epsilon/values/signature_main.epsilon", move p_init) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_p } -> {
+                    |byte_buffer|::buffer_close(move kept_p);
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buf } -> {
+                    let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buf.run);
+                    let p_limit: u64 = |byte_buffer|::min_u64(path_buf.length, p_raw.length);
+                    transition |byte_buffer|::buffer_open(4096u64) {
+                        |byte_buffer|::BufferOpenOutcome::Failed -> {
+                            |byte_buffer|::buffer_close(move path_buf);
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                        },
+                        |byte_buffer|::BufferOpenOutcome::Ok { buffer as f_init } -> {
+                            let loaded_fixture: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@p_raw[0..p_limit], move f_init);
+                            |byte_buffer|::buffer_close(move path_buf);
+                            match loaded_fixture {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_f } -> {
+                                    |byte_buffer|::buffer_close(move kept_f);
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
+                                },
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as fixture_buf } -> {
+                                    let f_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@fixture_buf.run);
+                                    let f_limit: u64 = |byte_buffer|::min_u64(fixture_buf.length, f_raw.length);
+                                    let built: |byte_buffer|::BufferGrowOutcome = build_signature_source_from_fixture(library, @f_raw[0..f_limit], move output);
+                                    |byte_buffer|::buffer_close(move fixture_buf);
+                                    built
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
