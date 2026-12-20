@@ -178,7 +178,7 @@ pub(super) fn lower_integer_math_comparison(
 
 #[derive(Clone)]
 pub(super) struct RationalMathTerm {
-    numerator: IntegerMathTerm,
+    pub(super) numerator: IntegerMathTerm,
     denominator: IntegerMathTerm,
     is_rational: bool, // True when formed via `/` or decimal literal; never implicitly narrows to Int/Nat.
     nonzero_obligations: Vec<IntegerMathTerm>, // Every divisor formed inside this term.
@@ -219,7 +219,7 @@ fn big_int_to_math_term(value: &bignum::BigInt) -> Option<IntegerMathTerm> {
     Some(IntegerMathTerm::IntegerLiteral(literal))
 }
 
-fn eval_closed_math_int(term: &IntegerMathTerm) -> Option<bignum::BigInt> {
+pub(super) fn eval_closed_math_int(term: &IntegerMathTerm) -> Option<bignum::BigInt> {
     proof_admission::ClosedIntegerEvaluator::default()
         .evaluate_closed(term)
         .ok()
@@ -303,6 +303,7 @@ fn reduce_constant_rational(
 /// anonymous integer arithmetic, or `None` if it contains typed/runtime subexpressions.
 pub(super) fn pure_anonymous_rational_marker(
     context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
     expr_handle: ExpressionHandle,
 ) -> Option<bool> {
     if !expr_handle.is_valid() {
@@ -315,17 +316,27 @@ pub(super) fn pure_anonymous_rational_marker(
         }
         ExpressionNode::Binary(bin) => match bin.operator {
             BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply => {
-                let left = pure_anonymous_rational_marker(context, bin.left)?;
-                let right = pure_anonymous_rational_marker(context, bin.right)?;
+                let left = pure_anonymous_rational_marker(context, scope, bin.left)?;
+                let right = pure_anonymous_rational_marker(context, scope, bin.right)?;
                 Some(left || right)
             }
             BinaryOperator::Divide => {
-                pure_anonymous_rational_marker(context, bin.left)?;
-                pure_anonymous_rational_marker(context, bin.right)?;
+                pure_anonymous_rational_marker(context, scope, bin.left)?;
+                pure_anonymous_rational_marker(context, scope, bin.right)?;
                 Some(true)
             }
             _ => None,
         },
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() == 1
+                && let Some((substituted, caller_scope)) =
+                    scope.resolve_arg_substitution(idents[0].as_str(context.syntax))
+            {
+                return pure_anonymous_rational_marker(context, &caller_scope, substituted);
+            }
+            None
+        }
         _ => None,
     }
 }
@@ -341,8 +352,8 @@ pub(super) fn should_lower_as_rational_comparison(
     }
     matches!(
         (
-            pure_anonymous_rational_marker(context, left),
-            pure_anonymous_rational_marker(context, right),
+            pure_anonymous_rational_marker(context, scope, left),
+            pure_anonymous_rational_marker(context, scope, right),
         ),
         (Some(left_rat), Some(right_rat)) if left_rat || right_rat
     )
@@ -459,7 +470,13 @@ pub(super) fn lower_rational_math_term(
                     })
                 }
                 BinaryOperator::Modulo => {
-                    if left.is_rational || right.is_rational {
+                    let left_invalid = left.is_rational
+                        && !(pure_anonymous_rational_marker(context, scope, bin.left).is_some()
+                            && math_term_is_literal_one(&left.denominator));
+                    let right_invalid = right.is_rational
+                        && !(pure_anonymous_rational_marker(context, scope, bin.right).is_some()
+                            && math_term_is_literal_one(&right.denominator));
+                    if left_invalid || right_invalid {
                         return Err(refuse(
                             scope.machine_id,
                             Construct::Machine,
@@ -500,7 +517,13 @@ pub(super) fn lower_rational_math_term(
             {
                 let mut dividend = lower_rational_math_term(context, scope, args[0])?;
                 let divisor = lower_rational_math_term(context, scope, args[1])?;
-                if dividend.is_rational || divisor.is_rational {
+                let dividend_invalid = dividend.is_rational
+                    && !(pure_anonymous_rational_marker(context, scope, args[0]).is_some()
+                        && math_term_is_literal_one(&dividend.denominator));
+                let divisor_invalid = divisor.is_rational
+                    && !(pure_anonymous_rational_marker(context, scope, args[1]).is_some()
+                        && math_term_is_literal_one(&divisor.denominator));
+                if dividend_invalid || divisor_invalid {
                     return Err(refuse(
                         scope.machine_id,
                         Construct::Machine,
@@ -573,11 +596,12 @@ fn flip_comparison_operator(operator: BinaryOperator) -> BinaryOperator {
 }
 
 pub(super) fn lower_rational_math_comparison(
-    machine_id: MachineId,
+    scope: &ClauseScope<'_>,
     operator: BinaryOperator,
     left: RationalMathTerm,
     right: RationalMathTerm,
 ) -> Checked<Proposition> {
+    let machine_id = scope.machine_id;
     let mut parts = Vec::new();
     let mut seen_nonzero: Vec<IntegerMathTerm> = Vec::new();
     let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
@@ -597,12 +621,22 @@ pub(super) fn lower_rational_math_comparison(
             continue;
         }
         if !seen_nonzero.contains(&divisor) {
-            parts.push(lower_integer_math_comparison(
-                machine_id,
-                BinaryOperator::NotEqual,
-                divisor.clone(),
-                zero.clone(),
-            )?);
+            if scope.at_completion {
+                parts.push(lower_integer_math_comparison(
+                    machine_id,
+                    BinaryOperator::NotEqual,
+                    divisor.clone(),
+                    zero.clone(),
+                )?);
+            } else if !scope.collects_clause_calls {
+                return Err(refuse(
+                    machine_id,
+                    Construct::Machine,
+                    Unserved::Expression(
+                        "mathematical division in requires needs a prior nonzero premise",
+                    ),
+                ));
+            }
             seen_nonzero.push(divisor);
         }
     }
@@ -675,6 +709,17 @@ pub(super) fn lower_integer_math_term(
         return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(
             1_u128 << address_bits,
         )));
+    }
+    if pure_anonymous_rational_marker(context, scope, expr_handle) == Some(true) {
+        let rational = lower_rational_math_term(context, scope, expr_handle)?;
+        if math_term_is_literal_one(&rational.denominator) {
+            return Ok(rational.numerator);
+        }
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Expression("mathematical rational cannot implicitly narrow to an integer"),
+        ));
     }
     let node = context.syntax.expressions.expression(expr_handle).clone();
     match node {

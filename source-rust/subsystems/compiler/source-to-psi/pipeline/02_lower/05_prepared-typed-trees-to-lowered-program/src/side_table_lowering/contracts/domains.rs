@@ -466,6 +466,7 @@ pub(crate) fn lower_generic_width_requires(
         layout_queries: Vec::new(),
         premises: Vec::new(),
         at_completion: false,
+        collects_clause_calls: false,
     };
 
     fn collect_conjuncts(
@@ -555,6 +556,7 @@ pub(crate) fn lower_open_generic_layout_requires(
         layout_queries: Vec::new(),
         premises: Vec::new(),
         at_completion: false,
+        collects_clause_calls: false,
     };
 
     fn bind_open_layout_queries(

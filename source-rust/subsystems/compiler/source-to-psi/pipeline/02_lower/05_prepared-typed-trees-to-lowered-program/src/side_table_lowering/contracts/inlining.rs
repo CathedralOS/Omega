@@ -132,6 +132,33 @@ fn collect_clause_calls_in_expr(
                 push_flattened_proposition(&mut negated_left, &mut right_scope.premises);
                 collect_clause_calls_in_expr(context, &right_scope, bin.right, out)?;
             }
+            BinaryOperator::Divide => {
+                collect_clause_calls_in_expr(context, scope, bin.left, out)?;
+                collect_clause_calls_in_expr(context, scope, bin.right, out)?;
+                if !scope.at_completion && is_integer_math_expr(context, scope, expr) {
+                    let right_math = lower_rational_math_term(context, scope, bin.right)?;
+                    let closed_nonzero = eval_closed_math_int(&right_math.numerator)
+                        .is_some_and(|value| !value.is_zero());
+                    if !closed_nonzero {
+                        let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+                        let source =
+                            crate::SourceOrigin::of(context.syntax.expressions.source_span(expr))
+                                .span();
+                        let requirement = lower_integer_math_comparison(
+                            scope.machine_id,
+                            BinaryOperator::NotEqual,
+                            right_math.numerator,
+                            zero,
+                        )?;
+                        out.push(terminal_check_tables::program::ClauseCall {
+                            premises: scope.premises.clone(),
+                            requirement,
+                            at_completion: false,
+                            source,
+                        });
+                    }
+                }
+            }
             _ => {
                 collect_clause_calls_in_expr(context, scope, bin.left, out)?;
                 collect_clause_calls_in_expr(context, scope, bin.right, out)?;

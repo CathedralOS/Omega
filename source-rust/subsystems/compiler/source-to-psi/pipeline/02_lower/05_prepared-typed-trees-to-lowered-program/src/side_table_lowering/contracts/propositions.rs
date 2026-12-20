@@ -89,7 +89,7 @@ pub(super) fn lower_proposition(
                     let left_math = lower_rational_math_term(context, scope, bin.left)?;
                     let right_math = lower_rational_math_term(context, scope, bin.right)?;
                     return lower_rational_math_comparison(
-                        scope.machine_id,
+                        scope,
                         bin.operator,
                         left_math,
                         right_math,
@@ -1023,6 +1023,13 @@ pub(super) fn lower_scalar_term(
             ))
         }
         ExpressionNode::Integer(literal) => {
+            let raw_bignum = literal.value_bignum().ok_or_else(|| {
+                refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("invalid integer literal in contract"),
+                )
+            })?;
             let int_ty = expected_scalar
                 .and_then(|scalar| match scalar {
                     ScalarType::Integer(integer) => Some(integer),
@@ -1043,14 +1050,14 @@ pub(super) fn lower_scalar_term(
                             }
                         })
                 })
-                .unwrap_or_else(|| IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
-            let raw_bignum = literal.value_bignum().ok_or_else(|| {
-                refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("invalid integer literal in contract"),
-                )
-            })?;
+                .unwrap_or_else(|| {
+                    let sign = if raw_bignum.is_negative() {
+                        IntegerSign::Signed
+                    } else {
+                        IntegerSign::Unsigned
+                    };
+                    IntegerType::new(sign, 64).expect("default contract integer")
+                });
             let term = ScalarTerm::integer_literal(int_ty, raw_bignum).map_err(|_| {
                 refuse(
                     scope.machine_id,
@@ -2185,16 +2192,14 @@ pub(super) fn try_eval_compile_time_contract_call(
     expression: ExpressionHandle,
 ) -> Option<Proposition> {
     if intrinsic_expression(context, expression) == Some(IntrinsicDeclaration::FixedWidthInteger) {
+        let is_fixed_int_scalar = |scalar: ScalarType| matches!(scalar, ScalarType::Integer(int_ty) if !int_ty.is_address() && int_ty.bits().is_some());
         let is_fixed_int = scope
             .self_scalar
             .as_ref()
-            .is_some_and(|(_, scalar)| matches!(scalar, ScalarType::Integer(_)))
+            .is_some_and(|(_, scalar)| is_fixed_int_scalar(*scalar))
             || scope.spec_type_args.first().copied().is_some_and(|raw_ty| {
                 TypeId::new(raw_ty).is_some_and(|type_id| {
-                    matches!(
-                        scalar_type_from_type_id(context, type_id),
-                        Some(ScalarType::Integer(_))
-                    )
+                    scalar_type_from_type_id(context, type_id).is_some_and(is_fixed_int_scalar)
                 })
             });
         return Some(if is_fixed_int {
