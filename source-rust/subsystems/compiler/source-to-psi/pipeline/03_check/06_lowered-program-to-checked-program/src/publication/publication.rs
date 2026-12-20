@@ -535,6 +535,7 @@ fn incomplete_diagnostic(entry: &crate::UnprovedObligation) -> Diagnostic {
             "the attempted expansion exceeds the summand allowance"
         }
         UnprovedCause::NoDerivation
+        | UnprovedCause::OrderCounterexample
         | UnprovedCause::NoRuleForGoalForm
         | UnprovedCause::KernelRefused
         | UnprovedCause::ReturnDoesNotEstablish => "the checker could not judge it either way",
@@ -571,6 +572,7 @@ fn goal_form_provision(
             CoverageForm::ProofIndexExpansionTerms.requested_at(obligation, limit, requested),
         ),
         UnprovedCause::NoDerivation
+        | UnprovedCause::OrderCounterexample
         | UnprovedCause::BudgetExhausted
         | UnprovedCause::KernelRefused
         | UnprovedCause::ReturnDoesNotEstablish => return diagnostic,
