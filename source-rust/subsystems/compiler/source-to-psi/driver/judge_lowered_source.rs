@@ -86,12 +86,7 @@ impl SourcePublication {
                         entry_specialization,
                     },
                 )
-                .map_err(|refusal| {
-                    vec![Diagnostic::error(format!(
-                        "side-table lowering refused ({:?})",
-                        refusal.reason
-                    ))]
-                })
+                .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
             })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows));
 
@@ -175,12 +170,7 @@ impl SourcePublication {
                         entry_specialization,
                     },
                 )
-                .map_err(|refusal| {
-                    vec![Diagnostic::error(format!(
-                        "side-table lowering refused ({:?})",
-                        refusal.reason
-                    ))]
-                })
+                .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
             })
             .map_err(|rows| DiagnosticStage::Lowering.attribute(rows));
 
@@ -213,12 +203,9 @@ impl SourcePublication {
                 Ok(forms) => forms,
                 Err(refusal) => {
                     return Err(prepare_typed_source::SourcePreparationFailure {
-                        diagnostics: DiagnosticStage::Lowering.attribute(vec![
-                            diagnostics::Diagnostic::error(format!(
-                                "side-table declaration-form lowering refused ({:?}) at {:?}: {}",
-                                refusal.reason, refusal.site, refusal.detail
-                            )),
-                        ]),
+                        diagnostics: DiagnosticStage::Lowering.attribute(
+                            crate::driver::side_table_pipeline::lowering_diagnostics(refusal),
+                        ),
                         accounting,
                     });
                 }
@@ -516,6 +503,17 @@ fn recursive_runtime_parameter_still_requires_finite_storage() {
         refusal.site,
         RefusalSite::Machine(_, Construct::Machine)
     ));
+    let failure = SourcePublication::judge_prepared_side_table_with_timings(
+        source,
+        None,
+        ProofWorkPolicy::default(),
+        &mut CompileTimings::default(),
+    )
+    .expect_err("recursive runtime storage must be refused");
+    assert_eq!(
+        failure.diagnostics[0].message,
+        format!("unsupported construct: {}", refusal.detail)
+    );
 }
 
 #[test]

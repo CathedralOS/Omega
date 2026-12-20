@@ -1,10 +1,61 @@
 // Summary rendering for callable authority, service reach, synchronous invocations, and checked termination/crash behavior.
+use review_evidence::record::{
+    PackagePolicyInferredCrash, PackagePolicyTermination, PackageReviewCrashCause,
+};
 use std::fmt::Write;
 
 use super::{
     Names, Output, PackagePolicyCallable, PackagePolicyServiceMethod, PackageReviewServiceIdentity,
     PackageReviewSynchronousInvocation, contracts, fmt,
 };
+fn declared_effect(effect: Option<bool>) -> &'static str {
+    match effect {
+        None => "not declared",
+        Some(true) => "true",
+        Some(false) => "false",
+    }
+}
+
+fn termination(value: Option<&PackagePolicyTermination>) -> String {
+    match value {
+        None => "not declared".to_owned(),
+        Some(PackagePolicyTermination::NoGuarantee) => "no guarantee".to_owned(),
+        Some(PackagePolicyTermination::Terminates { premises }) if premises.is_empty() => {
+            "terminates".to_owned()
+        }
+        Some(PackagePolicyTermination::Terminates { premises }) => {
+            format!(
+                "terminates with {} progress premises (--details)",
+                premises.len()
+            )
+        }
+    }
+}
+
+#[test]
+fn policy_summary_distinguishes_missing_and_negative_claims() {
+    assert_eq!(declared_effect(None), "not declared");
+    assert_eq!(declared_effect(Some(false)), "false");
+    assert_eq!(termination(None), "not declared");
+    assert_eq!(
+        termination(Some(&PackagePolicyTermination::NoGuarantee)),
+        "no guarantee"
+    );
+    assert_eq!(
+        termination(Some(&PackagePolicyTermination::Terminates {
+            premises: Vec::new()
+        })),
+        "terminates"
+    );
+}
+
+fn crash_cause(cause: PackageReviewCrashCause) -> &'static str {
+    match cause {
+        PackageReviewCrashCause::Trap => "trap",
+        PackageReviewCrashCause::Abort => "abort",
+    }
+}
+
 impl Names<'_> {
     pub(super) fn callable(
         &self,
@@ -53,9 +104,9 @@ impl Names<'_> {
         )?;
         writeln!(
             output,
-            "    declared-effects suspend {:?} block {:?} (None = not declared)",
-            callable.declared_may_suspend(),
-            callable.declared_may_block()
+            "    declared-effects suspend {} block {}",
+            declared_effect(callable.declared_may_suspend()),
+            declared_effect(callable.declared_may_block())
         )?;
         if checked {
             writeln!(
@@ -66,14 +117,22 @@ impl Names<'_> {
             )?;
             writeln!(
                 output,
-                "    checked-termination {:?}",
-                callable.checked_termination()
+                "    checked-termination {}",
+                termination(Some(callable.checked_termination()))
             )?;
-            writeln!(
-                output,
-                "    checked-crash {:?}",
-                callable.checked_crash().inferred()
-            )?;
+            write!(output, "    checked-crash")?;
+            match callable.checked_crash().inferred() {
+                PackagePolicyInferredCrash::Unknown => write!(output, " unknown")?,
+                PackagePolicyInferredCrash::Complete { causes } => {
+                    if causes.is_empty() {
+                        write!(output, " none")?;
+                    }
+                    for &cause in causes {
+                        write!(output, " {}", crash_cause(cause))?;
+                    }
+                }
+            }
+            writeln!(output)?;
         } else {
             writeln!(output, "    checked-effects unknown (no checked body)")?;
             writeln!(output, "    checked-termination unknown (no checked body)")?;
@@ -81,15 +140,26 @@ impl Names<'_> {
         }
         writeln!(
             output,
-            "    declared-termination {:?} (None = not declared)",
-            callable.declared_termination()
+            "    declared-termination {}",
+            termination(callable.declared_termination())
         )?;
-        writeln!(
+        write!(
             output,
-            "    published-crash interface {:?} routes {:?}",
-            callable.checked_crash().interface(),
-            callable.checked_crash().published()
+            "    published-crash interface {:?} routes",
+            callable.checked_crash().interface()
         )?;
+        if callable.checked_crash().published().is_empty() {
+            write!(output, " none")?;
+        }
+        for route in callable.checked_crash().published() {
+            write!(
+                output,
+                " {} ({} alternatives, --details)",
+                crash_cause(route.cause()),
+                route.alternative_guards().len()
+            )?;
+        }
+        writeln!(output)?;
         for (label, flows) in [
             ("capability-flow", callable.capability_flows()),
             (

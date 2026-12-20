@@ -461,7 +461,7 @@ pub(super) fn query_checked_entry(
             gaps.push(CoverageGap {
                 caller: caller_label(),
                 target: Label::Boundary(boundary_id).to_string(),
-                reason: "reached boundary invocation has no declaration in Terminal Psi".to_owned(),
+                reason: "reached boundary invocation has no declaration in Psi".to_owned(),
             });
             return;
         };
@@ -963,9 +963,12 @@ fn resolve_entry_machine(
             if module.machine(id).is_some() {
                 Ok(id)
             } else {
-                Err(vec![Diagnostic::error(
-                    "the checked Product's root entry machine is absent from its Terminal Psi module",
-                ).with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)])
+                Err(vec![
+                    Diagnostic::error(
+                        "the checked Product's root entry machine is absent from its Psi module",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ])
             }
         }
         CheckedEntry::Machine(id) => {

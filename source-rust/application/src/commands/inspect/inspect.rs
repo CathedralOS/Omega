@@ -243,7 +243,7 @@ fn inspect_profile(
                 .filter(|dir| !dir.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
             let name = Path::new(path.file_name().ok_or("missing profile output file name")?);
-            let refuse = |error| format!("cannot save {}: {error:?}", path.display());
+            let refuse = |error| format!("cannot save observation profile: {error}");
             RecordFileRoot::open_directory(directory)
                 .map_err(refuse)?
                 .write_new(

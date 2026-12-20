@@ -252,7 +252,15 @@ pub(crate) fn compile(
                             worker_budget::record_event(
                                 id,
                                 format_args!(
-                                    "emitted candidate={candidate_cost:?} ordinary={ordinary_cost:?} prefer_ordinary={prefer_ordinary}",
+                                    "emitted candidate=instructions:{},loads:{},stores:{},critical:{} ordinary=instructions:{},loads:{},stores:{},critical:{} prefer_ordinary={prefer_ordinary}",
+                                    candidate_cost.instructions,
+                                    candidate_cost.loads,
+                                    candidate_cost.stores,
+                                    candidate_cost.critical,
+                                    ordinary_cost.instructions,
+                                    ordinary_cost.loads,
+                                    ordinary_cost.stores,
+                                    ordinary_cost.critical,
                                 ),
                             );
                         }

@@ -132,7 +132,7 @@ pub(crate) fn run_source_audit(arguments: SourceArguments) {
     let adapter = match package_manager::operations::SourceAdapter::parse(&arguments.source_kind) {
         Ok(adapter) => adapter,
         Err(error) => {
-            eprintln!("invalid source adapter: {error:?}");
+            eprintln!("invalid source adapter: {error}");
             std::process::exit(i32::from(USAGE_ERROR_EXIT));
         }
     };
@@ -143,7 +143,7 @@ pub(crate) fn run_source_audit(arguments: SourceArguments) {
     ) {
         Ok(request) => request,
         Err(error) => {
-            eprintln!("invalid package source request: {error:?}");
+            eprintln!("invalid package source request: {error}");
             std::process::exit(i32::from(USAGE_ERROR_EXIT));
         }
     };
@@ -163,7 +163,7 @@ pub(crate) fn run_source_audit(arguments: SourceArguments) {
     ) {
         Ok(report) => print!("{}", report.to_text()),
         Err(error) => {
-            eprintln!("cannot inspect package source: {error:?}");
+            eprintln!("cannot inspect package source: {error}");
             std::process::exit(1);
         }
     }

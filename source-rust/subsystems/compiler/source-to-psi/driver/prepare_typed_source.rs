@@ -1,5 +1,52 @@
 // Settles Stage 04 compile-time constants, fixed-layout policies, and domain-access plans over additive side-tables before lowering.
 
+pub(crate) fn preparation_diagnostics(
+    prepared: &prepared_source::side_table::PreparedSideTable,
+) -> Vec<Diagnostic> {
+    use prepared_source::side_table::PrepareRefusalKind;
+    let diagnostics = prepared
+        .refusals()
+        .iter()
+        .enumerate()
+        .map(|(index, refusal)| {
+            let message = prepared
+                .refusal_detail(index)
+                .unwrap_or_else(|| preparation_message(refusal.kind));
+            let diagnostic = Diagnostic::error(message);
+            if refusal.kind == PrepareRefusalKind::ConstOverflow {
+                diagnostic
+                    .with_refusal_kind(diagnostics::CheckingRefusalKind::UnprovedOperationSafety)
+            } else {
+                diagnostic
+            }
+        })
+        .collect();
+    diagnostics::DiagnosticStage::Preparation.attribute(diagnostics)
+}
+
+fn preparation_message(kind: prepared_source::side_table::PrepareRefusalKind) -> &'static str {
+    use prepared_source::side_table::PrepareRefusalKind::*;
+    match kind {
+        NonConstExpression => "expected a constant expression",
+        ConstOverflow => "constant arithmetic overflow",
+        DivisionByZero => "division by zero in a constant expression",
+        UnresolvedCallTarget => "cannot resolve the called machine",
+        Capacity => "source preparation exceeded its capacity",
+        InvalidHandle => "invalid reference during source preparation",
+        ConstCycle => "constant definitions depend on each other in a cycle",
+        CallArityMismatch => "the call has the wrong number of arguments",
+        StaticArityMismatch => "the call has the wrong number of static arguments",
+        CopyConstraint => "the value does not meet the copy requirement",
+        ConformanceMismatch => "the selected conformance does not meet the requirement",
+        BinderContract => "the argument does not satisfy the binder contract",
+        DomainApplication => "invalid domain application",
+        TemplateInvalid => "invalid template",
+        UnsupportedMeasure => "unsupported termination measure",
+        UnresolvedProviderBinding => "cannot resolve the provider binding",
+        SpecializationDepthLimit => "specialization exceeded the depth limit",
+    }
+}
+
 use diagnostics::Diagnostic;
 
 pub use source_completion_accounting::SourcePreparationFailure;
@@ -125,27 +172,7 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
         .iter()
         .any(|refusal| refusal.kind != PrepareRefusalKind::NonConstExpression);
     if has_fatal_refusal {
-        let diagnostics = prepared
-            .refusals()
-            .iter()
-            .enumerate()
-            .map(|(index, refusal)| {
-                let message = prepared.refusal_detail(index).map_or_else(
-                    || format!("side-table preparation refused ({:?})", refusal.kind),
-                    str::to_owned,
-                );
-                let diagnostic = Diagnostic::error(message);
-                // A known overflow disproves the same operation safety obligation
-                // whether it is found at integer landing or in the range checker.
-                match refusal.kind {
-                    PrepareRefusalKind::ConstOverflow => diagnostic.with_refusal_kind(
-                        diagnostics::CheckingRefusalKind::UnprovedOperationSafety,
-                    ),
-                    _ => diagnostic,
-                }
-            })
-            .collect();
-        return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));
+        return Err(preparation_diagnostics(prepared));
     }
 
     // Stage 04 records `NonConstExpression` for `const` initializers that call
@@ -195,7 +222,7 @@ pub(crate) fn settle_stage04_side_table_constants_with_providers(
             .enumerate()
             .map(|(index, refusal)| {
                 let message = prepared.refusal_detail(index).map_or_else(
-                    || format!("side-table preparation refused ({:?})", refusal.kind),
+                    || preparation_message(refusal.kind).to_owned(),
                     str::to_owned,
                 );
                 let mut diagnostic = Diagnostic::error(message);

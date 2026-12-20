@@ -130,47 +130,6 @@ pub(crate) fn run(
     std::process::exit(status);
 }
 
-fn present_terminal(outcome: TerminalOutcome) -> i32 {
-    use terminal_runtime::{TerminalExecutionResult, TerminalExecutionStatus};
-    let observation = match outcome {
-        TerminalOutcome::Completed(observation) => observation,
-        TerminalOutcome::Unavailable(reason) => {
-            eprintln!("Psi: UNAVAILABLE ({reason})");
-            return 200;
-        }
-        TerminalOutcome::Failed(reason) => {
-            eprintln!("Psi execution FAILED: {reason}");
-            return 200;
-        }
-    };
-    forward_output_or_exit(&observation.stdout, &observation.stderr);
-    print_private_entry_ram(&observation.private_entry_ram);
-    match observation.status {
-        TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => 0,
-        TerminalExecutionStatus::ExternalCompletion(completion) => completion.return_code,
-        TerminalExecutionStatus::Crashed(crash) => {
-            eprintln!("Psi crash: {:?}", crash.cause);
-            203
-        }
-        TerminalExecutionStatus::Complete(result) => {
-            eprintln!("Psi: program entry returned a non-process result: {result:?}");
-            200
-        }
-        TerminalExecutionStatus::SponsorExhausted(exhaustion) => {
-            eprintln!("Psi: {exhaustion}; raise --psi-work-budget to permit more work");
-            200
-        }
-        TerminalExecutionStatus::AwaitingEffect(site) => {
-            eprintln!("Psi: execution awaits host readiness at {site:?}");
-            200
-        }
-        TerminalExecutionStatus::HostComputationPending(site) => {
-            eprintln!("Psi: execution has an unfinished host computation at {site:?}");
-            200
-        }
-    }
-}
-
 fn run_cases(
     arguments: RunArguments,
     program_launch: terminal_runtime::TerminalProgramLaunchDelegation,
@@ -312,4 +271,31 @@ fn compile_failure_status(error: &RunError) -> i32 {
         | RunError::ReferenceOutput(_)
         | RunError::Compilation(_) => 200,
     }
+}
+
+fn present_terminal(outcome: TerminalOutcome) -> i32 {
+    use crate::execution::PsiTermination;
+    let mut hint = "";
+    if let TerminalOutcome::Completed(observation) = &outcome {
+        forward_output_or_exit(&observation.stdout, &observation.stderr);
+        print_private_entry_ram(&observation.private_entry_ram);
+        if matches!(
+            observation.status,
+            terminal_runtime::TerminalExecutionStatus::SponsorExhausted(_)
+        ) {
+            hint = "; raise --psi-work-budget to permit more work";
+        }
+    }
+    match PsiTermination::of(&outcome) {
+        PsiTermination::Returned => return 0,
+        PsiTermination::Exited(code) => return code,
+        crash @ PsiTermination::Crashed(_) => {
+            eprintln!("Psi crash: {}", crash.columns().1);
+            return 203;
+        }
+        PsiTermination::Unavailable(reason) => eprintln!("Psi: UNAVAILABLE ({reason})"),
+        PsiTermination::Failed(reason) => eprintln!("Psi execution FAILED: {reason}"),
+        PsiTermination::Incomplete(reason) => eprintln!("Psi: {reason}{hint}"),
+    }
+    200
 }

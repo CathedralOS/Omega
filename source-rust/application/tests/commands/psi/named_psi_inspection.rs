@@ -28,6 +28,16 @@ fn inspect(project: &Path, root: &str, name: &str, artifact: &Path) -> Output {
 fn assert_reopened_inspection(name: &str, source: Output, reopened: Output) {
     let source = String::from_utf8(source.stdout).unwrap();
     let reopened = String::from_utf8(reopened.stdout).unwrap();
+    for line in source.lines().filter(|line| {
+        line.starts_with("psi selected_machine=")
+            || line.starts_with("signature ")
+            || line.starts_with("block_signature ")
+            || line.starts_with("type ")
+    }) {
+        for internal in ["Some(", "IntegerType {", "ValueDeclaration {"] {
+            assert!(!line.contains(internal), "{line}");
+        }
+    }
     assert!(
         source
             .lines()
@@ -41,6 +51,26 @@ fn assert_reopened_inspection(name: &str, source: Output, reopened: Output) {
             .strip_prefix("psi selected_machine=artifact ")
             .expect("reopened inspection identifies an artifact"),
         "{name}"
+    );
+}
+
+#[test]
+fn truncated_artifact_reports_the_input_problem() {
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "inspect-truncated",
+        false,
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("short.psi"), b"PSI").unwrap();
+    let output = omega(directory.path())
+        .args(["psi", "inspect", "--artifact", "short.psi"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        message.contains("unexpected end of Psi artifact"),
+        "{message}"
     );
 }
 

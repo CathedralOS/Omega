@@ -109,5 +109,5 @@ fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
                 },
             )
         })
-        .map_err(|error| format!("cannot save {}: {error:?}", path.display()))
+        .map_err(|error| format!("cannot save report: {error}"))
 }

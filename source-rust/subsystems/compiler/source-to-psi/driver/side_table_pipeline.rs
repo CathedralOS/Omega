@@ -98,7 +98,7 @@ pub(crate) fn resolution_diagnostics(
 }
 
 /// Stage 05 reports source violations in the language of the authored rule.
-/// Only compiler failures need the lowering reason and internal site.
+/// Keep the authored span and leave internal table coordinates out of the message.
 #[cold]
 #[inline(never)]
 pub(crate) fn lowering_diagnostics(refusal: terminal_check_tables::Refusal) -> Vec<Diagnostic> {
@@ -113,10 +113,19 @@ pub(crate) fn lowering_diagnostics(refusal: terminal_check_tables::Refusal) -> V
             Diagnostic::error(refusal.detail)
                 .with_refusal_kind(diagnostics::CheckingRefusalKind::ConflictingLoan)
         }
-        _ => Diagnostic::error(format!(
-            "side-table lowering refused ({:?} at {:?}: {})",
-            refusal.reason, refusal.site, refusal.detail
+        terminal_check_tables::RefusalReason::Unsupported => {
+            Diagnostic::error(format!("unsupported construct: {}", refusal.detail))
+        }
+        terminal_check_tables::RefusalReason::ForeignIdentity => Diagnostic::error(format!(
+            "invalid reference during lowering: {}",
+            refusal.detail
         )),
+        terminal_check_tables::RefusalReason::Unproved(_)
+        | terminal_check_tables::RefusalReason::NotConserved
+        | terminal_check_tables::RefusalReason::Conflict
+        | terminal_check_tables::RefusalReason::ExceededCeiling(_) => {
+            Diagnostic::error(refusal.detail)
+        }
     };
     diagnostic.source_span = refusal.source_span;
     vec![diagnostic]

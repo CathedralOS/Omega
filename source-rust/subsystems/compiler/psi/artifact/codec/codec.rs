@@ -542,7 +542,34 @@ pub enum CanonicalTerminalArtifactEnvelopeError {
 
 impl std::fmt::Display for CanonicalTerminalArtifactError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{self:?}")
+        use CanonicalTerminalArtifactEnvelopeError as Envelope;
+        match self {
+            Self::Semantic(error) => write!(formatter, "invalid Psi program: {error}"),
+            Self::Optimization(error) => write!(formatter, "{error}"),
+            Self::Debug(error) => write!(formatter, "invalid debug map: {error}"),
+            Self::Manifest(error) => write!(formatter, "invalid Psi manifest: {error}"),
+            Self::Publication(message) => formatter.write_str(message),
+            Self::Envelope(error) => match error {
+                Envelope::InvalidMagic => formatter.write_str("missing Psi artifact header"),
+                Envelope::InvalidPublication => formatter.write_str("invalid Psi publication kind"),
+                Envelope::UnsupportedFormatMarker(marker) => {
+                    write!(formatter, "unsupported Psi format {marker}")
+                }
+                Envelope::InvalidDebugTag(tag) => {
+                    write!(formatter, "invalid debug section tag {tag}")
+                }
+                Envelope::SectionTooLong(section) => {
+                    write!(formatter, "Psi section {section} is too long")
+                }
+                Envelope::UnexpectedEnd => formatter.write_str("unexpected end of Psi artifact"),
+                Envelope::TrailingBytes(count) => {
+                    write!(formatter, "{count} trailing bytes after Psi artifact")
+                }
+                Envelope::NonCanonicalSections => {
+                    formatter.write_str("noncanonical Psi artifact sections")
+                }
+            },
+        }
     }
 }
 

@@ -715,6 +715,25 @@ fn build_machine_provenance(
     })
 }
 
+fn publication_failure(error: checked_program::PublicationError) -> Vec<Diagnostic> {
+    use checked_program::PublicationError;
+    let reason = match error {
+        PublicationError::InstallationReachRefinement => {
+            "an installation reach refinement cannot be executed".to_owned()
+        }
+        PublicationError::GenericCheckForm(detail) | PublicationError::Semantic(detail) => detail,
+        PublicationError::Undeclared(machine, reason) => {
+            format!("machine {} has no declaration: {reason}", machine.get())
+        }
+        PublicationError::Artifact(error) => error.to_string(),
+        PublicationError::Seals(error) => format!("invalid proof seals: {error}"),
+    };
+    vec![
+        Diagnostic::error(format!("cannot publish Psi: {reason}"))
+            .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed),
+    ]
+}
+
 /// Publish a checked program directly from Stage 06 without retaining
 /// `FrozenTypedTrees`, `PreparedTypedTrees`, or any frontend AST tables.
 pub fn publish_checked_program(
@@ -775,14 +794,7 @@ impl PreparedTerminalPublication {
         } else {
             closure.prepare_build_invocation(&transfers)
         };
-        let module = prepared.map_err(|error| {
-            vec![
-                Diagnostic::error(format!(
-                    "no product route yet: accepted Terminal publication failed: {error:?}"
-                ))
-                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed),
-            ]
-        })?;
+        let module = prepared.map_err(publication_failure)?;
         let entry = match elaboration.module.entry {
             Some(semantic_vocabulary::TargetMachineCallable::Machine(machine)) => Some(machine),
             _ => None,
@@ -950,16 +962,7 @@ impl PreparedTerminalPublication {
                         })
                     }
                 };
-                published.map_err(|error| {
-                    vec![
-                        Diagnostic::error(format!(
-                            "no product route yet: accepted Terminal publication failed: {error:?}"
-                        ))
-                        .with_refusal_kind(
-                            diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
-                        ),
-                    ]
-                })
+                published.map_err(publication_failure)
             },
             |result| {
                 let input = lowered_instructions.unwrap_or(0);

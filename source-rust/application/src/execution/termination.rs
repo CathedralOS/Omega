@@ -38,23 +38,42 @@ impl PsiTermination {
             TerminalOutcome::Failed(reason) => return Self::Failed(reason.clone()),
         };
         match &observation.status {
-            TerminalExecutionStatus::Complete(TerminalExecutionResult::Unit) => Self::Returned,
             TerminalExecutionStatus::ExternalCompletion(completion) => {
                 Self::Exited(completion.return_code)
             }
             TerminalExecutionStatus::Crashed(crash) => Self::Crashed(crash.cause),
             TerminalExecutionStatus::Complete(result) => {
-                Self::Incomplete(format!("entry returned {result:?}"))
+                let kind = match result {
+                    TerminalExecutionResult::Unit => return Self::Returned,
+                    TerminalExecutionResult::Scalar(_) => "scalar",
+                    TerminalExecutionResult::Structural(_) => "structural value",
+                    TerminalExecutionResult::ScalarCase(_) => "scalar case",
+                    TerminalExecutionResult::ScalarArray(_) => "scalar array",
+                };
+                Self::Incomplete(format!(
+                    "program entry returned a non-process result: {kind}"
+                ))
             }
             TerminalExecutionStatus::SponsorExhausted(exhaustion) => {
                 Self::Incomplete(exhaustion.to_string())
             }
-            TerminalExecutionStatus::AwaitingEffect(site) => {
-                Self::Incomplete(format!("awaiting host readiness at {site:?}"))
+            TerminalExecutionStatus::AwaitingEffect(suspension) => {
+                let site = &suspension.site;
+                Self::Incomplete(format!(
+                    "execution awaits host readiness at machine {}, block {}, operation {}, boundary {}",
+                    site.machine.get(),
+                    site.block.get(),
+                    site.operation.get(),
+                    site.boundary.get()
+                ))
             }
-            TerminalExecutionStatus::HostComputationPending(site) => {
-                Self::Incomplete(format!("unfinished host computation at {site:?}"))
-            }
+            TerminalExecutionStatus::HostComputationPending(site) => Self::Incomplete(format!(
+                "execution has an unfinished host computation at machine {}, block {}, operation {}, boundary {}",
+                site.machine.get(),
+                site.block.get(),
+                site.operation.get(),
+                site.boundary.get()
+            )),
         }
     }
 
@@ -67,7 +86,8 @@ impl PsiTermination {
         match self {
             Self::Returned => ("return", Cow::Borrowed("")),
             Self::Exited(code) => ("exit", Cow::Owned(code.to_string())),
-            Self::Crashed(cause) => ("crash", Cow::Owned(format!("{cause:?}"))),
+            Self::Crashed(terminal_psi::CrashCause::Trap) => ("crash", Cow::Borrowed("Trap")),
+            Self::Crashed(terminal_psi::CrashCause::Abort) => ("crash", Cow::Borrowed("Abort")),
             Self::Incomplete(reason) => ("incomplete", Cow::Borrowed(reason.as_str())),
             Self::Unavailable(reason) => ("unavailable", Cow::Borrowed(reason.as_str())),
             Self::Failed(reason) => ("failed", Cow::Borrowed(reason.as_str())),

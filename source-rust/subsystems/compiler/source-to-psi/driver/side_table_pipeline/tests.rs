@@ -811,13 +811,11 @@ fn classify_side_table_failure(diagnostics: &[diagnostics::Diagnostic]) -> Strin
         let kind = rest.trim_end_matches(')');
         return format!("Stage 03 type: {kind}");
     }
-    if let Some(rest) = msg.strip_prefix("side-table preparation refused (") {
-        let kind = rest.trim_end_matches(')');
-        return format!("Stage 04 prepare: {kind}");
+    if first.stage == Some(diagnostics::DiagnosticStage::Preparation) {
+        return format!("Stage 04 prepare: {msg}");
     }
-    if let Some(rest) = msg.strip_prefix("side-table lowering refused (") {
-        let reason = rest.trim_end_matches(')');
-        return format!("Stage 05 lower: {reason}");
+    if first.stage == Some(diagnostics::DiagnosticStage::Lowering) {
+        return format!("Stage 05 lower: {msg}");
     }
     if let Some(kind) = first.refusal_kind {
         if matches!(

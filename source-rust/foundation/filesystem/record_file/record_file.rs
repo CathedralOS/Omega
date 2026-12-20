@@ -63,6 +63,40 @@ pub enum RecordFileError {
     StageNameSpaceExhausted { directory: PathBuf },
 }
 
+impl std::fmt::Display for RecordFileError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io { path, message } => write!(output, "{}: {message}", path.display()),
+            Self::InvalidDestination { path } => {
+                write!(output, "invalid destination {}", path.display())
+            }
+            Self::NotRegularFile { path } => {
+                write!(output, "{} is not a regular file", path.display())
+            }
+            Self::DestinationExists { path } => write!(output, "{} already exists", path.display()),
+            Self::PublishedButUnconfirmed { path, message } => write!(
+                output,
+                "{} was published but could not be confirmed: {message}",
+                path.display()
+            ),
+            Self::ContentsChanged { path } => {
+                write!(output, "{} changed during the operation", path.display())
+            }
+            Self::ByteLimitExceeded { actual, maximum } => write!(
+                output,
+                "{actual} bytes exceeds the limit of {maximum} bytes"
+            ),
+            Self::LengthOverflow => output.write_str("file length is too large"),
+            Self::AllocationFailed => output.write_str("cannot allocate file buffer"),
+            Self::StageNameSpaceExhausted { directory } => write!(
+                output,
+                "no staging name available in {}",
+                directory.display()
+            ),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct RecordFileRoot {
     display_path: PathBuf, // Host path used only for diagnostics; never reopened by operations.
@@ -385,7 +419,7 @@ fn record_error_message(error: RecordFileError) -> String {
         | RecordFileError::ByteLimitExceeded { .. }
         | RecordFileError::LengthOverflow
         | RecordFileError::AllocationFailed
-        | RecordFileError::StageNameSpaceExhausted { .. }) => format!("{other:?}"),
+        | RecordFileError::StageNameSpaceExhausted { .. }) => other.to_string(),
     }
 }
 

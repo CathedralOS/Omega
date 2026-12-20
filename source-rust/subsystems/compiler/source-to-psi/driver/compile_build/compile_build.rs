@@ -385,17 +385,9 @@ impl SideTableBuildInterval {
                         &[],
                     );
                 if !prepared.is_ok() {
-                    let diagnostics = prepared
-                        .refusals()
-                        .iter()
-                        .map(|refusal| {
-                            Diagnostic::error(format!(
-                                "Build side-table preparation refused ({:?})",
-                                refusal.kind
-                            ))
-                        })
-                        .collect();
-                    return Err(DiagnosticStage::Preparation.attribute(diagnostics));
+                    return Err(
+                        crate::driver::prepare_typed_source::preparation_diagnostics(&prepared),
+                    );
                 }
                 Ok(prepared)
             },
@@ -742,17 +734,9 @@ impl SideTableBuildInterval {
                         &[],
                     );
                 if !prepared.is_ok() {
-                    let diagnostics = prepared
-                        .refusals()
-                        .iter()
-                        .map(|refusal| {
-                            Diagnostic::error(format!(
-                                "Build side-table preparation refused ({:?})",
-                                refusal.kind
-                            ))
-                        })
-                        .collect();
-                    return Err(DiagnosticStage::Preparation.attribute(diagnostics));
+                    return Err(
+                        crate::driver::prepare_typed_source::preparation_diagnostics(&prepared),
+                    );
                 }
                 Ok(prepared)
             },

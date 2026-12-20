@@ -617,6 +617,7 @@ mod tests {
         for invocation in [
             &["--help"][..],
             &["--check", "--help"],
+            &["build", "--help"],
             &["run", "--help"],
             &["psi", "--help"],
             &["psi", "inspect", "--help"],
@@ -628,12 +629,18 @@ mod tests {
             &["packages", "update", "--help"],
             &["packages", "audit", "--help"],
             &["source", "--help"],
+            &["source", "parse", "--help"],
+            &["source", "format", "--help"],
+            &["source", "analyze", "--help"],
             &["source", "complexity", "--help"],
             &["source", "rewrite", "--help"],
         ] {
+            let Ok(Invocation::Help(help)) = parse_slice(invocation) else {
+                panic!("{invocation:?} should return Help");
+            };
             assert!(
-                matches!(parse_slice(invocation), Ok(Invocation::Help(_))),
-                "{invocation:?} should return Help"
+                !help.to_ascii_lowercase().contains("terminal psi"),
+                "{help}"
             );
         }
     }

@@ -11,12 +11,22 @@ use terminal_psi::{
     TerminalMachineResult, TerminalModule, Terminator,
 };
 
+pub(crate) fn format_entry(entry: Option<terminal_psi::TargetMachineCallable>) -> String {
+    use terminal_psi::TargetMachineCallable;
+    match entry {
+        Some(TargetMachineCallable::Machine(machine)) => format!("machine:{}", machine.get()),
+        Some(TargetMachineCallable::Boundary(boundary)) => format!("boundary:{}", boundary.get()),
+        None => "none".to_owned(),
+    }
+}
+
 pub fn terminal_summary(selected_machine: &str, module: &TerminalModule) -> String {
     let mut output = String::new();
     let _ = writeln!(
         output,
-        "psi selected_machine={} entry={:?}",
-        selected_machine, module.entry
+        "psi selected_machine={} entry={}",
+        selected_machine,
+        format_entry(module.entry)
     );
     for candidate in &module.interfaces.provider_candidates {
         let _ = writeln!(
@@ -134,6 +144,49 @@ pub fn terminal_summary(selected_machine: &str, module: &TerminalModule) -> Stri
     output
 }
 
+fn scalar_name(scalar: semantic_vocabulary::ScalarType) -> impl fmt::Display {
+    use semantic_vocabulary::{IntegerSign, IntegerWidth, ScalarType};
+    fmt::from_fn(move |output| match scalar {
+        ScalarType::Boolean => output.write_str("bool"),
+        ScalarType::IeeeFloat(format) => write!(output, "f{}", format.byte_size() * 8),
+        ScalarType::Callable(contract) => write!(output, "callable:{}", contract.get()),
+        ScalarType::Integer(integer) => {
+            let prefix = match integer.sign() {
+                IntegerSign::Signed => "i",
+                IntegerSign::Unsigned => "u",
+            };
+            match integer.width() {
+                Some(IntegerWidth::Bits(bits)) if integer.is_address() => {
+                    write!(output, "address:{bits}")
+                }
+                Some(IntegerWidth::Bits(bits)) => write!(output, "{prefix}{bits}"),
+                Some(IntegerWidth::Parameter(parameter)) => write!(
+                    output,
+                    "{prefix}(machine:{},value:{})",
+                    parameter.owner.get(),
+                    parameter.value.get()
+                ),
+                None => output.write_str(match integer.sign() {
+                    IntegerSign::Signed => "Int",
+                    IntegerSign::Unsigned => "Nat",
+                }),
+            }
+        }
+    })
+}
+
+fn scalar_formals(values: &[terminal_psi::ValueDeclaration]) -> impl fmt::Display + '_ {
+    bracketed(values, |output, value| {
+        write!(
+            output,
+            "value:{}:{}:qualifications:{}",
+            value.id.get(),
+            scalar_name(value.scalar_type),
+            value.qualifications.get()
+        )
+    })
+}
+
 fn format_type_shape(shape: &StructuralTypeShape) -> impl fmt::Display + '_ {
     fmt::from_fn(move |f| match shape {
         StructuralTypeShape::TypeParameter => f.write_str("unresolved type parameter"),
@@ -149,7 +202,7 @@ fn format_type_shape(shape: &StructuralTypeShape) -> impl fmt::Display + '_ {
             )
         }
         StructuralTypeShape::PrimitiveScalar(scalar_type) => {
-            write!(f, "primitive_scalar({scalar_type:?})")
+            write!(f, "primitive_scalar({})", scalar_name(*scalar_type))
         }
         StructuralTypeShape::AtomicCell(cell) => write!(f, "atomic_cell({cell:?})"),
         StructuralTypeShape::ByteSequence(carrier) => match carrier {
@@ -216,10 +269,10 @@ fn write_machine_summary(
     }
     let _ = writeln!(
         output,
-        "signature machine=machine:{} runtime_scalars={:?} erased_scalars={:?} erased_proofs={}",
+        "signature machine=machine:{} runtime_scalars={} erased_scalars={} erased_proofs={}",
         machine.id.get(),
-        machine.parameters,
-        machine.contract.erased_scalar_formals,
+        scalar_formals(&machine.parameters),
+        scalar_formals(&machine.contract.erased_scalar_formals),
         proof_formals(module, &machine.contract.erased_proof_formals),
     );
     for (index, parameter) in machine.structural_parameters.iter().enumerate() {
@@ -251,11 +304,11 @@ fn write_machine_summary(
     for block in &machine.blocks {
         let _ = writeln!(
             output,
-            "block_signature machine=machine:{} block=block:{} runtime_scalars={:?} erased_scalars={:?} erased_proofs={}",
+            "block_signature machine=machine:{} block=block:{} runtime_scalars={} erased_scalars={} erased_proofs={}",
             machine.id.get(),
             block.id.get(),
-            block.parameters,
-            block.erased_scalar_formals,
+            scalar_formals(&block.parameters),
+            scalar_formals(&block.erased_scalar_formals),
             proof_formals(module, &block.erased_proof_formals),
         );
         for (index, parameter) in block.structural_parameters.iter().enumerate() {
@@ -271,9 +324,21 @@ fn write_machine_summary(
             if let Some(result) = operation.result.structural() {
                 let _ = writeln!(
                     output,
-                    "structural_result machine=machine:{} operation=operation:{} result={result:?}",
+                    "structural_result machine=machine:{} operation=operation:{} place=place:{} type=type:{} multiplicity={:?} qualifications={} projected_qualifications={:?} additional_input_qualifications={:?} qualification_establishments={:?} claims={:?}",
                     machine.id.get(),
                     operation.id.get(),
+                    result.place.get(),
+                    result.structural_type.get(),
+                    result.multiplicity,
+                    bracketed(&result.qualifications, |output, domain| write!(
+                        output,
+                        "domain:{}",
+                        domain.get()
+                    )),
+                    result.projected_qualifications,
+                    result.additional_input_qualifications,
+                    result.qualification_establishments,
+                    result.claims,
                 );
             }
             write_operation_summary(output, module, machine.id.get(), block.id.get(), operation);

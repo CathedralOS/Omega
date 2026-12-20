@@ -36,6 +36,24 @@ pub enum PackageSourceRequestParseError {
     InvalidGitRequest(GitSourceRequestError),
 }
 
+impl std::fmt::Display for PackageSourceRequestParseError {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnsupportedSourceAdapter { adapter } => {
+                write!(output, "expected `local` or `git`, got `{adapter}`")
+            }
+            Self::EmptySourceLocator => output.write_str("source locator must not be empty"),
+            Self::LocalSourceCannotUseRevision { .. } => {
+                output.write_str("--rev applies only to --kind git")
+            }
+            Self::UnsupportedFileUrl { .. } => {
+                output.write_str("expected an absolute file URL such as file:///path")
+            }
+            Self::InvalidGitRequest(error) => write!(output, "{error}"),
+        }
+    }
+}
+
 impl PackageSourceRequest {
     pub fn parse(
         adapter: SourceAdapter,
