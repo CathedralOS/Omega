@@ -4598,24 +4598,20 @@ fn insert_late_vzeroupper(
         }
         let mut new_blocks: Vec<SelectedBlock> = Vec::new();
         for (pred_index, succ_id) in dirty_edges_to_mixed {
+            let succ_is_source = block_index_by_id
+                .get(succ_id.0 as usize)
+                .copied()
+                .flatten()
+                .is_some_and(|succ_index| {
+                    matches!(
+                        function.blocks[succ_index].origin,
+                        SelectedBlockOrigin::Source(_)
+                    )
+                });
             let pred_block = &mut function.blocks[pred_index];
-            if matches!(pred_block.terminator, SelectedTerminator::Jump { .. }) {
-                if pred_block.instructions.last().map(|prev| prev.kind)
-                    != Some(SelectedInstructionKind::VZeroUpper)
-                {
-                    let old_len = pred_block.instructions.len();
-                    pred_block
-                        .instructions
-                        .push(make_vzeroupper(&mut next_inst_id));
-                    if has_settlements && settled_blocks.contains(pred_block.id.0) {
-                        let mut pos_map: Vec<u32> = (0..old_len).map(|i| i as u32).collect();
-                        pos_map.push((old_len + 1) as u32);
-                        settlement_remaps.push((pred_block.id, pos_map));
-                    }
-                    inserted = true;
-                }
-            } else {
-                let pred_origin = pred_block.origin;
+            let mut needs_pred_exit_clean =
+                matches!(pred_block.terminator, SelectedTerminator::Jump { .. });
+            if !needs_pred_exit_clean {
                 for successor in terminator_successors_mut(&mut pred_block.terminator)
                     .into_iter()
                     .flatten()
@@ -4623,25 +4619,29 @@ fn insert_late_vzeroupper(
                     if successor.block != succ_id {
                         continue;
                     }
+                    let can_split_edge_transfer = succ_is_source
+                        && successor.role == SelectedSuccessorRole::Semantic
+                        && successor.psi_edge.is_some()
+                        && successor.bindings.is_empty()
+                        && successor.structural_bindings.is_empty()
+                        && successor.structural_case.is_none()
+                        && successor.work.is_empty();
+                    if !can_split_edge_transfer {
+                        needs_pred_exit_clean = true;
+                        break;
+                    }
+                    let psi_edge = successor.psi_edge.expect("checked above");
                     let tramp_id = SelectedBlockId(next_block_id);
                     next_block_id = next_block_id.saturating_add(1);
                     let mut continuation = successor.clone();
                     continuation.role = SelectedSuccessorRole::EdgeTransferContinuation;
-                    continuation.work.clear();
-                    let tramp_origin = match successor.psi_edge {
-                        Some(edge) => SelectedBlockOrigin::EdgeTransfer {
-                            edge,
-                            target: successor.source_target,
-                        },
-                        None => pred_origin,
-                    };
                     successor.block = tramp_id;
-                    successor.bindings.clear();
-                    successor.structural_bindings.clear();
-                    successor.structural_case = None;
                     new_blocks.push(SelectedBlock {
                         id: tramp_id,
-                        origin: tramp_origin,
+                        origin: SelectedBlockOrigin::EdgeTransfer {
+                            edge: psi_edge,
+                            target: successor.source_target,
+                        },
                         instructions: vec![make_vzeroupper(&mut next_inst_id)],
                         terminator: SelectedTerminator::Jump {
                             instruction: make_jump(&mut next_inst_id),
@@ -4650,6 +4650,21 @@ fn insert_late_vzeroupper(
                     });
                     inserted = true;
                 }
+            }
+            if needs_pred_exit_clean
+                && pred_block.instructions.last().map(|prev| prev.kind)
+                    != Some(SelectedInstructionKind::VZeroUpper)
+            {
+                let old_len = pred_block.instructions.len();
+                pred_block
+                    .instructions
+                    .push(make_vzeroupper(&mut next_inst_id));
+                if has_settlements && settled_blocks.contains(pred_block.id.0) {
+                    let mut pos_map: Vec<u32> = (0..old_len).map(|i| i as u32).collect();
+                    pos_map.push((old_len + 1) as u32);
+                    settlement_remaps.push((pred_block.id, pos_map));
+                }
+                inserted = true;
             }
         }
         if !new_blocks.is_empty() {
