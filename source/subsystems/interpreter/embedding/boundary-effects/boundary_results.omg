@@ -248,14 +248,14 @@ machine shape_immediately_requires_custody(
 ) -> bool {
     shape_kind > SHAPE_TARGET_SUM || shape_kind == SHAPE_REFERENCE || shape_kind == SHAPE_BORROWING_OPAQUE || shape_kind == SHAPE_TYPE_PARAMETER
         || shape_kind == SHAPE_BYTE_SEQUENCE_SHARED_VIEW || shape_kind == SHAPE_BYTE_SEQUENCE_OTHER || shape_kind == SHAPE_ATOMIC_CELL || shape_kind == SHAPE_SUM
-        || shape_kind == SHAPE_TARGET_SUM
+        || shape_kind == SHAPE_MIXED || shape_kind == SHAPE_TARGET_SUM
 }
 
 machine field_immediately_requires_custody(
     field_kind: u32
 ) -> bool {
     field_kind > FIELD_ERASED || field_kind == FIELD_BOUNDED_INTEGER || field_kind == FIELD_REFINED_SCALAR || field_kind == FIELD_BYTE_SEQUENCE
-        || field_kind == FIELD_PREDICATE_BYTE_SEQUENCE
+        || field_kind == FIELD_PREDICATE_BYTE_SEQUENCE || field_kind == FIELD_ATOMIC
 }
 
 data FieldScanOutcome [copy] {
