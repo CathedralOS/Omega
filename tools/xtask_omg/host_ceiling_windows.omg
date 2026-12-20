@@ -1,0 +1,138 @@
+// Windows host CPU ceiling observation (`kernel32.dll`).
+// Mirrors `tools/xtask/src/host_ceiling.rs` (`mod platform` on Windows).
+
+use bytes.omg;
+use host_ceiling.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/virtual_memory/virtual_memory.omg;
+
+const ALL_PROCESSOR_GROUPS: u16 = 65535u16;
+const IDLE_PRIORITY_CLASS: u32 = 64u32;
+const JOB_OBJECT_BASIC_LIMIT_INFORMATION_CLASS: i32 = 2i32;
+const JOB_OBJECT_LIMIT_AFFINITY: u32 = 16u32;
+
+public boundary trait WindowsHostCeilingIo {
+    machine get_active_processor_count(
+        group_number: u16
+    ) -> u32
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+
+    machine get_current_process(
+    ) -> u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+
+    machine get_process_affinity_mask(
+        process_handle: u64,
+        process_mask: @mutable u64,
+        system_mask: @mutable u64
+    ) -> i32
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+
+    machine get_priority_class(
+        process_handle: u64
+    ) -> u32
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+
+    machine is_process_in_job(
+        process_handle: u64,
+        job_handle: u64,
+        result: @mutable i32
+    ) -> i32
+        requires job_handle == 0u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+
+    machine query_information_job_object(
+        job_handle: u64,
+        info_class: i32,
+        info_buffer: @mutable [u64; 8],
+        info_length: u32,
+        return_length: u64
+    ) -> i32
+        requires job_handle == 0u64 && return_length == 0u64
+        reaches |core_wait|::WaitWake
+        crashes? Trap
+        crashes? Abort;
+}
+
+public WindowsHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
+    machine observe(
+    ) -> |host_ceiling|::HostCeilingObservation
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |core_wait|::WaitWake + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
+        let active_u32: u32 = WindowsHostCeilingIo::get_active_processor_count(ALL_PROCESSOR_GROUPS);
+        let logical_cpus: u64 = |bytes|::max_u64(active_u32 as u64, 1u64);
+        let process_handle: u64 = WindowsHostCeilingIo::get_current_process();
+        mutable affinity_mask: u64 = 0u64;
+        mutable system_mask: u64 = 0u64;
+        let affinity_ok: bool = WindowsHostCeilingIo::get_process_affinity_mask(process_handle, @mutable affinity_mask, @mutable system_mask) != 0i32;
+        let cpus: u64 = count_set_bits(affinity_mask);
+        let idle_class: bool = WindowsHostCeilingIo::get_priority_class(process_handle) == IDLE_PRIORITY_CLASS;
+        mutable in_job_flag: i32 = 0i32;
+        let in_job: bool = (WindowsHostCeilingIo::is_process_in_job(process_handle, 0u64, @mutable in_job_flag) != 0i32) && (in_job_flag != 0i32);
+        mutable job_limits: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+        let query_ok: bool = in_job && (WindowsHostCeilingIo::query_information_job_object(
+            0u64,
+            JOB_OBJECT_BASIC_LIMIT_INFORMATION_CLASS,
+            @mutable job_limits,
+            64u32,
+            0u64
+        ) != 0i32);
+        let limit_flags: u32 = (job_limits[2] & 4294967295u64) as u32;
+        let has_job_affinity: bool = query_ok && ((limit_flags & JOB_OBJECT_LIMIT_AFFINITY) != 0u32);
+        let job_affinity_mask: u64 = job_limits[6];
+
+        |host_ceiling|::HostCeilingObservation {
+            platform_kind: 1u8,
+            logical_cpus: logical_cpus,
+            has_cpus: affinity_ok,
+            cpus: cpus,
+            affinity_ok: affinity_ok,
+            affinity_mask: affinity_mask,
+            idle_class: idle_class,
+            has_job_affinity: has_job_affinity,
+            job_affinity_mask: job_affinity_mask,
+            is_background: false,
+            cgroup_capped: false,
+            nice_valid: false,
+            nice_value: 0i64
+        }
+    }
+
+    machine count_set_bits(
+        mask: u64
+    ) -> u64
+        reaches none {
+        step(mask, 0u64, 0u64)
+
+        machine step(
+            value: u64,
+            bit_index: u64,
+            total: u64
+        ) -> u64
+            requires bit_index <= 64u64
+            reaches none
+            terminates by 64u64 - bit_index {
+            transition bit_index < 64u64 {
+                false -> total,
+                true -> {
+                    let next_total: u64 = total +| (value & 1u64);
+                    step(value >> 1u64, bit_index + 1u64, next_total)
+                }
+            }
+        }
+    }
+}
