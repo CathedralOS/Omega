@@ -2431,7 +2431,7 @@ machine store_view_element(
     let stride: u64 = op.constant;
     let projected: bool = index.field != 0;
     let write_bytes: u64 = match projected {
-        true -> index.extent,
+        true -> index.projected_bytes,
         false -> stride
     };
     let field_offset: u64 = match projected {
@@ -2446,8 +2446,10 @@ machine store_view_element(
     let mul_at: u64 = dest +| 1;
     let at: u64 = dest +| (pointer -| reg);
     transition {
-        !projected && ((stride != 1 && stride != 2 && stride != 4 && stride != 8) || index.extent != 0 || op.constant_high != 0) -> rejected,
-        projected && (stride == 0 || stride > 512 || write_bytes == 0 || write_bytes > 8 || field_offset > stride -| write_bytes) -> rejected,
+        !projected && ((stride != 1 && stride != 2 && stride != 4 && stride != 8) || index.extent != 0 || index.projected_bytes != 0 || op.constant_high != 0) ->
+            rejected,
+        projected && (index.extent != 0 || stride == 0 || stride > 512 || write_bytes == 0 || write_bytes > 8 || field_offset > stride -| write_bytes) ->
+            rejected,
         place == 0 || place > locals.homes.length || !|sets|::contains (locals.layout.byte_views, place) -> rejected,
         value == 0 || value >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
         index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS || index.measurement == 0 || index.obligation == 0 -> rejected,
