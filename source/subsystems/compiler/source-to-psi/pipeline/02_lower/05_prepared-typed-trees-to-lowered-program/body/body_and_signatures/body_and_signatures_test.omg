@@ -113,6 +113,12 @@ public machine test_signature_erased_borrowed_and_parameter_positions()
     let src2: |s|::PositionResult = |s|::sig_source_parameter_position(5u64, @erased[..], 2u64, 2u64);
     assert_true(src2.found && (src2.position == 4u64));
 
+    // An invalid live prefix cannot become an identity mapping.
+    assert_true(!|s|::sig_runtime_parameter_position(5u64, @erased[0u64..1u64], 2u64, 0u64).found);
+    assert_true(!|s|::sig_source_parameter_position(5u64, @erased[0u64..1u64], 2u64, 0u64).found);
+    assert_true(!|s|::sig_runtime_parameter_position(3u64, @erased[..], 2u64, 0u64).found);
+    assert_true(!|s|::sig_source_parameter_position(3u64, @erased[..], 2u64, 0u64).found);
+
     // Operational ceilings publication.
     let ceil: |s|::OperationalCeilings = |s|::OperationalCeilings {
         has_suspension: true,
@@ -158,6 +164,8 @@ public machine test_formal_positions_result_place_and_crash_relaxation()
     // Only param 3 is a structural place (param 1 & 2 are erased) -> record result gets PlaceId 2.
     let res_p: |s|::PositionResult = |s|::sig_structural_result_place(true, @is_rec[..], 4u64, @erased[..], 2u64, @borrowed[..], 1u64);
     assert_true(res_p.found && (res_p.position == 2u64));
+    assert_true(!|s|::sig_structural_result_place(true, @is_rec[0u64..3u64], 4u64, @erased[..], 2u64, @borrowed[..], 1u64).found);
+    assert_true(!|s|::sig_structural_result_place(true, @is_rec[..], 4u64, @erased[..], 2u64, @borrowed[0u64..0u64], 1u64).found);
 
     // Crash route relaxation fast paths & filtering.
     mutable causes: [u64; 8];
@@ -221,6 +229,21 @@ machine fill_16_domains_desc(
     }
 }
 
+public machine test_consecutive_erased_positions_round_trip()
+    satisfies Stage05BodyAndSignaturesTests::run
+    crashes? Trap {
+    let erased: [u64; 4] = [0u64, 2u64, 3u64, 5u64];
+    let first: |s|::PositionResult = |s|::sig_source_parameter_position(6u64, @erased[..], 4u64, 0u64);
+    let second: |s|::PositionResult = |s|::sig_source_parameter_position(6u64, @erased[..], 4u64, 1u64);
+    assert_true(first.found && first.position == 1u64);
+    assert_true(second.found && second.position == 4u64);
+    let first_runtime: |s|::PositionResult = |s|::sig_runtime_parameter_position(6u64, @erased[..], 4u64, first.position);
+    let second_runtime: |s|::PositionResult = |s|::sig_runtime_parameter_position(6u64, @erased[..], 4u64, second.position);
+    assert_true(first_runtime.found && first_runtime.position == 0u64);
+    assert_true(second_runtime.found && second_runtime.position == 1u64);
+    assert_true(!|s|::sig_source_parameter_position(6u64, @erased[..], 4u64, 2u64).found);
+}
+
 public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
     satisfies Stage05BodyAndSignaturesTests::run
     crashes? Trap {
@@ -238,6 +261,7 @@ public machine test_unbounded_signatures_bsearch_and_domain_set_slices()
     assert_true(!|entry|::sig_source_parameter_position(64u64, @erased[..], 32u64, 32u64).found);
     // Negative twin: erased_len > erased.length fails closed.
     assert_true(!|entry|::sig_source_parameter_position(64u64, @erased[..], 40u64, 0u64).found);
+    assert_true(!|s|::sig_runtime_parameter_position(64u64, @erased[..], 40u64, 1u64).found);
 
     // 2. Formal positions with borrowed proof_field_count > 100 and total columns > 1000 (lifts 100/1000 clamps!).
     let is_rec: [bool; 3] = [true, true, false];
