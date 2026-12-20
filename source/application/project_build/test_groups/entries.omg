@@ -1,12 +1,12 @@
+// Both commands start at admit_and_discover. Build uses its own engine
+// plan after that point. execute_page_groups is the Psi-only route,
+// returning ordered results and totals for one checked Product page.
 use results.omg as outcomes;
-use {build_evaluation_host_results}/group_streams.omg as streams;
 use stream_expectations.omg;
 use comparison_diagnostic.omg as diagnostic;
 use counts.omg;
 use roster.omg;
 use preflight.omg;
-// Single-page Product tests. Use the same parse and symbol tables for
-// admission, specialization, checking and executable publication.
 use admission.omg;
 use {backend_target}/target_profile.omg as targets;
 use {omega_interpreter}/engine.omg;
@@ -18,9 +18,6 @@ use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {build_entry}/host/installed_requests.omg as installed;
 use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg;
-use {compiler_source_to_psi}/driver/source_batch/lower_source_batch.omg as lowering;
-use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
-use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -28,232 +25,6 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {source_admission}/custody.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
-
-public machine prepare(
-    pool: @[u8],
-    file: @|custody|::SourceFile,
-    workspace: @mutable |frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    pages: @[|typing|::TypedPage]
-) -> bool {
-    // Even a rejected input must revoke the previous Product before discovery.
-    workspace.verdict.admitted = false;
-    let additional: [|batch|::ParsedSource; 0] = [];
-    let bindings: [|resolution|::ResolvedPage; 0] = [];
-    mutable facts: [|preparation|::PreparedPage; 1];
-    let start: u64 = file.source.start;
-    let len: u64 = file.source.len;
-    transition {
-        start > pool.length || len > pool.length - start || pages.length != 1 || binding.source_id != file.source_id.index -> false,
-        !(|preparation|::prepare_with_entry(@workspace.parsed.roots, binding, @additional[..], @bindings[..], pages, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable facts[..]) in |preparation|::ModuleResult::Complete) ->
-            false,
-        !(|lowering|::lower_with_entry(@pool[start..start + len], @workspace.parsed, binding, pool, @additional[..], @bindings[..], pages, @facts[..], @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
-            false,
-        !|frontend|::load_application_entry(binding, @pages[0], @facts[0], workspace) -> false,
-        _ -> |frontend|::check_workspace_lowered(workspace)
-    }
-}
-
-// Use the execution ordinal, not the source occurrence. Do not publish an
-// adapter's target as a standalone test or grant an uninstalled input.
-public machine publish(
-    session: @|installed|::Session,
-    pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    page: @|typing|::TypedPage,
-    group: u64,
-    symbol: u32,
-    target: u8,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    output: @mutable [u8]
-) -> |frontend|::ApplicationPublication
-    crashes? Trap {
-    publish_pools(session, pool, build, roots, resolved, typed, pool, file, product, binding, page, group, symbol, target, publication, output)
-}
-
-public machine publish_pools(
-    session: @|installed|::Session,
-    build_pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    product_pool: @[u8],
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    page: @|typing|::TypedPage,
-    group: u64,
-    symbol: u32,
-    target: u8,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    output: @mutable [u8]
-) -> |frontend|::ApplicationPublication
-    crashes? Trap {
-    mutable rows: [|policy|::AdmittedTestGroupRow; 512];
-    let accepted: |policy|::DeclarationAdmission = |admission|::admit_pools(
-        session,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        @mutable rows[..]
-    );
-    let start: u64 = file.source.start;
-    let len: u64 = file.source.len;
-    let refused: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { ok: false, .. };
-    transition {
-        accepted.status != |policy|::DECL_OK || group >= accepted.count || group >= rows.length || group >= session.groups.rows.length -> refused,
-        session.groups.rows[group].disabled -> refused,
-        !(|preflight|::direct_input(@session.groups.rows[group], @rows[group], group) in |preflight|::Result::Ready) -> refused,
-        rows[group].requirement_symbol_id > 4294967295 || start > product_pool.length || len > product_pool.length - start -> refused,
-        _ ->
-            |frontend|::publish_checked_test(
-                @product_pool[start..start + len],
-                binding,
-                rows[group].requirement_symbol_id as u32,
-                symbol,
-                target,
-                product,
-                publication,
-                output
-            )
-    }
-}
-
-// Execute only the artifact published for this registration. Return the
-// actual interpreter event, including crashes and exhausted work. Tests
-// receive no host CPU observations or Build receiver privileges.
-public machine interpret(
-    session: @|installed|::Session,
-    pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    page: @|typing|::TypedPage,
-    group: u64,
-    symbol: u32,
-    target: u8,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    output: @mutable [u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    vm: @mutable |storage|::InterpreterState
-) -> |engine|::RunEvent
-    terminates?
-    crashes? Trap {
-    interpret_pools(
-        session,
-        pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        pool,
-        file,
-        product,
-        binding,
-        page,
-        group,
-        symbol,
-        target,
-        publication,
-        output,
-        work_budget,
-        identities,
-        declarations,
-        metadata,
-        tables,
-        vm
-    )
-}
-
-public machine interpret_pools(
-    session: @|installed|::Session,
-    build_pool: @[u8],
-    build: @|custody|::SourceFile,
-    roots: @|parser|::ParsedRootItems,
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
-    typed: @|types|::TypedSyntaxSideTable,
-    product_pool: @[u8],
-    file: @|custody|::SourceFile,
-    product: @|frontend|::Stage06Workspace,
-    binding: @|resolution|::ResolvedPage,
-    page: @|typing|::TypedPage,
-    group: u64,
-    symbol: u32,
-    target: u8,
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    output: @mutable [u8],
-    work_budget: u64,
-    identities: @mutable [|prefix|::IdentitySlot],
-    declarations: @mutable [u8],
-    metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables,
-    vm: @mutable |storage|::InterpreterState
-) -> |engine|::RunEvent
-    terminates?
-    crashes? Trap {
-    let artifact: |frontend|::ApplicationPublication = publish_pools(
-        session,
-        build_pool,
-        build,
-        roots,
-        resolved,
-        typed,
-        product_pool,
-        file,
-        product,
-        binding,
-        page,
-        group,
-        symbol,
-        target,
-        publication,
-        output
-    );
-    transition {
-        !artifact.ok || artifact.written == 0 || artifact.written > output.length || artifact.entry_machine_id == 0 -> |engine|::RunEvent::NoTargetEntry,
-        // The raw event API has no buffers to observe an authored expectation.
-        |streams|::configured(@session.groups.streams, group) -> |engine|::RunEvent::Unavailable,
-        group >= session.groups.rows.length || !(|preflight|::evaluate(@session.groups.rows[group], target, |preflight|::Route::Psi, group) in |preflight|::Result::Ready) ->
-            |engine|::RunEvent::Unavailable,
-        _ -> {
-            vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
-            |engine|::execute_compilation(
-                @output[..artifact.written],
-                artifact.fingerprint,
-                artifact.entry_machine_id,
-                |targets|::profile_target_name(target),
-                work_budget,
-                identities,
-                declarations,
-                metadata,
-                tables,
-                vm
-            )
-        }
-    }
-}
 
 public data GroupRunResult [copy] {
     case AdmissionRefused(status: u8);
