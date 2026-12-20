@@ -180,7 +180,7 @@ reaches none
     transition target {
         OptNonZeroU32::None -> false,
         OptNonZeroU32::Some { item } -> {
-            repair_nonzero(item, replacement);
+            repair_nonzero(@mutable item, replacement);
             true
         },
     }
