@@ -376,7 +376,7 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    fn find_machine_for_symbol(
+    pub(super) fn find_machine_for_symbol(
         &self,
         symbol: SymbolId,
     ) -> Option<&'input syntax_trees::item::Machine> {
@@ -750,8 +750,22 @@ impl<'input> SideTableTyper<'input> {
         let expansion_reference = self.find_alias(symbol_id)?;
         let saved_generics = self.push_existing_owner_generic_params(symbol_id);
         self.active_alias_stack.push(symbol_id);
+        let first_message = self.refusal_messages.len();
         let lowered = self.lower_type_reference(expansion_reference, span);
         self.active_alias_stack.pop();
+        if self.refusal_messages.len() > first_message
+            && let Some(name) = self.ast.roots.items.iter().find_map(|&handle| {
+                let Item::TypeAlias(alias) = self.ast.items.item(handle) else {
+                    return None;
+                };
+                (self.resolved.item_symbol(self.dense_index, handle)?.raw() == symbol_id)
+                    .then(|| alias.name.as_str(self.ast))
+            })
+        {
+            for message in &mut self.refusal_messages[first_message..] {
+                message.push_str(&format!(" in the alias expansion of `{name}`"));
+            }
+        }
         self.active_generic_params.truncate(saved_generics);
         lowered
     }

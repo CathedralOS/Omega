@@ -2207,6 +2207,15 @@ impl<'input> SideTableTyper<'input> {
                 })
                 .or_else(|| self.symbol_type(symbol))
                 .or_else(|| {
+                    // Alias expansion precedes signature registration, including for
+                    // calls nested inside another static argument.
+                    if self.active_alias_stack.is_empty() {
+                        return None;
+                    }
+                    let machine = self.find_machine_for_symbol(symbol)?;
+                    Some(self.lower_machine_signature(machine, symbol.raw()))
+                })
+                .or_else(|| {
                     // `const` generic callable parameter (e.g. `machine apply<const F: Step>(...) { F(x) }`).
                     self.active_generic_params
                         .iter()

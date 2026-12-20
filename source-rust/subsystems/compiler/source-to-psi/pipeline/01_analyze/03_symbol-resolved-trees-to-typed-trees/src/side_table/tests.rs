@@ -22,6 +22,27 @@ use syntax_trees::statement::{
 use typed_trees::side_table::{CoercionKind, REFERENCE_ACCESS_SHARED, TypeId, TypeRefusalKind};
 
 #[test]
+fn static_alias_calls_check_the_selected_parameter_before_the_result() {
+    let source = "
+        data Tagged<const Count: u64> { value: u8 }
+        data Sized<const Count: u64> = Tagged<size::<u64>(Count)>;
+        machine size<Item>(value: Item) -> u64 { 1u64 }
+    ";
+    let valid = parse_resolve_and_type(source);
+    assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    let wrong = parse_resolve_and_type(&source.replace("::<u64>", "::<bool>"));
+    assert!(
+        wrong
+            .typing_diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("requires `bool`")
+                && diagnostic.message.contains("alias expansion of `Sized`")),
+        "{:?}",
+        wrong.typing_diagnostics()
+    );
+}
+
+#[test]
 fn alias_payload_mismatch_names_the_declared_parameter() {
     let source = "
         data Either<Left [copy], Right [copy]> [copy] {
