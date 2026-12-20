@@ -990,6 +990,7 @@ machine emit_external_service(
                                     |tape|::resolve(t, out, ready_patch);
                                     |tape|::pair(t, out, |tape|::MOV, 6u8, 0u8);
                                     |tape|::pair(t, out, |tape|::ADD, 6u8, 5u8);
+                                    |tape|::guard_cursor(t, out, 6u8, |tape|::MEMORY_BYTES);
                                     |tape|::pair(t, out, |tape|::STORE, 4u8, 6u8);
                                     |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 0u8)
                                 }

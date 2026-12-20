@@ -215,12 +215,14 @@ public machine enter(
     transition {
         func.parameter_count > |bound|::MAX_PARAMETERS || func.spill_slot_count > |bound|::MAX_FRAME_SLOTS || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
             false,
+        func.frame_size_bytes > |tape|::HEAP_ORIGIN - |tape|::FRAME_STACK_ORIGIN -> false,
         (func.spill_slot_count +% func.callee_saved_count) *% 8 > func.frame_size_bytes || (func.frame_size_bytes & 15u64) != 0 -> false,
         _ -> {
             match func.frame_size_bytes != 0 {
                 true -> {
                     |tape|::immediate(t, out, 3, func.frame_size_bytes);
                     |tape|::pair(t, out, |tape|::ADD, 1, 3);
+                    |tape|::guard_cursor(t, out, 1u8, |tape|::HEAP_ORIGIN);
                 },
                 false -> {}
             };
@@ -294,7 +296,7 @@ public machine marshal(
 ) -> bool {
     transition {
         arguments.length > |bound|::MAX_PARAMETERS || (outgoing_bytes & 15u16) != 0 || !valid_targets(arguments, outgoing_bytes, 0, 0) -> false,
-        !stage_stack(t, out, func, arguments, outgoing_bytes, 0) -> false,
+        !stage_arguments(t, out, func, arguments, outgoing_bytes) -> false,
         _ -> {
             mutable pending_dst: [u8; 8];
             mutable pending_src_preg: [u8; 8];
@@ -357,6 +359,23 @@ public machine marshal(
                 }
             }
         }
+    }
+
+    // The first stack argument can write above R1 before the caller
+    // advances it. Check the whole outgoing area before staging any word.
+    machine stage_arguments(
+        cursor: @mutable |tape|::Tape,
+        bytes: @mutable [u8],
+        row: @|bound|::BoundFunctionEntry,
+        args: @[|bound|::CallArgument],
+        out_bytes: u16
+    ) -> bool
+        requires args.length <= |bound|::MAX_PARAMETERS {
+        match out_bytes != 0u16 {
+            true -> |tape|::guard_cursor(cursor, bytes, 1u8, |tape|::HEAP_ORIGIN - (out_bytes as u64)),
+            false -> {}
+        };
+        stage_stack(cursor, bytes, row, args, out_bytes, 0)
     }
 
     machine stage_stack(

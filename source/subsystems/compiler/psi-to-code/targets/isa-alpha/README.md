@@ -65,7 +65,14 @@ and caller-owned `result_storage_bytes` buffers via `R0`), direct two-word
 aggregate returns (`R0`/`R9` via `high_result`), direct calls, and Alpha
 runtime service calls (`SEL_OP_CALL_EXTERNAL` for console byte/slice I/O,
 process exit, abort, and bump heap allocation; unknown service IDs fail closed).
-It supports same-signedness comparisons, bit-test branches, wrapping arithmetic
+
+On the 128 GiB AlphaBootstrapV5 seeds, frames grow from 256 MiB up to
+64 GiB. The upper half holds the bump cursor and heap. The encoder checks
+frame growth before saving registers, outgoing space before staging stack
+arguments, and the aligned heap end before committing an allocation. An
+exhausted region traps.
+
+The encoder supports same-signedness comparisons, bit-test branches, wrapping arithmetic
 (including negation, negated/shifted multiply, signed/wrapping/unsigned 64-bit
 division and remainder, bitwise AND/OR/XOR, bitfield extraction, shifted/extended
 ALU, 64-bit shifts and immediate right-rotates, and unsigned 8/16/32/64-bit
