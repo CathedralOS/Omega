@@ -1,4 +1,6 @@
 use types/type_declarations.omg;
+use types/value_destinations.omg as destinations;
+use expressions/expression_queries.omg as queries;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -303,6 +305,8 @@ public machine comparison(
     let lhs: u8 = |tside|::type_kind(@typed.pool, left);
     let rhs: u8 = |tside|::type_kind(@typed.pool, right);
     let compatible: bool = |tside|::types_compatible(@typed.pool, left, right);
+    let equality: bool = expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual;
+    let contextual: bool = equality && !has_scoped_operator && left != right;
     let accepted: bool = match {
         // Ordinary equality must not turn a shared proof type into a runtime carrier.
         lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> mathematical,
@@ -328,7 +332,13 @@ public machine comparison(
                 is_comparison: true,
                 ..
             }) == |sel_op|::CORE_MEANING_BUILTIN,
-        expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual -> {
+        // A fresh truth takes its peer's width independently of the result.
+        // The destination check leaves stored values and selected calls alone.
+        contextual && left == |tside|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, right) ->
+            |destinations|::case_destination_type(tables, resolved, expression.left, right, typed) == right,
+        contextual && right == |tside|::TYPE_BOOL && |queries|::boolean_carrier(resolved, @typed.pool, left) ->
+            |destinations|::case_destination_type(tables, resolved, expression.right, left, typed) == left,
+        equality -> {
             let lhs_is_type: bool = is_type_operand(tables, resolved, expression.left);
             let rhs_is_type: bool = is_type_operand(tables, resolved, expression.right);
             let type_equation: bool = left != |tside|::TYPE_NONE && right != |tside|::TYPE_NONE && (lhs_is_type || rhs_is_type);

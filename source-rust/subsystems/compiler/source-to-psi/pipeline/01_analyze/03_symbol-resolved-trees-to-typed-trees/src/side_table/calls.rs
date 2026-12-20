@@ -11,6 +11,21 @@ enum OverloadArgument {
     Fixed(TypeId),
 }
 
+impl OverloadArgument {
+    fn inferred_type(self) -> TypeId {
+        match self {
+            Self::Truth => TypeId::BOOL,
+            Self::Fixed(ty) => ty,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ArgumentUse {
+    OverloadCandidate,
+    ComparisonOperand,
+}
+
 enum MissingOperator {
     QualifiedComparison,
     QualifiedArithmetic,
@@ -1852,7 +1867,7 @@ impl<'input> SideTableTyper<'input> {
         // Type each argument once. Fresh truth values take their width from the winner.
         let arguments: Vec<_> = argument_handles
             .iter()
-            .map(|&handle| self.overload_argument(handle))
+            .map(|&handle| self.type_argument(handle, ArgumentUse::OverloadCandidate))
             .collect::<Option<_>>()?;
         let contextual = arguments
             .iter()
@@ -3754,8 +3769,10 @@ impl<'input> SideTableTyper<'input> {
         right_handle: ExpressionHandle,
         span: SourceSpan,
     ) -> Option<OverloadArgument> {
-        let left_type = self.type_expression(left_handle, None)?;
-        let right_type = self.type_expression(right_handle, None)?;
+        let left = self.type_argument(left_handle, ArgumentUse::ComparisonOperand)?;
+        let right = self.type_argument(right_handle, ArgumentUse::ComparisonOperand)?;
+        let left_type = left.inferred_type();
+        let right_type = right.inferred_type();
         if self.refuse_implicit_read(left_handle, left_type, right_type)
             || self.refuse_implicit_read(right_handle, right_type, left_type)
         {
@@ -3781,6 +3798,21 @@ impl<'input> SideTableTyper<'input> {
                     MissingOperator::QualifiedComparison,
                 )
                 .map(OverloadArgument::Fixed);
+        }
+        // Only a fresh truth can take its peer's width. The comparison
+        // result has its own destination, independent of both operands.
+        if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual)
+            && let Some((operand, peer)) = match (left, right) {
+                (OverloadArgument::Truth, OverloadArgument::Fixed(ty)) => Some((left_handle, ty)),
+                (OverloadArgument::Fixed(ty), OverloadArgument::Truth) => Some((right_handle, ty)),
+                _ => None,
+            }
+            && self.is_boolean_carrier(peer)
+        {
+            if let Some(slot) = self.dense_index.expression_slot(operand) {
+                self.typed.bind_expression_type(slot, peer);
+            }
+            return Some(OverloadArgument::Truth);
         }
         if let Some(unified) = self.unify_binary_types(left_type, right_type) {
             let _ = self.apply_expected_type(left_handle, unified, left_type);
@@ -3810,7 +3842,11 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
-    fn overload_argument(&mut self, handle: ExpressionHandle) -> Option<OverloadArgument> {
+    fn type_argument(
+        &mut self,
+        handle: ExpressionHandle,
+        usage: ArgumentUse,
+    ) -> Option<OverloadArgument> {
         if !handle.is_valid() {
             return None;
         }
@@ -3827,6 +3863,9 @@ impl<'input> SideTableTyper<'input> {
                     ..
                 })
         ) {
+            if matches!(usage, ArgumentUse::ComparisonOperand) {
+                self.type_expression(handle, None)?;
+            }
             return Some(OverloadArgument::Truth);
         }
         // A comparison may invoke an operator machine. Resolve it before
@@ -3842,12 +3881,16 @@ impl<'input> SideTableTyper<'input> {
                     | BinaryOperator::GreaterOrEqual
             )
         {
-            return self.comparison_argument(
+            let result = self.comparison_argument(
                 binary.left,
                 binary.operator,
                 binary.right,
                 self.ast.expressions.source_span(handle),
-            );
+            )?;
+            if matches!(usage, ArgumentUse::ComparisonOperand) {
+                self.record_expression_type(handle, result.inferred_type());
+            }
+            return Some(result);
         }
         self.type_expression(handle, None)
             .map(OverloadArgument::Fixed)
