@@ -65,24 +65,15 @@ pub struct PublishedProduct<'a> {
 }
 
 struct PolicyPublication {
-    targets: Vec<&'static str>, // Deployment names served by `source`.
-    source: PolicyPublicationSource,
+    targets: Vec<&'static str>,
+    unavailable: Vec<(String, Vec<Diagnostic>)>,
+    source: DeploymentPublication,
 }
 
 #[derive(Clone)]
-struct SideTablePublication {
+struct DeploymentPublication {
     compiled: Arc<compiler::SideTableCompiledProduct>,
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
-}
-
-enum PolicyPublicationSource {
-    Legacy(source_compiler::PublishedProductSource),
-    SideTable(SideTablePublication),
-}
-
-enum DeploymentPublication {
-    Legacy(source_compiler::PublishedTargetProgram),
-    SideTable(SideTablePublication),
 }
 
 fn published_target(
@@ -99,13 +90,16 @@ fn published_target(
                     .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
             ]
         })?;
-    match &publication.source {
-        PolicyPublicationSource::Legacy(source) => {
-            source.for_target(name).map(DeploymentPublication::Legacy)
+    publication.for_target(profile)
+}
+
+impl PolicyPublication {
+    fn for_target(&self, profile: TargetProfile) -> Result<DeploymentPublication, Vec<Diagnostic>> {
+        let name = profile.target_name();
+        if let Some((_, errors)) = self.unavailable.iter().find(|(target, _)| target == name) {
+            return Err(errors.clone());
         }
-        PolicyPublicationSource::SideTable(side_table) => {
-            Ok(DeploymentPublication::SideTable(side_table.clone()))
-        }
+        Ok(self.source.clone())
     }
 }
 
@@ -127,20 +121,12 @@ impl<'a> PublishedDeployment<'a> {
         consume: impl FnOnce(Program<'_>) -> R,
     ) -> Result<R, Vec<Diagnostic>> {
         let publication = self.publication?;
-        let program = match &publication {
-            DeploymentPublication::Legacy(publication) => {
-                self.stage
-                    .published_program(self.profile, publication.clone(), assumptions)?
-            }
-            DeploymentPublication::SideTable(side_table) => {
-                self.stage.published_side_table_program(
-                    self.profile,
-                    Arc::clone(&side_table.compiled),
-                    side_table.subject,
-                    assumptions,
-                )?
-            }
-        };
+        let program = self.stage.published_side_table_program(
+            self.profile,
+            publication.compiled,
+            publication.subject,
+            assumptions,
+        )?;
         Ok(consume(program))
     }
 }
@@ -168,31 +154,13 @@ impl<'a> PublishedProduct<'a> {
         profile: TargetProfile,
         assumptions: Vec<InstallationEnvironmentAssumption>,
     ) -> Result<Program<'_>, Vec<Diagnostic>> {
-        let name = profile.target_name();
-        let publication = self
-            .publications
-            .iter()
-            .find(|row| row.targets.contains(&name))
-            .ok_or_else(|| {
-                vec![
-                    Diagnostic::error(format!("no source publication for deployment `{name}`"))
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]
-            })?;
-        match &publication.source {
-            PolicyPublicationSource::Legacy(source) => {
-                self.stage
-                    .published_program(profile, source.for_target(name)?, assumptions)
-            }
-            PolicyPublicationSource::SideTable(side_table) => {
-                self.stage.published_side_table_program(
-                    profile,
-                    Arc::clone(&side_table.compiled),
-                    side_table.subject,
-                    assumptions,
-                )
-            }
-        }
+        let publication = published_target(&self.publications, profile)?;
+        self.stage.published_side_table_program(
+            profile,
+            publication.compiled,
+            publication.subject,
+            assumptions,
+        )
     }
 }
 
@@ -370,52 +338,12 @@ impl<'a> ProductStage<'a> {
     ) -> Result<PublishedProduct<'a>, Vec<Diagnostic>> {
         self.product.release_frontend_caches();
         let partitions = self.source_partitions(self.deployments.iter().copied())?;
-        let partition_count = partitions.len();
-        let mut publications = Vec::with_capacity(partition_count);
+        let mut publications = Vec::with_capacity(partitions.len());
         for targets in partitions {
-            let mut source = self.source();
-            source.product.calling_targets = &targets;
-            source.product.realization_targets = &targets;
-            let mut side_table_timings = if timings.is_enabled() {
-                source_compiler::CompileTimings::enabled()
-            } else {
-                source_compiler::CompileTimings::default()
-            };
-            let mut observed_usage = source_compiler::DeclarationUsageAdvisories::default();
-            if let Ok(compiled) = compiler::compile_product_via_side_tables(
-                &source,
-                None,
-                Some(&mut observed_usage),
-                &mut side_table_timings,
-            ) && Self::side_table_product_ready(
-                &compiled,
-                &source,
-                &targets,
-                !targets.is_empty(),
-            ) {
-                let subject = source.product.subject;
-                advisories.extend(compiled.advisories.iter().cloned());
-                declaration_usage.extend(&observed_usage);
-                timings.extend(&side_table_timings);
-                publications.push(PolicyPublication {
-                    targets,
-                    source: PolicyPublicationSource::SideTable(SideTablePublication {
-                        compiled: Arc::new(compiled),
-                        subject,
-                    }),
-                });
-                continue;
-            }
-            let publication = source_compiler::publish_product_source(
-                source,
-                Some(advisories),
-                Some(declaration_usage),
-                timings,
-            )?;
-            publications.push(PolicyPublication {
-                targets,
-                source: PolicyPublicationSource::Legacy(publication),
-            });
+            let publication =
+                self.compile_partition(&targets, &targets, Some(declaration_usage), timings)?;
+            advisories.extend(publication.source.compiled.advisories.iter().cloned());
+            publications.push(publication);
         }
         Ok(PublishedProduct {
             stage: self,
@@ -465,34 +393,44 @@ impl<'a> ProductStage<'a> {
         Ok(partitions)
     }
 
-    pub(super) fn side_table_product_ready(
-        compiled: &compiler::SideTableCompiledProduct,
-        source: &StageSource<'_>,
-        targets: &[&str],
-        requires_entry: bool,
-    ) -> bool {
-        let module = compiled.psi.view().module();
-        let provider_work_ready = !compiled.provider_work.iter().any(|(target, work)| {
-            (targets.is_empty() || targets.contains(&target.as_str()))
-                && matches!(
-                    work,
-                    source_compiler::compile_product::SideTableProviderWork::PrepareLayouts(_)
-                )
-        });
-        let cross_package_unsafe_clear = source.product.reach_policy.edges.is_empty()
-            || compiled
-                .unsafe_services
-                .iter()
-                .all(|(_, atom)| atom.is_none());
-        let entry_contracts_ready = !requires_entry
-            || (module.entry.is_some()
-                && !module.interfaces.calling_policy_requests.is_empty()
-                && targets
-                    .iter()
-                    .all(|target| module.program_entry_contract(target).is_ok()));
-        let dependency_reach_admitted =
-            cross_package_unsafe_clear && compiled.admit_dependency_uses(source, targets).is_ok();
-        entry_contracts_ready && provider_work_ready && dependency_reach_admitted
+    // Source errors belong to the partition. Entry selection and provider
+    // reach errors belong only to the deployment that requested them.
+    fn compile_partition(
+        &self,
+        calling: &[&'static str],
+        realization: &[&str],
+        usage: Option<&mut source_compiler::DeclarationUsageAdvisories>,
+        timings: &mut source_compiler::CompileTimings,
+    ) -> Result<PolicyPublication, Vec<Diagnostic>> {
+        let mut source = self.source();
+        source.product.calling_targets = calling;
+        source.product.realization_targets = realization;
+        let mut targets = source.product.deployment_targets();
+        let source = StageSource {
+            parsed: source.parsed,
+            product: source_compiler::compile_product::ProductSourceInputs {
+                calling_targets: &targets.calling,
+                realization_targets: &targets.realization,
+                ..source.product
+            },
+        };
+        let compiled = compiler::compile_product_via_side_tables(&source, None, usage, timings)?;
+        // The compiler already settled demanded layouts for each target scope.
+        // A default on an unrequested row need not be the provider selected
+        // for constant evaluation on this deployment.
+        for &name in &targets.calling {
+            if let Err(errors) = compiled.admit_dependency_uses(&source, &[name]) {
+                targets.unavailable.push((name.to_owned(), errors));
+            }
+        }
+        Ok(PolicyPublication {
+            targets: calling.to_vec(),
+            unavailable: targets.unavailable,
+            source: DeploymentPublication {
+                compiled: Arc::new(compiled),
+                subject: source.product.subject,
+            },
+        })
     }
 
     pub(crate) fn published_side_table_program(
@@ -505,20 +443,6 @@ impl<'a> ProductStage<'a> {
         Ok(Program::SideTableCheckedSource {
             compiled,
             subject,
-            suppliers: self,
-            runtime_consent: self.runtime_consent(profile)?,
-            target: self.native_target(profile, assumptions)?,
-        })
-    }
-
-    fn published_program(
-        &self,
-        profile: TargetProfile,
-        publication: source_compiler::PublishedTargetProgram,
-        assumptions: Vec<InstallationEnvironmentAssumption>,
-    ) -> Result<Program<'_>, Vec<Diagnostic>> {
-        Ok(Program::CheckedSource {
-            publication,
             suppliers: self,
             runtime_consent: self.runtime_consent(profile)?,
             target: self.native_target(profile, assumptions)?,

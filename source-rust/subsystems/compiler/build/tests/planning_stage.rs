@@ -497,33 +497,39 @@ fn authored_build_returns_its_application_and_target_bindings() {
         panic!("the selected Linux entry must be the only published physical entry");
     };
     assert_eq!(entry.target, "linux_x86_64");
-    // The declaration roster covers all targets. Only the selected syscall needs a calling ABI.
-    let mut boundary_requirements: Vec<_> = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .map(|boundary| {
-            let declaration = &boundary.declaration.as_ref().unwrap().source;
+    // The declaration roster covers all targets. The package provider uses the default
+    // calling convention and only the selected syscall contributes a foreign ABI.
+    let package =
+        build_consent::source_acquisition::bundled_store::format_hex_digest(&subject.digest());
+    assert_eq!(module.interfaces.calling_signatures.len(), 2);
+    let mut machine_names = Vec::new();
+    for boundary in &module.interfaces.boundary_machines {
+        let declaration = &boundary.declaration.as_ref().unwrap().source;
+        assert_eq!(declaration.callable, boundary.identity);
+        let name = module
+            .identities
+            .text(declaration.machine.identity())
+            .unwrap();
+        machine_names.push(name);
+        if name == "LinuxArm64HostProcessId::get" {
+            continue;
+        }
+        let abi = module.boundary_calling_abi(boundary.id).unwrap();
+        assert_eq!(abi.requirement_identity, boundary.identity);
+        assert_eq!(abi.default_eligible, name == "HostProcessId::get");
+        if !abi.default_eligible {
             assert_eq!(
-                module.identities.text(declaration.machine.identity()),
-                module.identities.text(boundary.identity)
+                module
+                    .calling_abi_identity(boundary.id)
+                    .unwrap()
+                    .requirement_identity,
+                format!("package:{package}::main.omg::LinuxX86HostProcessId::get")
             );
-            module.identities.text(boundary.identity).unwrap()
-        })
-        .collect();
-    let [signature] = module.interfaces.calling_signatures.as_slice() else {
-        panic!("expected one selected syscall ABI")
-    };
+        }
+    }
+    machine_names.sort_unstable();
     assert_eq!(
-        module
-            .calling_abi_identity(signature.boundary)
-            .unwrap()
-            .requirement_identity,
-        "LinuxX86HostProcessId::get"
-    );
-    boundary_requirements.sort_unstable();
-    assert_eq!(
-        boundary_requirements,
+        machine_names,
         [
             "HostProcessId::get",
             "LinuxArm64HostProcessId::get",

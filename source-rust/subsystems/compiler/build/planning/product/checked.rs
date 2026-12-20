@@ -238,119 +238,21 @@ impl ProductStage<'_> {
             } else {
                 realization_targets.clone()
             };
-            let mut part_source = self.source();
-            part_source.product.realization_targets = &part_realization_targets;
-            part_source.product.calling_targets = &calling_targets;
-            let mut part_advisories = Vec::new();
-            let mut side_table_timings = if enabled {
-                source_compiler::CompileTimings::enabled()
-            } else {
-                source_compiler::CompileTimings::default()
-            };
-            let mut observed_usage = declaration_usage
-                .as_ref()
-                .map(|_| source_compiler::DeclarationUsageAdvisories::default());
-            if let Ok(compiled) = compiler::compile_product_via_side_tables(
-                &part_source,
-                None,
-                observed_usage.as_mut(),
-                &mut side_table_timings,
-            ) && Self::side_table_product_ready(&compiled, &part_source, &calling_targets, true)
-            {
-                let compiled = std::sync::Arc::new(compiled);
-                let prepared = side_table_timings.record_result(
-                    artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
-                    || {
-                        Ok::<_, Vec<Diagnostic>>(worker_budget::within_budget(|| {
-                            partition
-                                .par_iter()
-                                .copied()
-                                .map(|target| {
-                                    let mut target_timings = if enabled {
-                                        source_compiler::CompileTimings::enabled()
-                                    } else {
-                                        source_compiler::CompileTimings::default()
-                                    };
-                                    let selected = requested.contains(&target);
-                                    let result = self
-                                        .published_side_table_program(
-                                            target,
-                                            std::sync::Arc::clone(&compiled),
-                                            part_source.product.subject,
-                                            Vec::new(),
-                                        )
-                                        .and_then(|program| {
-                                            program.check_target(None, &mut target_timings)
-                                        })
-                                        .and_then(|row| {
-                                            if selected {
-                                                row.into_complete().map(|(advisories, program)| {
-                                                    (advisories, Some(program))
-                                                })
-                                            } else {
-                                                Ok((row.advisories, None))
-                                            }
-                                        });
-                                    (target_timings, target, selected, result)
-                                })
-                                .collect::<Vec<_>>()
-                        }))
-                    },
-                )?;
-                // Only accept the side-table result when every target in the partition
-                // succeeded; any target error falls through to the legacy path so
-                // diagnostics stay consistent with the reference pipeline.
-                if prepared.iter().all(|(_, _, _, result)| result.is_ok()) {
-                    if let (Some(target_usage), Some(observed)) =
-                        (declaration_usage.as_deref_mut(), observed_usage)
-                    {
-                        target_usage.extend(&observed);
-                    }
-                    timings.extend(&side_table_timings);
-                    if partition_index == 0 {
-                        source_advisories = compiled.advisories.clone();
-                    }
-                    if !multi_partition {
-                        published_psi = Some(std::sync::Arc::clone(&compiled.psi));
-                    }
-                    for (target_timings, target, selected, result) in prepared {
-                        timings.extend(&target_timings);
-                        if selected {
-                            let (result, program) = match result {
-                                Ok((advisories, program)) => (Ok(advisories), program),
-                                Err(errors) => (Err(errors), None),
-                            };
-                            deployments.push(CheckedDeployment {
-                                target,
-                                result,
-                                program,
-                            });
-                        } else {
-                            unrequested_rows = unrequested_rows.and_then(|mut advisories| {
-                                let (row_advisories, _) = result?;
-                                advisories.extend(row_advisories);
-                                Ok(advisories)
-                            });
-                        }
-                    }
-                    continue;
-                }
-            }
-            let published = source_compiler::publish_product_source(
-                part_source,
-                Some(&mut part_advisories),
+            let published = self.compile_partition(
+                &calling_targets,
+                &part_realization_targets,
                 declaration_usage.as_deref_mut(),
                 timings,
             )?;
             if partition_index == 0 {
-                source_advisories = part_advisories;
+                source_advisories = published.source.compiled.advisories.clone();
             }
             if !multi_partition {
-                published_psi = Some(published.artifact().clone());
+                published_psi = Some(std::sync::Arc::clone(&published.source.compiled.psi));
             }
             let publications = partition
                 .iter()
-                .map(|&target| (target, published.for_target(target.target_name())))
+                .map(|&target| (target, published.for_target(target)))
                 .collect::<Vec<_>>();
             let prepared = timings.record_result(
                 artifacts::compile_timings::CHECKED_TARGET_PREPARATION,
@@ -367,7 +269,12 @@ impl ProductStage<'_> {
                                 let selected = requested.contains(&target);
                                 let result = publication
                                     .and_then(|publication| {
-                                        self.published_program(target, publication, Vec::new())
+                                        self.published_side_table_program(
+                                            target,
+                                            publication.compiled,
+                                            publication.subject,
+                                            Vec::new(),
+                                        )
                                     })
                                     .and_then(|program| {
                                         program.check_target(None, &mut target_timings)
@@ -637,6 +544,27 @@ mod tests {
             .expect("published standalone Program should pass check_target")
             .require_complete()
             .expect("published standalone Program should be complete");
+
+        // Borrowed and detached deployments must retain the same judgment.
+        let compiler::Program::SideTableCheckedSource { compiled, .. } =
+            published.program(target, Vec::new()).unwrap()
+        else {
+            panic!("expected the checked product");
+        };
+        let mut deployments = published.into_deployments(&[target]);
+        deployments
+            .pop()
+            .unwrap()
+            .with_program(Vec::new(), |program| {
+                let compiler::Program::SideTableCheckedSource {
+                    compiled: detached, ..
+                } = program
+                else {
+                    panic!("detaching must preserve the checked product");
+                };
+                assert!(std::sync::Arc::ptr_eq(&compiled, &detached));
+            })
+            .unwrap();
 
         // 2. Negative twin: invalid contract must fail closed.
         let bad_dir = TemporaryDirectory::create("product-side-table-invalid", false).unwrap();
