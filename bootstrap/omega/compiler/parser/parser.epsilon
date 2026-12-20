@@ -18606,11 +18606,13 @@ machine OmegaParser::capture_deferred_expression_mark(@mutable self) -> OmegaDef
     mark.unary_expression_count = self.unary_expression_count;
     mark.call_expression_count = self.call_expression_count;
     mark.call_argument_count = self.call_argument_count;
+    mark.pending_argument_count = self.pending_argument_count;
     mark.indexed_expression_count = self.indexed_expression_count;
     mark.range_expression_count = self.range_expression_count;
     mark.cast_expression_count = self.cast_expression_count;
     mark.struct_literal_count = self.struct_literal_count;
     mark.struct_literal_field_count = self.struct_literal_field_count;
+    mark.pending_struct_field_count = self.pending_struct_field_count;
     mark.match_arm_count = self.match_arm_count;
     return mark;
 }
@@ -18626,11 +18628,13 @@ machine OmegaParser::apply_deferred_expression_mark(@mutable self, mark: OmegaDe
     self.unary_expression_count = mark.unary_expression_count;
     self.call_expression_count = mark.call_expression_count;
     self.call_argument_count = mark.call_argument_count;
+    self.pending_argument_count = mark.pending_argument_count;
     self.indexed_expression_count = mark.indexed_expression_count;
     self.range_expression_count = mark.range_expression_count;
     self.cast_expression_count = mark.cast_expression_count;
     self.struct_literal_count = mark.struct_literal_count;
     self.struct_literal_field_count = mark.struct_literal_field_count;
+    self.pending_struct_field_count = mark.pending_struct_field_count;
     self.match_arm_count = mark.match_arm_count;
 }
 

@@ -45,6 +45,7 @@ machine Main::main(@mutable self) {
     self.parser.requirement_count = 16383;
     self.parser.append_unit(source, 0);
     self.full(16384, 53);
+    self.pending_operands();
     self.console.exit_process(42);
 }
 
@@ -66,4 +67,46 @@ machine Main::full(@mutable self, limit: i32, offset: i32) {
         assert self.parser.resource_requested == bound + 1;
         assert self.parser.diagnostic_start == start;
     }
+}
+
+machine Main::pending_operands(@mutable self) {
+    let source: @[u8] = "machine g(a:u64) requires check(pair(a,a),a) ensures check(a,pair(a,a)) {}";
+    self.parser.sources.single(source.len);
+    self.parser.begin_unit_set(1);
+    // Four rows fit either nested call tree. Reclaim the first tree
+    // before parsing the next predicate, preserving the live prefix.
+    self.parser.pending_argument_count = 16380;
+    self.parser.append_unit(source, 0);
+    self.complete();
+    assert self.parser.pending_argument_count == 16380;
+    assert self.parser.call_argument_count == 0;
+    assert self.parser.requirement_count == 2;
+
+    self.parser.begin_unit_set(1);
+    self.parser.pending_argument_count = 16381;
+    self.parser.append_unit(source, 0);
+    transition self.parser.status {
+        OmegaParserStatus::ResourceFailure -> overflow()
+        _ -> self.console.exit_process(12)
+    }
+    machine overflow() {
+        assert self.parser.resource_limit == 16384;
+        assert self.parser.resource_requested == 16385;
+        self.field_operands();
+    }
+}
+
+machine Main::field_operands(@mutable self) {
+    let source: @[u8] = "machine h(a:u64) requires ok(Pair{x:a,y:a}) ensures ok(Pair{x:a,y:a}) {}";
+    self.parser.sources.single(source.len);
+    self.parser.begin_unit_set(1);
+    self.parser.append_unit(source, 0);
+    self.complete();
+    assert self.parser.pending_struct_field_count == 0;
+    assert self.parser.struct_literal_field_count == 0;
+    self.parser.begin_unit_set(0);
+    self.parser.append_unit(source, 0);
+    self.complete();
+    assert self.parser.struct_literal_field_count == 4;
+    assert self.parser.call_argument_count == 2;
 }
