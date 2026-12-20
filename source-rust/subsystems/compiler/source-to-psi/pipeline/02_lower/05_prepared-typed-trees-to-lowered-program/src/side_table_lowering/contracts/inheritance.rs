@@ -35,9 +35,7 @@ pub(super) fn inherit_satisfies_trait_contracts(
         };
         let owner = context
             .resolved
-            .satisfied_traits
-            .iter()
-            .find_map(|&(span, symbol)| (span == sat.trait_name.source_span()).then_some(symbol))
+            .satisfied_trait(sat.trait_name.source_span())
             .and_then(|symbol| context.item_for_symbol(symbol.raw()))
             .ok_or_else(invalid)?;
         let Item::Trait(definition) = context.syntax.items.item(owner) else {

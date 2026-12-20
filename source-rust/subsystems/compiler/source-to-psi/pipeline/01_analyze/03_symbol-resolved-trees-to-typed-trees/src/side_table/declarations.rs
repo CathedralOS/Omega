@@ -2498,11 +2498,9 @@ impl<'input> SideTableTyper<'input> {
             let Some(machine_symbol) = symbol else {
                 continue;
             };
-            let Some(&(_, required)) = self
+            let Some(required) = self
                 .resolved
-                .satisfied_traits
-                .iter()
-                .find(|(span, _)| *span == clause.trait_name.source_span())
+                .satisfied_trait(clause.trait_name.source_span())
             else {
                 self.record_refusal(
                     TypeRefusalKind::ContractMismatch,

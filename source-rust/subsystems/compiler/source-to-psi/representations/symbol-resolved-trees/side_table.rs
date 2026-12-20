@@ -976,6 +976,13 @@ impl ResolvedSideTable {
             .find_map(|&(handle, symbol)| (handle == signature).then_some(symbol))
     }
 
+    /// The trait selected for this exact satisfies clause, including its package.
+    pub fn satisfied_trait(&self, name: SourceSpan) -> Option<SymbolId> {
+        self.satisfied_traits
+            .iter()
+            .find_map(|&(span, symbol)| (span == name).then_some(symbol))
+    }
+
     pub fn conformance_trait(&self, conformance: SymbolId) -> Option<SymbolId> {
         self.conformance_traits
             .iter()

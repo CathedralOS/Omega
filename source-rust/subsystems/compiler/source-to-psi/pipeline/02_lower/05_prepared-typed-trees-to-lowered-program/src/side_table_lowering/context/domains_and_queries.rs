@@ -1263,7 +1263,13 @@ impl<'a> SideTableContext<'a> {
             Item::Trait(trait_def)
                 if !trait_def.is_boundary && trait_def.type_parameters.is_empty() =>
             {
-                let record_id = self.materialize_trait_record(machine_id, &trait_def, type_id)?;
+                let record_id = self.materialize_trait_record(
+                    machine_id,
+                    symbol_raw,
+                    &trait_def,
+                    &[],
+                    type_id,
+                )?;
                 self.bind_symbol_record(symbol_raw, record_id);
                 Ok(Some(ValueType::Record(
                     record_id,

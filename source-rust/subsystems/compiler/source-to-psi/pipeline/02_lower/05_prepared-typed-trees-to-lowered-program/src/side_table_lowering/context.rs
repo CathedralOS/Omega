@@ -891,8 +891,8 @@ pub(crate) struct SideTableContext<'a> {
     /// Interned service names indexed by 1-based `ServiceId`.
     pub(super) service_aliases: Vec<(SymbolId, semantic_vocabulary::ServiceId)>,
     pub(super) service_keys: Vec<ServiceKey>,
-    /// Nominal trait records materialized from non-boundary, non-generic `Item::Trait`.
-    trait_records: Vec<(StructuralTypeId, String)>,
+    /// Nominal trait records retain their declaration across generic instantiations.
+    trait_records: Vec<(StructuralTypeId, SymbolId, String)>,
     /// Builtin generic `Atomic<T>` owner symbols (no user `Item::Data`).
     builtin_atomic_generic_symbols: Vec<u32>,
     /// Builtin generic unsigned fixed-width `u<N>` owner symbols.

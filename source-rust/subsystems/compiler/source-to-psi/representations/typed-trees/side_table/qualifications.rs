@@ -48,23 +48,25 @@ impl Qualifications {
     }
 
     pub fn provides_service(&self, supplied: u32, required: u32) -> bool {
-        self.reaches(supplied, required, false)
+        required != 0
+            && (supplied == required || self.walk(supplied, false).any(|symbol| symbol == required))
     }
 
     pub fn inherits(&self, supplied: u32, required: u32) -> bool {
-        self.reaches(supplied, required, true)
+        required != 0
+            && (supplied == required || self.ancestry(supplied).any(|symbol| symbol == required))
     }
 
-    fn reaches(&self, supplied: u32, required: u32, include_refinements: bool) -> bool {
-        if supplied == 0 || required == 0 {
-            return false;
-        }
-        if supplied == required {
-            return true;
-        }
-        let mut pending = vec![supplied];
+    /// Visit the declaration and each inherited or refined trait once.
+    pub fn ancestry(&self, symbol: u32) -> impl Iterator<Item = u32> + '_ {
+        self.walk(symbol, true)
+    }
+
+    fn walk(&self, symbol: u32, include_refinements: bool) -> impl Iterator<Item = u32> + '_ {
+        let mut pending = vec![symbol];
         let mut cursor = 0;
-        while let Some(&current) = pending.get(cursor) {
+        std::iter::from_fn(move || {
+            let current = *pending.get(cursor)?;
             cursor += 1;
             if let Some(row) = self.relations(current) {
                 for parent in row
@@ -73,16 +75,13 @@ impl Qualifications {
                     .copied()
                     .chain(row.refines.filter(|_| include_refinements))
                 {
-                    if parent == required {
-                        return true;
-                    }
-                    if !pending.contains(&parent) {
+                    if parent != 0 && !pending.contains(&parent) {
                         pending.push(parent);
                     }
                 }
             }
-        }
-        false
+            (current != 0).then_some(current)
+        })
     }
 
     /// Static arguments may meet a refined bound through a common base.

@@ -713,17 +713,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .record_metadata_for(record_id)
             .and_then(|meta| meta.owner);
         let owner_item = owner_symbol
-            .and_then(|sym| self.context.item_for_symbol(sym.raw()))
-            .or_else(|| {
-                let trait_name = self.context.trait_name_for_record(record_id)?;
-                let base_name = trait_name.split('<').next().unwrap_or(trait_name);
-                syntax.root_item_handles().iter().copied().find(|&item| {
-                    matches!(
-                        syntax.items.item(item),
-                        Item::Trait(def) if def.name.as_str(syntax) == base_name
-                    )
-                })
-            });
+            .or_else(|| self.context.trait_record(record_id).map(|(owner, _)| owner))
+            .and_then(|symbol| self.context.item_for_symbol(symbol.raw()));
         let field_math_type = owner_item.and_then(|item| match syntax.items.item(item) {
             Item::Data(data) => syntax
                 .items

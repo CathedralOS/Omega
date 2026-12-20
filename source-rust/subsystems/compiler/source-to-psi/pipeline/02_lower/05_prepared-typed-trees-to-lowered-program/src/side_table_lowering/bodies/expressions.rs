@@ -1622,17 +1622,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     })
                                     || self
                                         .context
-                                        .trait_name_for_record(expr_id)
-                                        .and_then(|expr_trait| {
-                                            let exp_trait =
-                                                self.context.trait_name_for_record(expected_id)?;
-                                            let expr_base =
-                                                expr_trait.split('<').next().unwrap_or(expr_trait);
-                                            let exp_base =
-                                                exp_trait.split('<').next().unwrap_or(exp_trait);
-                                            (expr_base == exp_base).then_some(())
-                                        })
-                                        .is_some()))) =>
+                                        .trait_record(expr_id)
+                                        .zip(self.context.trait_record(expected_id))
+                                        .is_some_and(|((actual, _), (expected, _))| {
+                                            actual == expected
+                                        })))) =>
                     {
                         Some(ValueType::Record(expected_id, exp_qual, exp_mult))
                     }
@@ -1828,10 +1822,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Some(&literal_fields),
                         source,
                     )?;
-                    let target_trait_name = self
+                    let target_trait_record = self
                         .context
-                        .trait_name_for_record(record_id)
-                        .map(str::to_owned);
+                        .trait_record(record_id)
+                        .map(|(owner, name)| (owner, name.to_owned()));
                     let record_field_types: Vec<Option<ValueType>> = self
                         .context
                         .records
@@ -1880,10 +1874,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         // another nominal trait (`Other { apply: source.apply }`) must not be
                         // rebound to a different trait, and a named machine must satisfy the
                         // target trait requirement.
-                        if let Some(ref target_trait) = target_trait_name
+                        if let Some((target_owner, ref target_trait)) = target_trait_record
                             && self
                                 .context
-                                .trait_field_is_machine_requirement(target_trait, field_name)
+                                .trait_field_is_machine_requirement(target_owner, field_name)
                         {
                             match self.context.syntax.expressions.expression(field.value) {
                                 ExpressionNode::Member(member) => {
@@ -1894,11 +1888,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     };
                                     if let Some(ValueType::Record(src_rec_id, _, _)) =
                                         recv_base.result
-                                        && let Some(src_trait) =
-                                            self.context.trait_name_for_record(src_rec_id)
+                                        && let Some((source_owner, src_trait)) =
+                                            self.context.trait_record(src_rec_id)
                                         && !self
                                             .context
-                                            .trait_inherits_or_equals(target_trait, src_trait)
+                                            .typed
+                                            .qualifications
+                                            .inherits(target_owner.raw(), source_owner.raw())
                                     {
                                         return Err(crate::reject(
                                             self.machine_id,
@@ -1925,91 +1921,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         && let Some(target_decl) =
                                             self.context.machine_decl(target_plan.source)
                                     {
-                                        let target_base = field
+                                        let qualifier = field
                                             .qualifier
                                             .as_ref()
-                                            .map(|qualifier| qualifier.as_str(self.context.syntax))
-                                            .unwrap_or_else(|| {
-                                                target_trait
-                                                    .split('<')
-                                                    .next()
-                                                    .unwrap_or(target_trait.as_str())
-                                            });
-                                        let mut allowed_traits = vec![target_base.to_owned()];
-                                        let mut cursor = 0;
-                                        while let Some(current_name) =
-                                            allowed_traits.get(cursor).cloned()
-                                        {
-                                            cursor += 1;
-                                            for item in self.context.syntax.root_items() {
-                                                let syntax_trees::item::Item::Trait(def) = item
-                                                else {
-                                                    continue;
-                                                };
-                                                if def.name.as_str(self.context.syntax)
-                                                    != current_name
-                                                {
-                                                    continue;
-                                                }
-                                                let parents = self
-                                                    .context
-                                                    .syntax
-                                                    .type_references
-                                                    .type_reference_handles(def.parents);
-                                                for parent_ref in
-                                                    parents.iter().copied().chain(def.refines)
-                                                {
-                                                    let parent_name = match self
-                                                        .context
-                                                        .syntax
-                                                        .type_references
-                                                        .type_reference(parent_ref)
-                                                    {
-                                                        syntax_trees::types::TypeReferenceNode::Named(id) => {
-                                                            Some(id.as_str(self.context.syntax))
-                                                        }
-                                                        syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                                                            Some(base_name.as_str(self.context.syntax))
-                                                        }
-                                                        _ => None,
-                                                    };
-                                                    if let Some(name) = parent_name
-                                                        && !allowed_traits
-                                                            .iter()
-                                                            .any(|existing| existing == name)
-                                                    {
-                                                        allowed_traits.push(name.to_owned());
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        let satisfies_via_conformance = match target_plan.source {
-                                            super::super::context::MachineSource::ConformanceMember {
-                                                conformance_item,
-                                                ..
-                                            }
-                                            | super::super::context::MachineSource::TraitDefault {
-                                                conformance_item,
-                                                ..
-                                            } => {
-                                                if let syntax_trees::item::Item::Conformance(conf) =
-                                                    self.context.syntax.items.item(conformance_item)
-                                                {
-                                                    let conf_trait =
-                                                        conf.trait_name.as_str(self.context.syntax);
-                                                    allowed_traits
-                                                        .iter()
-                                                        .any(|allowed| allowed == conf_trait)
-                                                        && target_decl
-                                                            .name
-                                                            .as_str(self.context.syntax)
-                                                            == field_name
-                                                } else {
-                                                    false
-                                                }
-                                            }
-                                            _ => false,
+                                            .map(|name| name.as_str(self.context.syntax));
+                                        let required = self
+                                            .context
+                                            .qualified_trait_owner(target_owner, qualifier);
+                                        let allowed = |candidate| {
+                                            required.is_some_and(|owner| {
+                                                self.context
+                                                    .typed
+                                                    .qualifications
+                                                    .inherits(owner.raw(), candidate)
+                                            })
                                         };
+                                        let satisfies_via_conformance = target_plan
+                                            .source
+                                            .conformance()
+                                            .and_then(|item| self.context.conformance_owner(item))
+                                            .is_some_and(|owner| allowed(owner.raw()))
+                                            && target_decl.name.as_str(self.context.syntax)
+                                                == field_name;
                                         let satisfies_target = satisfies_via_conformance
                                             || self
                                                 .context
@@ -2018,15 +1951,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                                 .satisfies_clauses(target_decl.satisfies)
                                                 .iter()
                                                 .any(|clause| {
-                                                    let clause_trait = clause
-                                                        .trait_name
-                                                        .as_str(self.context.syntax);
-                                                    allowed_traits
-                                                        .iter()
-                                                        .any(|allowed| allowed == clause_trait)
+                                                    self.context
+                                                        .resolved
+                                                        .satisfied_trait(
+                                                            clause.trait_name.source_span(),
+                                                        )
+                                                        .is_some_and(|owner| allowed(owner.raw()))
                                                         && clause.requirement.as_ref().is_none_or(
-                                                            |req| {
-                                                                req.as_str(self.context.syntax)
+                                                            |requirement| {
+                                                                requirement
+                                                                    .as_str(self.context.syntax)
                                                                     == field_name
                                                             },
                                                         )
