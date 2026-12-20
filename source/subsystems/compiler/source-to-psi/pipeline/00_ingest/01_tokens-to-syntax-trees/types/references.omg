@@ -90,11 +90,17 @@ public data CallFallback [copy] {
     case Bracket(probe: Probe);
 }
 
-// Suspended lists resume either a call or a declaration selection.
-// Both own the same operand grammar and bracket retry.
+// A scoped type points errors at the authored path. Declarations and
+// expression receivers report a rejected list at its separator.
+public data SymbolHead [copy] {
+    path: |spans|::PageHandleSpan;
+    position: |generic|::SelectionPosition;
+    site: |input|::ParserCursor;
+}
+
 public data StaticTarget [copy] {
     case Call(call: |expressions|::StaticTypeCall);
-    case Symbol(path: |spans|::PageHandleSpan, separator: |input|::ParserCursor, operand: |generic|::TypeOperand);
+    case Symbol(head: SymbolHead, operand: |generic|::TypeOperand);
 }
 
 machine static_operand(
@@ -1140,28 +1146,51 @@ public machine parse_static_selection_with_stack(
     parse_with_stack(source, stream, cursor, generation, Start::Symbol, tables, stack)
 }
 
+// Declarations publish a static argument. A scoped type or expression
+// receiver wraps the same selection in a type reference.
 machine begin_symbol(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    pending: @mutable |generic|::Pending
+    pending: @mutable |generic|::Pending,
+    position: |generic|::SelectionPosition
 ) -> Step {
     transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
-        |paths|::PathResult::Expected { expected as code, site } -> expected(site, code),
+        |paths|::PathResult::Expected { expected as code, site } -> {
+            transition position {
+                |generic|::SelectionPosition::Declaration -> expected(site, code),
+                |generic|::SelectionPosition::Type -> invalid_selection(position, cursor),
+                |generic|::SelectionPosition::Expression -> invalid_arguments(site)
+            }
+        },
         |paths|::PathResult::Full -> Step::Stop { result: TypeResult::Incomplete },
         |paths|::PathResult::Parsed { members, rest,.. } -> {
-            let result: |generic|::Result = match |input|::cursor_code(stream, rest) == LESS {
-                true -> |generic|::parse_static_argument_list(source, stream, rest, generation, pending, table, |generic|::SelectionPosition::Declaration, true),
-                false -> |generic|::Result::Uninvoked {
-                        application: |values|::StaticSymbolApplication { .. },
-                        after: rest,
-                        end: 0
-                    }
+            let site: |input|::ParserCursor = match position {
+                |generic|::SelectionPosition::Type -> cursor,
+                _ -> rest
             };
-            symbol_step(table, generation, members, rest, result)
+            let head: SymbolHead = SymbolHead { path: members, position: position, site: site };
+            let result: |generic|::Result = |generic|::parse_application(source, stream, rest, generation, pending, table, position);
+            symbol_step(table, generation, head, result)
         }
+    }
+}
+
+machine invalid_selection(
+    position: |generic|::SelectionPosition,
+    site: |input|::ParserCursor
+) -> Step {
+    transition position in |generic|::SelectionPosition::Type {
+        true ->
+            Step::Stop {
+                result: TypeResult::Refused {
+                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::ExpectedScopedTypeSelection },
+                    site: site
+                }
+            },
+        false -> invalid_arguments(site)
     }
 }
 
@@ -1179,24 +1208,37 @@ machine invalid_arguments(
 machine symbol_step(
     table: @mutable |values|::ExpressionTable,
     generation: u32,
-    path: |spans|::PageHandleSpan,
-    separator: |input|::ParserCursor,
+    head: SymbolHead,
     result: |generic|::Result
 ) -> Step {
     transition result {
         |generic|::Result::Uninvoked { application, after,.. } -> {
-            let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: path, application: application };
-            let handle: |spans|::PageHandle = |values|::insert_static_argument(table, generation, root);
-            transition handle.arena_index == 0 {
-                true -> Step::Stop { result: TypeResult::Incomplete },
-                false -> Step::Stop { result: TypeResult::Parsed { handle: handle, rest: after } }
+            let complete: bool = match head.position {
+                |generic|::SelectionPosition::Declaration -> true,
+                |generic|::SelectionPosition::Type -> application.member.arena_index != 0,
+                |generic|::SelectionPosition::Expression -> application.member.arena_index != 0 && after.pos == head.site.end
+            };
+            transition complete {
+                false -> invalid_selection(head.position, head.site),
+                true -> {
+                    let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: head.path, application: application };
+                    let handle: |spans|::PageHandle = |values|::insert_static_argument(table, generation, root);
+                    transition {
+                        handle.arena_index == 0 -> Step::Stop { result: TypeResult::Incomplete },
+                        head.position in |generic|::SelectionPosition::Declaration -> Step::Stop { result: TypeResult::Parsed { handle: handle, rest: after } },
+                        _ -> Step::Emit {
+                                node: |types|::TypeReferenceNode::StaticSelection { selection: handle },
+                                rest: after
+                            }
+                    }
+                }
             }
         },
         |generic|::Result::TypeArgument { operand } -> Step::Static {
-                target: StaticTarget::Symbol { path: path, separator: separator, operand: operand }
+                target: StaticTarget::Symbol { head: head, operand: operand }
             },
         |generic|::Result::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
-        _ -> invalid_arguments(separator)
+        _ -> invalid_selection(head.position, head.site)
     }
 }
 
@@ -1225,7 +1267,7 @@ machine resume_operand(
                     rest
                 )
             },
-        StaticTarget::Symbol { path, separator, operand } -> {
+        StaticTarget::Symbol { head, operand } -> {
             let next: |generic|::Result = |generic|::finish_operand(
                 source,
                 stream,
@@ -1236,7 +1278,7 @@ machine resume_operand(
                 generation,
                 rest
             );
-            symbol_step(@mutable tables.expressions, generation, path, separator, next)
+            symbol_step(@mutable tables.expressions, generation, head, next)
         }
     }
 }
@@ -1442,7 +1484,16 @@ machine parse_with_stack(
     };
     let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(tables);
     let first: Step = match start {
-        Start::Symbol -> begin_symbol(source, stream, cursor, generation, @mutable tables.expressions, @mutable stack.expressions.static_lists),
+        Start::Symbol ->
+            begin_symbol(
+                source,
+                stream,
+                cursor,
+                generation,
+                @mutable tables.expressions,
+                @mutable stack.expressions.static_lists,
+                |generic|::SelectionPosition::Declaration
+            ),
         Start::Type { position } ->
             match position {
                 TypePosition::DomainTarget -> enter_named(source, stream, cursor, generation, tables, argument_start, false, position),
@@ -1989,32 +2040,7 @@ machine advance_type(
             // The provisional generic validated the head. Keep only the
             // selection and its arguments, including the original qualifier.
             |trees|::rewind_operand(tables, post_check.checkpoint);
-            transition |generic|::parse_static_name_selection(source, stream, post_check.authored, generation, @mutable tables.expressions, position) {
-                |generic|::StaticSelectionResult::Incomplete -> Step::Stop { result: TypeResult::Incomplete },
-                |generic|::StaticSelectionResult::Invalid { site } -> {
-                    transition position in |generic|::SelectionPosition::Type {
-                        true ->
-                            Step::Stop {
-                                result: TypeResult::Refused {
-                                    error: TypeError::Invalid { issue: |expressions|::TypeIssue::ExpectedScopedTypeSelection },
-                                    site: post_check.authored
-                                }
-                            },
-                        false ->
-                            Step::Stop {
-                                result: TypeResult::Refused {
-                                    error: TypeError::Expression { issue: |expressions|::ExpressionError::ExplicitArguments },
-                                    site: site
-                                }
-                            }
-                    }
-                },
-                |generic|::StaticSelectionResult::Parsed { selection, rest } ->
-                    Step::Emit {
-                        node: |types|::TypeReferenceNode::StaticSelection { selection: selection },
-                        rest: rest
-                    }
-            }
+            begin_symbol(source, stream, post_check.authored, generation, @mutable tables.expressions, @mutable stack.expressions.static_lists, position)
         },
         Step::Emit { node, rest } -> {
             let current: |spans|::PageHandle = |types|::insert(@mutable tables.type_references, generation, node);
@@ -2110,9 +2136,9 @@ machine run(
                                     stack.expressions.base = base;
                                     match target {
                                         StaticTarget::Call { call } -> invalid_arguments(|generic|::rejected_operand_site(stream, call.operand, call.separator)),
-                                        StaticTarget::Symbol { separator, operand,.. } ->
+                                        StaticTarget::Symbol { head, operand } ->
                                             match operand.as_value {
-                                                true -> invalid_arguments(separator),
+                                                true -> invalid_selection(head.position, head.site),
                                                 false -> step
                                             }
                                     }

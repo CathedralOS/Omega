@@ -203,48 +203,9 @@ public data SelectionPosition [copy] {
     case Declaration;
 }
 
-// Keep the root beside its selected members on the static argument page.
-public data StaticSelectionResult [copy] {
-    case Parsed(selection: |rel|::PageHandle, rest: |input|::ParserCursor);
-    case Invalid(site: |input|::ParserCursor);
-    case Incomplete;
-}
-
-public machine parse_static_name_selection(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    generation: u32,
-    table: @mutable |values|::ExpressionTable,
-    position: SelectionPosition
-) -> StaticSelectionResult {
-    mutable pending: Pending;
-    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
-        |paths|::PathResult::Full -> StaticSelectionResult::Incomplete,
-        |paths|::PathResult::Expected { site,.. } -> StaticSelectionResult::Invalid { site: site },
-        |paths|::PathResult::Parsed { members, rest,.. } -> {
-            transition parse_application(source, stream, rest, generation, @mutable pending, table, position) {
-                Result::Incomplete -> StaticSelectionResult::Incomplete,
-                Result::Uninvoked { application, after,.. } -> {
-                    transition application.member.arena_index != 0 && (position in SelectionPosition::Type || after.pos == cursor.end) {
-                        false -> StaticSelectionResult::Invalid { site: rest },
-                        true -> {
-                            let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
-                            let handle: |rel|::PageHandle = |values|::insert_static_argument(table, generation, root);
-                            transition handle.arena_index == 0 {
-                                true -> StaticSelectionResult::Incomplete,
-                                false -> StaticSelectionResult::Parsed { selection: handle, rest: after }
-                            }
-                        }
-                    }
-                },
-                _ -> StaticSelectionResult::Invalid { site: rest }
-            }
-        }
-    }
-}
-
-machine parse_application(
+// The caller keeps the root path while a value or type operand suspends.
+// A declaration owns just one list. A scoped selection continues at ::.
+public machine parse_application(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     separator: |input|::ParserCursor,
@@ -253,12 +214,25 @@ machine parse_application(
     table: @mutable |values|::ExpressionTable,
     position: SelectionPosition
 ) -> Result {
-    let head: Result = parse_static_argument_list(source, stream, separator, generation, pending, table, position, true);
-    let limit: u64 = table.static_arguments.length;
-    finish_selection(source, stream, generation, pending, table, Selection { .. }, head, position, limit)
+    let declaration: bool = position in SelectionPosition::Declaration;
+    transition declaration && |input|::cursor_code(stream, separator) != LESS {
+        true -> Result::Uninvoked {
+                application: |values|::StaticSymbolApplication { .. },
+                after: separator,
+                end: 0
+            },
+        false -> {
+            let head: Result = parse_static_argument_list(source, stream, separator, generation, pending, table, position, true);
+            let limit: u64 = table.static_arguments.length;
+            transition declaration {
+                true -> head,
+                false -> finish_selection(source, stream, generation, pending, table, Selection { .. }, head, position, limit)
+            }
+        }
+    }
 }
 
-public machine parse_static_argument_list(
+machine parse_static_argument_list(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     separator: |input|::ParserCursor,
@@ -521,12 +495,12 @@ public machine finish_operand(
     let step: ArgumentStep = store_argument(stream, generation, table, pending, value, operand.list);
     let result: Result = run_arguments(source, stream, generation, table, pending, step, 3 * |tokens|::COMPACT_MAX_TOKENS);
     let completed: Result = finish_pending(pending, operand.list, result);
-    transition is_expression_selection(operand) {
-        false -> completed,
-        true -> {
-            let limit: u64 = table.static_arguments.length;
-            finish_selection(source, stream, generation, pending, table, operand.selection, completed, SelectionPosition::Expression, limit)
-        }
+    let limit: u64 = table.static_arguments.length;
+    transition operand.list.site {
+        ListSite::Type -> finish_selection(source, stream, generation, pending, table, operand.selection, completed, SelectionPosition::Type, limit),
+        ListSite::Expression -> finish_selection(source, stream, generation, pending, table, operand.selection, completed, SelectionPosition::Expression, limit),
+        ListSite::Call -> completed,
+        ListSite::Declaration -> completed
     }
 }
 
@@ -661,7 +635,9 @@ machine read_argument(
     list: ArgumentList
 ) -> ArgumentStep {
     let head: u8 = |input|::cursor_code(stream, cursor);
-    let can_suspend: bool = !(list.site in ListSite::Type) && list.owner_count == 0;
+    // A selected path member must stay a name. Its own argument list
+    // starts a new scope and can suspend for a type or value as usual.
+    let can_suspend: bool = list.owner_count == 0;
     transition {
         head == APOSTROPHE -> read_lifetime(stream, cursor, generation, table, pending, list),
         head >= |tokens|::INT_BASE && head < |tokens|::FLOAT_BASE -> {
