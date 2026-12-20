@@ -271,8 +271,9 @@ fn retains_only_explicitly_retained_descriptors_at_their_exact_numbers() {
     use std::os::fd::{AsRawFd, OwnedFd};
 
     let (mut keep_read, keep_write) = std::os::unix::net::UnixStream::pair().unwrap();
-    let keep_raw = keep_write.as_raw_fd();
-    let keep_owned: OwnedFd = keep_write.into();
+    // Parallel tests can put this socket outside the single-digit range supported by dash.
+    let keep_owned = rustix::io::fcntl_dupfd_cloexec(keep_write, 10).expect("duplicate socket");
+    let keep_raw = keep_owned.as_raw_fd();
 
     // Open an unretained non-CLOEXEC ambient descriptor that must be closed across exec.
     let (amb_read, amb_write) = std::os::unix::net::UnixStream::pair().unwrap();
@@ -288,7 +289,15 @@ fn retains_only_explicitly_retained_descriptors_at_their_exact_numbers() {
         "if [ -e /proc/self/fd/{amb_raw} ]; then echo ambient_leaked; exit 1; fi; \
          printf retained >&{keep_raw}"
     );
-    let mut prepared = shell(&script);
+    let mut command = Command::new(
+        Path::new("/bin/bash")
+            .canonicalize()
+            .expect("canonical bash"),
+    );
+    command.args(["--noprofile", "--norc", "-c", &script]);
+    let mut prepared =
+        BoundedProcessPrepared::new(command, process_limits(), "descriptor retention")
+            .expect("prepare descriptor test");
     let assigned = prepared.retain_descriptor(keep_owned).unwrap();
     assert_eq!(assigned, keep_raw);
 
