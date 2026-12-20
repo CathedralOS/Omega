@@ -5801,6 +5801,164 @@ fn packed_literal_copy_discount_is_bounded_by_body_and_call_site_cost() {
     assert!(!fits(&callee, 1));
 }
 
+// A chain of packed adds reads a constant vector and writes the final
+// result through the parameter. Copies of temporary addresses model the
+// argument transfers left by nested SIMD wrappers.
+fn packed_literal_chain(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    additions: usize,
+) -> CallerAndCallee {
+    use crate::selected_rewrites::structural_rewrites::instruction_from_row;
+    use selected_instructions::SelectedImageAddressReference;
+    let mut pair = caller_and_callee(environment);
+    let callee = &mut pair.callee;
+    let keys = environment.selected_keys();
+    let parameter = VirtualRegisterId(0);
+    let operation = callee.provenance.operations[0];
+    let place = semantic_vocabulary::PlaceId::new(1).unwrap();
+    let slot = LocalStorageSlotId::Structural { operation, place };
+    callee.local_storage_slots[0] = SelectedLocalStorageSlot {
+        id: slot,
+        byte_size: 16,
+        alignment: 16,
+    };
+    let mut block = callee.blocks[1].clone();
+    block.id = callee.entry_block;
+    block.origin = callee.blocks[0].origin;
+    let address_register = callee.virtual_registers.pop().unwrap();
+    let mut address = |body: &mut SelectedBlock, kind, key, inputs: &[VirtualRegisterId]| {
+        let instruction = SelectedInstructionId(body.instructions.len() as u32);
+        let id = VirtualRegisterId(callee.virtual_registers.len() as u32);
+        let mut register = address_register.clone();
+        register.id = id;
+        register.origin = VirtualRegisterOrigin::InstructionScratch {
+            instruction,
+            operand: inputs.len() as u16,
+        };
+        callee.virtual_registers.push(register);
+        let mut operands = inputs.to_vec();
+        operands.push(id);
+        body.instructions.push(
+            instruction_from_row(
+                instruction,
+                kind,
+                &operands,
+                SelectedInstructionProvenance::default(),
+                environment.constraint(key).unwrap(),
+            )
+            .unwrap(),
+        );
+        id
+    };
+    let temporary = address(
+        &mut block,
+        SelectedInstructionKind::FrameAddress {
+            slot: FrameStorageSlotId::Local(slot),
+            byte_offset: 0,
+        },
+        keys.frame_address.unwrap(),
+        &[],
+    );
+    let literal = address(
+        &mut block,
+        SelectedInstructionKind::ImageAddress {
+            reference: SelectedImageAddressReference::ByteLiteral { operation, place },
+        },
+        keys.byte_literal_image_address.unwrap(),
+        &[],
+    );
+    let mut source = parameter;
+    for index in 0..additions {
+        let destination = if index + 1 == additions {
+            parameter
+        } else {
+            temporary
+        };
+        let inputs = [source, literal, destination].map(|pointer| {
+            address(
+                &mut block,
+                SelectedInstructionKind::CopyI64,
+                keys.copy_i64,
+                &[pointer],
+            )
+        });
+        block.instructions.push(
+            instruction_from_row(
+                SelectedInstructionId(block.instructions.len() as u32),
+                SelectedInstructionKind::PackedAddI16x8,
+                &inputs,
+                SelectedInstructionProvenance::default(),
+                environment
+                    .constraint(keys.packed_add_i16x8.unwrap())
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
+        source = destination;
+    }
+    super::terminator_instruction_mut(&mut block.terminator).id =
+        SelectedInstructionId(block.instructions.len() as u32);
+    callee.blocks = vec![block].into();
+    pair
+}
+
+#[test]
+fn inlines_large_packed_literal_leaf_when_promotion_removes_address_transfers() {
+    for target in [NativeTarget::windows_x64(), NativeTarget::linux_arm64()] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let CallerAndCallee { caller, callee, .. } = packed_literal_chain(&environment, 68);
+        let instructions = super::total_instructions(&callee);
+        assert!(instructions > super::SMALL_LEAF_CALLEE_INSTRUCTIONS);
+        let mut functions = [caller, callee.clone()];
+        inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+        assert!(functions[0].calls.is_empty());
+        assert_eq!(functions[1], callee);
+        assert!(functions[0].instructions().any(|instruction| matches!(
+            instruction.kind,
+            SelectedInstructionKind::ImageAddress {
+                reference: selected_instructions::SelectedImageAddressReference::InlinedByteLiteral { owner, .. },
+            } if owner == callee.machine
+        )));
+    }
+}
+
+#[test]
+fn packed_literal_leaf_still_pays_for_live_operations_and_repeated_expansion() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let CallerAndCallee { caller, callee, .. } = packed_literal_chain(&environment, 140);
+    let mut functions = [caller, callee];
+    inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+    assert_eq!(functions[0].calls.len(), 1);
+
+    let callee = packed_literal_chain(&environment, 68).callee;
+    let instructions = super::total_instructions(&callee);
+    let cost = super::CalleeCost::new(2);
+    assert!(cost.packed_leaf_fits(&callee, instructions, &environment));
+    let repeated = super::CalleeCost::new(9);
+    assert!(!repeated.packed_leaf_fits(&callee, instructions, &environment));
+}
+
+#[test]
+fn packed_leaf_with_mixed_storage_keeps_the_original_cost_limit() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
+            .unwrap();
+    let mut callee = packed_literal_chain(&environment, 68).callee;
+    callee.local_storage_slots.push(SelectedLocalStorageSlot {
+        id: LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index: 0,
+        },
+        byte_size: 8,
+        alignment: 8,
+    });
+    let cost = super::CalleeCost::new(2);
+    assert!(!cost.packed_leaf_fits(&callee, super::total_instructions(&callee), &environment));
+}
+
 #[test]
 fn packed_literal_setup_credit_requires_copies_and_stays_bounded() {
     let environment =

@@ -857,7 +857,7 @@ pub(super) fn try_inline_call_site(
         callee,
         caller_block_idx,
         site,
-        callee_call_count,
+        &CalleeCost::new(callee_call_count),
         next_call_site,
         env,
     )?
@@ -869,7 +869,7 @@ pub(super) fn try_inline_call_site_with_record(
     callee: &SelectedFunction,
     caller_block_idx: usize,
     site: CallSitePosition,
-    callee_call_count: usize,
+    cost: &CalleeCost,
     next_call_site: &mut u32,
     env: &InlineEnv<'_>,
 ) -> Result<Option<InlinedCalleeRecord>, StructuralRewriteError> {
@@ -878,7 +878,7 @@ pub(super) fn try_inline_call_site_with_record(
         callee,
         caller_block_idx,
         site,
-        callee_call_count,
+        cost,
         *next_call_site,
         env,
     ) else {
@@ -907,14 +907,16 @@ pub(super) fn try_inline_call_site_with_record(
     Ok(Some(record))
 }
 
+fn packed_cost_fits(cost: usize, sites: usize) -> bool {
+    cost <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS
+        && cost.saturating_mul(sites.max(1)) <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
+}
+
 // Straight-line SIMD wrappers can carry many copies between nested
 // assembly helpers. Promotion and register coalescing can remove these,
 // but keep at least half the original cost even for a copy-only body.
 fn packed_literal_fits(callee: &SelectedFunction, instructions: usize, sites: usize) -> bool {
-    let fits = |cost: usize| {
-        cost <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS
-            && cost.saturating_mul(sites.max(1)) <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
-    };
+    let fits = |cost| packed_cost_fits(cost, sites);
     if callee.blocks.len() > MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS {
         return false;
     }
@@ -951,6 +953,61 @@ fn packed_literal_fits(callee: &SelectedFunction, instructions: usize, sites: us
     // discount more setup than copies or more than one sixth of the body.
     instructions <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS
         && fits(cost.saturating_sub(setup.min(copies).min(instructions / 6)))
+}
+
+// The bottom-up traversal finishes a nonrecursive callee before considering
+// any of its callers. All sites therefore see the same selected body.
+#[derive(Clone)]
+pub(super) struct CalleeCost {
+    sites: usize,
+    packed_decision: std::cell::OnceCell<bool>,
+}
+
+impl CalleeCost {
+    pub(super) fn new(sites: usize) -> Self {
+        Self {
+            sites,
+            packed_decision: std::cell::OnceCell::new(),
+        }
+    }
+
+    fn packed_leaf_fits(
+        &self,
+        callee: &SelectedFunction,
+        instructions: usize,
+        environment: &ValidatedTargetRegisterEnvironment,
+    ) -> bool {
+        *self.packed_decision.get_or_init(|| {
+            if packed_literal_fits(callee, instructions, self.sites) {
+                return true;
+            }
+            // A vector temporary can still have frame addresses, zero
+            // initialization and load/store pairs. Only price straight-line
+            // leaves with vector-sized homes this way. Bound the raw cost of
+            // extra copies even when the caller prevents promotion.
+            if callee.blocks.len() != 1
+                || callee.local_storage_slots.is_empty()
+                || callee
+                    .local_storage_slots
+                    .iter()
+                    .any(|slot| !matches!(slot.byte_size, 16 | 32 | 64))
+                || instructions.saturating_mul(self.sites.saturating_sub(1))
+                    > MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
+            {
+                return false;
+            }
+            // Inline the original instructions so promotion rechecks escapes
+            // with the caller's argument bindings.
+            let mut body = callee.clone();
+            crate::selected_rewrites::vector_promotion::promote_packed_functions(
+                std::slice::from_mut(&mut body),
+                None,
+                environment,
+            )
+            .is_ok()
+                && packed_cost_fits(total_instructions(&body), self.sites)
+        })
+    }
 }
 
 fn callee_has_byte_literal(callee: &SelectedFunction) -> bool {
@@ -1106,10 +1163,11 @@ fn check_inline_eligibility(
     callee: &SelectedFunction,
     caller_block_idx: usize,
     site: CallSitePosition,
-    callee_call_count: usize,
+    cost: &CalleeCost,
     call_site_id: u32,
     env: &InlineEnv<'_>,
 ) -> Option<InlinedPlan> {
+    let callee_call_count = cost.sites;
     if !callee.normalized_foreign_calls.is_empty()
         || !callee.boundary_settlements.is_empty()
         || callee.blocks.len() > MAX_INLINED_CALLEE_BLOCKS
@@ -1168,7 +1226,7 @@ fn check_inline_eligibility(
         let total_growth = callee_inst_count.saturating_mul(callee_call_count.max(1));
         let allowed = callee.calls.is_empty()
             && if crate::selected_rewrites::vector_promotion::function_has_packed_op(callee) {
-                packed_literal_fits(callee, callee_inst_count, callee_call_count)
+                cost.packed_leaf_fits(callee, callee_inst_count, env.environment)
             } else {
                 (callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS
                     && callee.blocks.len() <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS

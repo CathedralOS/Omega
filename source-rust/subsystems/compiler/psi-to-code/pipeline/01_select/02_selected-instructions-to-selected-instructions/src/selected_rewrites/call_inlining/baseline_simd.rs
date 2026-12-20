@@ -73,7 +73,7 @@ pub(super) fn borrow_caller_and_callee(
 pub(super) fn compute_bottom_up_order(
     functions: &[SelectedFunction],
     machines: &MachineIndex,
-) -> (Vec<usize>, Vec<bool>, Vec<usize>) {
+) -> (Vec<usize>, Vec<bool>, Vec<super::CalleeCost>) {
     const UNVISITED: usize = usize::MAX;
     let lookup_machine = |machine: MachineId| machines.function(machine);
     let n = functions.len();
@@ -81,14 +81,14 @@ pub(super) fn compute_bottom_up_order(
     edge_offsets.push(0);
     let mut edge_targets = Vec::new();
     let mut has_self_loop = vec![false; n];
-    let mut call_counts = vec![0usize; n];
+    let mut costs = vec![super::CalleeCost::new(0); n];
     let mut seen_stamp = vec![usize::MAX; n];
     for (idx, function) in functions.iter().enumerate() {
         for inst in function.instructions() {
             if let Some(SelectedCallTarget::Machine(target)) = inst.kind.call_target()
                 && let Some(target_idx) = lookup_machine(target)
             {
-                call_counts[target_idx] = call_counts[target_idx].saturating_add(1);
+                costs[target_idx].sites = costs[target_idx].sites.saturating_add(1);
                 if target_idx == idx {
                     has_self_loop[idx] = true;
                 } else if seen_stamp[target_idx] != idx {
@@ -102,7 +102,7 @@ pub(super) fn compute_bottom_up_order(
                 terminator_instruction(&block.terminator).kind.call_target()
                 && let Some(target_idx) = lookup_machine(target)
             {
-                call_counts[target_idx] = call_counts[target_idx].saturating_add(1);
+                costs[target_idx].sites = costs[target_idx].sites.saturating_add(1);
                 if target_idx == idx {
                     has_self_loop[idx] = true;
                 } else if seen_stamp[target_idx] != idx {
@@ -183,7 +183,7 @@ pub(super) fn compute_bottom_up_order(
             strongconnect(v, &mut state);
         }
     }
-    (state.order, state.in_cycle, call_counts)
+    (state.order, state.in_cycle, costs)
 }
 
 pub(super) fn total_instructions(function: &SelectedFunction) -> usize {
@@ -283,7 +283,7 @@ pub(super) fn inline_with_policy(
     };
     // Inlining never changes any function's `machine`, so one index serves all lookups.
     let machines = MachineIndex::new(functions);
-    let (order, in_cycle, call_counts) = compute_bottom_up_order(functions, &machines);
+    let (order, in_cycle, costs) = compute_bottom_up_order(functions, &machines);
     let mut inlined = if explicit_inlining {
         vec![false; functions.len()]
     } else {
@@ -348,7 +348,7 @@ pub(super) fn inline_with_policy(
                     callee,
                     block_idx,
                     CallSitePosition::Body(inst_pos),
-                    call_counts[callee_idx],
+                    &costs[callee_idx],
                     &mut next_call_site,
                     &env,
                 )? {
@@ -379,7 +379,7 @@ pub(super) fn inline_with_policy(
                         callee,
                         block_idx,
                         CallSitePosition::TailCall,
-                        call_counts[callee_idx],
+                        &costs[callee_idx],
                         &mut next_call_site,
                         &env,
                     )?
