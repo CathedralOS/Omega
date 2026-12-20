@@ -61,11 +61,13 @@ Work backwards from the real end-to-end acceptance gate. Separate **root-cause d
 
 Offload parallel disjoint buckets, monolith splits, full re-scans, and stale-PR cleanup to Codex Cloud sandboxes with zero LAN CPU load:
 
-- **One-shot dispatch (PowerShell):**
+- **One-shot dispatch (PowerShell) — ALWAYS prefix with `/goal`:**
+  Every Codex Cloud launch **must** start with `/goal` so the remote worker stays in full goal-completion mode through verification, `gh pr ready`, `admission`, and squash-merge instead of stopping early at a dangling Draft PR:
   ```powershell
   $prompt = @"
+  /goal
   You are a Codex Cloud worker on the first-party CathedralOS/Omega repository (Linux cloud sandbox; run commands via `bash tools/cloud_baseline.sh <cmd>`).
-  Fast-forward to origin/main, check `gh pr list --author Smotto --state open` for overlap, fix <disjoint bucket>, verify with --release tests + Clippy + fmt + check-boundary + check-rules, open PR, wait for admission, and squash-merge.
+  Fast-forward to origin/main, check `gh pr list --author Smotto --state open` for overlap, fix <disjoint bucket>, verify with --release tests + Clippy + fmt + check-boundary + check-rules, open PR, wait for admission, and squash-merge. Do not stop at a Draft PR.
   "@
   $prompt | codex exec --cloud -m gpt-6.3-astra - 2>&1
   ```
