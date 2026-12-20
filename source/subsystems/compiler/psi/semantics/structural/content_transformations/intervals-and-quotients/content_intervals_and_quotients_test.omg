@@ -1,6 +1,6 @@
 use interval_partition.omg as ip;
 use quotient_representations.omg as qor;
-use content_intervals_and_quotients_entrypoints.omg as entrypoints;
+use bounds_order.omg as bounds;
 
 public trait ContentIntervalsAndQuotientsTests {
     machine run()
@@ -30,21 +30,27 @@ public machine test_interval_partition_conservation()
     outs[0u64] = |ip|::HalfOpenInterval { start: 0u64, end: 4u64 };
     outs[1u64] = |ip|::HalfOpenInterval { start: 4u64, end: 4u64 };
     outs[2u64] = |ip|::HalfOpenInterval { start: 4u64, end: 10u64 };
-    assert_true(|ip|::interval_partition_conserved(@ins[..], 1u64, @outs[..], 3u64));
+    assert_true(|ip|::interval_partition_conserved(@ins[..], @outs[..]));
+
+    assert_true(|ip|::interval_partition_conserved(@outs[..], @ins[..]));
+    assert_true(|ip|::classify_interval(outs[1]) != |ip|::classify_interval(outs[0]));
+    // Equal multiplicities alone cannot validate overlapping partitions.
+    let overlap: [|ip|::HalfOpenInterval; 2] = [ins[0], ins[0]];
+    assert_true(!|ip|::interval_partition_conserved(@overlap[..], @overlap[..]));
 
     // Gap: [0, 4) + [5, 10) != [0, 10)
     outs[2u64] = |ip|::HalfOpenInterval { start: 5u64, end: 10u64 };
-    assert_true(!|ip|::interval_partition_conserved(@ins[..], 1u64, @outs[..], 3u64));
+    assert_true(!|ip|::interval_partition_conserved(@ins[..], @outs[..]));
 
     // Overlap: [0, 6) + [4, 10) != [0, 10)
     outs[0u64] = |ip|::HalfOpenInterval { start: 0u64, end: 6u64 };
     outs[2u64] = |ip|::HalfOpenInterval { start: 4u64, end: 10u64 };
-    assert_true(!|ip|::interval_partition_conserved(@ins[..], 1u64, @outs[..], 3u64));
+    assert_true(!|ip|::interval_partition_conserved(@ins[..], @outs[..]));
 
     // Unordered interval [8, 2) rejected immediately
     outs[0u64] = |ip|::HalfOpenInterval { start: 8u64, end: 2u64 };
     assert_true(|ip|::classify_interval(outs[0u64]) == 0u64);
-    assert_true(!|ip|::interval_partition_conserved(@ins[..], 1u64, @outs[..], 1u64));
+    assert_true(!|ip|::interval_partition_conserved(@ins[..], @outs[..1]));
 }
 
 public machine test_quotient_representations_and_carriers()
@@ -83,54 +89,6 @@ public machine test_quotient_representations_and_carriers()
     assert_true(!|qor|::validate_quotient_carrier_node(false, 5u64, false));
 }
 
-machine fill_bounds_orders_loop(
-    table: @mutable |ip|::BoundsOrderTable,
-    step: u64,
-    limit: u64
-)
-    requires step <= limit && limit <= 64u64
-    terminates by limit - step
-    crashes? Trap {
-    transition step == limit {
-        true -> {},
-        false -> {
-            let lower: u64 = step + 1u64;
-            let upper: u64 = step + 101u64;
-            assert_true(|ip|::bounds_order_table_record(table, lower, upper));
-            assert_true(!|ip|::bounds_order_table_record(table, lower, upper));
-            fill_bounds_orders_loop(table, step + 1u64, limit)
-        }
-    }
-}
-
-public machine test_bounds_order_table_promotes_and_tracks_mutual_orders()
-    satisfies ContentIntervalsAndQuotientsTests::run
-    crashes? Trap {
-    mutable table: |ip|::BoundsOrderTable = |ip|::bounds_order_table_new();
-    fill_bounds_orders_loop(@mutable table, 0u64, 16u64);
-    assert_true(!table.promoted && table.entry_count == 16u64 && table.mutual_count == 0u64);
-    fill_bounds_orders_loop(@mutable table, 16u64, 32u64);
-    assert_true(table.promoted && table.entry_count == 32u64 && table.mutual_count == 0u64);
-    // Reversing an existing order records one canonical mutual pair and deduplicates repeats.
-    assert_true(|ip|::bounds_order_table_record(@mutable table, 105u64, 5u64));
-    assert_true(!|ip|::bounds_order_table_record(@mutable table, 105u64, 5u64));
-    assert_true(table.mutual_count == 1u64);
-    assert_true(|ip|::bounds_order_table_contains(@table, |ip|::TermOrderPair { lower: 5u64, upper: 105u64 }));
-    assert_true(|ip|::bounds_order_table_contains(@table, |ip|::TermOrderPair { lower: 105u64, upper: 5u64 }));
-    assert_true(!|ip|::bounds_order_table_contains(@table, |ip|::TermOrderPair { lower: 999u64, upper: 1000u64 }));
-}
-
-public machine test_wired_all_content_intervals_and_quotients_entrypoints()
-    satisfies ContentIntervalsAndQuotientsTests::run
-    crashes? Trap {
-    let empty_iv: |ip|::HalfOpenInterval = |ip|::HalfOpenInterval { start: 4u64, end: 4u64 };
-    let valid_iv: |ip|::HalfOpenInterval = |ip|::HalfOpenInterval { start: 4u64, end: 8u64 };
-    assert_true(|entrypoints|::content_intervals_classify_interval(empty_iv) != |entrypoints|::content_intervals_classify_interval(valid_iv));
-
-    let tbl: |ip|::BoundsOrderTable = |entrypoints|::content_intervals_bounds_order_table_new();
-    assert_true(tbl.entry_count == 0u64);
-}
-
 machine fill_partition_32(
     outs: @mutable [|ip|::HalfOpenInterval],
     idx: u64
@@ -147,11 +105,11 @@ machine fill_partition_32(
     }
 }
 
-machine fill_bounds_orders_slice_loop(
-    hdr: @mutable |ip|::BoundsOrderHeader,
-    entries: @mutable [|ip|::TermOrderPair],
+machine fill_bounds_orders(
+    hdr: @mutable |bounds|::BoundsOrderHeader,
+    entries: @mutable [|bounds|::TermOrderPair],
     slots: @mutable [u32],
-    mutuals: @mutable [|ip|::TermOrderPair],
+    mutuals: @mutable [|bounds|::TermOrderPair],
     step: u64,
     limit: u64
 )
@@ -163,14 +121,14 @@ machine fill_bounds_orders_slice_loop(
         false -> {
             let lower: u64 = step + 1u64;
             let upper: u64 = step + 201u64;
-            assert_true(|entrypoints|::content_intervals_bounds_order_record_slice(hdr, entries, slots, mutuals, lower, upper));
-            assert_true(!|entrypoints|::content_intervals_bounds_order_record_slice(hdr, entries, slots, mutuals, lower, upper));
-            fill_bounds_orders_slice_loop(hdr, entries, slots, mutuals, step + 1u64, limit)
+            assert_true(|bounds|::record(hdr, entries, slots, mutuals, lower, upper));
+            assert_true(!|bounds|::record(hdr, entries, slots, mutuals, lower, upper));
+            fill_bounds_orders(hdr, entries, slots, mutuals, step + 1u64, limit)
         }
     }
 }
 
-public machine test_intervals_and_bounds_unbounded()
+public machine test_partition_conservation_across_many_intervals()
     satisfies ContentIntervalsAndQuotientsTests::run
     crashes? Trap {
     // 1. 32-interval partition conservation (past legacy 16-interval cap)
@@ -180,63 +138,65 @@ public machine test_intervals_and_bounds_unbounded()
     ];
     mutable outs: [|ip|::HalfOpenInterval; 32];
     fill_partition_32(@mutable outs[..], 0u64);
-    assert_true(|entrypoints|::content_intervals_partition_conserved_slice(@ins[..], @outs[..]));
+    assert_true(|ip|::interval_partition_conserved(@ins[..], @outs[..]));
 
     // Negative twin: gap at slot 31 fails conservation
     outs[31u64].start = 311u64;
-    assert_true(!|entrypoints|::content_intervals_partition_conserved_slice(@ins[..], @outs[..]));
+    assert_true(!|ip|::interval_partition_conserved(@ins[..], @outs[..]));
+}
 
-    // 2. 80-entry BoundsOrderHeader + non-power-of-two prime 191 buckets (past legacy 64/128 cap)
-    mutable hdr: |ip|::BoundsOrderHeader = |entrypoints|::content_intervals_bounds_order_header_new();
-    mutable entries: [|ip|::TermOrderPair; 90];
+public machine test_promote_and_track_mutual_orders()
+    satisfies ContentIntervalsAndQuotientsTests::run
+    crashes? Trap {
+    // 80-entry BoundsOrderHeader + non-power-of-two prime 191 buckets (past legacy 64/128 cap)
+    mutable hdr: |bounds|::BoundsOrderHeader = |bounds|::BoundsOrderHeader { .. };
+    mutable entries: [|bounds|::TermOrderPair; 90];
     mutable slots: [u32; 191];
-    mutable mutuals: [|ip|::TermOrderPair; 16];
-    |entrypoints|::content_intervals_bounds_order_clear_slots(@mutable slots[..]);
+    mutable mutuals: [|bounds|::TermOrderPair; 16];
 
-    fill_bounds_orders_slice_loop(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 0u64, 16u64);
-    assert_true(!hdr.promoted && hdr.entry_count == 16u64 && hdr.mutual_count == 0u64);
-    fill_bounds_orders_slice_loop(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 16u64, 80u64);
-    assert_true(hdr.promoted && hdr.entry_count == 80u64 && hdr.mutual_count == 0u64);
+    fill_bounds_orders(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 0u64, 16u64);
+    assert_true(hdr.entry_count == 16u64 && hdr.mutual_count == 0u64);
+    fill_bounds_orders(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 16u64, 80u64);
+    assert_true(hdr.entry_count == 80u64 && hdr.mutual_count == 0u64);
+
+    // Refusing a reverse relation on a promoted table preserves the buckets.
+    assert_true(!|bounds|::record(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..0], 280, 80));
+    assert_true(hdr.entry_count == 80 && hdr.mutual_count == 0);
+    assert_true(!|bounds|::contains_order(hdr, @entries[..], @slots[..], |bounds|::TermOrderPair { lower: 280, upper: 80 }));
 
     // Reverse entry at index 79 creates mutual pair
-    assert_true(|entrypoints|::content_intervals_bounds_order_record_slice(
-        @mutable hdr,
-        @mutable entries[..],
-        @mutable slots[..],
-        @mutable mutuals[..],
-        280u64,
-        80u64
-    ));
-    assert_true(!|entrypoints|::content_intervals_bounds_order_record_slice(
-        @mutable hdr,
-        @mutable entries[..],
-        @mutable slots[..],
-        @mutable mutuals[..],
-        280u64,
-        80u64
-    ));
+    assert_true(|bounds|::record(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 280u64, 80u64));
+    assert_true(!|bounds|::record(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 280u64, 80u64));
     assert_true(hdr.mutual_count == 1u64);
-    assert_true(|entrypoints|::content_intervals_bounds_order_contains_slice(hdr, @entries[..], @slots[..], |ip|::TermOrderPair { lower: 80u64, upper: 280u64 }));
-    assert_true(|entrypoints|::content_intervals_bounds_order_contains_slice(hdr, @entries[..], @slots[..], |ip|::TermOrderPair { lower: 280u64, upper: 80u64 }));
-    assert_true(!|entrypoints|::content_intervals_bounds_order_contains_slice(
-        hdr,
-        @entries[..],
-        @slots[..],
-        |ip|::TermOrderPair { lower: 999u64, upper: 1000u64 }
-    ));
+    assert_true(|bounds|::contains_order(hdr, @entries[..], @slots[..], |bounds|::TermOrderPair { lower: 80u64, upper: 280u64 }));
+    assert_true(|bounds|::contains_order(hdr, @entries[..], @slots[..], |bounds|::TermOrderPair { lower: 280u64, upper: 80u64 }));
+    assert_true(!|bounds|::contains_order(hdr, @entries[..], @slots[..], |bounds|::TermOrderPair { lower: 999u64, upper: 1000u64 }));
 
     // Negative twin: promotion with undersized slot buffer fails closed without corrupting entry_count
-    mutable small_hdr: |ip|::BoundsOrderHeader = |entrypoints|::content_intervals_bounds_order_header_new();
-    mutable small_entries: [|ip|::TermOrderPair; 20];
+    mutable small_hdr: |bounds|::BoundsOrderHeader = |bounds|::BoundsOrderHeader { .. };
+    mutable small_entries: [|bounds|::TermOrderPair; 20];
     mutable tiny_slots: [u32; 8];
-    fill_bounds_orders_slice_loop(@mutable small_hdr, @mutable small_entries[..], @mutable tiny_slots[..], @mutable mutuals[..], 0u64, 16u64);
-    assert_true(!|entrypoints|::content_intervals_bounds_order_record_slice(
-        @mutable small_hdr,
-        @mutable small_entries[..],
-        @mutable tiny_slots[..],
-        @mutable mutuals[..],
-        500u64,
-        600u64
-    ));
-    assert_true(!small_hdr.promoted && small_hdr.entry_count == 16u64);
+    fill_bounds_orders(@mutable small_hdr, @mutable small_entries[..], @mutable tiny_slots[..], @mutable mutuals[..], 0u64, 16u64);
+    assert_true(!|bounds|::record(@mutable small_hdr, @mutable small_entries[..], @mutable tiny_slots[..], @mutable mutuals[..], 500u64, 600u64));
+    assert_true(small_hdr.entry_count == 16u64);
+}
+
+public machine test_mutual_order_needs_room_before_insertion()
+    satisfies ContentIntervalsAndQuotientsTests::run
+    crashes? Trap {
+    mutable hdr: |bounds|::BoundsOrderHeader = |bounds|::BoundsOrderHeader { .. };
+    mutable entries: [|bounds|::TermOrderPair; 18];
+    mutable slots: [u32; 17];
+    mutable mutuals: [|bounds|::TermOrderPair; 1];
+    fill_bounds_orders(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 0, 16);
+    let reverse: |bounds|::TermOrderPair = |bounds|::TermOrderPair { lower: 201, upper: 1 };
+    assert_true(!|bounds|::record(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..0], 201, 1));
+    assert_true(hdr.entry_count == 16 && hdr.mutual_count == 0);
+    assert_true(!|bounds|::contains_order(hdr, @entries[..], @slots[..], reverse));
+    assert_true(|bounds|::record(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 201, 1));
+    assert_true(hdr.entry_count == 17 && hdr.mutual_count == 1);
+    assert_true(mutuals[0].lower == 201 && mutuals[0].upper == 1);
+    assert_true(|bounds|::contains_order(hdr, @entries[..], @slots[..], reverse));
+    assert_true(!|bounds|::record(@mutable hdr, @mutable entries[..], @mutable slots[..], @mutable mutuals[..], 101, 103));
+    assert_true(hdr.entry_count == 17 && hdr.mutual_count == 1);
 }

@@ -21,25 +21,6 @@ public machine classify_interval(
     }
 }
 
-machine all_ordered_loop(
-    ivs: @[HalfOpenInterval],
-    len: u64,
-    idx: u64
-) -> bool
-    requires len <= ivs.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
-        true -> true,
-        false -> {
-            transition (classify_interval(ivs[idx]) == 0u64) {
-                true -> false,
-                false -> all_ordered_loop(ivs, len, idx + 1u64)
-            }
-        }
-    }
-}
-
 machine disjoint_against_prefix_loop(
     ivs: @[HalfOpenInterval],
     cur: HalfOpenInterval,
@@ -69,21 +50,19 @@ machine disjoint_against_prefix_loop(
 
 machine pairwise_disjoint_loop(
     ivs: @[HalfOpenInterval],
-    len: u64,
     idx: u64
 ) -> bool
-    requires len <= ivs.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires idx <= ivs.length
+    terminates by ivs.length - idx {
+    transition (idx >= ivs.length) {
         true -> true,
         false -> {
             let cur: HalfOpenInterval = ivs[idx];
             transition (cur.start == cur.end) {
-                true -> pairwise_disjoint_loop(ivs, len, idx + 1u64),
+                true -> pairwise_disjoint_loop(ivs, idx + 1u64),
                 false -> {
                     transition (disjoint_against_prefix_loop(ivs, cur, 0u64, idx)) {
-                        true -> pairwise_disjoint_loop(ivs, len, idx + 1u64),
+                        true -> pairwise_disjoint_loop(ivs, idx + 1u64),
                         false -> false
                     }
                 }
@@ -93,601 +72,59 @@ machine pairwise_disjoint_loop(
 }
 
 public machine intervals_pairwise_disjoint(
-    ivs: @[HalfOpenInterval],
-    len: u64
-) -> bool
-    requires len <= ivs.length {
-    pairwise_disjoint_loop(ivs, len, 0u64)
+    ivs: @[HalfOpenInterval]
+) -> bool {
+    pairwise_disjoint_loop(ivs, 0)
 }
 
-// Signed endpoint cancellation check:
-// For every endpoint `e` appearing in inputs or outputs, count:
-//   rises(e) = #{nonempty input with start == e} + #{nonempty output with end == e}
-//   falls(e) = #{nonempty input with end == e} + #{nonempty output with start == e}
-// Coverage is identical iff rises(e) == falls(e) for every endpoint `e`.
-const MAX_CONSERVED_INTERVALS: u64 = 4611686018427387903u64;
-
-machine count_rises_slice(
-    ivs: @[HalfOpenInterval],
-    idx: u64,
+// The change in coverage at a point is the number of starts minus
+// the number of ends. Empty intervals contribute to neither count.
+machine coverage_change(
+    rows: @[HalfOpenInterval],
     point: u64,
-    acc: u64
-) -> u64
-    requires idx <= ivs.length
-    requires acc <= idx
-    ensures result <= ivs.length
-    terminates by ivs.length - idx {
-    transition (idx >= ivs.length) {
-        true -> acc,
-        false -> {
-            let iv: HalfOpenInterval = ivs[idx];
-            transition (iv.start < iv.end && iv.start == point) {
-                true -> count_rises_slice(ivs, idx + 1u64, point, acc + 1u64),
-                false -> count_rises_slice(ivs, idx + 1u64, point, acc)
-            }
-        }
+    idx: u64,
+    starts: u64,
+    ends: u64
+) -> i128
+    requires idx <= rows.length
+    requires starts <= idx
+    requires ends <= idx
+    terminates by rows.length - idx {
+    transition {
+        idx >= rows.length -> (starts as i128) - (ends as i128),
+        rows[idx].start < rows[idx].end && rows[idx].start == point -> coverage_change(rows, point, idx + 1, starts + 1, ends),
+        rows[idx].start < rows[idx].end && rows[idx].end == point -> coverage_change(rows, point, idx + 1, starts, ends + 1),
+        _ -> coverage_change(rows, point, idx + 1, starts, ends)
     }
 }
 
-machine count_falls_slice(
-    ivs: @[HalfOpenInterval],
-    idx: u64,
-    point: u64,
-    acc: u64
-) -> u64
-    requires idx <= ivs.length
-    requires acc <= idx
-    ensures result <= ivs.length
-    terminates by ivs.length - idx {
-    transition (idx >= ivs.length) {
-        true -> acc,
-        false -> {
-            let iv: HalfOpenInterval = ivs[idx];
-            transition (iv.start < iv.end && iv.end == point) {
-                true -> count_falls_slice(ivs, idx + 1u64, point, acc + 1u64),
-                false -> count_falls_slice(ivs, idx + 1u64, point, acc)
-            }
-        }
-    }
-}
-
-machine endpoint_balanced_slice(
-    inputs: @[HalfOpenInterval],
-    outputs: @[HalfOpenInterval],
-    point: u64
-) -> bool
-    requires inputs.length <= MAX_CONSERVED_INTERVALS
-    requires outputs.length <= MAX_CONSERVED_INTERVALS {
-    let rises: u64 = count_rises_slice(inputs, 0u64, point, 0u64) + count_falls_slice(outputs, 0u64, point, 0u64);
-    let falls: u64 = count_falls_slice(inputs, 0u64, point, 0u64) + count_rises_slice(outputs, 0u64, point, 0u64);
-    rises == falls
-}
-
-machine check_side_balanced_slice_loop(
+machine balanced(
     side: @[HalfOpenInterval],
-    idx: u64,
-    inputs: @[HalfOpenInterval],
-    outputs: @[HalfOpenInterval]
+    other: @[HalfOpenInterval],
+    idx: u64
 ) -> bool
-    requires inputs.length <= MAX_CONSERVED_INTERVALS
-    requires outputs.length <= MAX_CONSERVED_INTERVALS
     requires idx <= side.length
     terminates by side.length - idx {
-    transition (idx >= side.length) {
-        true -> true,
-        false -> {
-            let iv: HalfOpenInterval = side[idx];
-            transition (iv.start == iv.end) {
-                true -> check_side_balanced_slice_loop(side, idx + 1u64, inputs, outputs),
-                false -> {
-                    let ok: bool = endpoint_balanced_slice(inputs, outputs, iv.start) && endpoint_balanced_slice(inputs, outputs, iv.end);
-                    transition (ok) {
-                        true -> check_side_balanced_slice_loop(side, idx + 1u64, inputs, outputs),
-                        false -> false
-                    }
-                }
+    transition idx < side.length {
+        false -> true,
+        true -> {
+            let row: HalfOpenInterval = side[idx];
+            let kind: u64 = classify_interval(row);
+            transition {
+                kind == 0 -> false,
+                kind == 1 -> balanced(side, other, idx + 1),
+                coverage_change(side, row.start, 0, 0, 0) != coverage_change(other, row.start, 0, 0, 0) -> false,
+                coverage_change(side, row.end, 0, 0, 0) != coverage_change(other, row.end, 0, 0, 0) -> false,
+                _ -> balanced(side, other, idx + 1)
             }
         }
     }
 }
 
-// Mirrors Bounds::conserve over unbounded interval slices:
-// 1. All intervals ordered (empty intervals ignored),
-// 2. Disjointness holds on at least one side,
-// 3. Every rise/fall endpoint balances identically.
-public machine interval_partition_conserved_slice(
+// Equal coverage transfers disjointness from either side of the partition.
+public machine interval_partition_conserved(
     inputs: @[HalfOpenInterval],
     outputs: @[HalfOpenInterval]
 ) -> bool {
-    match inputs.length <= MAX_CONSERVED_INTERVALS && outputs.length <= MAX_CONSERVED_INTERVALS {
-        false -> false,
-        true ->
-            all_ordered_loop(inputs, inputs.length, 0u64) && all_ordered_loop(outputs, outputs.length, 0u64) && (intervals_pairwise_disjoint(
-                inputs,
-                inputs.length
-            ) || intervals_pairwise_disjoint(outputs, outputs.length)) && check_side_balanced_slice_loop(inputs, 0u64, inputs, outputs) && check_side_balanced_slice_loop(
-                outputs,
-                0u64,
-                inputs,
-                outputs
-            )
-    }
-}
-
-public machine interval_partition_conserved(
-    inputs: @[HalfOpenInterval],
-    in_len: u64,
-    outputs: @[HalfOpenInterval],
-    out_len: u64
-) -> bool
-    requires in_len <= inputs.length
-    requires in_len <= 16u64
-    requires out_len <= outputs.length
-    requires out_len <= 16u64 {
-    interval_partition_conserved_slice(@inputs[0u64..in_len], @outputs[0u64..out_len])
-}
-
-// =========================================================================
-// 1:1 port of `intervals.rs::Bounds` open order & mutual-order tracking
-// =========================================================================
-
-public const BOUNDS_ORDER_INLINE_LIMIT: u64 = 16u64;
-public const BOUNDS_ORDER_MAX_ENTRIES: u64 = 64u64;
-public const BOUNDS_ORDER_SLOT_COUNT: u64 = 128u64;
-const BOUNDS_ORDER_SLOT_MASK: u64 = 127u64;
-const MAX_U32_SLOT_ENTRIES: u64 = 4294967294u64;
-
-public data TermOrderPair [copy] {
-    lower: u64;
-    upper: u64;
-}
-
-public data BoundsOrderHeader [copy] {
-    entry_count: u64;
-    promoted: bool;
-    mutual_count: u64;
-}
-
-public data BoundsOrderTable [copy] {
-    entries: [TermOrderPair; 64];
-    entry_count: u64;
-    slots: [u16; 128];
-    promoted: bool;
-    mutual_orders: [TermOrderPair; 64];
-    mutual_count: u64;
-}
-
-public machine bounds_order_header_new(
-) -> BoundsOrderHeader {
-    BoundsOrderHeader { entry_count: 0u64, promoted: false, mutual_count: 0u64 }
-}
-
-public machine bounds_order_table_new(
-) -> BoundsOrderTable {
-    zero_value::<BoundsOrderTable>()
-}
-
-machine order_pair_eq(
-    left: TermOrderPair,
-    right: TermOrderPair
-) -> bool {
-    left.lower == right.lower && left.upper == right.upper
-}
-
-machine hash_order_pair(
-    pair: TermOrderPair
-) -> u64 {
-    let combined: u64 = (pair.lower *% 11400714819323198485u64) ^ (pair.upper *% 14029467366897019727u64);
-    combined ^ (combined >> 32u64)
-}
-
-machine bounds_order_scan_inline(
-    entries: @[TermOrderPair],
-    entry_count: u64,
-    pair: TermOrderPair,
-    position: u64
-) -> bool
-    requires position <= entry_count && entry_count <= entries.length
-    terminates by entry_count - position {
-    transition position == entry_count {
-        true -> false,
-        false ->
-            match order_pair_eq(entries[position], pair) {
-                true -> true,
-                false -> bounds_order_scan_inline(entries, entry_count, pair, position + 1u64)
-            }
-    }
-}
-
-machine clear_u32_slots_loop(
-    slots: @mutable [u32],
-    idx: u64
-)
-    requires idx <= slots.length
-    terminates by slots.length - idx {
-    transition idx == slots.length {
-        true -> {},
-        false -> {
-            slots[idx] = 0u32;
-            clear_u32_slots_loop(slots, idx + 1u64)
-        }
-    }
-}
-
-public machine bounds_order_clear_slots(
-    slots: @mutable [u32]
-) {
-    clear_u32_slots_loop(slots, 0u64);
-}
-
-machine next_slot_wrap(
-    slot_position: u64,
-    cap: u64
-) -> u64
-    requires cap > 0u64 && slot_position < cap
-    ensures result < cap {
-    match slot_position + 1u64 == cap {
-        true -> 0u64,
-        false -> slot_position + 1u64
-    }
-}
-
-machine bounds_order_probe_u32_slot(
-    entries: @[TermOrderPair],
-    entry_count: u64,
-    slots: @[u32],
-    pair: TermOrderPair,
-    slot_position: u64,
-    remaining_probes: u64
-) -> u64
-    requires entry_count <= entries.length
-    requires slots.length > 0u64 && slot_position < slots.length
-    ensures result <= slots.length
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> slots.length,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> slot_position,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < entry_count && order_pair_eq(entries[entry_index], pair) {
-                        true -> slot_position,
-                        false -> {
-                            let next_pos: u64 = next_slot_wrap(slot_position, slots.length);
-                            bounds_order_probe_u32_slot(entries, entry_count, slots, pair, next_pos, remaining_probes - 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine bounds_order_place_u32_slot(
-    slots: @mutable [u32],
-    entry_index: u64,
-    slot_position: u64,
-    remaining_probes: u64
-) -> bool
-    requires entry_index < MAX_U32_SLOT_ENTRIES
-    requires slots.length > 0u64 && slot_position < slots.length
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> false,
-        false ->
-            match slots[slot_position] == 0u32 {
-                true -> {
-                    slots[slot_position] = (entry_index + 1u64) as u32;
-                    true
-                },
-                false -> {
-                    let next_pos: u64 = next_slot_wrap(slot_position, slots.length);
-                    bounds_order_place_u32_slot(slots, entry_index, next_pos, remaining_probes - 1u64)
-                }
-            }
-    }
-}
-
-machine bounds_order_promote_slice_loop(
-    entries: @[TermOrderPair],
-    entry_count: u64,
-    slots: @mutable [u32],
-    entry_index: u64
-) -> bool
-    requires entry_count <= entries.length
-    requires entry_count <= MAX_U32_SLOT_ENTRIES
-    requires slots.length > 0u64
-    requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    transition entry_index == entry_count {
-        true -> true,
-        false -> {
-            let start_slot: u64 = hash_order_pair(entries[entry_index]) % slots.length;
-            match bounds_order_place_u32_slot(slots, entry_index, start_slot, slots.length) {
-                false -> false,
-                true -> bounds_order_promote_slice_loop(entries, entry_count, slots, entry_index + 1u64)
-            }
-        }
-    }
-}
-
-// Unbounded caller-owned slice membership query supporting arbitrary
-// (including non-power-of-two) open-addressing bucket counts.
-public machine bounds_order_contains_slice(
-    hdr: BoundsOrderHeader,
-    entries: @[TermOrderPair],
-    slots: @[u32],
-    pair: TermOrderPair
-) -> bool {
-    match hdr.entry_count > entries.length {
-        true -> false,
-        false ->
-            match !hdr.promoted {
-                true -> bounds_order_scan_inline(entries, hdr.entry_count, pair, 0u64),
-                false ->
-                    match slots.length == 0u64 {
-                        true -> false,
-                        false -> {
-                            let start_slot: u64 = hash_order_pair(pair) % slots.length;
-                            let slot: u64 = bounds_order_probe_u32_slot(entries, hdr.entry_count, slots, pair, start_slot, slots.length);
-                            match slot < slots.length {
-                                true -> slots[slot] != 0u32,
-                                false -> false
-                            }
-                        }
-                    }
-            }
-    }
-}
-
-// Unbounded caller-owned slice open-order and mutual-order recording.
-// Promotes from inline scan to open-addressed `slots` once `entry_count > 16`,
-// failing closed if `entries` or `slots` capacity is exhausted.
-public machine bounds_order_record_slice(
-    hdr: @mutable BoundsOrderHeader,
-    entries: @mutable [TermOrderPair],
-    slots: @mutable [u32],
-    mutual_orders: @mutable [TermOrderPair],
-    lower: u64,
-    upper: u64
-) -> bool {
-    let cur_hdr: BoundsOrderHeader = BoundsOrderHeader {
-        entry_count: hdr.entry_count,
-        promoted: hdr.promoted,
-        mutual_count: hdr.mutual_count
-    };
-    match lower == upper || cur_hdr.entry_count > entries.length || cur_hdr.entry_count >= MAX_U32_SLOT_ENTRIES {
-        true -> false,
-        false -> {
-            let pair: TermOrderPair = TermOrderPair { lower: lower, upper: upper };
-            let reverse: TermOrderPair = TermOrderPair { lower: upper, upper: lower };
-            let has_reverse: bool = bounds_order_contains_slice(cur_hdr, @entries[..], @slots[..], reverse);
-            let inserted: bool = match !cur_hdr.promoted {
-                true ->
-                    match bounds_order_scan_inline(@entries[..], cur_hdr.entry_count, pair, 0u64) {
-                        true -> false,
-                        false ->
-                            match cur_hdr.entry_count < entries.length {
-                                false -> false,
-                                true -> {
-                                    let next_count: u64 = cur_hdr.entry_count + 1u64;
-                                    match next_count > BOUNDS_ORDER_INLINE_LIMIT {
-                                        true ->
-                                            match slots.length >= next_count {
-                                                false -> false,
-                                                true -> {
-                                                    entries[cur_hdr.entry_count] = pair;
-                                                    clear_u32_slots_loop(slots, 0u64);
-                                                    match bounds_order_promote_slice_loop(@entries[..], next_count, slots, 0u64) {
-                                                        false -> false,
-                                                        true -> {
-                                                            hdr.entry_count = next_count;
-                                                            hdr.promoted = true;
-                                                            true
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        false -> {
-                                            entries[cur_hdr.entry_count] = pair;
-                                            hdr.entry_count = next_count;
-                                            true
-                                        }
-                                    }
-                                }
-                            }
-                    },
-                false ->
-                    match slots.length == 0u64 {
-                        true -> false,
-                        false -> {
-                            let start_slot: u64 = hash_order_pair(pair) % slots.length;
-                            let slot: u64 = bounds_order_probe_u32_slot(@entries[..], cur_hdr.entry_count, @slots[..], pair, start_slot, slots.length);
-                            match slot < slots.length {
-                                false -> false,
-                                true ->
-                                    match slots[slot] != 0u32 {
-                                        true -> false,
-                                        false ->
-                                            match cur_hdr.entry_count < entries.length {
-                                                false -> false,
-                                                true -> {
-                                                    let entry_index: u64 = cur_hdr.entry_count;
-                                                    entries[entry_index] = pair;
-                                                    hdr.entry_count = entry_index + 1u64;
-                                                    slots[slot] = (entry_index + 1u64) as u32;
-                                                    true
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
-            };
-            match inserted && has_reverse && hdr.mutual_count < mutual_orders.length {
-                true -> {
-                    let mutual_index: u64 = hdr.mutual_count;
-                    mutual_orders[mutual_index] = pair;
-                    hdr.mutual_count = mutual_index + 1u64;
-                },
-                false -> {}
-            };
-            inserted
-        }
-    }
-}
-
-machine bounds_order_probe_slot(
-    entries: @[TermOrderPair],
-    slots: @[u16],
-    pair: TermOrderPair,
-    slot_position: u64,
-    remaining_probes: u64
-) -> u64
-    requires slot_position < BOUNDS_ORDER_SLOT_COUNT && slots.length == BOUNDS_ORDER_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> BOUNDS_ORDER_SLOT_COUNT,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> slot_position,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < entries.length && order_pair_eq(entries[entry_index], pair) {
-                        true -> slot_position,
-                        false -> bounds_order_probe_slot(entries, slots, pair, (slot_position + 1u64) & BOUNDS_ORDER_SLOT_MASK, remaining_probes - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine bounds_order_place_slot(
-    slots: @mutable [u16],
-    entry_index: u64,
-    slot_position: u64,
-    remaining_probes: u64
-)
-    requires entry_index < BOUNDS_ORDER_MAX_ENTRIES && slot_position < BOUNDS_ORDER_SLOT_COUNT && slots.length == BOUNDS_ORDER_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> {},
-        false ->
-            match slots[slot_position] == 0u16 {
-                true -> {
-                    slots[slot_position] = (entry_index + 1u64) as u16;
-                },
-                false -> bounds_order_place_slot(slots, entry_index, (slot_position + 1u64) & BOUNDS_ORDER_SLOT_MASK, remaining_probes - 1u64)
-            }
-    }
-}
-
-machine bounds_order_promote_loop(
-    table: @mutable BoundsOrderTable,
-    entry_index: u64
-)
-    requires entry_index <= table.entry_count && table.entry_count <= BOUNDS_ORDER_MAX_ENTRIES
-    terminates by table.entry_count - entry_index {
-    transition entry_index == table.entry_count {
-        true -> {},
-        false -> {
-            let start_slot: u64 = hash_order_pair(table.entries[entry_index]) & BOUNDS_ORDER_SLOT_MASK;
-            bounds_order_place_slot(@mutable table.slots[..], entry_index, start_slot, BOUNDS_ORDER_SLOT_COUNT);
-            bounds_order_promote_loop(table, entry_index + 1u64)
-        }
-    }
-}
-
-public machine bounds_order_table_contains(
-    table: @BoundsOrderTable,
-    pair: TermOrderPair
-) -> bool {
-    match table.entry_count > BOUNDS_ORDER_MAX_ENTRIES {
-        true -> false,
-        false ->
-            match !table.promoted {
-                true -> bounds_order_scan_inline(@table.entries[..], table.entry_count, pair, 0u64),
-                false -> {
-                    let start_slot: u64 = hash_order_pair(pair) & BOUNDS_ORDER_SLOT_MASK;
-                    let slot: u64 = bounds_order_probe_slot(@table.entries[..], @table.slots[..], pair, start_slot, BOUNDS_ORDER_SLOT_COUNT);
-                    match slot < BOUNDS_ORDER_SLOT_COUNT {
-                        true -> table.slots[slot] != 0u16,
-                        false -> false
-                    }
-                }
-            }
-    }
-}
-
-public machine bounds_order_table_record(
-    table: @mutable BoundsOrderTable,
-    lower: u64,
-    upper: u64
-) -> bool {
-    match lower == upper || table.entry_count > BOUNDS_ORDER_MAX_ENTRIES {
-        true -> false,
-        false -> {
-            let pair: TermOrderPair = TermOrderPair { lower: lower, upper: upper };
-            let reverse: TermOrderPair = TermOrderPair { lower: upper, upper: lower };
-            let has_reverse: bool = bounds_order_table_contains(table, reverse);
-            let inserted: bool = match !table.promoted {
-                true ->
-                    match bounds_order_scan_inline(@table.entries[..], table.entry_count, pair, 0u64) {
-                        true -> false,
-                        false ->
-                            match table.entry_count < BOUNDS_ORDER_MAX_ENTRIES {
-                                false -> false,
-                                true -> {
-                                    let entry_index: u64 = table.entry_count;
-                                    table.entries[entry_index] = pair;
-                                    table.entry_count = entry_index + 1u64;
-                                    match table.entry_count > BOUNDS_ORDER_INLINE_LIMIT {
-                                        true -> {
-                                            table.promoted = true;
-                                            bounds_order_promote_loop(table, 0u64);
-                                        },
-                                        false -> {}
-                                    };
-                                    true
-                                }
-                            }
-                    },
-                false -> {
-                    let start_slot: u64 = hash_order_pair(pair) & BOUNDS_ORDER_SLOT_MASK;
-                    let slot: u64 = bounds_order_probe_slot(@table.entries[..], @table.slots[..], pair, start_slot, BOUNDS_ORDER_SLOT_COUNT);
-                    match slot < BOUNDS_ORDER_SLOT_COUNT {
-                        false -> false,
-                        true ->
-                            match table.slots[slot] != 0u16 {
-                                true -> false,
-                                false ->
-                                    match table.entry_count < BOUNDS_ORDER_MAX_ENTRIES {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = table.entry_count;
-                                            table.entries[entry_index] = pair;
-                                            table.entry_count = entry_index + 1u64;
-                                            table.slots[slot] = (entry_index + 1u64) as u16;
-                                            true
-                                        }
-                                    }
-                            }
-                    }
-                }
-            };
-            match inserted && has_reverse && table.mutual_count < BOUNDS_ORDER_MAX_ENTRIES {
-                true -> {
-                    let mutual_index: u64 = table.mutual_count;
-                    table.mutual_orders[mutual_index] = pair;
-                    table.mutual_count = mutual_index + 1u64;
-                },
-                false -> {}
-            };
-            inserted
-        }
-    }
+    (intervals_pairwise_disjoint(inputs) || intervals_pairwise_disjoint(outputs)) && balanced(inputs, outputs, 0) && balanced(outputs, inputs, 0)
 }
