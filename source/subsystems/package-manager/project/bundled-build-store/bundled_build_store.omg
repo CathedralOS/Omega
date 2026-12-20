@@ -1,170 +1,357 @@
-// Package entry point for `package-manager/project/bundled-build-store`.
-//
-// Directory map:
-// - `bundled_store_and_prep.omg` — bundled store eligibility and preparation policy
-// - `catalog.omg`                — catalog indexing
-// - `member.omg`                 — frozen member file and entry lookup
-
+// Wire envelope for the bundled Build store. bundled_store_and_prep.omg
+// handles capture, eligibility and retention. catalog.omg and member.omg
+// read the frozen package contents.
 use {wire}/hashes/digest_encoder.omg as dde;
-use {wire}/hashes/sha256.omg as sha;
 use bundled_store_and_prep.omg as bs;
-use catalog.omg as cat;
-use member.omg as mem;
 use {wire}/record_views.omg as views;
 
-public machine backing_is_empty(
-    b: |bs|::BackingSummary
-) -> bool {
-    |bs|::backing_is_empty(b)
+const MAGIC: [u8; 8] = "OMGBUND5";
+const HEADER_LEN: u64 = 72;
+
+machine copy_bytes_into_slice(
+    src: @[u8],
+    dst: @mutable [u8],
+    idx: u64
+)
+    requires src.length == dst.length, idx <= src.length
+    terminates by src.length - idx {
+    transition idx < src.length {
+        true -> {
+            dst[idx] = src[idx];
+            copy_bytes_into_slice(src, dst, idx + 1u64)
+        },
+        false -> {}
+    }
 }
 
-public machine is_eligible_bundled_child(
-    info: |bs|::BundledChildInfo
-) -> bool {
-    |bs|::is_eligible_bundled_child(info)
+machine eq_bytes_offset_loop(
+    buf: @[u8],
+    offset: u64,
+    expected: @[u8],
+    idx: u64
+) -> bool
+    requires offset <= buf.length, expected.length <= buf.length - offset, idx <= expected.length
+    terminates by expected.length - idx {
+    transition idx < expected.length {
+        true -> {
+            match buf[offset + idx] == expected[idx] {
+                true -> eq_bytes_offset_loop(buf, offset, expected, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
 }
 
-public machine should_isolate_bundled_product_catalogue(
-    has_dependency: bool,
-    purpose: u8,
-    keep_live_bundled_builds: bool,
-    child: |bs|::BundledChildInfo
-) -> bool {
-    |bs|::should_isolate_bundled_product_catalogue(has_dependency, purpose, keep_live_bundled_builds, child)
+public data EnvelopeEncodeResult [copy] {
+    err: u8;
+    total_len: u64;
 }
 
-public machine canonicalize_targets_into(
-    targets: @[u32],
-    out: @mutable [u32]
-) -> |bs|::StoreCountResult
-    ensures result.len <= out.length {
-    |bs|::canonicalize_targets_into(targets, out)
-}
-
-public machine encode_verified_envelope_into(
-    h: @mutable |sha|::Sha256,
-    key: @[u8; 32],
-    payload: @[u8],
-    out: @mutable [u8]
-) -> |bs|::EnvelopeEncodeResult
-    ensures result.total_len <= out.length {
-    |bs|::encode_verified_envelope_into(h, key, payload, out)
-}
-
-public machine hash_capture_v4(
-    enc: @mutable |dde|::DomainDigestEncoder,
-    entries: @[|bs|::CapturedTreeEntry],
-    pool: @[u8]
-) -> u8 {
-    |bs|::hash_capture_v4(enc, entries, pool)
-}
-
-public machine payload_digest_v4(
+/// key-bound `payload_digest(magic, key, payload)`
+/// (`omega-bundled-store-payload-v2\0`).
+machine payload_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     magic: @[u8],
     key: @[u8; 32],
     payload: @[u8]
 ) -> [u8; 32] {
-    |bs|::payload_digest_v4(enc, magic, key, payload)
+    |dde|::dde_init(enc, "omega-bundled-store-payload-v2");
+    |dde|::dde_byte(enc, 0u8);
+    |dde|::dde_bytes(enc, magic);
+    |dde|::dde_raw(enc, @key[..]);
+    |dde|::dde_bytes(enc, payload);
+    |dde|::dde_finish(enc)
 }
 
-public machine encode_verified_envelope_v4_into(
+/// `encode_verified_entry` envelope framing:
+/// `OMGBUND5 || key[32] || payload_digest("OMGBUND5", key, payload)[32] || payload`.
+public machine encode_verified_envelope_into(
     enc: @mutable |dde|::DomainDigestEncoder,
     key: @[u8; 32],
     payload: @[u8],
     out: @mutable [u8]
-) -> |bs|::EnvelopeEncodeResult
+) -> EnvelopeEncodeResult
     ensures result.total_len <= out.length {
-    |bs|::encode_verified_envelope_v4_into(enc, key, payload, out)
+    transition out.length >= HEADER_LEN && payload.length <= out.length - HEADER_LEN && payload.length <= |bs|::MAXIMUM_ENTRY_BYTES - HEADER_LEN {
+        false -> EnvelopeEncodeResult { err: |bs|::ERR_CAPACITY, total_len: 0u64 },
+        true -> {
+            let dig: [u8; 32] = payload_digest(enc, @MAGIC[..], key, payload);
+            let total: u64 = HEADER_LEN + payload.length;
+            copy_bytes_into_slice(@MAGIC[..], @mutable out[0u64..8u64], 0u64);
+            copy_bytes_into_slice(@key[..], @mutable out[8u64..40u64], 0u64);
+            copy_bytes_into_slice(@dig[..], @mutable out[40u64..72u64], 0u64);
+            copy_bytes_into_slice(payload, @mutable out[HEADER_LEN..total], 0u64);
+            EnvelopeEncodeResult { err: |bs|::STORE_OK, total_len: total }
+        }
+    }
 }
 
-public machine verify_envelope_v4(
+/// `decode_verified_entry` header, bounds, key, and key-bound
+/// BLAKE3 digest verification (`OMGBUND5`).
+public machine verify_envelope(
     enc: @mutable |dde|::DomainDigestEncoder,
     expected_key: @[u8; 32],
-    envelope: @[u8],
-    envelope_len: u64
-) -> u8
-    requires envelope_len <= envelope.length {
-    |bs|::verify_envelope_v4(enc, expected_key, envelope, envelope_len)
-}
-
-public machine validate_bundled_handoff_identity(
-    root_package_id: u64,
-    expected_purpose: u8,
-    expected_target: u32,
-    handoff: |bs|::BundledHandoffIdentity
+    envelope: @[u8]
 ) -> u8 {
-    |bs|::validate_bundled_handoff_identity(root_package_id, expected_purpose, expected_target, handoff)
+    transition envelope.length < HEADER_LEN || envelope.length > |bs|::MAXIMUM_ENTRY_BYTES {
+        true -> |bs|::ERR_INVALID_LENGTH,
+        false -> {
+            let magic: @[u8] = @envelope[0u64..8u64];
+            let payload: @[u8] = @envelope[HEADER_LEN..envelope.length];
+            let key_matches: bool = eq_bytes_offset_loop(envelope, 8u64, @expected_key[..], 0u64);
+            let actual_dig: [u8; 32] = payload_digest(enc, magic, expected_key, payload);
+            let digest_matches: bool = eq_bytes_offset_loop(envelope, 40u64, @actual_dig[..], 0u64);
+            transition !key_matches || !digest_matches {
+                true -> |bs|::ERR_VERIFICATION_FAILED,
+                false ->
+                    match eq_bytes_offset_loop(envelope, 0u64, @MAGIC[..], 0u64) {
+                        true -> |bs|::STORE_OK,
+                        false -> |bs|::ERR_INVALID_HEADER
+                    }
+            }
+        }
+    }
 }
 
-public machine load_retained_revision_slice(
-    entries: @[|bs|::RetainedEntry],
-    len: u64,
-    key_tag: u64
-) -> |bs|::RetainedLookup
-    requires len <= entries.length {
-    |bs|::load_retained_revision_slice(entries, len, key_tag)
+// This context holds the fixed-width inputs to Rust's compute_bundled_store_key.
+// Paths and target names are borrowed bytes, never local symbol indices.
+public data StoreKeyContext [copy] {
+    child: |bs|::BundledChildInfo;
+    compiler_identity: [u8; 32];
+    library_digest: [u8; 32];
+    content_digest: [u8; 32];
+    purpose: u8;
+    staged: bool;
+    max_bytes: u64;
+    max_entries: u64;
+    max_depth: u64;
 }
 
-public machine retain_in_memory_slice(
-    entries: @mutable [|bs|::RetainedEntry],
-    len: u64,
-    key_tag: u64,
-    revision: u64
-) -> |bs|::StoreCountResult
-    requires len <= entries.length
-    ensures result.len <= entries.length {
-    |bs|::retain_in_memory_slice(entries, len, key_tag, revision)
+public data StoreKeyResult [copy] {
+    ok: bool;
+    key: [u8; 32];
 }
 
-public machine begin_preparation_targets_into(
-    req_targets: @[u32],
-    has_lock: bool,
-    lock_targets: @[u32],
-    lock_compilers: @[u64],
-    current_compiler: u64,
-    rows_out: @mutable [|bs|::TargetPrepRow]
-) -> u8
-    requires lock_targets.length == lock_compilers.length {
-    |bs|::begin_preparation_targets_into(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, rows_out)
+public machine compute_bundled_store_key(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    context: @StoreKeyContext,
+    host: @[u8],
+    build_host: @[u8],
+    toolchain: @[u8],
+    toolchain_root: @[u8],
+    package: @[u8],
+    directory: @[u8],
+    content_identity: @[u8],
+    live_root: @[u8],
+    target_bytes: @[u8],
+    targets: @[|views|::FieldSpan],
+    scratch: @mutable [|views|::FieldSpan],
+    entries: @[|bs|::CapturedTreeEntry],
+    capture_bytes: @[u8]
+) -> StoreKeyResult {
+    transition {
+        !|bs|::is_eligible_bundled_child(context.child) -> StoreKeyResult { .. },
+        context.purpose != |bs|::PURPOSE_PRODUCT && context.purpose != |bs|::PURPOSE_BUILD -> StoreKeyResult { .. },
+        _ -> {
+            |dde|::dde_init(enc, "omega-bundled-build-store-v3\0");
+            |dde|::dde_bytes(enc, @context.compiler_identity[..]);
+            |dde|::dde_bytes(enc, host);
+            |dde|::dde_bytes(enc, build_host);
+            |dde|::dde_bytes(enc, toolchain);
+            |dde|::dde_bytes(enc, toolchain_root);
+            |dde|::dde_bytes(enc, package);
+            feed_hex(enc, @context.library_digest);
+            |dde|::dde_bytes(enc, directory);
+            feed_hex(enc, @context.content_digest);
+            |dde|::dde_bytes(enc, content_identity);
+            |dde|::dde_bytes(enc, live_root);
+            transition feed_targets(enc, target_bytes, targets, scratch) {
+                false -> StoreKeyResult { .. },
+                true -> {
+                    |dde|::dde_u64(enc, context.purpose as u64);
+                    |dde|::dde_bool(enc, context.staged);
+                    |dde|::dde_u64(enc, context.max_bytes);
+                    |dde|::dde_u64(enc, context.max_entries);
+                    |dde|::dde_u64(enc, context.max_depth);
+                    let backing: |bs|::BackingSummary = context.child.backing;
+                    |dde|::dde_bool(enc, backing.directories_empty);
+                    |dde|::dde_bool(enc, backing.programs_empty);
+                    |dde|::dde_bool(enc, !backing.has_delegated_fs);
+                    |dde|::dde_bool(enc, !backing.has_network);
+                    |dde|::dde_bool(enc, !backing.has_frozen);
+                    transition |bs|::hash_capture(enc, entries, capture_bytes) == |bs|::STORE_OK {
+                        false -> StoreKeyResult { .. },
+                        true -> StoreKeyResult { ok: true, key: |dde|::dde_finish(enc) }
+                    }
+                }
+            }
+        }
+    }
+
+    machine feed_hex(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        digest: @[u8; 32]
+    ) {
+        mutable text: [u8; 64];
+        _ = |dde|::hex_encode(@digest[..], @mutable text[..]);
+        |dde|::dde_bytes(enc, @text[..])
+    }
 }
 
-public machine collect_policy_targets_into(
-    req_targets: @[u32],
-    lock_targets: @[u32],
-    out: @mutable [u32]
+machine feed_targets(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    pool: @[u8],
+    targets: @[|views|::FieldSpan],
+    scratch: @mutable [|views|::FieldSpan]
+) -> bool {
+    transition sorted(pool, targets, 0) {
+        true -> emit(enc, pool, targets, 0),
+        false -> {
+            let result: |bs|::StoreCountResult = canonicalize_targets_into(pool, targets, scratch);
+            transition result.ok {
+                false -> false,
+                true -> emit(enc, pool, @scratch[..result.len], 0)
+            }
+        }
+    }
+
+    machine sorted(
+        pool: @[u8],
+        names: @[|views|::FieldSpan],
+        i: u64
+    ) -> bool
+        requires i <= names.length
+        terminates by names.length - i {
+        transition {
+            i == names.length -> true,
+            i > 0 && target_order(pool, names[i - 1], names[i]) != -1i8 -> false,
+            _ -> sorted(pool, names, i + 1)
+        }
+    }
+
+    machine emit(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        pool: @[u8],
+        names: @[|views|::FieldSpan],
+        i: u64
+    ) -> bool
+        requires i <= names.length
+        terminates by names.length - i {
+        match i == 0 {
+            true -> |dde|::dde_u64(enc, names.length),
+            false -> {}
+        };
+        transition i < names.length {
+            false -> true,
+            true -> {
+                let name: |views|::FieldSpan = names[i];
+                transition name.offset <= pool.length && name.length > 0 && name.length <= pool.length - name.offset {
+                    false -> false,
+                    true -> {
+                        |dde|::dde_bytes(enc, @pool[name.offset..name.offset + name.length]);
+                        emit(enc, pool, names, i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// -1, 0 and 1 are lexical order. Invalid target ranges return 2.
+machine target_order(
+    pool: @[u8],
+    a: |views|::FieldSpan,
+    b: |views|::FieldSpan
+) -> i8 {
+    transition a.offset <= pool.length && a.length <= pool.length - a.offset && b.offset <= pool.length && b.length <= pool.length - b.offset {
+        false -> 2i8,
+        true -> compare(@pool[a.offset..a.offset + a.length], @pool[b.offset..b.offset + b.length], 0)
+    }
+
+    machine compare(
+        a: @[u8],
+        b: @[u8],
+        i: u64
+    ) -> i8
+        requires i <= a.length && i <= b.length
+        terminates by a.length - i {
+        transition {
+            i == a.length && i == b.length -> 0i8,
+            i == a.length -> -1i8,
+            i == b.length -> 1i8,
+            a[i] < b[i] -> -1i8,
+            a[i] > b[i] -> 1i8,
+            _ -> compare(a, b, i + 1)
+        }
+    }
+}
+
+public machine canonicalize_targets_into(
+    pool: @[u8],
+    targets: @[|views|::FieldSpan],
+    out: @mutable [|views|::FieldSpan]
 ) -> |bs|::StoreCountResult
     ensures result.len <= out.length {
-    |bs|::collect_policy_targets_into(req_targets, lock_targets, out)
-}
+    collect(pool, targets, out, 0, 0)
 
-public machine index_catalog(
-    bytes: @[u8],
-    entries: @mutable [|cat|::Entry]
-) -> u64 {
-    |cat|::index_catalog(bytes, entries)
-}
+    machine collect(
+        pool: @[u8],
+        targets: @[|views|::FieldSpan],
+        out: @mutable [|views|::FieldSpan],
+        i: u64,
+        len: u64
+    ) -> |bs|::StoreCountResult
+        requires i <= targets.length && len <= out.length
+        ensures result.len <= out.length
+        terminates by targets.length - i {
+        transition i < targets.length {
+            false -> |bs|::StoreCountResult { ok: true, len: len },
+            true -> {
+                let name: |views|::FieldSpan = targets[i];
+                let j: u64 = lower_bound(pool, @out[..len], name, 0);
+                transition {
+                    name.length == 0 || !|views|::field_span_within(name, pool.length) -> |bs|::StoreCountResult { ok: false, len: len },
+                    j < len && target_order(pool, out[j], name) == 0i8 -> collect(pool, targets, out, i + 1, len),
+                    len == out.length || j > len -> |bs|::StoreCountResult { ok: false, len: len },
+                    _ -> {
+                        shift(out, j, len);
+                        out[j] = name;
+                        collect(pool, targets, out, i + 1, len + 1)
+                    }
+                }
+            }
+        }
+    }
 
-public machine directory_for(
-    bytes: @[u8],
-    entries: @[|cat|::Entry],
-    name: @[u8]
-) -> |views|::FieldSpan {
-    |cat|::directory_for(bytes, entries, name)
-}
+    machine lower_bound(
+        pool: @[u8],
+        names: @[|views|::FieldSpan],
+        name: |views|::FieldSpan,
+        i: u64
+    ) -> u64
+        requires i <= names.length
+        ensures result <= names.length
+        terminates by names.length - i {
+        transition i < names.length && target_order(pool, names[i], name) < 0i8 {
+            true -> lower_bound(pool, names, name, i + 1),
+            false -> i
+        }
+    }
 
-public machine file(
-    bytes: @[u8],
-    entries: @[|mem|::Entry],
-    path: @[u8]
-) -> |mem|::FileLookup {
-    |mem|::file(bytes, entries, path)
-}
-
-public machine entry_in(
-    bytes: @[u8],
-    entries: @[|mem|::Entry],
-    directory: u64
-) -> |mem|::EntryPath {
-    |mem|::entry_in(bytes, entries, directory)
+    machine shift(
+        out: @mutable [|views|::FieldSpan],
+        first: u64,
+        i: u64
+    )
+        requires first <= i && i < out.length
+        terminates by i - first {
+        transition i > first {
+            true -> {
+                out[i] = out[i - 1];
+                shift(out, first, i - 1)
+            },
+            false -> {}
+        }
+    }
 }

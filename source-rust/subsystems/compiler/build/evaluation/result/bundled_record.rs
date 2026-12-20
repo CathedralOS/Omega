@@ -320,18 +320,21 @@ fn read_test_engine_policy<Context>(
     }
 }
 
+fn valid_test_group_tags(tags: &[String]) -> bool {
+    tags.iter()
+        .all(|tag| !tag.is_empty() && !tag.contains('\0'))
+}
+
 fn write_test_group_config(
     config: &TestGroupConfiguration,
     output: &mut RecordWriter,
 ) -> Result<(), RecordError> {
     output.record(|output| {
-        // Bit 0 encodes `disabled`, bit 1 encodes whether `tags` follows so
-        // untagged records stay wire-compatible with older bundled packages.
-        let flags = u8::from(config.disabled) | (u8::from(!config.tags.is_empty()) << 1);
-        flags.write(output)?;
-        if !config.tags.is_empty() {
-            config.tags.write(output)?;
+        if !valid_test_group_tags(&config.tags) {
+            return Err(output.error("invalid test group tag"));
         }
+        config.disabled.write(output)?;
+        config.tags.write(output)?;
         write_slice_with(&config.providers, output, write_executed_product_selection)?;
         config.inputs.private_filesystem.write(output)?;
         config.inputs.stdin.write(output)?;
@@ -369,18 +372,11 @@ fn read_test_group_config<Context>(
     input: &mut RecordReader<'_, Context>,
 ) -> Result<TestGroupConfiguration, RecordError> {
     input.record(|input| {
-        // The original disabled byte used only bit zero. Untagged records keep
-        // their encoding so existing bundled packages can still be read.
-        let flags = u8::read(input)?;
-        if flags > 3 {
-            return Err(input.error("unknown test group configuration flags"));
+        let disabled = bool::read(input)?;
+        let tags = Vec::<String>::read(input)?;
+        if !valid_test_group_tags(&tags) {
+            return Err(input.error("invalid test group tag"));
         }
-        let disabled = flags & 1 != 0;
-        let tags = if flags & 2 != 0 {
-            Vec::<String>::read(input)?
-        } else {
-            Vec::new()
-        };
         let providers = read_vec_with(input, read_executed_product_selection)?;
         let private_filesystem = bool::read(input)?;
         let stdin = Option::<Arc<[u8]>>::read(input)?;
@@ -980,13 +976,37 @@ mod tests {
         };
 
         let limits = record_storage::RecordLimits::default();
-        let mut writer = RecordWriter::new(limits);
-        write_test_group_config(&original, &mut writer).unwrap();
-        let bytes = writer.finish();
+        for disabled in [false, true] {
+            for tagged in [false, true] {
+                let mut config = original.clone();
+                config.disabled = disabled;
+                if !tagged {
+                    config.tags.clear();
+                }
+                let mut writer = RecordWriter::new(limits);
+                write_test_group_config(&config, &mut writer).unwrap();
+                let mut bytes = writer.finish();
+                assert_eq!(bytes[0], u8::from(disabled));
+                let prefix: &[u8] = if tagged {
+                    b"\x02\x04unit\x07streams"
+                } else {
+                    b"\x00"
+                };
+                assert!(bytes[1..].starts_with(prefix));
+                let mut reader = RecordReader::<()>::new(&bytes, limits).unwrap();
+                assert_eq!(read_test_group_config(&mut reader).unwrap(), config);
+                reader.finish().unwrap();
 
-        let mut reader = RecordReader::<()>::new(&bytes, limits).unwrap();
-        let decoded = read_test_group_config(&mut reader).unwrap();
-        reader.finish().unwrap();
-        assert_eq!(decoded, original);
+                if tagged {
+                    let mut invalid = bytes.clone();
+                    invalid[3] = 0;
+                    let mut reader = RecordReader::<()>::new(&invalid, limits).unwrap();
+                    assert!(read_test_group_config(&mut reader).is_err());
+                }
+                bytes[0] |= 2;
+                let mut reader = RecordReader::<()>::new(&bytes, limits).unwrap();
+                assert!(read_test_group_config(&mut reader).is_err());
+            }
+        }
     }
 }
