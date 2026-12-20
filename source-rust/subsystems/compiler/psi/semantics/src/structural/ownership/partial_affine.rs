@@ -376,31 +376,76 @@ fn visit(
                     }
                 };
                 let selected = find_structural_case(cases, selected_case)?;
-                if payload_moves
+                let has_other_cases = payload_moves
                     .iter()
-                    .any(|path| path[depth] != StructuralPathSegment::Case(selected_case))
-                    || (!common_moves.is_empty() && common.is_none())
+                    .any(|path| path[depth] != StructuralPathSegment::Case(selected_case));
+                if (!common_moves.is_empty() && common.is_none())
                     || common_moves.iter().any(|path| {
                         !matches!(path.get(depth), Some(StructuralPathSegment::Field(_)))
                     })
                 {
                     return None;
                 }
-                prefix.push(StructuralPathSegment::Case(selected_case));
-                let case_regions =
-                    region_children(regions, depth, &StructuralPathSegment::Case(selected_case));
-                count = fields_residuals(
-                    types,
-                    &selected.fields,
-                    payload_moves,
-                    case_regions,
-                    prefix,
-                    max_residuals,
-                    residuals,
-                    emit,
-                    admitted_case,
-                )?;
-                prefix.pop();
+                if has_other_cases {
+                    // Across a join of match arms where every case moved out its
+                    // payload, `payload_moves` holds vacancies from multiple cases.
+                    // Prove unconditional vacancy only when every declared case
+                    // has payload fields and every one of them is completely vacant.
+                    if regions.is_some() || max_residuals != 0 || emit || cases.is_empty() {
+                        return None;
+                    }
+                    for case in cases {
+                        if case.fields.is_empty() {
+                            return None;
+                        }
+                        let segment = StructuralPathSegment::Case(case.id);
+                        let case_moves = child_paths(payload_moves, depth, &segment);
+                        if case_moves.is_empty() {
+                            return None;
+                        }
+                        if case_moves
+                            .first()
+                            .is_some_and(|path| path.len() == depth + 1)
+                        {
+                            continue;
+                        }
+                        prefix.push(segment);
+                        let case_residuals = fields_residuals(
+                            types,
+                            &case.fields,
+                            case_moves,
+                            None,
+                            prefix,
+                            0,
+                            residuals,
+                            false,
+                            admitted_case,
+                        );
+                        prefix.pop();
+                        if case_residuals != Some(0) {
+                            return None;
+                        }
+                    }
+                } else {
+                    prefix.push(StructuralPathSegment::Case(selected_case));
+                    let case_regions = region_children(
+                        regions,
+                        depth,
+                        &StructuralPathSegment::Case(selected_case),
+                    );
+                    count = fields_residuals(
+                        types,
+                        &selected.fields,
+                        payload_moves,
+                        case_regions,
+                        prefix,
+                        max_residuals,
+                        residuals,
+                        emit,
+                        admitted_case,
+                    )?;
+                    prefix.pop();
+                }
             }
             if let Some(common) = common {
                 count = count.checked_add(fields_residuals(

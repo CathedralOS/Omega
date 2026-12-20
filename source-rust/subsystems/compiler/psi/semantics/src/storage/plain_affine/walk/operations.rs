@@ -1409,6 +1409,33 @@ impl<'a> Analysis<'a> {
         if held == joined {
             return Ok(Vec::new());
         }
+        let mut all_held_differences_inactive = true;
+        let mut static_check = Vec::new();
+        joined.try_for_each_vacancy(&mut Vec::new(), &mut |scope| {
+            let held_view = held.view_affine(scope);
+            if !held_view.base && held_view.children.is_empty() {
+                return Ok(());
+            }
+            if !to_static_path_into(scope, &mut static_check) {
+                all_held_differences_inactive = false;
+                return Ok(());
+            }
+            let Some(path) = crate::canonical_structural_storage_path(
+                self.type_index,
+                info.structural_type,
+                &static_check,
+            ) else {
+                all_held_differences_inactive = false;
+                return Ok(());
+            };
+            if !self.is_inactive_case_path(place, info.structural_type, &path)? {
+                all_held_differences_inactive = false;
+            }
+            Ok(())
+        })?;
+        if all_held_differences_inactive && held.same_partitions(joined) {
+            return Ok(Vec::new());
+        }
         if info.multiplicity == terminal_psi::StructuralMultiplicity::Linear
             || !self.can_dispose(info.structural_type)?
         {
@@ -1483,10 +1510,16 @@ impl<'a> Analysis<'a> {
                 .ok_or(Error::malformed(
                     "component reconvergence has no exact storage path",
                 ))?;
+                let held_view = held.view_affine(scope);
+                if (held_view.base || !held_view.children.is_empty())
+                    && self.is_inactive_case_path(place, info.structural_type, &path)?
+                {
+                    return Ok(());
+                }
                 self.dispose_components(
                     place,
                     selected.id,
-                    &held.view_affine(scope),
+                    &held_view,
                     path,
                     max_residuals,
                     &mut actions,
@@ -1537,6 +1570,42 @@ impl<'a> Analysis<'a> {
                 )
             })
             .collect())
+    }
+
+    /// Returns `true` when `path` enters a sum case that is proved distinct
+    /// from the established active case on this edge. Fails closed with
+    /// `Error::MissingActiveCase` if a sum prefix has no established active case.
+    fn is_inactive_case_path(
+        &mut self,
+        place: PlaceId,
+        root_type: StructuralTypeId,
+        path: &[StructuralPathSegment],
+    ) -> Result<bool, Error> {
+        for (prefix_len, segment) in path.iter().enumerate() {
+            if let StructuralPathSegment::Case(case) = *segment {
+                let sum_prefix = &path[..prefix_len];
+                let sum_type = if sum_prefix.is_empty() {
+                    root_type
+                } else {
+                    crate::runtime_structural_path_tip(self.types.iter(), root_type, sum_prefix)
+                        .map(|declaration| declaration.id)
+                        .ok_or(Error::malformed(
+                            "component reconvergence case has no sum type",
+                        ))?
+                };
+                let active = self
+                    .components(place, sum_type, sum_prefix)?
+                    .and_then(|components| components.case)
+                    .map(|selected| selected.id)
+                    .ok_or(Error::malformed(
+                        "component reconvergence names a case outside a sum",
+                    ))?;
+                if active != case {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn can_dispose(&self, ty: StructuralTypeId) -> Result<bool, Error> {
