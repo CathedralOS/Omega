@@ -1055,26 +1055,14 @@ public machine sum_bounded_by(
 
 public machine difference_bound_fits_sum(
     program: @|ir|::LoweredProgram,
-    verdict: @|checks|::CheckedProgramVerdict,
     machine_idx: u32,
     carrier: u32,
     a_val: u32,
-    b_val: u32,
-    branches: @[|bounds|::Branch],
-    positive: @|bounds|::BlockSet
+    b_val: u32
 ) -> bool {
     let a_local: u32 = |bounds|::stable_local(program, a_val);
     let b_local: u32 = |bounds|::stable_local(program, b_val);
-    guard_fits(program, machine_idx, carrier, a_local, b_local, program.guard_count) || branch_fits(
-        program,
-        verdict,
-        carrier,
-        a_val,
-        b_val,
-        branches,
-        positive,
-        positive.limit
-    )
+    guard_fits(program, machine_idx, carrier, a_local, b_local, program.guard_count)
 
     machine guard_fits(
         program: @|ir|::LoweredProgram,
@@ -1098,49 +1086,6 @@ public machine difference_bound_fits_sum(
                 transition matched {
                     true -> true,
                     false -> guard_fits(program, machine_idx, carrier, a_local, b_local, remaining - 1u64)
-                }
-            }
-        }
-    }
-
-    machine branch_fits(
-        program: @|ir|::LoweredProgram,
-        verdict: @|checks|::CheckedProgramVerdict,
-        carrier: u32,
-        a_val: u32,
-        b_val: u32,
-        branches: @[|bounds|::Branch],
-        positive: @|bounds|::BlockSet,
-        remaining: u64
-    ) -> bool
-        terminates by remaining {
-        transition remaining == 0u64 {
-            true -> false,
-            false -> {
-                let slot: u64 = remaining - 1u64;
-                transition slot < branches.length && |bounds|::has_block(positive, slot) {
-                    false -> branch_fits(program, verdict, carrier, a_val, b_val, branches, positive, slot),
-                    true -> {
-                        let edge: |bounds|::Branch = branches[slot];
-                        let sub_id: u32 = match {
-                            edge.op == |ir|::OP_LE || edge.op == |ir|::OP_LT -> |bounds|::unique_immutable_init(program, edge.right_value),
-                            edge.op == |ir|::OP_GE || edge.op == |ir|::OP_GT -> |bounds|::unique_immutable_init(program, edge.left_value),
-                            _ -> 0u32
-                        };
-                        let cmp_id: u32 = match {
-                            edge.op == |ir|::OP_LE || edge.op == |ir|::OP_LT -> edge.left_value,
-                            edge.op == |ir|::OP_GE || edge.op == |ir|::OP_GT -> edge.right_value,
-                            _ -> 0u32
-                        };
-                        let sub_row: |ir|::LoweredInst = instruction(program, sub_id);
-                        let ok: bool = sub_row.op == |ir|::OP_SUB && sub_row.type_id == carrier && ((same_scalar_operand(program, verdict, cmp_id, b_val)
-                            && same_scalar_operand(program, verdict, sub_row.arg_b, a_val)) || (same_scalar_operand(program, verdict, cmp_id, a_val)
-                            && same_scalar_operand(program, verdict, sub_row.arg_b, b_val)));
-                        transition ok {
-                            true -> true,
-                            false -> branch_fits(program, verdict, carrier, a_val, b_val, branches, positive, slot)
-                        }
-                    }
                 }
             }
         }

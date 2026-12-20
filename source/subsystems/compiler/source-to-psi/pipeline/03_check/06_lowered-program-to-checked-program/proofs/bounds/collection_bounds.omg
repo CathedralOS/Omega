@@ -63,21 +63,53 @@ public machine window(
         true -> difference_bound_upper_local(program, machine_idx, |bounds|::stable_local(program, stop_sum_a), |bounds|::stable_local(program, stop_sum_b)),
         false -> 0u32
     };
-    let branch_sum_upper: u32 = match stop_is_sum {
-        true -> |bounds|::branch_difference_bound_upper(program, typed, verdict, |types|::TYPE_U64, branches, positive, stop_sum_a, stop_sum_b),
-        false -> 0u32
+    let branch_diff_direct: |bounds|::DifferenceBound = match stop_is_sum && length.local != 0u32 {
+        true ->
+            |bounds|::branch_difference_bound(
+                program,
+                typed,
+                verdict,
+                |types|::TYPE_U64,
+                branches,
+                positive,
+                negative,
+                stop_sum_a,
+                stop_sum_b,
+                false,
+                length.local,
+                true
+            ),
+        false -> |bounds|::DifferenceBound { .. }
     };
-    let stop_le_length: bool = instruction.imm_u64 == 0 || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative))
-        || (sum_upper_local != 0u32 && ordered(parameter_order(program, machine_idx, sum_upper_local, false, length.local, true))) || (branch_sum_upper != 0u32
-        && (branch_sum_upper == length.local || ordered(parameter_order(program, machine_idx, branch_sum_upper, true, length.local, true)))) || peer_length_bound(
+    let branch_diff_any: |bounds|::DifferenceBound = match stop_is_sum && !branch_diff_direct.proved {
+        true ->
+            |bounds|::branch_difference_bound(
+                program,
+                typed,
+                verdict,
+                |types|::TYPE_U64,
+                branches,
+                positive,
+                negative,
+                stop_sum_a,
+                stop_sum_b,
+                false,
+                0u32,
+                false
+            ),
+        false -> |bounds|::DifferenceBound { .. }
+    };
+    let branch_diff_ok: bool = branch_diff_direct.proved || (branch_diff_any.proved && ((branch_diff_any.upper_local != 0u32 && ordered(parameter_order(
         program,
         machine_idx,
-        stop,
-        length,
-        branches,
-        positive,
-        negative
-    );
+        branch_diff_any.upper_local,
+        branch_diff_any.upper_is_length,
+        length.local,
+        true
+    ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
+    let stop_le_length: bool = instruction.imm_u64 == 0 || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative))
+        || (sum_upper_local != 0u32 && ordered(parameter_order(program, machine_idx, sum_upper_local, false, length.local, true))) || branch_diff_ok
+        || peer_length_bound(program, machine_idx, stop, length, branches, positive, negative);
     let sum_delta: u32 = match stop_is_sum && start.local != 0u32 && start.delta == 0i128 {
         true ->
             match {
