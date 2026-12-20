@@ -1,3 +1,4 @@
+use network/platforms/posix/network_host.omg as raw_net;
 use network/network.omg as net;
 use network/platforms/posix/readiness.omg as unix;
 use network/readiness.omg as poll;
@@ -11,6 +12,33 @@ data Timeout [copy] {
 }
 
 boundary trait X64Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
+    machine socket_error(
+        socket: i32,
+        level: i32,
+        option: i32,
+        error: @mutable i32,
+        length: @mutable u32
+    ) -> i64
+        requires level == 1 && option == 4 && length == 4
+        reaches |authority|::Network;
+
+    machine no_delay(
+        socket: i32,
+        level: i32,
+        option: i32,
+        flag: @i32,
+        length: u32
+    ) -> i64
+        requires level == 6 && option == 1 && length == 4
+        reaches |authority|::Network;
+
+    machine shutdown(
+        socket: i32,
+        direction: i32
+    ) -> i64
+        requires direction == 1
+        reaches |authority|::NetworkSend;
+
     machine ioctl(
         socket: i32,
         command: u32,
@@ -31,6 +59,50 @@ boundary trait X64Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
 }
 
 public X64Poll satisfies |poll|::PollHost {
+    machine in_progress(
+        status: i32
+    ) -> bool
+        reaches none {
+        status == -115
+    }
+
+    machine connection_status(
+        socket: u64
+    ) -> |net|::NetworkUnitOutcome
+        reaches |authority|::Network {
+        mutable error: i32 = -1;
+        mutable length: u32 = 4;
+        transition socket > 0 && socket <= 2147483648 && X64Io::socket_error((socket - 1) as i32, 1, 4, @mutable error, @mutable length) == 0
+                && length == 4 {
+            true ->
+                match {
+                    error == 0 -> |net|::NetworkUnitOutcome::Ok,
+                    error > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(0 - error) },
+                    _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+                },
+            false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+        }
+    }
+
+    machine no_delay(
+        socket: u64,
+        enabled: bool
+    ) -> bool
+        reaches |authority|::Network {
+        let flag: i32 = match enabled {
+            true -> 1,
+            false -> 0
+        };
+        socket > 0 && socket <= 2147483648 && X64Io::no_delay((socket - 1) as i32, 6, 1, @flag, 4) == 0
+    }
+
+    machine end_send(
+        socket: u64
+    ) -> bool
+        reaches |authority|::NetworkSend {
+        socket > 0 && socket <= 2147483648 && X64Io::shutdown((socket - 1) as i32, 1) == 0
+    }
+
     machine set_mode(
         socket: u64,
         mode: @mutable u32
@@ -59,6 +131,33 @@ public X64Poll satisfies |poll|::PollHost {
 }
 
 boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
+    machine socket_error(
+        socket: i32,
+        level: i32,
+        option: i32,
+        error: @mutable i32,
+        length: @mutable u32
+    ) -> i64
+        requires level == 1 && option == 4 && length == 4
+        reaches |authority|::Network;
+
+    machine no_delay(
+        socket: i32,
+        level: i32,
+        option: i32,
+        flag: @i32,
+        length: u32
+    ) -> i64
+        requires level == 6 && option == 1 && length == 4
+        reaches |authority|::Network;
+
+    machine shutdown(
+        socket: i32,
+        direction: i32
+    ) -> i64
+        requires direction == 1
+        reaches |authority|::NetworkSend;
+
     machine ioctl(
         socket: i32,
         command: u32,
@@ -79,6 +178,50 @@ boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
 }
 
 public Arm64Poll satisfies |poll|::PollHost {
+    machine in_progress(
+        status: i32
+    ) -> bool
+        reaches none {
+        status == -115
+    }
+
+    machine connection_status(
+        socket: u64
+    ) -> |net|::NetworkUnitOutcome
+        reaches |authority|::Network {
+        mutable error: i32 = -1;
+        mutable length: u32 = 4;
+        transition socket > 0 && socket <= 2147483648 && Arm64Io::socket_error((socket - 1) as i32, 1, 4, @mutable error, @mutable length) == 0
+                && length == 4 {
+            true ->
+                match {
+                    error == 0 -> |net|::NetworkUnitOutcome::Ok,
+                    error > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::PosixNetworkTarget::error_kind(0 - error) },
+                    _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+                },
+            false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+        }
+    }
+
+    machine no_delay(
+        socket: u64,
+        enabled: bool
+    ) -> bool
+        reaches |authority|::Network {
+        let flag: i32 = match enabled {
+            true -> 1,
+            false -> 0
+        };
+        socket > 0 && socket <= 2147483648 && Arm64Io::no_delay((socket - 1) as i32, 6, 1, @flag, 4) == 0
+    }
+
+    machine end_send(
+        socket: u64
+    ) -> bool
+        reaches |authority|::NetworkSend {
+        socket > 0 && socket <= 2147483648 && Arm64Io::shutdown((socket - 1) as i32, 1) == 0
+    }
+
     machine set_mode(
         socket: u64,
         mode: @mutable u32

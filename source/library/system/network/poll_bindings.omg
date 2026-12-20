@@ -1,3 +1,5 @@
+use network/platforms/posix/network_adapter.omg as unix_tcp;
+use network/platforms/windows/network_adapter.omg as win_tcp;
 use network/readiness.omg as poll;
 use network/platforms/posix/readiness.omg as posix;
 use network/platforms/windows/readiness.omg as win;
@@ -11,6 +13,28 @@ machine configure(
 ) {
     Build::select_provider::<|poll|::Readiness, |win|::SocketPoll>(builder, windows_x86_64);
     Build::select_provider::<|poll|::PollHost, |windows_poll|::X64Poll>(builder, windows_x86_64);
+    Build::select_provider::<|poll|::Tcp, |win_tcp|::TcpProvider>(builder, windows_x86_64);
+    Build::bind_native::<|windows_poll|::TcpIo::socket_error>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "getsockopt" }
+        }
+    );
+    Build::bind_native::<|windows_poll|::TcpIo::no_delay>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "setsockopt" }
+        }
+    );
+    Build::bind_native::<|windows_poll|::TcpIo::shutdown>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "shutdown" }
+        }
+    );
     Build::bind_native::<|windows_poll|::X64Io::ioctl>(
         builder,
         windows_x86_64,
@@ -27,6 +51,28 @@ machine configure(
     );
     Build::select_provider::<|poll|::Readiness, |win|::SocketPoll>(builder, windows_arm64);
     Build::select_provider::<|poll|::PollHost, |windows_poll|::Arm64Poll>(builder, windows_arm64);
+    Build::select_provider::<|poll|::Tcp, |win_tcp|::TcpProvider>(builder, windows_arm64);
+    Build::bind_native::<|windows_poll|::TcpIo::socket_error>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "getsockopt" }
+        }
+    );
+    Build::bind_native::<|windows_poll|::TcpIo::no_delay>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "setsockopt" }
+        }
+    );
+    Build::bind_native::<|windows_poll|::TcpIo::shutdown>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "ws2_32.dll", export: "shutdown" }
+        }
+    );
     Build::bind_native::<|windows_poll|::Arm64Io::ioctl>(
         builder,
         windows_arm64,
@@ -43,14 +89,53 @@ machine configure(
     );
     Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, linux_x86_64);
     Build::select_provider::<|poll|::PollHost, |linux_poll|::X64Poll>(builder, linux_x86_64);
+    Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, linux_x86_64);
+    Build::bind_native::<|linux_poll|::X64Io::socket_error>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 55 });
+    Build::bind_native::<|linux_poll|::X64Io::no_delay>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 54 });
+    Build::bind_native::<|linux_poll|::X64Io::shutdown>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 48 });
     Build::bind_native::<|linux_poll|::X64Io::ioctl>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 16 });
     Build::bind_native::<|linux_poll|::X64Io::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 271 });
     Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, linux_arm64);
     Build::select_provider::<|poll|::PollHost, |linux_poll|::Arm64Poll>(builder, linux_arm64);
+    Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, linux_arm64);
+    Build::bind_native::<|linux_poll|::Arm64Io::socket_error>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 209 });
+    Build::bind_native::<|linux_poll|::Arm64Io::no_delay>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 208 });
+    Build::bind_native::<|linux_poll|::Arm64Io::shutdown>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 210 });
     Build::bind_native::<|linux_poll|::Arm64Io::ioctl>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 29 });
     Build::bind_native::<|linux_poll|::Arm64Io::poll>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 73 });
     Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, macos_x86_64);
     Build::select_provider::<|poll|::PollHost, |darwin_poll|::X64Poll>(builder, macos_x86_64);
+    Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, macos_x86_64);
+    Build::bind_native::<|darwin_poll|::X64Io::socket_error>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getsockopt"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::X64Io::no_delay>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_setsockopt"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::X64Io::shutdown>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_shutdown"
+            }
+        }
+    );
     Build::bind_native::<|darwin_poll|::X64Io::ioctl>(
         builder,
         macos_x86_64,
@@ -70,6 +155,37 @@ machine configure(
     );
     Build::select_provider::<|poll|::Readiness, |posix|::SocketPoll>(builder, macos_arm64);
     Build::select_provider::<|poll|::PollHost, |darwin_poll|::Arm64Poll>(builder, macos_arm64);
+    Build::select_provider::<|poll|::Tcp, |unix_tcp|::TcpProvider>(builder, macos_arm64);
+    Build::bind_native::<|darwin_poll|::Arm64Io::socket_error>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_getsockopt"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::no_delay>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_setsockopt"
+            }
+        }
+    );
+    Build::bind_native::<|darwin_poll|::Arm64Io::shutdown>(
+        builder,
+        macos_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::MachODylibSymbol {
+                install_name: "/usr/lib/libSystem.B.dylib",
+                symbol: "_shutdown"
+            }
+        }
+    );
     Build::bind_native::<|darwin_poll|::Arm64Io::ioctl>(
         builder,
         macos_arm64,

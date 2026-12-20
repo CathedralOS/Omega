@@ -84,6 +84,17 @@ native scratch, not ownership: keep the sockets open until the wait finishes.
 Use `set_nonblocking` when an operation must not wait. Another reader may
 consume the data first, so a ready socket can still return `WouldBlock`.
 
+For outgoing TCP, `Tcp::start(peer)` opens a nonblocking socket. A
+`Connected` flow stays nonblocking. For `PendingConnection`, call
+`finish(attempt, timeout_ms)` or watch the socket for writes alongside
+others and call `finish(attempt, 0)` when notified. Completion checks
+the socket error; writability alone does not establish success. A timeout
+returns the pending attempt. Wait again or consume it with `Tcp::cancel`.
+Errors close the socket. This timeout does not cover name resolution.
+
+Use `set_no_delay` to toggle TCP_NODELAY. `shutdown_write` ends the send
+direction without closing the receive side. Still close the flow when done.
+
 ### Named local streams
 
 [LocalStreams](network/local.omg) uses filesystem socket paths on Linux,

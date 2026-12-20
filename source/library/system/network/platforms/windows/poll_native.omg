@@ -1,3 +1,4 @@
+use network/platforms/windows/network_host.omg as raw_net;
 use network/network.omg as net;
 use network/platforms/windows/network_adapter.omg as adapter;
 use network/readiness.omg as poll;
@@ -5,6 +6,35 @@ use calling/calling.omg as abi;
 use {omega}/language/core/authority/network_authority.omg as authority;
 use calling/platforms/windows/arm64/calling.omg as arm;
 use calling/platforms/windows/x86_64/byte_view_calling.omg as x64;
+
+boundary trait TcpIo {
+    machine socket_error(
+        socket: u64,
+        level: i32,
+        option: i32,
+        error: @mutable i32,
+        length: @mutable u32
+    ) -> i32
+        requires level == 65535 && option == 4103 && length == 4
+        reaches |authority|::Network;
+
+    machine no_delay(
+        socket: u64,
+        level: i32,
+        option: i32,
+        flag: @i32,
+        length: u32
+    ) -> i32
+        requires level == 6 && option == 1 && length == 4
+        reaches |authority|::Network;
+
+    machine shutdown(
+        socket: u64,
+        direction: i32
+    ) -> i32
+        requires direction == 1
+        reaches |authority|::NetworkSend;
+}
 
 boundary trait X64Io: |abi|::Calling<|x64|::WindowsX64ByteViewCalling> {
     machine ioctl(
@@ -25,6 +55,49 @@ boundary trait X64Io: |abi|::Calling<|x64|::WindowsX64ByteViewCalling> {
 }
 
 public X64Poll satisfies |poll|::PollHost {
+    machine in_progress(
+        status: i32
+    ) -> bool
+        reaches none {
+        status == -10035
+    }
+
+    machine connection_status(
+        socket: u64
+    ) -> |net|::NetworkUnitOutcome
+        reaches |authority|::Network {
+        mutable error: i32 = -1;
+        mutable length: u32 = 4;
+        transition socket > 0 && TcpIo::socket_error(socket, 65535, 4103, @mutable error, @mutable length) == 0 && length == 4 {
+            true ->
+                match {
+                    error == 0 -> |net|::NetworkUnitOutcome::Ok,
+                    error > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::windows_wsa_error_to_kind(error) },
+                    _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+                },
+            false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+        }
+    }
+
+    machine no_delay(
+        socket: u64,
+        enabled: bool
+    ) -> bool
+        reaches |authority|::Network {
+        let flag: i32 = match enabled {
+            true -> 1,
+            false -> 0
+        };
+        socket > 0 && TcpIo::no_delay(socket, 6, 1, @flag, 4) == 0
+    }
+
+    machine end_send(
+        socket: u64
+    ) -> bool
+        reaches |authority|::NetworkSend {
+        socket > 0 && TcpIo::shutdown(socket, 1) == 0
+    }
+
     machine set_mode(
         socket: u64,
         mode: @mutable u32
@@ -67,6 +140,49 @@ boundary trait Arm64Io: |abi|::Calling<|arm|::WindowsArm64ByteViewCalling> {
 }
 
 public Arm64Poll satisfies |poll|::PollHost {
+    machine in_progress(
+        status: i32
+    ) -> bool
+        reaches none {
+        status == -10035
+    }
+
+    machine connection_status(
+        socket: u64
+    ) -> |net|::NetworkUnitOutcome
+        reaches |authority|::Network {
+        mutable error: i32 = -1;
+        mutable length: u32 = 4;
+        transition socket > 0 && TcpIo::socket_error(socket, 65535, 4103, @mutable error, @mutable length) == 0 && length == 4 {
+            true ->
+                match {
+                    error == 0 -> |net|::NetworkUnitOutcome::Ok,
+                    error > 0 -> |net|::NetworkUnitOutcome::Error { kind: |raw_net|::windows_wsa_error_to_kind(error) },
+                    _ -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+                },
+            false -> |net|::NetworkUnitOutcome::Error { kind: |net|::NetworkErrorKind::Other }
+        }
+    }
+
+    machine no_delay(
+        socket: u64,
+        enabled: bool
+    ) -> bool
+        reaches |authority|::Network {
+        let flag: i32 = match enabled {
+            true -> 1,
+            false -> 0
+        };
+        socket > 0 && TcpIo::no_delay(socket, 6, 1, @flag, 4) == 0
+    }
+
+    machine end_send(
+        socket: u64
+    ) -> bool
+        reaches |authority|::NetworkSend {
+        socket > 0 && TcpIo::shutdown(socket, 1) == 0
+    }
+
     machine set_mode(
         socket: u64,
         mode: @mutable u32

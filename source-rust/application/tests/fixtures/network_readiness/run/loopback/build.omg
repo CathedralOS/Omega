@@ -7,7 +7,8 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Application { name: "socket_wait" };
-    let allowed: [BoundaryServiceReference; 5] = [
+    let allowed: [BoundaryServiceReference; 6] = [
+        Build::service::<|net_auth|::NetworkServe>(builder),
         Build::service::<|proc_exit|::ProcessExit>(builder),
         Build::service::<|net_auth|::Network>(builder),
         Build::service::<|net_auth|::NetworkInitiateContact>(builder),
