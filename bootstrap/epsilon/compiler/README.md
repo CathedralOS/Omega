@@ -209,6 +209,11 @@ When a binary operator or a scalar transition reads an immutable scalar binding,
 `stepB` checks its integer tag and passes the current store and output
 to `NextI`. Other shapes stop at the read coordinate. Reassigned integers
 read their storage home through `stepI`, which uses the same tag check.
+For addition, subtraction and multiplication, both calling conventions emit
+a direct call to the operation’s checked helper. Two signed 32-bit operands produce a
+result that fits in Delta's signed 64-bit integer. The shared i32 check runs
+after each operation, before a later operand can produce any effects.
+
 The six integer comparisons lower directly to Delta equality and signed
 ordering. Both operands run in source order, including when the comparison
 uses reversed values to express `>` or `<=`. A trapping operand preserves

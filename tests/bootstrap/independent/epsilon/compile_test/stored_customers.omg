@@ -922,7 +922,7 @@ machine verify_stored_binary_operands(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_buf } -> {
-                        let ok: bool = blocks? loop_15_binary_modes(work_dir, evaluator_exe, closure, source_slice, @exe_buf, 0u64);
+                        let ok: bool = blocks? loop_binary_modes(work_dir, evaluator_exe, closure, source_slice, @exe_buf, 0u64);
                         |byte_buffer|::buffer_close(move exe_buf);
                         ok
                     }
@@ -939,7 +939,7 @@ machine verify_stored_binary_operands(
         mode_index: u64,
         expected: @[u8]
     ) -> bool
-        requires mode_index < 15u64
+        requires mode_index < 17u64
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -989,7 +989,7 @@ machine verify_stored_binary_operands(
         source_slice: @[u8],
         mode_index: u64
     ) -> bool
-        requires mode_index < 15u64
+        requires mode_index < 17u64
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1010,6 +1010,8 @@ machine verify_stored_binary_operands(
         let exp12: [u8; 3] = [1u8, 9u8, 84u8];
         let exp13: [u8; 11] = [0u8, 2u8, 0u8, 0u8, 0u8, 65u8, 1u8, 42u8, 1u8, 65u8, 1u8];
         let exp14: [u8; 3] = [1u8, 7u8, 84u8];
+        let checked: [u8; 7] = [0u8, 42u8, 0u8, 0u8, 0u8, 65u8, 65u8];
+        let overflow: [u8; 3] = [1u8, 1u8, 65u8];
         transition mode_index {
             0u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp0[..]),
             1u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp1[..]),
@@ -1025,11 +1027,13 @@ machine verify_stored_binary_operands(
             11u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp11[..]),
             12u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp12[..]),
             13u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp13[..]),
-            _ -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp14[..])
+            14u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @exp14[..]),
+            15u64 -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @checked[..]),
+            _ -> blocks? check_binary_mode_case(work_dir, exe_slice, evaluator_exe, closure, source_slice, mode_index, @overflow[..])
         }
     }
 
-    machine loop_15_binary_modes(
+    machine loop_binary_modes(
         work_dir: @[u8],
         evaluator_exe: @[u8],
         closure: @[u8],
@@ -1042,14 +1046,14 @@ machine verify_stored_binary_operands(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition mode_index >= 15u64 {
+        transition mode_index >= 17u64 {
             true -> true,
             false -> {
                 let e_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_buf.run);
                 let e_limit: u64 = |byte_buffer|::min_u64(exe_buf.length, e_raw.length);
                 match blocks? dispatch_binary_mode(work_dir, @e_raw[0..e_limit], evaluator_exe, closure, source_slice, mode_index) {
                     false -> false,
-                    true -> blocks? loop_15_binary_modes(work_dir, evaluator_exe, closure, source_slice, exe_buf, mode_index + 1u64)
+                    true -> blocks? loop_binary_modes(work_dir, evaluator_exe, closure, source_slice, exe_buf, mode_index + 1u64)
                 }
             }
         }

@@ -42,19 +42,24 @@
       ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
       ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))
 
+(def epsilon_delta_stored_checked_result ((pool EpsilonDeltaPool) (result Bytes) (store Bytes) (output Bytes)) Bytes
+  (match pool
+    ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+      (match ops
+        ((EpsilonPoolOpsAt case_is sum_matches sum_matched sum_missed release_since read_call from_pure index_val view_val eval_val sum_val field_4)
+          (epsilon_pool_call pool from_pure
+            (epsilon_pool_spaced pool result
+              (epsilon_pool_spaced pool store output))))))))
+
 (def epsilon_delta_stored_binary_result ((pool EpsilonDeltaPool) (operator EpsilonBinaryOperator)
   (left Bytes) (right Bytes) (store Bytes) (output Bytes)) Bytes
   (match (epsilon_delta_binary_flow operator)
     ((EpsilonDeltaCompare predicate reverse invert)
       (epsilon_emit_stored_integer pool (epsilon_delta_comparison_text predicate reverse invert left right) store output))
-    (EpsilonDeltaEvaluateBoth
-      (match pool
-        ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
-          (match ops
-            ((EpsilonPoolOpsAt case_is sum_matches sum_matched sum_missed release_since read_call from_pure index_val view_val eval_val sum_val field_4)
-              (epsilon_pool_call pool from_pure
-                (epsilon_pool_spaced pool (epsilon_delta_checked_binary_result operator left right)
-                  (epsilon_pool_spaced pool store output))))))))
+    ((EpsilonDeltaEvaluateBoth name)
+      (epsilon_delta_stored_checked_result pool (epsilon_delta_checked_binary_result name left right) store output))
+    ((EpsilonDeltaArithmetic helper)
+      (epsilon_delta_stored_checked_result pool (epsilon_emit_call helper (epsilon_emit_spaced left right)) store output))
     (EpsilonDeltaShortOnTrue (epsilon_delta_stored_boolean pool right store output))
     (EpsilonDeltaShortOnFalse (epsilon_delta_stored_boolean pool right store output))))
 
@@ -91,7 +96,8 @@
           (match bind
             ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
               (match (epsilon_delta_binary_flow operator)
-                (EpsilonDeltaEvaluateBoth rightText)
+                ((EpsilonDeltaEvaluateBoth name) rightText)
+                ((EpsilonDeltaArithmetic helper) rightText)
                 ((EpsilonDeltaCompare predicate reverse invert) rightText)
                 (EpsilonDeltaShortOnTrue (epsilon_delta_stored_logical_left pool scalar one_tok rightText store output))
                 (EpsilonDeltaShortOnFalse (epsilon_delta_stored_logical_left pool scalar zero_tok rightText store output))))))))))

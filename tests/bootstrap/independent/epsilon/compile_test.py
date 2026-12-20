@@ -533,6 +533,8 @@ machine Main::main(@mutable self) {
         b'\x01\x09T',  # a missed literal arm preserves output before the transition
         b'\0' + struct.pack('<i', 2) + bytes([65, 1, 42, 1, 65, 1]),
         b'\x01\x07T',  # the selected right literal still needs its Boolean check
+        b'\0' + struct.pack('<i', 42) + b'AA',
+        b'\x01\x01A',  # overflow stops before the second call
     ]):
         argument = bytes([mode])
         native = observe(executable, argument)
