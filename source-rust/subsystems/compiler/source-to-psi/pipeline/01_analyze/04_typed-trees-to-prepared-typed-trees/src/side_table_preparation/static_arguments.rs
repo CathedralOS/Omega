@@ -335,15 +335,19 @@ pub(super) fn collect_static_call_args(
         // Unwrap const aliases pointing to boundary traits (`const RealClock = WallClock`)
         // and encode boundary traits uniformly as spec symbols so `WallClock`, `RealClock`,
         // and `TransitiveView` share one canonical specialization key.
-        if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg) {
-            let unwrapped = unwrap_const_symbol_alias(syntax, dense_index, resolved, symbol);
-            let is_boundary_trait = syntax.roots.items.iter().any(|&handle| {
-                resolved.item_symbol(dense_index, handle) == Some(unwrapped)
-                    && matches!(
-                        syntax.items.item(handle),
-                        Item::Trait(trait_def) if trait_def.is_boundary
-                    )
-            });
+        let selected = resolved.static_argument_symbol(dense_index, static_arg);
+        let unwrapped = selected.map(|symbol| unwrap_const_symbol_alias(inputs, symbol));
+        if let Some(unwrapped) = unwrapped {
+            let is_boundary_trait =
+                inputs
+                    .index
+                    .roots_for_symbol(syntax, unwrapped.raw())
+                    .any(|handle| {
+                        matches!(
+                            syntax.items.item(handle),
+                            Item::Trait(trait_def) if trait_def.is_boundary
+                        )
+                    });
             if is_boundary_trait
                 && let Some(encoded) =
                     prepared_source::side_table::encode_spec_symbol(unwrapped.raw())
@@ -392,24 +396,8 @@ pub(super) fn collect_static_call_args(
                 ExpressionNode::RequirementBinding(_)
             ) {
             Some(*expr)
-        } else if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg) {
-            syntax.roots.items.iter().find_map(|&handle| {
-                if resolved.item_symbol(dense_index, handle) != Some(symbol) {
-                    return None;
-                }
-                let Item::Const(const_def) = syntax.items.item(handle) else {
-                    return None;
-                };
-                let value = const_def.value();
-                (value.is_valid()
-                    && matches!(
-                        syntax.expressions.expression(value),
-                        ExpressionNode::RequirementBinding(_)
-                    ))
-                .then_some(value)
-            })
         } else {
-            None
+            selected.and_then(|symbol| inputs.index.requirement_binding(syntax, symbol))
         };
         if let Some(binding_expr) = req_binding_expr
             && let ExpressionNode::RequirementBinding(binding) =
@@ -419,14 +407,10 @@ pub(super) fn collect_static_call_args(
             && let Some(trait_sym) = resolved.expression_symbol(dense_index, binding_expr)
         {
             let req_name = binding.requirement.as_str(syntax);
-            let req_ordinal = syntax
-                .roots
-                .items
-                .iter()
-                .find_map(|&handle| {
-                    if resolved.item_symbol(dense_index, handle) != Some(trait_sym) {
-                        return None;
-                    }
+            let req_ordinal = inputs
+                .index
+                .roots_for_symbol(syntax, trait_sym.raw())
+                .find_map(|handle| {
                     let Item::Trait(trait_def) = syntax.items.item(handle) else {
                         return None;
                     };
@@ -610,7 +594,7 @@ pub(super) fn collect_static_call_args(
                 TypeReferenceNode::Named(_)
             )
         {
-            if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg) {
+            if let Some(symbol) = selected {
                 if let Some(&(_, const_id)) = spec_const_env
                     .iter()
                     .find(|(parameter, _)| *parameter == symbol)
@@ -618,15 +602,8 @@ pub(super) fn collect_static_call_args(
                     out.push(encode_spec_const_value(const_id));
                     continue;
                 }
-                let unwrapped = unwrap_const_symbol_alias(syntax, dense_index, resolved, symbol);
-                let is_boundary_trait = syntax.roots.items.iter().any(|&handle| {
-                    resolved.item_symbol(dense_index, handle) == Some(unwrapped)
-                        && matches!(
-                            syntax.items.item(handle),
-                            Item::Trait(trait_def) if trait_def.is_boundary
-                        )
-                });
-                if (unwrapped != symbol || is_boundary_trait)
+                if let Some(unwrapped) = unwrapped
+                    && unwrapped != symbol
                     && let Some(encoded) =
                         prepared_source::side_table::encode_spec_symbol(unwrapped.raw())
                 {
@@ -634,9 +611,7 @@ pub(super) fn collect_static_call_args(
                     continue;
                 }
             }
-            if let Some(const_id) =
-                resolve_named_const_static_arg(static_arg, syntax, dense_index, resolved, prepared)
-            {
+            if let Some(const_id) = resolve_named_const_static_arg(inputs, selected, prepared) {
                 out.push(encode_spec_const_value(const_id));
                 continue;
             }
@@ -680,28 +655,25 @@ pub(super) fn collect_static_call_args(
             if static_arg.path.len() == 1 && matches!(name, "true" | "false") {
                 let constant = prepared.push_const_value(PreparedConstValue::Bool(name == "true"));
                 out.push(encode_spec_const_value(constant));
-            } else if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg)
+            } else if let Some(symbol) = selected
                 && let Some(&(_, const_id)) = spec_const_env
                     .iter()
                     .find(|(parameter, _)| *parameter == symbol)
             {
                 out.push(encode_spec_const_value(const_id));
             } else if let Some(resolved_arg) = resolve_static_type_argument(
+                inputs,
                 static_arg,
-                resolved,
-                syntax,
-                dense_index,
-                typed,
+                selected,
                 caller_type_params,
                 active_spec_args,
             ) {
                 out.push(resolved_arg);
             } else if let Some(const_id) =
-                resolve_named_const_static_arg(static_arg, syntax, dense_index, resolved, prepared)
+                resolve_named_const_static_arg(inputs, selected, prepared)
             {
                 out.push(encode_spec_const_value(const_id));
-            } else if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg) {
-                let unwrapped = unwrap_const_symbol_alias(syntax, dense_index, resolved, symbol);
+            } else if let Some(unwrapped) = unwrapped {
                 if let Some(argument) =
                     prepared_source::side_table::encode_spec_symbol(unwrapped.raw())
                 {
@@ -728,7 +700,6 @@ pub(super) fn collect_static_call_args(
             }
         } else {
             use prepared_source::side_table::StaticSyntaxArgument;
-            let symbol = resolved.static_argument_symbol(dense_index, static_arg);
             let syntax_key = dense_index
                 .type_reference_slot(static_arg.type_reference)
                 .map(StaticSyntaxArgument::TypeReference)
@@ -738,7 +709,7 @@ pub(super) fn collect_static_call_args(
                         ordinal: u32::try_from(ordinal).ok()?,
                     })
                 });
-            let argument = match symbol {
+            let argument = match selected {
                 Some(symbol) => prepared_source::side_table::encode_spec_symbol(symbol.raw()),
                 None => syntax_key.and_then(|key| prepared.syntax_argument(key)),
             };
@@ -757,21 +728,21 @@ pub(super) fn collect_static_call_args(
     }
 }
 
-pub(super) fn resolve_named_const_static_arg(
-    argument: &StaticMachineArgument,
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
+fn resolve_named_const_static_arg(
+    inputs: IndexedPreparationInputs<'_>,
+    selected: Option<SymbolId>,
     prepared: &mut PreparedSideTable,
 ) -> Option<ConstValueId> {
-    let declaration = resolved.static_argument_symbol(dense_index, argument)?;
+    let declaration = selected?;
     if let Some(constant) = prepared.symbol_const_id(declaration.raw()) {
         return Some(constant);
     }
-    for &item_handle in &syntax.roots.items {
-        if resolved.item_symbol(dense_index, item_handle) != Some(declaration) {
-            continue;
-        }
+    let syntax = inputs.syntax;
+    if let Some(item_handle) = inputs
+        .index
+        .roots_for_symbol(syntax, declaration.raw())
+        .next()
+    {
         let Item::Const(const_def) = syntax.items.item(item_handle) else {
             return None;
         };
@@ -783,28 +754,32 @@ pub(super) fn resolve_named_const_static_arg(
                 return Some(prepared.push_const_value(PreparedConstValue::Int(signed_val)));
             }
         }
-        break;
     }
     None
 }
 
 fn unwrap_const_symbol_alias(
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
+    inputs: IndexedPreparationInputs<'_>,
     mut symbol: SymbolId,
 ) -> SymbolId {
+    let IndexedPreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        index,
+        ..
+    } = inputs;
     for _ in 0..8 {
-        let Some(const_def) = syntax.roots.items.iter().find_map(|&handle| {
-            if resolved.item_symbol(dense_index, handle) != Some(symbol) {
-                return None;
-            }
-            if let Item::Const(const_def) = syntax.items.item(handle) {
-                Some(const_def)
-            } else {
-                None
-            }
-        }) else {
+        let Some(const_def) = index
+            .roots_for_symbol(syntax, symbol.raw())
+            .find_map(|handle| {
+                if let Item::Const(const_def) = syntax.items.item(handle) {
+                    Some(const_def)
+                } else {
+                    None
+                }
+            })
+        else {
             break;
         };
         let value = const_def.value();
@@ -851,16 +826,20 @@ fn unwrap_const_symbol_alias(
     symbol
 }
 
-pub(super) fn resolve_static_type_argument(
+fn resolve_static_type_argument(
+    inputs: IndexedPreparationInputs<'_>,
     argument: &StaticMachineArgument,
-    resolved: &ResolvedSideTable,
-    syntax: &SyntaxTrees,
-    dense_index: &DenseSyntaxIndex,
-    typed: &TypedSideTable,
+    selected: Option<SymbolId>,
     caller_type_params: &[syntax_trees::item::TypeParameter],
     active_spec_args: &[u32],
 ) -> Option<u32> {
-    let selected = resolved.static_argument_symbol(dense_index, argument);
+    let IndexedPreparationInputs {
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        index,
+    } = inputs;
     if let Some(symbol) = selected
         && let Some(ordinal) = caller_type_params.iter().position(|parameter| {
             resolved.parameter_symbol(parameter.name.source_span()) == Some(symbol)
@@ -877,13 +856,14 @@ pub(super) fn resolve_static_type_argument(
         return Some(builtin.raw());
     }
     let symbol = selected?;
-    let item = syntax.roots.items.iter().copied().find(|&handle| {
-        resolved.item_symbol(dense_index, handle) == Some(symbol)
-            && matches!(
+    let item = index
+        .roots_for_symbol(syntax, symbol.raw())
+        .find(|&handle| {
+            matches!(
                 syntax.items.item(handle),
                 Item::Data(_) | Item::Domain(_) | Item::TypeAlias(_)
             )
-    })?;
+        })?;
     typed
         .item_type(dense_index.item_slot(item)?)
         .map(TypeId::raw)

@@ -2,13 +2,22 @@
 
 Record reflection pairs each closed visit with the field specializations selected for its visitor in `PreparedSideTable::record_visitors`. Reused specializations retain the same association as newly created ones.
 
-Every program's typed trees pass through [`prepare_typed_trees`](src/preparation.rs),
-which runs an explicit ordered list of passes and returns
-[`PreparedTypedTrees`](../../../representations/prepared-source/lib.rs). That
-representation verifies that computation inputs belong to this source and keep
-their exact declarations before freezing them. Stage 05 depends only on this
-representation crate, not on stage 04 code, and its readers still refuse missing
-specializations, unresolved fields and unsupported shapes.
+The product driver calls
+[`prepare_syntax_side_table_with_adapters`](src/side_table_preparation.rs)
+to evaluate constants and close generic calls over frozen syntax. Stage 05 reads the
+resulting [`PreparedSideTable`](../../../representations/prepared-source/side_table.rs)
+and still refuses missing specializations, unresolved fields and unsupported shapes.
+
+Specialization keys contain constant IDs. During folding, the prepared table
+indexes integers and nullary cases by their full value so repeated arguments
+reuse the first ID without scanning every earlier constant. The index stores
+pool positions. Growing it leaves the IDs and the order of the pool intact.
+
+The [declaration index](src/side_table_preparation/declaration_index.rs) groups
+root items by resolved symbol. Static arguments, aliases and providers look up
+only that symbol's declarations in source order. A helper nested inside a
+machine stays outside this root lookup.
+
 A helper nested in a selected method keeps the enclosing specialization in
 its key. Sibling requirements use that conformance even when another method
 has the same type arguments. The prepared argument list puts captured

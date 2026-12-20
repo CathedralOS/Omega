@@ -437,12 +437,12 @@ struct SpecLookupIndex {
 /// backing sparse side-table vectors in O(1) amortized time without `HashMap`/`BTreeMap`
 /// or `Vec::insert` shifts.
 #[derive(Debug, Clone, Default)]
-struct SparseEntryIndex {
+struct SparseEntryIndex<const INTERN: bool = false> {
     buckets: Vec<u32>,
     indexed_len: usize,
 }
 
-impl SparseEntryIndex {
+impl<const INTERN: bool> SparseEntryIndex<INTERN> {
     fn rebuild<T, K: Copy + Eq>(
         &mut self,
         entries: &[T],
@@ -461,8 +461,11 @@ impl SparseEntryIndex {
             loop {
                 let slot = self.buckets[bucket];
                 if slot == 0 || key_of(&entries[(slot - 1) as usize]) == key {
-                    // Later entries win on duplicate keys, matching reverse-linear fallback.
-                    self.buckets[bucket] = (index as u32) + 1;
+                    // Interning keeps the first ID. Updatable tables prefer
+                    // the last row, matching their reverse-linear fallback.
+                    if slot == 0 || !INTERN {
+                        self.buckets[bucket] = (index as u32) + 1;
+                    }
                     break;
                 }
                 bucket = (bucket + 1) & mask;
@@ -472,14 +475,14 @@ impl SparseEntryIndex {
     }
 
     /// Inserts or updates `entry` by key in O(1) amortized time.
-    /// Returns `true` when a new entry was appended, or `false` when updated in place.
+    /// Returns the entry's zero-based position and whether it was appended.
     fn record<T, K: Copy + Eq>(
         &mut self,
         entries: &mut Vec<T>,
         entry: T,
         key_of: impl Fn(&T) -> K,
         hash_key: impl Fn(K) -> usize,
-    ) -> bool {
+    ) -> (usize, bool) {
         assert!(
             entries.len() < u32::MAX as usize,
             "sparse prepared side-table exceeds u32"
@@ -499,12 +502,14 @@ impl SparseEntryIndex {
                 entries.push(entry);
                 self.buckets[bucket] = entries.len() as u32;
                 self.indexed_len = entries.len();
-                return true;
+                return (entries.len() - 1, true);
             }
             let position = (slot - 1) as usize;
             if key_of(&entries[position]) == key {
-                entries[position] = entry;
-                return false;
+                if !INTERN {
+                    entries[position] = entry;
+                }
+                return (position, false);
             }
             bucket = (bucket + 1) & mask;
         }
@@ -762,6 +767,8 @@ pub struct PreparedSideTable {
     pub finite_callable_rows: Vec<(u32, u64, u32)>,
     /// Arena pool of compact evaluated constant values indexed by [`ConstValueId`].
     pub const_values: Vec<PreparedConstValue>,
+    /// Integer and nullary constructor keys refer directly to the shared pool.
+    scalar_index: SparseEntryIndex<true>,
     /// Specialization keys contain constant IDs. Repeated Boolean arguments,
     /// including those folded inside another specialization, share one ID per value.
     boolean_ids: [Option<ConstValueId>; 2],
@@ -929,12 +936,19 @@ impl PreparedSideTable {
             PreparedConstValue::Uint(_)
                 | PreparedConstValue::Int(_)
                 | PreparedConstValue::NullaryCase { .. }
-        ) && let Some(index) = self
-            .const_values
-            .iter()
-            .position(|&existing| existing == value)
-        {
+        ) {
+            let (index, _) = self.scalar_index.record(
+                &mut self.const_values,
+                value,
+                |&constant| constant,
+                hash_const_value,
+            );
             return ConstValueId::from_zero_based(index);
+        }
+        // Other values occupy IDs but never participate in scalar lookup.
+        // Keep the index current even when the two kinds alternate.
+        if self.scalar_index.indexed_len == self.const_values.len() {
+            self.scalar_index.indexed_len += 1;
         }
         let id = ConstValueId::from_zero_based(self.const_values.len());
         self.const_values.push(value);
@@ -1877,7 +1891,7 @@ impl PreparedSideTable {
         if local_expression_index >= entry.body_expression_count {
             return false;
         }
-        let inserted = self.closed_call_index.record(
+        let (_, inserted) = self.closed_call_index.record(
             &mut self.closed_calls,
             ClosedCallEntry {
                 caller_spec,
@@ -2051,10 +2065,28 @@ const fn provider_binding_key(
 
 #[inline]
 const fn hash_u32_key(key: u32) -> usize {
-    let mut mixed = (key as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    hash_u64_key(key as u64)
+}
+
+#[inline]
+const fn hash_u64_key(key: u64) -> usize {
+    let mut mixed = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     mixed ^= mixed >> 30;
     mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
     (mixed ^ (mixed >> 27)) as usize
+}
+
+#[inline]
+const fn hash_const_value(value: PreparedConstValue) -> usize {
+    // A rebuild sees the entire pool. Equality still compares the full variant.
+    hash_u64_key(match value {
+        PreparedConstValue::Uint(number) => number,
+        PreparedConstValue::Int(number) => !(number as u64),
+        PreparedConstValue::NullaryCase { symbol_id } => (symbol_id as u64) << 32,
+        PreparedConstValue::Bool(flag) => flag as u64,
+        PreparedConstValue::FloatBits(bits) => bits,
+        PreparedConstValue::EvaluatedRef { index } => index as u64,
+    })
 }
 
 #[inline]
@@ -2082,6 +2114,44 @@ const fn hash_closed_call_key(key: (SpecId, u32)) -> usize {
 #[cfg(test)]
 mod spec_lookup_index_tests {
     use super::*;
+
+    #[test]
+    fn scalar_specialization_keys_keep_first_ids_across_mixed_pool_growth() {
+        use PreparedConstValue::{FloatBits, Int, NullaryCase, Uint};
+
+        let mut table = PreparedSideTable::new();
+        // These distinct keys include equal bit patterns and hash collisions.
+        let values = [
+            Uint(0),
+            Int(-1),
+            Int(0),
+            Uint(u64::MAX),
+            NullaryCase { symbol_id: 1 },
+            Uint(1 << 32),
+        ];
+        let ids = values.map(|value| table.push_const_value(value));
+        for (position, id) in ids.iter().enumerate() {
+            assert_eq!(id.zero_based_index(), position);
+        }
+        for number in 1..512 {
+            let first = table.push_const_value(FloatBits(number));
+            let second = table.push_const_value(FloatBits(number));
+            assert_ne!(first, second);
+            let integer = table.push_const_value(Uint(number));
+            assert_eq!(table.const_value(integer), Some(Uint(number)));
+        }
+        let receipt = PreparedPayload::Bytes(Box::new([1, 2]));
+        let rich = table.push_payload(receipt.clone());
+        // A direct append forces the next insertion to rebuild the index.
+        table.const_values.push(Uint(0));
+        let length = table.const_values.len();
+        for (value, id) in values.into_iter().zip(ids) {
+            assert_eq!(table.push_const_value(value), id);
+            assert_eq!(table.const_value(id), Some(value));
+        }
+        assert_eq!(table.push_payload(receipt), rich);
+        assert_eq!(table.const_values.len(), length);
+    }
 
     #[test]
     fn boolean_specialization_keys_reuse_values_across_other_constants() {

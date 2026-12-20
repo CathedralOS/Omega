@@ -80,6 +80,7 @@ pub(super) fn finite_arguments(
 // =============================================================================
 
 pub(super) fn record_provider_bindings(
+    index: &DeclarationIndex,
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
     resolved: &ResolvedSideTable,
@@ -102,16 +103,12 @@ pub(super) fn record_provider_bindings(
         // When a boundary trait is bound to a conformance, also bind each boundary trait
         // member symbol to the matching conformance member symbol so generic provider calls
         // close their provider specialization on the worklist.
-        let trait_item = syntax.roots.items.iter().copied().find(|&item_handle| {
-            resolved
-                .item_symbol(dense_index, item_handle)
-                .is_some_and(|sym| sym.raw() == binding.requirement_symbol_id)
-        });
-        let conf_item = syntax.roots.items.iter().copied().find(|&item_handle| {
-            resolved
-                .item_symbol(dense_index, item_handle)
-                .is_some_and(|sym| sym.raw() == binding.provider_symbol_id)
-        });
+        let trait_item = index
+            .roots_for_symbol(syntax, binding.requirement_symbol_id)
+            .next();
+        let conf_item = index
+            .roots_for_symbol(syntax, binding.provider_symbol_id)
+            .next();
         if let (Some(trait_handle), Some(conf_handle)) = (trait_item, conf_item)
             && let Item::Trait(trait_def) = syntax.items.item(trait_handle)
             && let Item::Conformance(conformance) = syntax.items.item(conf_handle)
@@ -577,21 +574,9 @@ pub(super) fn validate_call_static_binder_contracts(
                     || forwarded_pos
                         .and_then(|pos| active_spec_args.get(pos).copied())
                         .is_some_and(|raw| encoded_binding_satisfies(raw, owner, member))
-            } else if let Some(const_binding_expr) = syntax.roots.items.iter().find_map(|&handle| {
-                if traits.resolved.item_symbol(traits.dense_index, handle) != Some(selected) {
-                    return None;
-                }
-                let Item::Const(const_def) = syntax.items.item(handle) else {
-                    return None;
-                };
-                let value = const_def.value();
-                (value.is_valid()
-                    && matches!(
-                        syntax.expressions.expression(value),
-                        ExpressionNode::RequirementBinding(_)
-                    ))
-                .then_some(value)
-            }) {
+            } else if let Some(const_binding_expr) =
+                traits.declarations.requirement_binding(syntax, selected)
+            {
                 binding_satisfies(const_binding_expr, owner, member)
             } else if let Some(implementation) = traits.resolved.conformance_member_owner(selected)
             {

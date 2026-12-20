@@ -1028,6 +1028,11 @@ fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predic
 
 #[test]
 fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
+    check_forwarded_type("u64");
+    check_forwarded_type("Record");
+}
+
+fn check_forwarded_type(argument: &str) {
     let mut syntax = SyntaxTrees::new(SourceId(1));
 
     // machine same<T>() -> bool { false }
@@ -1092,7 +1097,7 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
         ..Default::default()
     }));
 
-    // machine main() -> bool { compare::<u64>() }
+    // machine main() -> bool { compare::<{argument}>() }
     let call_compare =
         syntax
             .expressions
@@ -1103,7 +1108,7 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
                 target_is_static: false,
                 lifetime_arguments: Box::new([]),
                 machine_arguments: Box::new([StaticMachineArgument {
-                    path: Box::new([Identifier::generated("u64")]),
+                    path: Box::new([argument_identifier(argument)]),
                     ..Default::default()
                 }]),
                 arguments: Default::default(),
@@ -1126,6 +1131,25 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
         ..Default::default()
     }));
 
+    // Two exported types share a spelling. Resolution selected the later one.
+    let record = || {
+        Item::Data(syntax_trees::item::DataDefinition {
+            name: Identifier::generated("Record"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: Default::default(),
+        })
+    };
+    let other_record = syntax.push_root_item(record());
+    let selected_record = syntax.push_root_item(record());
     let dense_index = syntax.dense_index();
     let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
     let sym_same = SymbolId::from_zero_based(1);
@@ -1141,7 +1165,25 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
     resolved.parameter_symbols.push((occurrence, parameter));
     assert!(resolved.bind_static_descriptor(occurrence, StaticDescriptor::Declaration(parameter)));
 
-    let typed = build_typed_side_table(&syntax, 10);
+    let mut typed = build_typed_side_table(&syntax, 10);
+    let selected = SymbolId::from_zero_based(5);
+    let other = SymbolId::from_zero_based(6);
+    for (item, symbol) in [(other_record, other), (selected_record, selected)] {
+        resolved.bind_item_symbol(&dense_index, item, symbol);
+        let record_type = typed.type_pool.intern(TypeKind::Data, symbol.raw(), 0, 0);
+        typed.bind_item_type(dense_index.item_slot(item).unwrap(), record_type);
+    }
+    let expected = if argument == "Record" {
+        assert!(resolved.bind_static_descriptor(
+            argument_identifier(argument).source_span(),
+            StaticDescriptor::Data(selected),
+        ));
+        typed
+            .item_type(dense_index.item_slot(selected_record).unwrap())
+            .unwrap()
+    } else {
+        TypeId::U64
+    };
     let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
     assert!(
         prepared.is_ok(),
@@ -1162,11 +1204,11 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
         spec_id: compare_spec,
     }) = prepared.closed_call_target(main_spec, compare_call_local)
     else {
-        panic!("expected compare::<u64>() to close to a concrete machine specialization");
+        panic!("expected compare::<{argument}>() to close to a concrete machine specialization");
     };
     assert_eq!(
         prepared.specialization_type_args(compare_spec),
-        &[TypeId::U64.raw()]
+        &[expected.raw()]
     );
 
     let same_call_local = prepared
@@ -1178,11 +1220,13 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
     let Some(PreparedCallTarget::Machine { spec_id: same_spec }) =
         prepared.closed_call_target(compare_spec, same_call_local)
     else {
-        panic!("expected same::<T>() inside compare::<u64>() to close to same::<u64>");
+        panic!(
+            "expected same::<T>() inside compare::<{argument}>() to close to same::<{argument}>"
+        );
     };
     assert_eq!(
         prepared.specialization_type_args(same_spec),
-        &[TypeId::U64.raw()]
+        &[expected.raw()]
     );
 }
 
