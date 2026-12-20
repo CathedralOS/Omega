@@ -63,6 +63,8 @@ data OmegaRequestOwner {
     member: OmegaRelativeSpan;
     has_build_edges: i32;
     role_offset: i32;
+    snapshot_end: i32;
+    installed: i32;
     first_edge: i32;
     edge_end: i32;
     incoming: i32;

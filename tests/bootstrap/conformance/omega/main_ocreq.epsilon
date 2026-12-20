@@ -11,7 +11,7 @@
 // Admitted slice of the route: product `alpha_bootstrap_tape`, target
 // profile `alpha_bootstrap`, empty admissions (the contract assigns no
 // kinds), default-build applications with Product dependencies and named
-// owners with ground local Builds and workspace Product paths. An authored
+// owners with ground local Builds, workspace paths and installed Product suppliers. An authored
 // application selects the Alpha entry by executing its Build. The default
 // path retains its main convention. The subject commitment is shape-checked;
 // BLAKE3 verification belongs to the separate commitment phase.
@@ -31,7 +31,7 @@ data Main {
 }
 
 machine Main::main(@mutable self) {
-    self.run(self.console.remaining_input, "");
+    self.run(self.console.remaining_input, "", "");
 }
 
 // This view retains request-relative offsets without copying the input.
@@ -39,7 +39,7 @@ machine Main::main(@mutable self) {
 // Only a compiler deployment can supply an immutable core image. Its exact
 // copy follows the request in the source arena so both use ordinary spans.
 // The bare entry has no image and checks the entire input as a single frame.
-machine Main::run(@mutable self, request: @[u8], core: @[u8]) {
+machine Main::run(@mutable self, request: @[u8], core: @[u8], catalog: @[u8]) {
     let limit: i32 = omega_compiler_resource_limit(26);
     let end: i32 = request.len - core.len;
     transition end >= 0 {
@@ -107,6 +107,42 @@ machine Main::run(@mutable self, request: @[u8], core: @[u8]) {
         let name_start: i32 = self.structure.package_name_start(pkg);
         let name_end: i32 = self.structure.package_name_end(request, pkg);
         self.compiler.set_ocreq_package(pkg, name_start, name_end);
+        // The shape pass bounded each named owner's lineage field. Family 5
+        // identifies a bundled supplier, never proof of its installation.
+        transition (core.len > 0) && (name_end > name_start) && (request[name_end + 4] == 5) {
+            true -> installed_row(pkg, 0)
+            _ -> snapshot(pkg)
+        }
+    }
+
+    // The deployment carries length-prefixed owner rows independent of the
+    // request. Compare the complete row, from owner kind through the last
+    // snapshot entry, before assigning any role or evaluating any Build.
+    machine installed_row(pkg: i32, cursor: i32) {
+        transition cursor < catalog.len {
+            true -> compare_row(pkg, cursor + 4, omega_request_u32(catalog, cursor))
+            _ -> build_incomplete()
+        }
+    }
+    machine compare_row(pkg: i32, start: i32, length: i32) {
+        transition self.compiler.span_equals(request, self.structure.owners[pkg].build_offset - 4,
+            self.structure.owners[pkg].snapshot_end, catalog[start..start + length]) {
+            1 -> installed_package(pkg, self.compiler.parser.sources.packages[pkg].name)
+            _ -> installed_row(pkg, start + length)
+        }
+    }
+    machine installed_package(pkg: i32, name: OmegaRelativeSpan) {
+        self.structure.owners[pkg].installed = 1;
+        transition self.compiler.span_equals(request, name.start, name.end, "system") {
+            1 -> installed_system(pkg)
+            _ -> snapshot(pkg)
+        }
+    }
+    machine installed_system(pkg: i32) {
+        self.compiler.parser.sources.packages[pkg].role = 2;
+        transition true { true -> snapshot(pkg) }
+    }
+    machine snapshot(pkg: i32) {
         let ok: i32 = self.compiler.load_ocreq_snapshot(
             request,
             pkg,

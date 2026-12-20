@@ -24,8 +24,10 @@ reach dependencies through Product edges. D keeps local Builds outside
 Product file ordinals and evaluates suppliers before their requesters.
 Each executed Package declaration must match its owner. A ground Build
 can register a Product dependency by canonical relative path within one
-workspace. Each edge requires the supplier's default alias, matching
-lineage and member paths, and exactly one registration. Service grants
+workspace when both member paths match their workspace lineage. With
+an installed catalog, a Build can also register a bundled Product supplier
+by name. A path cannot select that supplier. Each edge requires the
+supplier's default alias and exactly one registration. Service grants
 apply to their own Product edges. D checks the service declaration identity
 and each edge crossed by a reachable call, including intermediary calls.
 Local Builds with Build-purpose edges or provider selections still return
@@ -206,7 +208,7 @@ never part of its source manifest.
 | Entry | Bytes | SHA-256 |
 | --- | ---: | --- |
 | `main.epsilon` | 1,769 | `bace9f5a9c53b50e06a263717aaf52001f1da909c0ed4240faeea4a7f5480f0f` |
-| `main_ocreq.epsilon` | 16,132 | `610de99379b38df7b97f3580d1814d00e0637518b731f75ed700caeba75a7a34` |
+| `main_ocreq.epsilon` | 17,851 | `f8d60eaf1434eb428b1e398e46ab08cd907d7380a8c6ae6f4c862d6c6e107509` |
 | `controls.epsilon` | 3,561 | `34b3d127ce2ac66d579e24f0bdc54c1de87e7353b4103bbdf446e0b4bbd807c8` |
 | `controls_b.epsilon` | 3,415 | `a203b581fa3ef00b269a260ba70f5a106451343646c11b2506a2becd986861e0` |
 | `controls_c.epsilon` | 2,856 | `4fa109fa4980fd28815ef66d112a2199f63b23a5c401f9c51e220389f84911a6` |
@@ -309,6 +311,16 @@ applicable default revision before running any Build. Only this private
 image supplies the implicit core role. The public frame still ends at
 the invocation, and the bare entry rejects trailing bytes. The manifest
 binds the image and the resulting customer by size and SHA-256.
+
+The gate also projects each entry in the installed `packages.tsv` into
+a complete package row. It embeds those length-prefixed rows in the
+compiler entry. Before running any Build, D matches each bundled owner
+against a whole row, including the library identity, catalog directory,
+resolution fields, file flags and snapshot bytes. Only the matching
+`system` owner receives the system role. Other suppliers such as
+`hardware` remain ordinary packages. The catalog adds no bytes to the
+request or the core appendix. Build-purpose edges still stop before
+registration replay.
 
 Up to 128 MiB in total, the gate uses the Gamma interpreter. Larger inputs
 up to 192 MiB use the Linux x86-64 deployment profile. The gate first

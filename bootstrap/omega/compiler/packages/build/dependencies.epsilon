@@ -447,6 +447,8 @@ machine OmegaScalarCompiler::form_build_service(@mutable self, source: @[u8], st
 data GroundSupplier {
     case Unavailable;
     case Located(package: i32, bundled: i32, parents: i32, suffix: OmegaRelativeSpan);
+    // An installed request owner has no relative workspace path.
+    case Installed(package: i32);
 }
 
 machine OmegaScalarCompiler::root_component_end(@mutable self, roots: @[u8], start: i32, end: i32) -> i32 {
@@ -501,7 +503,14 @@ machine OmegaScalarCompiler::matches_build_source(@mutable self, source: @[u8], 
     supplier: GroundSupplier, selection: GroundSource) -> i32 {
     transition supplier {
         GroundSupplier::Located{package, bundled, parents, suffix} -> check(package, bundled, parents, suffix)
+        GroundSupplier::Installed{package} -> installed(package)
         GroundSupplier::Unavailable -> 0
+    }
+    machine installed(package: i32) {
+        transition selection {
+            GroundSource::Bundled{name} -> self.parser.sources.equal_name(source, name, self.parser.sources.packages[package].name)
+            GroundSource::Path{location} -> 0
+        }
     }
     machine check(package: i32, bundled: i32, parents: i32, suffix: OmegaRelativeSpan) {
         transition selection {

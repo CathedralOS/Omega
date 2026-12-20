@@ -1683,9 +1683,15 @@ machine OmegaScalarCompiler::replay_request_edge(@mutable self, request: @[u8], 
     let row: OmegaSourceDependency = self.parser.sources.dependencies[edge];
     // Ground from_source registrations use the supplied package's default alias.
     transition self.parser.sources.equal_name(request, row.alias, self.parser.sources.packages[row.target].name) {
-        1 -> workspace(row.target, self.request_workspace(request, row.requester, owner),
-            self.request_workspace(request, row.target, supplier))
+        1 -> resolve(row.requester, row.target)
         _ -> 0
+    }
+    machine resolve(requester: i32, target: i32) {
+        transition supplier.installed {
+            1 -> self.replay_build_edge(request, request, edge, GroundSupplier::Installed(target))
+            _ -> workspace(target, self.request_workspace(request, requester, owner),
+                self.request_workspace(request, target, supplier))
+        }
     }
     machine workspace(target: i32, left: i32, right: i32) {
         transition (left >= 0) && (right >= 0) && (self.span_equals(request, left, left + 32, request[right..right + 32]) == 1) {

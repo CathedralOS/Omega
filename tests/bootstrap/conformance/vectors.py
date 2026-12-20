@@ -628,6 +628,17 @@ def ocreq_snapshot(snaps):
     return b"".join(snap_bytes)
 
 
+def ocreq_package_row(pkg):
+    """Encode one complete owner row, including the exact snapshot."""
+    owner = pkg.get("owner", 1)
+    row = _owner(owner, pkg.get("build", 2), pkg.get("core", b"C" * 32), pkg.get("default", b"D" * 32))
+    if owner == 1:
+        row += (_field(pkg["name"]) + _field(pkg["lineage_payload"])
+                + _field(pkg.get("revision", b"")) + _field(pkg.get("tree", b""))
+                + _field(pkg.get("content", b"")) + _field(pkg.get("member", b"")))
+    return row + _word(pkg.get("role", 2)) + ocreq_snapshot(pkg.get("snapshots", ()))
+
+
 def ocreq_multi_package_request(
     packages,
     edges=(),
@@ -648,41 +659,19 @@ def ocreq_multi_package_request(
     Returns `(request_bytes, row_offsets)` where `row_offsets[i]` is the
     request-space byte offset of package row `i`.
     """
-    def u32(value):
-        return struct.pack("<I", value)
-
-    def field(payload):
-        return u32(len(payload)) + payload
-
-    subject_parts = [u32(len(packages))]
+    subject_parts = [_word(len(packages))]
     row_offsets = []
     offset = 16 + 4
     for pkg in packages:
         row_offsets.append(offset)
-        snaps = pkg.get("snapshots", ())
-        row = (
-            _owner(pkg.get("owner", 1), pkg.get("build", 2),
-                   pkg.get("core", b"C" * 32), pkg.get("default", b"D" * 32))
-            + (
-                field(pkg["name"])
-                + field(pkg["lineage_payload"])
-                + field(pkg.get("revision", b""))
-                + field(pkg.get("tree", b""))
-                + field(pkg.get("content", b""))
-                + field(pkg.get("member", b""))
-                if pkg.get("owner", 1) == 1
-                else b""
-            )
-            + u32(pkg.get("role", 2))
-            + ocreq_snapshot(snaps)
-        )
+        row = ocreq_package_row(pkg)
         subject_parts.append(row)
         offset += len(row)
 
-    subject_parts.append(u32(len(edges)))
+    subject_parts.append(_word(len(edges)))
     for requester, scope, alias, target in edges:
-        subject_parts.append(u32(requester) + u32(scope) + field(alias) + u32(target))
-    subject_parts.append(u32(root_package) + u32(root_role))
+        subject_parts.append(_word(requester) + _word(scope) + _field(alias) + _word(target))
+    subject_parts.append(_word(root_package) + _word(root_role))
     subject = b"".join(subject_parts)
     if product == 4 and target_profile == b"alpha_bootstrap" and commitment_override is None:
         return _ocreq(subject), row_offsets
@@ -691,8 +680,8 @@ def ocreq_multi_package_request(
         if commitment_override is not None
         else blake3_digest(b"omega.ocreq.subject.blake3.v1\x00" + subject)
     )
-    invocation = u32(product) + field(target_profile) + u32(0) + commitment
-    request = b"OCREQ\x01\x00\x00" + u32(len(subject)) + u32(len(invocation)) + subject + invocation
+    invocation = _word(product) + _field(target_profile) + _word(0) + commitment
+    request = b"OCREQ\x01\x00\x00" + _word(len(subject)) + _word(len(invocation)) + subject + invocation
     return request, row_offsets
 
 
