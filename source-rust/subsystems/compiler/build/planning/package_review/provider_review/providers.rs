@@ -404,12 +404,49 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             });
             continue;
         }
+        let selection_matches_schema =
+            |selection: &source_compiler::compile_product::SideTableProviderSelection| {
+                if selection.subject.path == schema_name
+                    || short_name(&selection.subject.path) == short_name(schema_name)
+                {
+                    return true;
+                }
+                if !schema_name.starts_with("trait-application(") {
+                    return false;
+                }
+                let mut matches = ast.root_item_handles().iter().copied().filter(|&handle| {
+                    syntax.resolved.item_symbol(&syntax.dense_index, handle)
+                        == Some(selection.subject.symbol)
+                });
+                let (Some(handle), None) = (matches.next(), matches.next()) else {
+                    return false;
+                };
+                let Item::Trait(trait_def) = ast.root_item(handle) else {
+                    return false;
+                };
+                let Some(trait_file) = files
+                    .file_at(trait_def.name.source_span())
+                    .filter(|file| files.source_is_selected(file.source_id))
+                else {
+                    return false;
+                };
+                let Ok(logical) = trait_file.logical_filename() else {
+                    return false;
+                };
+                let trait_path = format!("{}::{}", logical, trait_def.name.as_str(ast));
+                let Ok(decl) =
+                    nominal_identity_from_parts(trait_file, &trait_path, exact_toolchain_sources)
+                else {
+                    return false;
+                };
+                super::native_bindings::canonical_unapplied_trait_key(&decl)
+                    .is_ok_and(|key| key == schema_name)
+            };
         let matches_plan =
             |selection: &&source_compiler::compile_product::SideTableProviderSelection| {
                 (selection.provider.path == plan.provider_type
                     || short_name(&selection.provider.path) == short_name(&plan.provider_type))
-                    && (selection.subject.path == schema_name
-                        || short_name(&selection.subject.path) == short_name(schema_name))
+                    && selection_matches_schema(selection)
             };
         let mut explicit_matches = explicit_selections.iter().copied().filter(matches_plan);
         let selection = match (explicit_matches.next(), explicit_matches.next()) {

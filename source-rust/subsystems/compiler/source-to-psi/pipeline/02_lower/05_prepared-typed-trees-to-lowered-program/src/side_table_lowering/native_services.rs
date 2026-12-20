@@ -1149,6 +1149,7 @@ pub fn attach_native_services(
     if surfaces.is_empty() {
         return Ok(elaboration);
     }
+    let static_conformances = &mut elaboration.static_conformances;
     let module = &mut elaboration.module;
     let mut identities = std::mem::take(&mut module.identities).into_builder();
     use semantic_vocabulary::{
@@ -1164,6 +1165,10 @@ pub fn attach_native_services(
     let mut updated_services = false;
     let mut updated_schemas = false;
     let mut updated_calling = false;
+    let mut qualified_provider_schemas: Vec<(
+        terminal_psi::TerminalIdentityIndex,
+        terminal_psi::TerminalIdentityIndex,
+    )> = Vec::new();
 
     let mut policy_signatures = PolicySignatureBuckets::new(surfaces.len());
     for binding in lowered {
@@ -1248,8 +1253,55 @@ pub fn attach_native_services(
                 let previous_name = identities
                     .text(previous)
                     .ok_or("missing service identity")?;
+                let mut renamed_schemas = Vec::new();
                 for schema in &mut module.interfaces.service_schemas {
                     qualify_service_references(&mut schema.surface, previous_name, owner_name)?;
+                    if schema.application == previous
+                        && schema.surface.root_application_identity() == Some(owner_name)
+                    {
+                        schema.application = service_identity;
+                        updated_schemas = true;
+                        renamed_schemas.push(schema.declaration);
+                        let key = (schema.declaration, service_identity);
+                        if !qualified_provider_schemas.contains(&key) {
+                            qualified_provider_schemas.push(key);
+                        }
+                    }
+                }
+                if !renamed_schemas.is_empty() {
+                    for selection in &mut module.interfaces.provider_selections {
+                        if selection.schema_application == previous
+                            && renamed_schemas.contains(&selection.schema_declaration)
+                        {
+                            selection.schema_application = service_identity;
+                        }
+                    }
+                    for export in &mut module.interfaces.provider_exports {
+                        if export.schema_application == previous
+                            && renamed_schemas.contains(&export.schema_declaration)
+                        {
+                            export.schema_application = service_identity;
+                        }
+                    }
+                    for contract in &mut module.interfaces.program_entry_contracts {
+                        if contract.schema_application == previous
+                            && renamed_schemas.contains(&contract.schema_declaration)
+                        {
+                            contract.schema_application = service_identity;
+                        }
+                    }
+                    for question in static_conformances.iter_mut() {
+                        if question.application == previous_name
+                            && question.provider.as_ref().is_some_and(|provider| {
+                                module.boundary_machine(provider.boundary).is_some_and(|b| {
+                                    b.owning_service == Some(service_id)
+                                        || renamed_schemas.contains(&b.owner.identity())
+                                })
+                            })
+                        {
+                            owner_name.clone_into(&mut question.application);
+                        }
+                    }
                 }
             }
         } else {
@@ -1439,7 +1491,21 @@ pub fn attach_native_services(
         if let Some(existing) = module.interfaces.service_schemas.iter().find(|schema| {
             schema.declaration == owner_declaration && schema.application == service_identity
         }) {
-            if !Arc::ptr_eq(&existing.surface, surface) {
+            let qualified_same_trait = qualified_provider_schemas
+                .contains(&(owner_declaration, service_identity))
+                && existing.surface.methods.len() == surface.methods.len()
+                && existing.surface.methods.iter().all(|left| {
+                    let left_name = existing.surface.identity_text(left.requirement_identity);
+                    let left_short = left_name.rsplit("::").next().unwrap_or(left_name);
+                    surface.methods.iter().any(|right| {
+                        let right_name = surface.identity_text(right.requirement_identity);
+                        let right_short = right_name.rsplit("::").next().unwrap_or(right_name);
+                        left_short == right_short
+                            && left.parameter_count == right.parameter_count
+                            && left.has_result == right.has_result
+                    })
+                });
+            if !Arc::ptr_eq(&existing.surface, surface) && !qualified_same_trait {
                 return Err("competing native service declarations");
             }
         } else {
@@ -2069,21 +2135,65 @@ fn qualify_service_references(
     qualified: &str,
 ) -> Result<(), &'static str> {
     use semantic_vocabulary::SynchronousInvocation::Service;
-    let references = |method: &ServiceMethod| {
-        method.service_reach.iter().any(|name| name == previous)
+    let references_method = |method: &ServiceMethod| {
+        method.requirement_owner == previous
+            || method.service_reach.iter().any(|name| name == previous)
             || method
                 .synchronous_invocations
                 .iter()
                 .any(|entry| matches!(entry, Service(name) if name == previous))
     };
-    if !surface.methods.iter().any(references) {
+    let references_owner = surface.identity_text(surface.trait_name) == previous;
+    let references_receiver = surface.receiver_applications.iter().any(|application| {
+        surface.identity_text(application.application) == previous
+            || surface.identity_text(application.trait_name) == previous
+    });
+    if !references_owner && !references_receiver && !surface.methods.iter().any(references_method) {
         return Ok(());
     }
-    for method in Arc::make_mut(surface)
+    let surface = Arc::make_mut(surface);
+    if references_owner || references_receiver {
+        let qualified_id = surface.identities.intern(qualified);
+        if references_owner {
+            surface.trait_name = qualified_id;
+        }
+        for application in &mut surface.receiver_applications {
+            if surface.identities.text(application.application) == previous {
+                application.application = qualified_id;
+            }
+            if surface.identities.text(application.trait_name) == previous {
+                application.trait_name = qualified_id;
+            }
+        }
+        if surface
+            .receiver_applications
+            .iter()
+            .enumerate()
+            .any(|(idx, left)| {
+                surface.receiver_applications[idx + 1..]
+                    .iter()
+                    .any(|right| {
+                        left.trait_package_identity == right.trait_package_identity
+                            && left.trait_name == right.trait_name
+                            && left.application == right.application
+                            && left.argument_identities == right.argument_identities
+                            && left.lifetime_argument_identities
+                                == right.lifetime_argument_identities
+                            && left.requirement_identities == right.requirement_identities
+                    })
+            })
+        {
+            return Err("native service qualification collides with an existing receiver");
+        }
+    }
+    for method in surface
         .methods
         .iter_mut()
-        .filter(|method| references(method))
+        .filter(|method| references_method(method))
     {
+        if method.requirement_owner == previous {
+            qualified.clone_into(&mut method.requirement_owner);
+        }
         for name in &mut method.service_reach {
             if name == previous {
                 qualified.clone_into(name);
@@ -2155,22 +2265,44 @@ mod tests {
         use super::{Arc, ServiceMethod, ServiceSurface, qualify_service_references};
         use semantic_vocabulary::SynchronousInvocation::{Parameter, Service};
 
-        let mut surface = Arc::new(ServiceSurface {
-            methods: vec![ServiceMethod {
-                service_reach: vec!["Bytes".into(), "Other::Bytes".into()],
-                synchronous_invocations: vec![Parameter(0), Service("Bytes".into())],
-                ..Default::default()
-            }],
+        let mut base = ServiceSurface::default();
+        let bytes = base.identities.intern("Bytes");
+        base.trait_name = bytes;
+        base.receiver_applications
+            .push(super::ServiceReceiverApplication {
+                application: bytes,
+                trait_name: bytes,
+                trait_package_identity: None,
+                argument_identities: Vec::new(),
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: Vec::new(),
+            });
+        base.methods.push(ServiceMethod {
+            requirement_owner: "Bytes".into(),
+            service_reach: vec!["Bytes".into(), "Other::Bytes".into()],
+            synchronous_invocations: vec![Parameter(0), Service("Bytes".into())],
             ..Default::default()
         });
+        let mut surface = Arc::new(base);
         let original = Arc::clone(&surface);
         qualify_service_references(&mut surface, "Bytes", "package::Bytes").unwrap();
+        assert_eq!(surface.identity_text(surface.trait_name), "package::Bytes");
+        assert_eq!(
+            surface.identity_text(surface.receiver_applications[0].trait_name),
+            "package::Bytes"
+        );
+        assert_eq!(
+            surface.identity_text(surface.receiver_applications[0].application),
+            "package::Bytes"
+        );
         let method = &surface.methods[0];
+        assert_eq!(method.requirement_owner, "package::Bytes");
         assert_eq!(method.service_reach, ["Other::Bytes", "package::Bytes"]);
         assert_eq!(
             method.synchronous_invocations,
             [Parameter(0), Service("package::Bytes".into())]
         );
+        assert_eq!(original.identity_text(original.trait_name), "Bytes");
         assert_eq!(original.methods[0].service_reach[0], "Bytes");
         assert!(
             qualify_service_references(&mut surface, "package::Bytes", "Other::Bytes").is_err()
