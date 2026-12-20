@@ -211,7 +211,8 @@ impl<'a> Prover<'a> {
                 .ok()
                 .or_else(|| self.strict_sum_order(&unfolded, &lifted))
                 .or_else(|| self.bounded_addend_order(&lifted))
-                .or_else(|| self.strict_difference_descent(&lifted))?
+                .or_else(|| self.strict_difference_descent(&lifted))
+                .or_else(|| self.difference_pair_order(&lifted))?
         };
         let proof = node(
             unfolded,
@@ -487,6 +488,237 @@ impl<'a> Prover<'a> {
             | Proposition::Universal { .. }
             | Proposition::PortWritten { .. }
             | Proposition::ModelSpecificWritten { .. } => None,
+        }
+    }
+
+    /// Proves `a - b < c - d` (or `<=`) by monotonicity in the minuend and
+    /// antitonicity in the subtrahend, using only existing kernel rules
+    /// (`IntegerOrderDiscreteness`, `IntegerMathOrderTranslation`, and closed
+    /// ring identities).
+    pub(in crate::proofs::prove) fn difference_pair_order(
+        &mut self,
+        goal: &Proposition,
+    ) -> Option<ProofNode> {
+        let (strict, left_term, right_term) = match goal {
+            Proposition::IntegerMathLessThan(left_term, right_term) => {
+                (true, left_term, right_term)
+            }
+            Proposition::IntegerMathLessOrEqual(left_term, right_term) => {
+                (false, left_term, right_term)
+            }
+            Proposition::Truth
+            | Proposition::Falsehood
+            | Proposition::Atom(_)
+            | Proposition::CpuSupports(_)
+            | Proposition::Equal(..)
+            | Proposition::LessThan(..)
+            | Proposition::LessOrEqual(..)
+            | Proposition::IntegerMathEqual(..)
+            | Proposition::IeeeFloatComparison { .. }
+            | Proposition::ScalarIeeeFloatComparison { .. }
+            | Proposition::StructuralCaseMembership { .. }
+            | Proposition::Conjunction(_)
+            | Proposition::Disjunction(_)
+            | Proposition::Implication { .. }
+            | Proposition::ContentConservation(_)
+            | Proposition::FloatIntegerConversion(_)
+            | Proposition::IeeeFloatIntegerExact { .. }
+            | Proposition::IntegerIeeeFloatExact { .. }
+            | Proposition::DeclarationIdentity(_)
+            | Proposition::IsMere(_)
+            | Proposition::Squash(_)
+            | Proposition::Boxed(_)
+            | Proposition::Universal { .. }
+            | Proposition::PortWritten { .. }
+            | Proposition::ModelSpecificWritten { .. } => return None,
+        };
+        let (
+            IntegerMathTerm::Subtract(left_minuend, left_subtrahend),
+            IntegerMathTerm::Subtract(right_minuend, right_subtrahend),
+        ) = (left_term, right_term)
+        else {
+            return None;
+        };
+        let same_minuend = left_minuend == right_minuend;
+        let same_subtrahend = left_subtrahend == right_subtrahend;
+        if same_minuend && same_subtrahend {
+            return None;
+        }
+        if same_minuend {
+            return self.subtract_same_minuend_order(
+                left_term,
+                right_term,
+                left_minuend,
+                left_subtrahend,
+                right_subtrahend,
+                strict,
+            );
+        }
+        if same_subtrahend {
+            return self.subtract_same_subtrahend_order(
+                left_term,
+                right_term,
+                left_minuend,
+                right_minuend,
+                left_subtrahend,
+                strict,
+            );
+        }
+        let bridge = IntegerMathTerm::Subtract(right_minuend.clone(), left_subtrahend.clone());
+        if strict {
+            if let Some(first) = self.subtract_same_subtrahend_order(
+                left_term,
+                &bridge,
+                left_minuend,
+                right_minuend,
+                left_subtrahend,
+                true,
+            ) && let Some(second) = self.subtract_same_minuend_order(
+                &bridge,
+                right_term,
+                right_minuend,
+                left_subtrahend,
+                right_subtrahend,
+                false,
+            ) {
+                return chain_math(first, second);
+            }
+            let first = self.subtract_same_subtrahend_order(
+                left_term,
+                &bridge,
+                left_minuend,
+                right_minuend,
+                left_subtrahend,
+                false,
+            )?;
+            let second = self.subtract_same_minuend_order(
+                &bridge,
+                right_term,
+                right_minuend,
+                left_subtrahend,
+                right_subtrahend,
+                true,
+            )?;
+            chain_math(first, second)
+        } else {
+            let first = self.subtract_same_subtrahend_order(
+                left_term,
+                &bridge,
+                left_minuend,
+                right_minuend,
+                left_subtrahend,
+                false,
+            )?;
+            let second = self.subtract_same_minuend_order(
+                &bridge,
+                right_term,
+                right_minuend,
+                left_subtrahend,
+                right_subtrahend,
+                false,
+            )?;
+            chain_math(first, second)
+        }
+    }
+
+    fn subtract_same_minuend_order(
+        &mut self,
+        left_term: &IntegerMathTerm,
+        right_term: &IntegerMathTerm,
+        minuend: &IntegerMathTerm,
+        left_subtrahend: &IntegerMathTerm,
+        right_subtrahend: &IntegerMathTerm,
+        strict: bool,
+    ) -> Option<ProofNode> {
+        let shift = IntegerMathTerm::Subtract(
+            Box::new(IntegerMathTerm::Subtract(
+                Box::new(minuend.clone()),
+                Box::new(left_subtrahend.clone()),
+            )),
+            Box::new(right_subtrahend.clone()),
+        );
+        if strict {
+            let subtrahend_order = self
+                .prove_direct_subgoal(&Proposition::IntegerMathLessThan(
+                    right_subtrahend.clone(),
+                    left_subtrahend.clone(),
+                ))
+                .ok()?;
+            let successor = IntegerMathTerm::Add(
+                Box::new(right_subtrahend.clone()),
+                Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+            );
+            let discrete = node(
+                Proposition::IntegerMathLessOrEqual(successor, left_subtrahend.clone()),
+                ProofRule::IntegerOrderDiscreteness {
+                    relation: Arc::new(subtrahend_order),
+                },
+            );
+            let translated = translate(discrete, shift)?;
+            let (translated_low, translated_high) = ends(&translated)?;
+            let into = self.closed_math_lt(left_term, translated_low)?;
+            let out = self.closed_math_le(translated_high, right_term)?;
+            chain_math(chain_math(into, translated)?, out)
+        } else {
+            let subtrahend_order = self
+                .prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                    right_subtrahend.clone(),
+                    left_subtrahend.clone(),
+                ))
+                .ok()?;
+            let translated = translate(subtrahend_order, shift)?;
+            let (translated_low, translated_high) = ends(&translated)?;
+            let into = self.closed_math_le(left_term, translated_low)?;
+            let out = self.closed_math_le(translated_high, right_term)?;
+            chain_math(chain_math(into, translated)?, out)
+        }
+    }
+
+    fn subtract_same_subtrahend_order(
+        &mut self,
+        left_term: &IntegerMathTerm,
+        right_term: &IntegerMathTerm,
+        left_minuend: &IntegerMathTerm,
+        right_minuend: &IntegerMathTerm,
+        subtrahend: &IntegerMathTerm,
+        strict: bool,
+    ) -> Option<ProofNode> {
+        let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
+        let shift = IntegerMathTerm::Subtract(Box::new(zero), Box::new(subtrahend.clone()));
+        if strict {
+            let minuend_order = self
+                .prove_direct_subgoal(&Proposition::IntegerMathLessThan(
+                    left_minuend.clone(),
+                    right_minuend.clone(),
+                ))
+                .ok()?;
+            let successor = IntegerMathTerm::Add(
+                Box::new(left_minuend.clone()),
+                Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
+            );
+            let discrete = node(
+                Proposition::IntegerMathLessOrEqual(successor, right_minuend.clone()),
+                ProofRule::IntegerOrderDiscreteness {
+                    relation: Arc::new(minuend_order),
+                },
+            );
+            let translated = translate(discrete, shift)?;
+            let (translated_low, translated_high) = ends(&translated)?;
+            let into = self.closed_math_lt(left_term, translated_low)?;
+            let out = self.closed_math_le(translated_high, right_term)?;
+            chain_math(chain_math(into, translated)?, out)
+        } else {
+            let minuend_order = self
+                .prove_direct_subgoal(&Proposition::IntegerMathLessOrEqual(
+                    left_minuend.clone(),
+                    right_minuend.clone(),
+                ))
+                .ok()?;
+            let translated = translate(minuend_order, shift)?;
+            let (translated_low, translated_high) = ends(&translated)?;
+            let into = self.closed_math_le(left_term, translated_low)?;
+            let out = self.closed_math_le(translated_high, right_term)?;
+            chain_math(chain_math(into, translated)?, out)
         }
     }
 

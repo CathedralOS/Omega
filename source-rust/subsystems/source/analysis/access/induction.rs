@@ -3,6 +3,106 @@ use super::super::timings::bytes;
 use semantic_vocabulary::{BlockId, IntegerValue, ValueId};
 use terminal_psi::{OperationKind, TerminalMachine};
 
+/// Maximum `max_id - min_id` span (inclusive of `0..4096`) represented as a
+/// dense O(1) bitset before falling back to sorted binary search.
+const DENSE_BITSET_SPAN: u64 = 4096;
+
+enum DenseIdSet {
+    Empty,
+    Single(u64),
+    Bitset {
+        base: u64,
+        span: u64,
+        words: Vec<u64>,
+    },
+    Sorted(Vec<u64>),
+}
+
+impl DenseIdSet {
+    fn from_unsorted(mut ids: Vec<u64>) -> (Self, usize) {
+        match ids.as_slice() {
+            [] => (Self::Empty, 0),
+            [only] => (Self::Single(*only), 0),
+            _ => {
+                let mut minimum = u64::MAX;
+                let mut maximum = 0u64;
+                for &value in &ids {
+                    minimum = minimum.min(value);
+                    maximum = maximum.max(value);
+                }
+                let span = maximum - minimum;
+                if span < DENSE_BITSET_SPAN {
+                    let word_count = (span as usize) / 64 + 1;
+                    let mut words = vec![0u64; word_count];
+                    for value in ids {
+                        let offset = (value - minimum) as usize;
+                        words[offset / 64] |= 1u64 << (offset % 64);
+                    }
+                    let scratch_bytes = bytes(&words);
+                    (
+                        Self::Bitset {
+                            base: minimum,
+                            span,
+                            words,
+                        },
+                        scratch_bytes,
+                    )
+                } else {
+                    ids.sort_unstable();
+                    let scratch_bytes = bytes(&ids);
+                    (Self::Sorted(ids), scratch_bytes)
+                }
+            }
+        }
+    }
+
+    fn from_sorted_blocks(cycle: &[BlockId]) -> (Self, usize) {
+        match cycle {
+            [] => (Self::Empty, 0),
+            [only] => (Self::Single(only.get()), 0),
+            [first, .., last] => {
+                let minimum = first.get();
+                let maximum = last.get();
+                let span = maximum.saturating_sub(minimum);
+                if minimum <= maximum && span < DENSE_BITSET_SPAN {
+                    let word_count = (span as usize) / 64 + 1;
+                    let mut words = vec![0u64; word_count];
+                    for block in cycle {
+                        let offset = (block.get() - minimum) as usize;
+                        words[offset / 64] |= 1u64 << (offset % 64);
+                    }
+                    let scratch_bytes = bytes(&words);
+                    (
+                        Self::Bitset {
+                            base: minimum,
+                            span,
+                            words,
+                        },
+                        scratch_bytes,
+                    )
+                } else {
+                    (Self::Sorted(Vec::new()), 0)
+                }
+            }
+        }
+    }
+
+    fn contains(&self, value: u64) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Single(only) => value == *only,
+            Self::Bitset { base, span, words } => {
+                value >= *base && {
+                    let offset = value - *base;
+                    offset <= *span
+                        && (words[(offset / 64) as usize] & (1u64 << (offset % 64))) != 0
+                }
+            }
+            Self::Sorted(sorted) => sorted.binary_search(&value).is_ok(),
+        }
+    }
+}
+
 struct Transfer {
     result: ValueId,
     source: ValueId,
@@ -14,7 +114,7 @@ pub(super) struct Transfers(Vec<Transfer>);
 impl Transfers {
     pub(super) fn collect(machine: &TerminalMachine, cycle: &[BlockId], peak: &mut usize) -> Self {
         let blocks = cycle.iter().filter_map(|block| machine.block(block));
-        let mut units: Vec<_> = blocks
+        let unit_ids: Vec<u64> = blocks
             .clone()
             .flat_map(|block| &block.operations)
             .filter(|operation| {
@@ -25,15 +125,21 @@ impl Transfers {
                     }
                 )
             })
-            .filter_map(|operation| Some(operation.result.as_scalar()?.id))
+            .filter_map(|operation| Some(operation.result.as_scalar()?.id.get()))
             .collect();
-        units.sort_unstable();
+        if unit_ids.is_empty() {
+            *peak = 0;
+            return Self(Vec::new());
+        }
+        let (unit_set, unit_bytes) = DenseIdSet::from_unsorted(unit_ids);
+        let (cycle_set, cycle_bytes) = DenseIdSet::from_sorted_blocks(cycle);
+        let use_dense_cycle = !matches!(cycle_set, DenseIdSet::Sorted(_));
         let mut edges = Vec::new();
         for block in blocks {
             for operation in &block.operations {
                 if let OperationKind::ExactIntegerAdd { left, right, .. }
                 | OperationKind::ExactIntegerSubtract { left, right, .. } = operation.kind
-                    && units.binary_search(&right).is_ok()
+                    && unit_set.contains(right.get())
                     && let Some(result) = operation.result.as_scalar()
                 {
                     edges.push(Transfer {
@@ -44,8 +150,13 @@ impl Transfers {
                 }
             }
             for target in block.terminator.successor_target_iter() {
-                // `cycle` is sorted by BlockId (:CycleKey), so binary search keeps edge filtering O(log N).
-                if cycle.binary_search(&target).is_err() {
+                let in_cycle = if use_dense_cycle {
+                    cycle_set.contains(target.get())
+                } else {
+                    // `cycle` is sorted by BlockId (:CycleKey), so binary search keeps edge filtering O(log N).
+                    cycle.binary_search(&target).is_ok()
+                };
+                if !in_cycle {
                     continue;
                 }
                 let Some(destination) = machine.block(&target) else {
@@ -63,7 +174,7 @@ impl Transfers {
             }
         }
         edges.sort_unstable_by_key(|edge| edge.result);
-        *peak = bytes(&units) + bytes(&edges);
+        *peak = unit_bytes + cycle_bytes + bytes(&edges);
         Self(edges)
     }
 

@@ -2400,7 +2400,6 @@ public machine test_induction_heapsort_reverse_ordered_64_units_and_transfers()
         @mutable edges_out[..]
     );
     require_true(collected.edge_count == 65u64);
-    require_true(units_scratch[0u64] == 1000u64 && units_scratch[63u64] == 1063u64);
     require_true(edges_out[0u64].result_value_id == 100u64 && edges_out[64u64].result_value_id == 500u64);
 
     mutable pending: [|induction|::PendingStep; 128];
