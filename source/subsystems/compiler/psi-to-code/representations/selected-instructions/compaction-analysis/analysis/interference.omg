@@ -1,9 +1,6 @@
-// Run-length compressed virtual-register interference table (`VirtualInterferences`).
+// Run-length compressed virtual-register interference table.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/src/analysis/live_ranges/interference.rs` 1:1
 // with O(log R + log K) two-level sorted lookup and zero-allocation sorted-order checks.
-
-public const INTF_MAX_EDGES: u64 = 512u64;
-public const INTF_MAX_RUNS: u64 = 128u64;
 
 public data VirtualInterference [copy] {
     lower: u32;
@@ -29,21 +26,6 @@ public machine intf_cursors_init(
 ) -> InterferenceCursors
     ensures result.run_count == 0u64 && result.edge_count == 0u64 {
     InterferenceCursors { run_count: 0u64, edge_count: 0u64 }
-}
-
-public data VirtualInterferences {
-    run_count: u64;
-    lower_ids: [u32; 128];
-    run_ends: [u64; 128];
-    edge_count: u64;
-    higher_ids: [u32; 512];
-}
-
-public machine intf_init(
-    table: @mutable VirtualInterferences
-) {
-    table.run_count = 0u64;
-    table.edge_count = 0u64;
 }
 
 public machine intf_pair_cmp(
@@ -643,100 +625,5 @@ public machine intf_sort_and_dedup_into(
             },
             _ -> {}
         }
-    }
-}
-
-// --- Legacy fixed-capacity VirtualInterferences (delegates to caller-slice machines) ---
-
-public machine intf_push(
-    table: @mutable VirtualInterferences,
-    pair: VirtualInterference
-) -> bool {
-    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
-        false -> false,
-        true -> {
-            mutable cursors: InterferenceCursors = InterferenceCursors { run_count: table.run_count, edge_count: table.edge_count };
-            let succeeded: bool = intf_push_into(
-                @mutable table.lower_ids[..],
-                @mutable table.run_ends[..],
-                @mutable table.higher_ids[..],
-                @mutable cursors,
-                pair
-            );
-            table.run_count = cursors.run_count;
-            table.edge_count = cursors.edge_count;
-            succeeded
-        }
-    }
-}
-
-public machine intf_extend_lower_run(
-    table: @mutable VirtualInterferences,
-    lower: u32,
-    highers: @[u32]
-) -> bool {
-    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
-        false -> false,
-        true -> {
-            mutable cursors: InterferenceCursors = InterferenceCursors { run_count: table.run_count, edge_count: table.edge_count };
-            let succeeded: bool = intf_extend_lower_run_into(
-                @mutable table.lower_ids[..],
-                @mutable table.run_ends[..],
-                @mutable table.higher_ids[..],
-                @mutable cursors,
-                lower,
-                highers
-            );
-            table.run_count = cursors.run_count;
-            table.edge_count = cursors.edge_count;
-            succeeded
-        }
-    }
-}
-
-public machine intf_get(
-    table: @VirtualInterferences,
-    edge_index: u64
-) -> OptionalInterference {
-    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
-        true -> intf_get_from(@table.lower_ids[..], @table.run_ends[..], @table.higher_ids[..], table.run_count, table.edge_count, edge_index),
-        _ -> OptionalInterference {
-                present: false,
-                pair: VirtualInterference { lower: 0u32, higher: 0u32 }
-            }
-    }
-}
-
-public machine intf_binary_search_sorted(
-    table: @VirtualInterferences,
-    target: VirtualInterference
-) -> BinarySearchResult {
-    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
-        true -> intf_binary_search_sorted_from(@table.lower_ids[..], @table.run_ends[..], @table.higher_ids[..], table.run_count, table.edge_count, target),
-        _ -> BinarySearchResult { found: false, index: 0u64 }
-    }
-}
-
-public machine intf_is_strictly_sorted(
-    table: @VirtualInterferences
-) -> bool {
-    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
-        true -> intf_is_strictly_sorted_from(@table.lower_ids[..], @table.run_ends[..], @table.higher_ids[..], table.run_count, table.edge_count),
-        _ -> false
-    }
-}
-
-public machine intf_sort_and_dedup(
-    table: @mutable VirtualInterferences,
-    scratch: @mutable [VirtualInterference]
-) {
-    match table.run_count <= INTF_MAX_RUNS && table.edge_count <= INTF_MAX_EDGES {
-        true -> {
-            mutable cursors: InterferenceCursors = InterferenceCursors { run_count: table.run_count, edge_count: table.edge_count };
-            intf_sort_and_dedup_into(@mutable table.lower_ids[..], @mutable table.run_ends[..], @mutable table.higher_ids[..], @mutable cursors, scratch);
-            table.run_count = cursors.run_count;
-            table.edge_count = cursors.edge_count;
-        },
-        _ -> {}
     }
 }
