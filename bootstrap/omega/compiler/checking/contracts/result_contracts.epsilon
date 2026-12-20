@@ -5223,6 +5223,29 @@ machine OmegaScalarCompiler::prove_result_predicate(
         transition sub.operator {
             OmegaBinaryOperatorKind::Subtract -> param_diff_upper_lo(kind, strict, sub.left,
                 self.resolve_exit_upper_param(source, state_index, sub.right, kind))
+            OmegaBinaryOperatorKind::Add -> param_sum_upper_left(kind, strict, sub,
+                self.resolve_exit_sum_operand(source, state_index, sub.left, kind))
+            _ -> unsupported()
+        }
+    }
+    machine param_sum_upper_left(kind: i32, strict: i32, add: OmegaBinaryExpressionSyntax, a_enc: i32) {
+        transition (omega_unsigned_width(kind) > 0) && (a_enc >= 0) {
+            true -> param_sum_upper_right(kind, strict, a_enc,
+                self.resolve_exit_sum_operand(source, state_index, add.right, kind))
+            _ -> unsupported()
+        }
+    }
+    machine param_sum_upper_right(kind: i32, strict: i32, a_enc: i32, b_enc: i32) {
+        transition (b_enc >= 0) &&
+            (omega_word_upper_fits(
+                omega_u64_add_upper(
+                    self.entry_word_upper(state_index, a_enc / 2, (a_enc & 1) * 8, -1),
+                    self.entry_word_upper(state_index, b_enc / 2, (b_enc & 1) * 8, -1)),
+                omega_unsigned_width(kind)) == 1) &&
+            (self.prove_result_param_sum_upper(source, state_index, before, result_expression,
+                a_enc / 2, a_enc & 1, b_enc / 2, b_enc & 1, strict,
+                self.value_guard.condition, self.value_guard.truth, 12) == 1) {
+            true -> 1
             _ -> unsupported()
         }
     }
@@ -17632,6 +17655,224 @@ machine OmegaScalarCompiler::projected_guard_param_expr(
             (self.same_projected_indexed_read(target, base_expr, irow, cand) == 1) &&
             (self.ne_matches_param(rhs, param, is_slice_len) == 1) {
             true -> 1
+            _ -> 0
+        }
+    }
+}
+
+// Prove `value <= a + b` (or `<` when `strict == 1`) where `a` and `b` are
+// preserved unsigned entry parameters or slice lengths whose exact sum fits in
+// the result carrier width.
+machine OmegaScalarCompiler::prove_result_param_sum_upper(
+    @mutable self, source: @[u8], state_index: i32, before: i32, value: i32,
+    a_slot: i32, a_is_slice: i32, b_slot: i32, b_is_slice: i32, strict: i32,
+    guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (depth > 0) && (value >= 0) &&
+        (self.preserve_entry_place(state_index, before, a_slot, a_is_slice * 8) == 1) &&
+        (self.preserve_entry_place(state_index, before, b_slot, b_is_slice * 8) == 1) {
+        true -> check_direct(self.immutable_value_source(value))
+        _ -> 0
+    }
+    machine check_direct(origin: i32) {
+        transition (strict == 0) &&
+            ((self.sum_eq_expr_matches(origin, a_slot, a_is_slice) == 1) ||
+             (self.sum_eq_expr_matches(origin, b_slot, b_is_slice) == 1)) {
+            true -> 1
+            _ -> check_kind(origin)
+        }
+    }
+    machine check_kind(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactAddition -> add_row(self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> word_row(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> word_row(self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[origin])
+            OmegaCheckedValueKind::CaseMatch -> case_match_expr(self.parser.expressions[origin])
+            OmegaCheckedValueKind::CaseArmBody -> case_arm_expr(self.parser.expressions[origin])
+            OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[origin])
+            _ -> 0
+        }
+    }
+    machine word_row(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add_row(row)
+            _ -> 0
+        }
+    }
+    machine add_row(row: OmegaBinaryExpressionSyntax) {
+        transition self.sum_eq_expr_matches(self.immutable_value_source(row.left), a_slot, a_is_slice) == 1 {
+            true -> self.prove_result_param_upper(source, state_index, before, row.right,
+                b_slot, b_is_slice, strict, guard, truth, depth - 1)
+            _ -> add_row_swap_a(row)
+        }
+    }
+    machine add_row_swap_a(row: OmegaBinaryExpressionSyntax) {
+        transition self.sum_eq_expr_matches(self.immutable_value_source(row.right), a_slot, a_is_slice) == 1 {
+            true -> self.prove_result_param_upper(source, state_index, before, row.left,
+                b_slot, b_is_slice, strict, guard, truth, depth - 1)
+            _ -> add_row_b(row)
+        }
+    }
+    machine add_row_b(row: OmegaBinaryExpressionSyntax) {
+        transition self.sum_eq_expr_matches(self.immutable_value_source(row.left), b_slot, b_is_slice) == 1 {
+            true -> self.prove_result_param_upper(source, state_index, before, row.right,
+                a_slot, a_is_slice, strict, guard, truth, depth - 1)
+            _ -> add_row_swap_b(row)
+        }
+    }
+    machine add_row_swap_b(row: OmegaBinaryExpressionSyntax) {
+        transition self.sum_eq_expr_matches(self.immutable_value_source(row.right), b_slot, b_is_slice) == 1 {
+            true -> self.prove_result_param_upper(source, state_index, before, row.left,
+                a_slot, a_is_slice, strict, guard, truth, depth - 1)
+            _ -> 0
+        }
+    }
+    machine match_expr(row: OmegaExpressionSyntax) {
+        transition row.payload1 >= 0 {
+            true -> match_next(row, row.payload0, -1, 0, 0)
+            _ -> 0
+        }
+    }
+    machine match_next(row: OmegaExpressionSyntax, idx: i32, last_cond: i32, last_neg: i32, arm_count: i32) {
+        transition idx >= 0 {
+            true -> match_arm(row, self.parser.match_arms[idx], arm_count)
+            _ -> match_fallback(row.payload1, last_cond, last_neg, arm_count)
+        }
+    }
+    machine match_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
+        transition self.resolve_match_arm_guard(row, choice) {
+            OmegaMatchArmGuard::Guard{mcond, mtruth, mneg} ->
+                match_arm_check(row, choice, mcond, mtruth, mcond, mneg, arm_count + 1)
+            _ -> match_arm_check(row, choice, -1, 0, -1, 0, arm_count + 1)
+        }
+    }
+    machine match_arm_check(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        ag: i32, at: i32, next_last: i32, next_neg: i32, next_count: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        self.enter_branch_outcome(state_index, ag, at, 1);
+        let ok: i32 = self.prove_result_param_sum_upper(source, state_index, before, choice.value,
+            a_slot, a_is_slice, b_slot, b_is_slice, strict, self.value_guard.condition, self.value_guard.truth, depth - 1);
+        self.restore_branch_scope(outer, first, count);
+        transition ok {
+            1 -> match_next(row, choice.next_arm, next_last, next_neg, next_count)
+            _ -> 0
+        }
+    }
+    machine match_fallback(fallback: i32, last_cond: i32, last_neg: i32, arm_count: i32) {
+        transition (arm_count == 1) && (last_cond >= 0) {
+            true -> match_fallback_guarded(fallback, last_cond, last_neg)
+            _ -> match_fallback_guarded(fallback, -1, 0)
+        }
+    }
+    machine match_fallback_guarded(fallback: i32, cond: i32, neg_truth: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        self.enter_branch_outcome(state_index, cond, neg_truth, 1);
+        let ok: i32 = self.prove_result_param_sum_upper(source, state_index, before, fallback,
+            a_slot, a_is_slice, b_slot, b_is_slice, strict, self.value_guard.condition, self.value_guard.truth, depth - 1);
+        self.restore_branch_scope(outer, first, count);
+        return ok;
+    }
+    machine case_match_expr(row: OmegaExpressionSyntax) {
+        transition (row.payload1 < 0) ||
+            (self.prove_result_param_sum_upper(source, state_index, before, row.payload1,
+                a_slot, a_is_slice, b_slot, b_is_slice, strict, guard, truth, depth - 1) == 1) {
+            true -> case_next(row.payload0, 0)
+            _ -> 0
+        }
+    }
+    machine case_next(idx: i32, found: i32) {
+        transition idx >= 0 {
+            true -> case_arm(self.parser.match_arms[idx])
+            _ -> found
+        }
+    }
+    machine case_arm(choice: OmegaValueMatchArm) {
+        transition self.prove_result_param_sum_upper(source, state_index, before, choice.value,
+            a_slot, a_is_slice, b_slot, b_is_slice, strict, guard, truth, depth - 1) {
+            1 -> case_next(choice.next_arm, 1)
+            _ -> 0
+        }
+    }
+    machine case_arm_expr(row: OmegaExpressionSyntax) {
+        let base: i32 = self.parser.machine_states[self.local_state_row(state_index)].first_statement;
+        transition row.payload2 >= 0 {
+            true -> case_arm_value(row.payload1 - 1 - base, row.payload2)
+            _ -> case_arm_join(row)
+        }
+    }
+    machine case_arm_value(arm_before: i32, arm_val: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        let ok: i32 = self.prove_result_param_sum_upper(source, state_index, arm_before, arm_val,
+            a_slot, a_is_slice, b_slot, b_is_slice, strict, self.value_guard.condition, self.value_guard.truth, depth - 1);
+        self.restore_branch_scope(outer, first, count);
+        return ok;
+    }
+    machine case_arm_join(row: OmegaExpressionSyntax) {
+        transition (row.payload1 - 2 > row.payload0) && (self.is_arm_join_stmt(row.payload1 - 2) == 1) {
+            true -> joined_match(self.parser.statements[row.payload1 - 2].item_index)
+            _ -> 0
+        }
+    }
+    machine joined_match(test: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let end: i32 = self.parser.match_ends[test];
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) {
+            true -> joined_walk(body.first_statement, test, test + 1, end, 0)
+            _ -> 0
+        }
+    }
+    machine joined_walk(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> joined_inspect(first_stmt, test, cursor, limit, found, self.parser.statements[cursor])
+            _ -> found
+        }
+    }
+    machine joined_inspect(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::CaseArmBody -> joined_walk(first_stmt, test, self.parser.arm_scope_ends[cursor], limit, found)
+            OmegaStatementKind::ArmResult -> joined_arm(first_stmt, test, cursor, limit, found, row.item_index)
+            _ -> joined_walk(first_stmt, test, cursor + 1, limit, found)
+        }
+    }
+    machine joined_arm(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> joined_prove(first_stmt, test, cursor, limit, found, expr)
+            _ -> joined_walk(first_stmt, test, cursor + 1, limit, found)
+        }
+    }
+    machine joined_prove(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition expr >= 0 {
+            true -> joined_prove_expr(first_stmt, test, cursor, limit, expr)
+            _ -> joined_prove_join_close(first_stmt, test, cursor, limit, found)
+        }
+    }
+    machine joined_prove_expr(first_stmt: i32, test: i32, cursor: i32, limit: i32, expr: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        let ok: i32 = self.prove_result_param_sum_upper(source, state_index, cursor - first_stmt, expr,
+            a_slot, a_is_slice, b_slot, b_is_slice, strict, self.value_guard.condition, self.value_guard.truth, depth - 1);
+        self.restore_branch_scope(outer, first, count);
+        transition ok {
+            1 -> joined_walk(first_stmt, test, cursor + 1, limit, 1)
+            _ -> 0
+        }
+    }
+    machine joined_prove_join_close(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
+        transition (cursor > test + 1) && (self.is_arm_join_stmt(cursor - 1) == 1) {
+            true -> joined_walk(first_stmt, test, cursor + 1, limit, found)
             _ -> 0
         }
     }

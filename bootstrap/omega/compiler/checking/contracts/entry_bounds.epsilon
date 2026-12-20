@@ -11389,7 +11389,20 @@ machine OmegaScalarCompiler::prove_expr_le_slice_minus(
         transition (guard >= 0) &&
             (self.guard_proves_le_slice_minus(val_expr, sub_expr, slice_slot, guard, truth, 0) == 1) {
             true -> 1
+            _ -> check_fact_le(vsrc, self.first_operand_fact)
+        }
+    }
+    machine check_fact_le(vsrc: i32, idx: i32) {
+        transition idx < self.operand_fact_count {
+            true -> check_fact_row(vsrc, idx, self.operand_facts[idx])
             _ -> check_match(vsrc)
+        }
+    }
+    machine check_fact_row(vsrc: i32, idx: i32, fact: OmegaBranchFact) {
+        transition (fact.condition >= 0) &&
+            (self.guard_proves_le_slice_minus(val_expr, sub_expr, slice_slot, fact.condition, fact.truth, 0) == 1) {
+            true -> 1
+            _ -> check_fact_le(vsrc, idx + 1)
         }
     }
     machine check_match(vsrc: i32) {
@@ -11601,6 +11614,16 @@ machine OmegaScalarCompiler::expr_is_slice_minus(@mutable self, esrc: i32, slice
         transition self.value_kinds[inner] {
             OmegaCheckedValueKind::ExactSubtraction -> check_nested_add(
                 self.parser.binary_expressions[self.value_payloads[inner]], ssrc, k_right)
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_nested_inner_word(
+                self.parser.binary_expressions[self.parser.expressions[inner].payload0], ssrc, k_right)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_nested_inner_word(
+                self.parser.binary_expressions[self.parser.expressions[inner].payload0], ssrc, k_right)
+            _ -> 0
+        }
+    }
+    machine check_nested_inner_word(irow: OmegaBinaryExpressionSyntax, ssrc: i32, k_right: i32) {
+        transition irow.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_nested_add(irow, ssrc, k_right)
             _ -> 0
         }
     }
@@ -11608,6 +11631,16 @@ machine OmegaScalarCompiler::expr_is_slice_minus(@mutable self, esrc: i32, slice
         transition self.value_kinds[ssrc] {
             OmegaCheckedValueKind::ExactAddition -> check_nested_match(irow,
                 self.parser.binary_expressions[self.value_payloads[ssrc]], k_right)
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_nested_add_word(irow,
+                self.parser.binary_expressions[self.parser.expressions[ssrc].payload0], k_right)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_nested_add_word(irow,
+                self.parser.binary_expressions[self.parser.expressions[ssrc].payload0], k_right)
+            _ -> 0
+        }
+    }
+    machine check_nested_add_word(irow: OmegaBinaryExpressionSyntax, arow: OmegaBinaryExpressionSyntax, k_right: i32) {
+        transition arow.operator {
+            OmegaBinaryOperatorKind::Add -> check_nested_match(irow, arow, k_right)
             _ -> 0
         }
     }

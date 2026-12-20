@@ -1987,3 +1987,6 @@ signed128-too-wide	refuse	2	0	(0i128 - value) as u64
 pr319_widened_sum_and_slice_lit_set_ok	exit	42
 pr319_widened_sum_too_high_bad	refuse	2	0	+ p.right,
 pr319_slice_lit_set_wrong_len_bad	refuse	2	0	need_page(@buf[..]) == 6u64
+pr320_param_sum_upper_ok	exit	42
+pr320_param_sum_upper_overflow_bad	refuse	2	0	ensures result <= value + alignment
+pr320_param_sum_upper_strict_bad	refuse	2	0	ensures result < value + alignment
