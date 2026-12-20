@@ -628,3 +628,22 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
         }
     }
 }
+
+// #24122: Live `compile_build` driver enforces Build-stage dependency reach ceilings.
+public machine test_compile_build_stage_dependency_reach_ceilings()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap {
+    require_true(|build_mod|::is_build_stage_prelude_protocol("BuildRequestOperations"));
+    require_true(|build_mod|::is_build_stage_prelude_protocol("BuildBindingOperations"));
+    require_true(|build_mod|::is_build_stage_prelude_protocol("BuildProductOperations"));
+    require_true(!|build_mod|::is_build_stage_prelude_protocol("AuditEffect"));
+
+    // Positive twins: empty reach policy skips; prelude protocols and authorized services pass.
+    require_true(|build_mod|::admit_build_stage_dependency_reach_edge(0u64, "AuditEffect", false, false) == |build_mod|::BUILD_REACH_OK);
+    require_true(|build_mod|::admit_build_stage_dependency_reach_edge(1u64, "BuildProductOperations", true, false) == |build_mod|::BUILD_REACH_OK);
+    require_true(|build_mod|::admit_build_stage_dependency_reach_edge(1u64, "AuditEffect", true, true) == |build_mod|::BUILD_REACH_OK);
+
+    // Negative twins: unresolved or unauthorized dependency service fails closed.
+    require_true(|build_mod|::admit_build_stage_dependency_reach_edge(1u64, "AuditEffect", false, true) == |build_mod|::BUILD_REACH_ERR_UNRESOLVED_SERVICE);
+    require_true(|build_mod|::admit_build_stage_dependency_reach_edge(1u64, "AuditEffect", true, false) == |build_mod|::BUILD_REACH_ERR_UNAUTHORIZED_SERVICE);
+}

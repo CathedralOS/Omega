@@ -370,3 +370,16 @@ public machine stage07_retain_publication_once(
 ) -> |s7_ss|::PublicationRetainOutcome {
     |s7_ss_entry|::retain_publication_once(state, requested_optimization_mask, produce_succeeds, produced_artifact_id, produced_refusal_code)
 }
+
+// Wires `{stage07_accepted_production}::plan_published_description_operand`
+// (`#23894` applied `LoweredBuildOperand` publication on `Description` with
+// preserved `operand_span` and fail-closed error handling) into Stage 07.
+public machine stage07_plan_published_description_operand(
+    has_lowered_operand: bool,
+    lowered_operand_valid: bool,
+    lowered_application_id: u64,
+    operand_span_start: u64,
+    operand_span_end: u64
+) -> |s7_ap|::DescriptionOperandPlan {
+    |s7_ap|::plan_published_description_operand(has_lowered_operand, lowered_operand_valid, lowered_application_id, operand_span_start, operand_span_end)
+}
